@@ -314,8 +314,7 @@ System caches and logs arrive with the root helper in part 5.
   `~/Library`, not Desktop, Documents or Downloads, which raise their own prompts).
 - Without the grant the app still runs. Items it could not fully read are partial (section 6), and
   nothing is removed from them.
-- If restoring from the Trash turns out to need a second permission (section 16), this screen
-  explains that one as well.
+- Restoring from the Trash needs no second permission (section 16).
 
 ## 13. Errors
 
@@ -344,18 +343,44 @@ cmm/
   docs/    design documents
 ```
 
-## 16. To verify before or during the build
+## 16. Verified, and still to verify
 
-These come from web research and are not yet tested on a real machine.
+Answered by the step 0 experiments of part 1 (2026-11-13, macOS 26.5.2, Apple Silicon, Go 1.27.1,
+`golang.org/x/sys` v0.50.0):
+
+- Trash. `NSFileManager trashItemAtURL:resultingItemURL:error:`, called from Go through a small cgo
+  bridge, moves the item to the Trash and Finder offers "Put Back" for it. Put Back was tried by
+  hand and returned the file to its original place. The engine uses this call. Finder is not asked
+  to do the move, so no Automation permission is needed and the first-launch screen explains only
+  Full Disk Access. The bridge means the binary is built on a Mac and cannot be cross-compiled
+  from Linux.
+- Scanner. On `~/Library/Caches` (118,838 entries, 12.8 GB allocated) the bulk attribute call
+  `getattrlistbulk` took a median of 354 ms against 856 ms for `openat`, directory reads and
+  `fstatat` per entry, about 2.4 times faster, and 1.2 s against 4.5 s on the first run. Both gave
+  the same entry count, allocated bytes, logical bytes and inodes. The scanner measures with the
+  bulk call, reached without cgo. Its limits: it returns no allocated size for a directory itself,
+  and its directory link count is not `st_nlink`, so neither is used. The identity of an item
+  (device, inode, type, creation time) is always taken with `fstatat`, not from the bulk call.
+- Removal calls. All of these work from Go through `x/sys/unix` without cgo, on arm64 (run) and
+  amd64 (built only):
+  - `openat` with `O_NOFOLLOW|O_DIRECTORY` opens a real folder and refuses a link to a folder. The
+    error is `ENOTDIR`, not `ELOOP`, so code must not test for `ELOOP` alone.
+  - `fstatat` with `AT_SYMLINK_NOFOLLOW` describes the link, not its target.
+  - Creation time is `Stat_t.Btim`. It is unchanged by a later write and by a rename.
+  - `unlinkat` removes a file or a link and leaves the link's target alone. With `AT_REMOVEDIR` it
+    removes an empty folder and refuses a non-empty one and a link to a folder.
+  - A folder opened as a handle, then renamed away and replaced by a link to another folder:
+    removal through the handle touches only the original folder. The other folder is untouched.
+  - `O_NOFOLLOW_ANY` refuses a path with a link in any component (`ELOOP`). It is used when a rule's
+    folder is resolved and opened.
+
+Still to verify:
 
 - A child process started by the app inherits the app's Full Disk Access grant; the standalone
-  command line uses the terminal's grant.
-- Moving to the Trash from Go needs an Apple API reached through a thin bridge. That means the Go
-  binary is built on a Mac and cannot be cross-compiled from Linux.
-- Whether that API gives Finder's "Put Back". If it does not, the alternative is asking Finder to do
-  the move, which needs a second permission (Automation) and its own consent prompt.
-- The exact paths in every catalogue entry. Each is checked on a real machine before it ships.
-- Whether direct directory reads or the bulk attribute call is faster for the scanner. Measure both.
+  command line uses the terminal's grant. Checked in part 2.
+- The exact paths in every catalogue entry. Each is checked on a real machine before it ships
+  (part 1, step 4).
+- Creation time through the bulk attribute call was not tested. The scanner does not rely on it.
 
 ## Appendix: feature list for later parts
 
