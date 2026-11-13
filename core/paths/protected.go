@@ -10,7 +10,7 @@ var subtreeProtected = []string{
 	"~/Library/Messages",
 	"~/Library/Calendars",
 	"~/Library/Application Support/AddressBook",
-	"~/Library/Application Support/cmm",
+	"~/Library/Application Support/preen",
 	"~/Library/Mobile Documents",
 	"~/Library/CloudStorage",
 	"~/Library/Group Containers/group.com.apple.notes",

@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package catalogue
 
@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 func TestDefaultLoadsBuiltin(t *testing.T) {
@@ -29,7 +29,7 @@ func TestDefaultOptionsRefuseBadCatalogues(t *testing.T) {
 		"~/.ssh/*",
 		"~/.config/gh/hosts.yml",
 		"~/Library/Application Support/AddressBook/*",
-		"~/Library/Application Support/cmm/*",
+		"~/Library/Application Support/preen/*",
 		"~/Library/*",
 		"~/Library/Caches",
 		"~/Library/Logs",

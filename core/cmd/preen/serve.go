@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.com/koushamad/cmm/core/serve"
+	"gitlab.com/koushamad/preen/core/serve"
 )
 
 func init() { commands = append(commands, newServeCmd) }

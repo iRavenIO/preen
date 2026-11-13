@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package executor
 
@@ -18,13 +18,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/fsx"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/plan"
-	"gitlab.com/koushamad/cmm/core/records"
-	"gitlab.com/koushamad/cmm/core/scanner"
-	"gitlab.com/koushamad/cmm/core/trash"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 // The rules the tests scan with. Each lives in its own folder so that the

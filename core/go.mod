@@ -1,4 +1,4 @@
-module gitlab.com/koushamad/cmm/core
+module gitlab.com/koushamad/preen/core
 
 go 1.27
 

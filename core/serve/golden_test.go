@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package serve
 
@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/koushamad/cmm/core/engine"
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 var update = flag.Bool("update", false, "rewrite the expected event streams in testdata")

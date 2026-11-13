@@ -18,12 +18,12 @@ import (
 	"testing"
 )
 
-// The tests in this file run without the cmmtest tag, so they see the
+// The tests in this file run without the preentest tag, so they see the
 // package as a release build does.
 
 // TestMain lets the test binary act as a child process that prints Home().
 func TestMain(m *testing.M) {
-	if os.Getenv("CMM_PATHS_TEST_CHILD") == "1" {
+	if os.Getenv("PREEN_PATHS_TEST_CHILD") == "1" {
 		fmt.Print(Home())
 		os.Exit(0)
 	}
@@ -41,8 +41,8 @@ func TestHomeIgnoresEnvironment(t *testing.T) {
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
-		"CMM_PATHS_TEST_CHILD=1",
-		"HOME=" + fake, "CMM_ROOT=" + fake, "CMM_HOME=" + fake, "CMMTEST_ROOT=" + fake,
+		"PREEN_PATHS_TEST_CHILD=1",
+		"HOME=" + fake, "PREEN_ROOT=" + fake, "PREEN_HOME=" + fake, "PREENTEST_ROOT=" + fake,
 	}
 	out, err := cmd.Output()
 	if err != nil {
@@ -217,7 +217,7 @@ func TestViolationsDetectsEachRule(t *testing.T) {
 		"getenv":                    `package p; import "os"; var _ = os.Getenv("X")`,
 		"lookup":                    `package p; import "os"; var _, _ = os.LookupEnv("X")`,
 		"environ":                   `package p; import "os"; var _ = os.Environ()`,
-		"aliased os":                `package p; import o "os"; var _ = o.Getenv("CMM_ROOT")`,
+		"aliased os":                `package p; import o "os"; var _ = o.Getenv("PREEN_ROOT")`,
 		"syscall":                   `package p; import sc "syscall"; var _, _ = sc.Getenv("X")`,
 		"unix":                      `package p; import u "golang.org/x/sys/unix"; var _, _ = u.Getenv("X")`,
 		"dot import":                `package p; import . "os"; var _ = 1`,
@@ -330,14 +330,14 @@ func buildExpr(t *testing.T, name string) constraint.Expr {
 
 // TestReleaseBuildCannotChangeRoot checks the files of a release build: no
 // way to read the environment or set the root, a fixed exported API, and
-// only one file that depends on the cmmtest tag.
+// only one file that depends on the preentest tag.
 func TestReleaseBuildCannotChangeRoot(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := build.Default
-	ctx.BuildTags = nil // no cmmtest
+	ctx.BuildTags = nil // no preentest
 	var api []string
 	released, tagged := 0, 0
 	for _, e := range entries {
@@ -351,20 +351,20 @@ func TestReleaseBuildCannotChangeRoot(t *testing.T) {
 		}
 		expr := buildExpr(t, name)
 		positive := expr != nil &&
-			expr.Eval(func(tag string) bool { return tag == "cmmtest" }) &&
+			expr.Eval(func(tag string) bool { return tag == "preentest" }) &&
 			!expr.Eval(func(string) bool { return false })
 		if positive {
 			tagged++
 			if name != "root_test_tag.go" {
-				t.Errorf("%s depends on cmmtest; only root_test_tag.go may", name)
+				t.Errorf("%s depends on preentest; only root_test_tag.go may", name)
 			}
-			if expr.String() != "cmmtest" {
-				t.Errorf("%s constraint is %q, want exactly cmmtest", name, expr)
+			if expr.String() != "preentest" {
+				t.Errorf("%s constraint is %q, want exactly preentest", name, expr)
 			}
 			continue
 		}
 		if name == "root_test_tag.go" {
-			t.Errorf("root_test_tag.go has constraint %v, want cmmtest", expr)
+			t.Errorf("root_test_tag.go has constraint %v, want preentest", expr)
 		}
 		ok, err := ctx.MatchFile(".", name)
 		if err != nil {
@@ -384,7 +384,7 @@ func TestReleaseBuildCannotChangeRoot(t *testing.T) {
 		api = append(api, exported(f)...)
 	}
 	if released == 0 || tagged != 1 {
-		t.Fatalf("guard saw %d release files and %d cmmtest files", released, tagged)
+		t.Fatalf("guard saw %d release files and %d preentest files", released, tagged)
 	}
 	sort.Strings(api)
 	want := append([]string(nil), allowedExports...)

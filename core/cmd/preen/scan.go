@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.com/koushamad/cmm/core/engine"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 func init() { commands = append(commands, newScanCmd) }

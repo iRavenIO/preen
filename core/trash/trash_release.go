@@ -1,4 +1,4 @@
-//go:build !cmmtest
+//go:build !preentest
 
 package trash
 
@@ -10,9 +10,9 @@ package trash
 #include <stdlib.h>
 #include <string.h>
 
-// cmm_trash moves path to the Trash. It returns 0 and the new location in
+// preen_trash moves path to the Trash. It returns 0 and the new location in
 // out, or 1 and the error text in err.
-static int cmm_trash(const char *path, char *out, int outlen, char *err, int errlen) {
+static int preen_trash(const char *path, char *out, int outlen, char *err, int errlen) {
 	@autoreleasepool {
 		// No stat and no link resolution: the URL names the item as given,
 		// so a link is trashed as a link.
@@ -63,7 +63,7 @@ func (system) Move(absPath string) (string, error) {
 	defer C.free(unsafe.Pointer(cpath))
 	out := make([]byte, 4096)
 	msg := make([]byte, 1024)
-	rc := C.cmm_trash(cpath, (*C.char)(unsafe.Pointer(&out[0])), C.int(len(out)),
+	rc := C.preen_trash(cpath, (*C.char)(unsafe.Pointer(&out[0])), C.int(len(out)),
 		(*C.char)(unsafe.Pointer(&msg[0])), C.int(len(msg)))
 	if rc != 0 {
 		return "", errors.New("trash: " + cstr(msg))

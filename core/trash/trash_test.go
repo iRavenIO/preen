@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package trash
 
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 func fakeHome(t *testing.T) string {
@@ -157,7 +157,7 @@ func TestRefusesWithoutTestRoot(t *testing.T) {
 	}
 	// A path that names nothing: the refusal must come from the missing
 	// root, not from the path.
-	if _, err := Default().Move("/cmm-no-such-folder-for-test/item"); err == nil ||
+	if _, err := Default().Move("/preen-no-such-folder-for-test/item"); err == nil ||
 		!strings.Contains(err.Error(), "no test root") {
 		t.Fatalf("err = %v, want the no-test-root refusal", err)
 	}

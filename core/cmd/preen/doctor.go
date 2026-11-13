@@ -34,7 +34,7 @@ func newDoctorCmd(a *app) *cobra.Command {
 			if asJSON {
 				return writeJSON(a.stdout, d)
 			}
-			fmt.Fprintf(a.stdout, "cmm:              %s\n", d.Version)
+			fmt.Fprintf(a.stdout, "preen:            %s\n", d.Version)
 			fmt.Fprintf(a.stdout, "Go:               %s\n", d.Go)
 			fmt.Fprintf(a.stdout, "macOS:            %s\n", d.MacOS)
 			fmt.Fprintf(a.stdout, "Architecture:     %s\n", d.Arch)

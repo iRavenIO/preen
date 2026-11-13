@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const marker = "CMM_PROCS_TEST_SLEEP"
+const marker = "PREEN_PROCS_TEST_SLEEP"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(marker) != "" {
@@ -26,7 +26,7 @@ func randID(t *testing.T) string {
 	if _, err := rand.Read(b); err != nil {
 		t.Fatal(err)
 	}
-	return "test.cmm.fakeowner." + hex.EncodeToString(b)
+	return "test.preen.fakeowner." + hex.EncodeToString(b)
 }
 
 func copyFile(t *testing.T, src, dst string) {
@@ -140,16 +140,16 @@ func TestFakeApp(t *testing.T) {
 	if !mustRunning(t, link) {
 		t.Error("symlinked path owner not matched")
 	}
-	if !mustRunning(t, "TEST.cmm.FAKEOWNER."+id[len("test.cmm.fakeowner."):]) {
+	if !mustRunning(t, "TEST.preen.FAKEOWNER."+id[len("test.preen.fakeowner."):]) {
 		t.Error("bundle id match is not case-insensitive")
 	}
-	if mustRunning(t, "test.cmm.other") {
+	if mustRunning(t, "test.preen.other") {
 		t.Error("different bundle id matched")
 	}
 	if ok, _, err := Running([]string{"fake"}); ok || err == nil || err == ErrIncomplete {
 		t.Errorf("process name alone: ok=%v err=%v, want false and an error", ok, err)
 	}
-	ok, who, err := Running([]string{"test.cmm.other", id})
+	ok, who, err := Running([]string{"test.preen.other", id})
 	if err != nil || !ok || who != id {
 		t.Errorf("Running = %v %q %v, want true %q", ok, who, err, id)
 	}
@@ -230,11 +230,11 @@ func TestSnapshotHasSelf(t *testing.T) {
 }
 
 func TestIncomplete(t *testing.T) {
-	s := NewSet(Snap{Procs: []Process{{PID: 1, Exe: "/x/y", BundleIDs: []string{"test.cmm.a"}}}, Unreadable: 1})
-	if ok, _, err := s.Running([]string{"test.cmm.b"}); ok || err != ErrIncomplete {
+	s := NewSet(Snap{Procs: []Process{{PID: 1, Exe: "/x/y", BundleIDs: []string{"test.preen.a"}}}, Unreadable: 1})
+	if ok, _, err := s.Running([]string{"test.preen.b"}); ok || err != ErrIncomplete {
 		t.Errorf("no match: ok=%v err=%v, want false ErrIncomplete", ok, err)
 	}
-	if ok, who, err := s.Running([]string{"test.cmm.b", "test.cmm.a"}); !ok || who != "test.cmm.a" || err != nil {
+	if ok, who, err := s.Running([]string{"test.preen.b", "test.preen.a"}); !ok || who != "test.preen.a" || err != nil {
 		t.Errorf("match: ok=%v who=%q err=%v, want true nil", ok, who, err)
 	}
 	if ok, _, err := s.Running(nil); ok || err != nil {

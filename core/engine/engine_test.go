@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package engine
 
@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/koushamad/cmm/core/executor"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/plan"
-	"gitlab.com/koushamad/cmm/core/records"
-	"gitlab.com/koushamad/cmm/core/scanner"
-	"gitlab.com/koushamad/cmm/core/trash"
+	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 func fakeHome(t *testing.T) string {
@@ -128,7 +128,7 @@ func TestDefaultRecordsDirIsInTheHome(t *testing.T) {
 	if _, err := New(Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(filepath.Join(home, "Library/Application Support/cmm")); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(filepath.Join(home, "Library/Application Support/preen")); err != nil || !fi.IsDir() {
 		t.Errorf("records folder missing in the fake home: %v", err)
 	}
 }

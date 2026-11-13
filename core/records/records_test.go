@@ -15,7 +15,7 @@ import (
 
 func open(t *testing.T) (*Store, string) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "cmm")
+	dir := filepath.Join(t.TempDir(), "preen")
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 func init() { commands = append(commands, newIgnoreCmd) }

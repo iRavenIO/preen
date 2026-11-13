@@ -1,4 +1,4 @@
-# Part 1 plan: core engine and `cmm` command line
+# Part 1 plan: core engine and `preen` command line
 
 Date: 2026-11-11
 Design: [../design/2026-11-11-foundation.md](../design/2026-11-11-foundation.md)
@@ -6,25 +6,25 @@ Status: plan, nothing built
 
 ## Outcome
 
-A `cmm` binary for macOS (Apple Silicon and Intel) that scans the Cleanup locations, prints what it
+A `preen` binary for macOS (Apple Silicon and Intel) that scans the Cleanup locations, prints what it
 found, and removes selected items under every safety rule in the design. It runs alone from a
-terminal and offers `cmm serve` for the app that part 2 builds.
+terminal and offers `preen serve` for the app that part 2 builds.
 
 Done means:
 
-- `cmm scan` and `cmm clean` (dry run) give correct output on a real Mac.
+- `preen scan` and `preen clean` (dry run) give correct output on a real Mac.
 - Every safety rule in design sections 5 to 7 has a test that fails when the rule is removed.
-- `cmm serve` passes the protocol tests.
+- `preen serve` passes the protocol tests.
 - The first `--apply` run on a real home happens only with the owner's explicit go-ahead.
 
 ## Ground rules
 
-- Go 1.27, module `gitlab.com/koushamad/cmm/core`, in `core/`.
+- Go 1.27, module `gitlab.com/koushamad/preen/core`, in `core/`.
 - cgo is on. The engine needs Apple APIs for the Trash and for process lookup, so it builds on a Mac.
 - Few dependencies: `golang.org/x/sys/unix`, a YAML parser, a command line library. Nothing else
   without a reason written in the commit.
 - No test reads or writes the real home. Tests build a fake home under a temporary folder and use
-  the `cmmtest` build tag, which is the only way to move the engine's root.
+  the `preentest` build tag, which is the only way to move the engine's root.
 - One step, one commit, tests included. A step is finished when its tests pass and `go vet` is clean.
 
 ## Step 0: three short experiments
@@ -45,13 +45,13 @@ Finder to do the move with its extra permission prompt.
 
 ### 1. Scaffold
 
-- `core/go.mod`, `core/cmd/cmm/main.go` printing a version, `Makefile` with `build`, `test`, `vet`.
+- `core/go.mod`, `core/cmd/preen/main.go` printing a version, `Makefile` with `build`, `test`, `vet`.
 - `make build` produces a universal binary (arm64 and amd64 joined with `lipo`).
 - Test: the binary runs and prints its version.
 
 ### 2. `paths`: home, protected paths
 
-- Resolve the home folder. Root override only under the `cmmtest` build tag.
+- Resolve the home folder. Root override only under the `preentest` build tag.
 - The two protected lists from design section 7, as data in one file.
 - `Check(path)` returns allowed, or the reason: equals, contains or sits inside a subtree-protected
   path; equals or contains a root-protected path.
@@ -97,7 +97,7 @@ Finder to do the move with its extra permission prompt.
 
 ### 7. `records`: ignore lists and operations log
 
-- Ignore lists per module, stored as JSON under `~/Library/Application Support/cmm/`.
+- Ignore lists per module, stored as JSON under `~/Library/Application Support/preen/`.
 - Operations log, one JSON line per action, in the same folder. Appended, never rewritten.
 - Tests: add, remove, list; a log line for each result state; a damaged file gives a clear error and
   is never silently replaced.
@@ -145,7 +145,7 @@ Finder to do the move with its extra permission prompt.
 ### 12. Safety review and real-machine dry run
 
 - An independent review of `paths`, `plan` and `executor` against design sections 5 to 7.
-- `cmm scan` and `cmm clean` (dry run) on the reference Mac; compare the totals with `du`.
+- `preen scan` and `preen clean` (dry run) on the reference Mac; compare the totals with `du`.
 - Report to the owner. The first `--apply` on a real home waits for an explicit yes.
 
 ## Order and size

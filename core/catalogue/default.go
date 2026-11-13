@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // photosSuffix is the folder name ending that paths treats as a Photos library.

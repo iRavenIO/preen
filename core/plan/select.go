@@ -3,9 +3,9 @@ package plan
 import (
 	"path/filepath"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 // Selection says what the command line asks for.

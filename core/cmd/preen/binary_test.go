@@ -12,7 +12,7 @@ import (
 // buildRelease builds the command the way a release is built: no test tag.
 func buildRelease(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "cmm")
+	bin := filepath.Join(t.TempDir(), "preen")
 	build := exec.Command("go", "build", "-tags", "", "-ldflags", "-X main.version=v9.9.9-test", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -30,7 +30,7 @@ func TestBinaryVersionAndHelp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", arg, err)
 		}
-		if want := "cmm v9.9.9-test\n"; string(out) != want {
+		if want := "preen v9.9.9-test\n"; string(out) != want {
 			t.Errorf("%s output = %q, want %q", arg, out, want)
 		}
 	}
@@ -52,7 +52,7 @@ func TestBinaryVersionAndHelp(t *testing.T) {
 			t.Errorf("--help lists a flag %q", f)
 		}
 	}
-	if strings.Contains(help, "CMM_") {
+	if strings.Contains(help, "PREEN_") {
 		t.Error("--help mentions an environment variable")
 	}
 }

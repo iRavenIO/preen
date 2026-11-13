@@ -5,9 +5,9 @@ package scanner
 #include <CoreServices/CoreServices.h>
 #include <stdlib.h>
 
-// cmm_last_used stores the Spotlight last-used date of path as Unix seconds.
+// preen_last_used stores the Spotlight last-used date of path as Unix seconds.
 // It returns 1 when the system has one, else 0.
-static int cmm_last_used(const char *path, double *out) {
+static int preen_last_used(const char *path, double *out) {
 	CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, path, kCFStringEncodingUTF8);
 	if (s == NULL) {
 		return 0;
@@ -51,7 +51,7 @@ func systemLastUsed(path string) (time.Time, bool) {
 	cs := C.CString(path)
 	defer C.free(unsafe.Pointer(cs))
 	var secs C.double
-	if C.cmm_last_used(cs, &secs) == 0 {
+	if C.preen_last_used(cs, &secs) == 0 {
 		return time.Time{}, false
 	}
 	f := float64(secs)

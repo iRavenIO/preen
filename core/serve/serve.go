@@ -1,4 +1,4 @@
-// Package serve is the line protocol behind `cmm serve`: one JSON object per
+// Package serve is the line protocol behind `preen serve`: one JSON object per
 // line in and out, so that the app can drive the engine from another
 // process. It only calls the engine. It holds no safety rules of its own: no
 // path checks and no selection rules, and no request takes a path to remove.
@@ -18,13 +18,13 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.com/koushamad/cmm/core/disk"
-	"gitlab.com/koushamad/cmm/core/engine"
-	"gitlab.com/koushamad/cmm/core/executor"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/plan"
-	"gitlab.com/koushamad/cmm/core/records"
-	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/preen/core/disk"
+	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 // Engine is the part of *engine.Engine that serve uses. Tests can stand in
@@ -159,7 +159,7 @@ func readLine(rd *bufio.Reader) (line []byte, tooLong bool, err error) {
 func (s *server) diag(format string, args ...any) {
 	s.errwMu.Lock()
 	defer s.errwMu.Unlock()
-	fmt.Fprintf(s.errw, "cmm serve: "+format+"\n", args...)
+	fmt.Fprintf(s.errw, "preen serve: "+format+"\n", args...)
 }
 
 // send writes one event as one line. After a failed write the other side is

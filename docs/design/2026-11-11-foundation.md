@@ -1,4 +1,4 @@
-# cmm: foundation design
+# Preen: foundation design
 
 Date: 2026-11-11
 Status: design agreed section by section, not yet implemented
@@ -19,12 +19,12 @@ are the ones that show and manage user-owned bulk data safely.
 
 | Topic | Decision |
 |---|---|
-| Form | Native Mac window app plus a `cmm` command line |
+| Form | Native Mac window app plus a `preen` command line |
 | Audience | Public release: signed with Developer ID, notarized, safe on unknown machines |
 | Look | Close to CleanMyMac in layout, colour feel and flow. Name, logo, icons and artwork are our own |
 | Stack | Go core and command line, Swift (SwiftUI) app, Swift root helper later |
 | Distribution | Direct download, not the Mac App Store (the App Sandbox rules out a full cleaner) |
-| Name | `cmm` is a working name. The public name is chosen in part 8 |
+| Name | The project is Preen. The command is `preen` |
 
 Left out of version one: malware scanning, cloud storage cleanup, email cleanup, app updater.
 
@@ -41,14 +41,14 @@ Each part gets its own design, plan and build. Each is usable when it lands.
 
 | # | Part | Notes |
 |---|---|---|
-| 1 | Core engine and `cmm` command line | usable alone |
+| 1 | Core engine and `preen` command line | usable alone |
 | 2 | App window and Cleanup module | first app release |
 | 3 | Developer, Virtual Machines, AI Models | no root needed, biggest gains |
 | 4 | Applications: uninstaller, leftovers, orphans, reset | highest false-positive risk |
 | 5 | Root helper: system caches and logs, launch daemons, maintenance | needs admin password |
 | 6 | Memory, performance, menu bar app | background process |
 | 7 | Files: disk map, large and old files, duplicates | heaviest UI work |
-| 8 | Signing, notarization, updates, public name | before going public |
+| 8 | Signing, notarization, updates | before going public |
 
 This document designs parts 1 and 2. The feature list for the later parts is in the appendix so the
 foundation is built with them in mind.
@@ -56,11 +56,11 @@ foundation is built with them in mind.
 ## 4. Architecture
 
 ```
-cmm.app (Swift)                       cmm (Go command line)
+Preen.app (Swift)                     preen (Go command line)
   sidebar, scan/review/clean screens    scan, clean, rules, ignore, log, doctor
   Full Disk Access setup                released alone, also bundled in the app
         |                                        |
-        |  cmm serve: JSON lines on stdin/stdout |  direct calls
+        |  preen serve: JSON lines over stdio    |  direct calls
         v                                        v
   +--------------------------- core engine (Go) ---------------------------+
   | catalogue | scanner | plan | executor | records                        |
@@ -73,8 +73,8 @@ Rules:
 
 - Every rule about what may be removed, and all removal code, lives in the Go core. There is one copy.
 - The Swift app displays results and sends requests. It holds no rules and removes nothing itself.
-- The app starts the bundled `cmm` binary as a child process (`cmm serve`).
-- The same `cmm` binary is released on its own.
+- The app starts the bundled `preen` binary as a child process (`preen serve`).
+- The same `preen` binary is released on its own.
 
 Engine units:
 
@@ -155,7 +155,7 @@ Lifecycle:
 - Runs are serialised: one plan executes at a time, and no scan of the same module runs meanwhile.
 - If the front end goes away during a run (stdin closes), the engine finishes the current item,
   writes the log and exits.
-- `cmm serve` allows nothing that the command line's own checks would refuse.
+- `preen serve` allows nothing that the command line's own checks would refuse.
 
 Partial items. An item is `partial` if its rule's folder, or any entry inside the item, could not
 be read. Partial items are shown with their known size and are rejected at plan time.
@@ -241,13 +241,13 @@ builds have no setting, environment variable or request that changes where paths
 
 | Command | What it does |
 |---|---|
-| `cmm scan [module]` | Scan and print findings; `--json` for scripts |
-| `cmm clean [module]` | Dry run by default; `--apply` removes |
-| `cmm rules` | List catalogue entries |
-| `cmm ignore add/remove/list` | Manage ignore lists |
-| `cmm log` | Show the operations log |
-| `cmm doctor` | Report Full Disk Access status and versions |
-| `cmm serve` | Engine mode for the app |
+| `preen scan [module]` | Scan and print findings; `--json` for scripts |
+| `preen clean [module]` | Dry run by default; `--apply` removes |
+| `preen rules` | List catalogue entries |
+| `preen ignore add/remove/list` | Manage ignore lists |
+| `preen log` | Show the operations log |
+| `preen doctor` | Report Full Disk Access status and versions |
+| `preen serve` | Engine mode for the app |
 
 ## 9. App and engine protocol
 
@@ -308,7 +308,7 @@ User-level only. No admin password.
 | Mail downloads | `review` |
 | iOS device backups | `never-auto` |
 
-Trash is `review`, never preselected, and is not touched by a plain `cmm clean --apply`. Otherwise
+Trash is `review`, never preselected, and is not touched by a plain `preen clean --apply`. Otherwise
 the next cleanup would permanently delete items this tool moved there to keep them restorable.
 Emptying it is the one case where a `review` entry deletes directly, since the Trash cannot be
 moved to the Trash.
@@ -344,14 +344,14 @@ System caches and logs arrive with the root helper in part 5.
 - Each catalogue entry has a fixture test: a tree that should match and one that should not.
 - One test asserts that the executor never touches anything outside a rule's folders, including
   through links.
-- Protocol tests drive `cmm serve` with recorded requests.
+- Protocol tests drive `preen serve` with recorded requests.
 - The app's screens are tested against a fake engine that replays recorded event streams.
 
 ## 15. Repo layout
 
 ```
-cmm/
-  core/    Go: catalogue, scanner, plan, executor, records, cmd/cmm
+preen/
+  core/    Go: catalogue, scanner, plan, executor, records, cmd/preen
   app/     Swift: the Xcode project for the window
   docs/    design documents
 ```
@@ -452,4 +452,3 @@ Part 7, Files:
 Part 8, Release:
 
 - Developer ID signing, hardened runtime, notarization, in-app updates, download page, Homebrew cask.
-- Public name.

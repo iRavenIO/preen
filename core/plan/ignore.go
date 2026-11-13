@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // resolveLoose resolves the links in p. For a path that does not exist it

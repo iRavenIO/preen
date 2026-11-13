@@ -13,13 +13,13 @@ package procs
 #include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
 
-static int cmm_list(int *buf, int bytes) {
+static int preen_list(int *buf, int bytes) {
 	return proc_listallpids(buf, bytes);
 }
 
-// cmm_uid stores the real uid of pid and whether it is a zombie. It returns
+// preen_uid stores the real uid of pid and whether it is a zombie. It returns
 // 0 on success, else errno.
-static int cmm_uid(int pid, unsigned int *uid, int *zombie) {
+static int preen_uid(int pid, unsigned int *uid, int *zombie) {
 	struct proc_bsdinfo info;
 	memset(&info, 0, sizeof info);
 	errno = 0;
@@ -32,19 +32,19 @@ static int cmm_uid(int pid, unsigned int *uid, int *zombie) {
 	return 0;
 }
 
-// cmm_path copies the executable path of pid into buf. It returns the
+// preen_path copies the executable path of pid into buf. It returns the
 // length, or 0 on failure with errno in *err.
-static int cmm_path(int pid, char *buf, int size, int *err) {
+static int preen_path(int pid, char *buf, int size, int *err) {
 	errno = 0;
 	int n = proc_pidpath(pid, buf, size);
 	*err = n > 0 ? 0 : errno;
 	return n;
 }
 
-// cmm_args_path copies the executable path a process was started from (from
+// preen_args_path copies the executable path a process was started from (from
 // KERN_PROCARGS2) into buf. It returns the length, or 0 on failure with
 // errno in *err.
-static int cmm_args_path(int pid, char *buf, int size, int *err) {
+static int preen_args_path(int pid, char *buf, int size, int *err) {
 	int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
 	size_t len = 0;
 	errno = 0;
@@ -78,9 +78,9 @@ static int cmm_args_path(int pid, char *buf, int size, int *err) {
 	return (int)n;
 }
 
-// cmm_bundle_id copies the identifier of the bundle at path into buf.
+// preen_bundle_id copies the identifier of the bundle at path into buf.
 // It returns 1 when the bundle has one, else 0.
-static int cmm_bundle_id(const char *path, char *buf, int size) {
+static int preen_bundle_id(const char *path, char *buf, int size) {
 	CFURLRef url = CFURLCreateFromFileSystemRepresentation(
 		kCFAllocatorDefault, (const UInt8 *)path, strlen(path), true);
 	if (url == NULL) {
@@ -154,13 +154,13 @@ func Snapshot() (Snap, error) {
 		}
 		var u C.uint
 		var zombie C.int
-		if C.cmm_uid(C.int(pid), &u, &zombie) != 0 || uint(u) != uid {
+		if C.preen_uid(C.int(pid), &u, &zombie) != 0 || uint(u) != uid {
 			continue
 		}
 		buf := make([]byte, pathMax)
 		var e C.int
 		fromArgs, start := "", ""
-		l := int(C.cmm_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+		l := int(C.preen_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
 		if l <= 0 {
 			// A zombie has no executable and a vanished process is gone.
 			if zombie != 0 || syscall.Errno(e) == syscall.ESRCH {
@@ -168,7 +168,7 @@ func Snapshot() (Snap, error) {
 			}
 			// The file may have been replaced or deleted while the process
 			// runs. Fall back to the path it was started from.
-			l = int(C.cmm_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+			l = int(C.preen_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
 			if l <= 0 {
 				if syscall.Errno(e) != syscall.ESRCH {
 					out.Unreadable++
@@ -188,7 +188,7 @@ func Snapshot() (Snap, error) {
 			// Best effort: the file may have been moved since the start.
 			var e2 C.int
 			sb := make([]byte, pathMax)
-			if n := int(C.cmm_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&sb[0])), C.int(len(sb)), &e2)); n > 0 && sb[0] == '/' {
+			if n := int(C.preen_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&sb[0])), C.int(len(sb)), &e2)); n > 0 && sb[0] == '/' {
 				if sp := filepath.Clean(string(sb[:n])); sp != exe {
 					start = sp
 				}
@@ -210,14 +210,14 @@ func Snapshot() (Snap, error) {
 // listPIDs returns a buffer and the number of valid entries. It grows the
 // buffer until the list fits with room to spare, so it is never cut short.
 func listPIDs() ([]C.int, int, error) {
-	n := int(C.cmm_list(nil, 0))
+	n := int(C.preen_list(nil, 0))
 	if n <= 0 {
 		return nil, 0, errors.New("procs: cannot list processes")
 	}
 	size := n + n/2 + 64
 	for attempt := 0; attempt < 4; attempt++ {
 		pids := make([]C.int, size)
-		got := int(C.cmm_list(&pids[0], C.int(size*int(unsafe.Sizeof(pids[0])))))
+		got := int(C.preen_list(&pids[0], C.int(size*int(unsafe.Sizeof(pids[0])))))
 		if got <= 0 {
 			return nil, 0, errors.New("procs: cannot list processes")
 		}
@@ -262,7 +262,7 @@ func bundleID(dir string) string {
 	cdir := C.CString(dir)
 	defer C.free(unsafe.Pointer(cdir))
 	buf := make([]byte, 1024)
-	if C.cmm_bundle_id(cdir, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) == 0 {
+	if C.preen_bundle_id(cdir, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) == 0 {
 		return ""
 	}
 	return C.GoString((*C.char)(unsafe.Pointer(&buf[0])))

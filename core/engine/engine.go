@@ -1,5 +1,5 @@
 // Package engine is the one front door to the core: the command line and
-// `cmm serve` call it and nothing else. It wires the real dependencies and
+// `preen serve` call it and nothing else. It wires the real dependencies and
 // keeps the rules about what may run at the same time. There is no method
 // here that takes a path to remove: a plan is made from scanned items and
 // run by its id.
@@ -12,14 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/executor"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/plan"
-	"gitlab.com/koushamad/cmm/core/procs"
-	"gitlab.com/koushamad/cmm/core/records"
-	"gitlab.com/koushamad/cmm/core/scanner"
-	"gitlab.com/koushamad/cmm/core/trash"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/procs"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 // ErrBusy means another run or scan on the same module is going on.
@@ -28,7 +28,7 @@ var ErrBusy = errors.New("engine: busy")
 // Options configure an Engine.
 type Options struct {
 	// RecordsDir holds the ignore lists and the operations log. The default
-	// is ~/Library/Application Support/cmm.
+	// is ~/Library/Application Support/preen.
 	RecordsDir string
 }
 
@@ -75,7 +75,7 @@ func build(o Options, s seams) (*Engine, error) {
 	}
 	dir := o.RecordsDir
 	if dir == "" {
-		if dir, err = paths.Expand("~/Library/Application Support/cmm"); err != nil {
+		if dir, err = paths.Expand("~/Library/Application Support/preen"); err != nil {
 			return nil, fmt.Errorf("engine: records folder: %w", err)
 		}
 	}

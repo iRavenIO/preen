@@ -314,7 +314,7 @@ func TestNeverClaimed(t *testing.T) {
 	for _, p := range []string{
 		"Library/Mail/x", "Library/Mail/V10/x", ".ssh/id_ed25519", "Documents/a.dmg",
 		"Library/Keychains/login.keychain-db", "Library/Preferences/a.plist",
-		"Pictures/Photos Library.photoslibrary/x", "Library/Application Support/cmm/x",
+		"Pictures/Photos Library.photoslibrary/x", "Library/Application Support/preen/x",
 	} {
 		if e, ok := c.Claim(strings.Split(p, "/")); ok {
 			t.Errorf("%s is claimed by %q", p, e.ID)

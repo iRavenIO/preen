@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.com/koushamad/cmm/core/records"
+	"gitlab.com/koushamad/preen/core/records"
 )
 
 func init() { commands = append(commands, newLogCmd) }

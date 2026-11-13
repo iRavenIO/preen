@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package main
 
@@ -458,11 +458,11 @@ func TestUsageErrors(t *testing.T) {
 
 func TestRunFunction(t *testing.T) {
 	var out, errb strings.Builder
-	if code := run([]string{"version"}, strings.NewReader(""), &out, &errb); code != 0 || out.String() != "cmm dev\n" {
+	if code := run([]string{"version"}, strings.NewReader(""), &out, &errb); code != 0 || out.String() != "preen dev\n" {
 		t.Errorf("version: exit %d, %q", code, out.String())
 	}
 	out.Reset()
-	if code := run([]string{"--version"}, strings.NewReader(""), &out, &errb); code != 0 || out.String() != "cmm dev\n" {
+	if code := run([]string{"--version"}, strings.NewReader(""), &out, &errb); code != 0 || out.String() != "preen dev\n" {
 		t.Errorf("--version: exit %d, %q", code, out.String())
 	}
 	if code := run([]string{"bogus"}, strings.NewReader(""), &out, &errb); code != 2 {

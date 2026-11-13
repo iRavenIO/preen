@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package scanner
 
@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // fakeHome points the engine at an empty temporary home and stubs the
@@ -493,7 +493,7 @@ func TestLastUsed(t *testing.T) {
 
 func TestSystemLastUsedLookupIsSafe(t *testing.T) {
 	// The real Spotlight call must fail quietly for what it cannot find.
-	if _, ok := systemLastUsed("/nonexistent/path/for/cmm"); ok {
+	if _, ok := systemLastUsed("/nonexistent/path/for/preen"); ok {
 		t.Error("a missing file has a last-used date")
 	}
 	if _, ok := systemLastUsed(""); ok {

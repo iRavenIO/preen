@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package trash
 
@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // fake is the test-build mover. It renames an item into <root>/.Trash and

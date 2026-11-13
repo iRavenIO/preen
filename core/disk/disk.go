@@ -7,9 +7,9 @@ package disk
 #import <Foundation/Foundation.h>
 #include <stdlib.h>
 
-// cmm_important returns the space available for important usage, which
+// preen_important returns the space available for important usage, which
 // counts purgeable space, or -1 when the system does not give it.
-static long long cmm_important(const char *path) {
+static long long preen_important(const char *path) {
 	@autoreleasepool {
 		NSURL *u = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
 		if (u == nil) {
@@ -46,7 +46,7 @@ func Free(path string) (raw, withPurgeable int64, err error) {
 
 	cs := C.CString(path)
 	defer C.free(unsafe.Pointer(cs))
-	withPurgeable = int64(C.cmm_important(cs))
+	withPurgeable = int64(C.preen_important(cs))
 	if withPurgeable < raw {
 		// Missing key (-1), or a figure below the raw one: keep the raw.
 		withPurgeable = raw

@@ -7,10 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/executor"
-	"gitlab.com/koushamad/cmm/core/plan"
-	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 func init() { commands = append(commands, newCleanCmd) }
@@ -76,9 +76,9 @@ func newCleanCmd(a *app) *cobra.Command {
 			ids, unmatched := plan.Select(sess, plan.Selection{AllSafe: true, Named: items})
 			if len(unmatched) > 0 {
 				for _, u := range unmatched {
-					fmt.Fprintf(a.stderr, "cmm: --item %q names no scanned item (use an item path exactly as scan prints it)\n", u)
+					fmt.Fprintf(a.stderr, "preen: --item %q names no scanned item (use an item path exactly as scan prints it)\n", u)
 				}
-				fmt.Fprintln(a.stderr, "cmm: nothing was run")
+				fmt.Fprintln(a.stderr, "preen: nothing was run")
 				return &exitCode{exitUsage, nil}
 			}
 

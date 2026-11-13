@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package main
 
@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 var update = flag.Bool("update", false, "rewrite the recorded files in testdata")
@@ -101,7 +101,7 @@ type opts struct {
 	fda      string
 }
 
-// runCmd runs cmm with a fake home already set, free space and the Full Disk
+// runCmd runs preen with a fake home already set, free space and the Full Disk
 // Access probe replaced.
 func runCmd(t *testing.T, o opts, args ...string) result {
 	t.Helper()
@@ -153,7 +153,7 @@ func golden(t *testing.T, name, got string) {
 // leaving out the records folder, which a run may write to.
 func snapshot(t *testing.T, home string) []string {
 	t.Helper()
-	skip := filepath.Join(home, "Library/Application Support/cmm")
+	skip := filepath.Join(home, "Library/Application Support/preen")
 	var out []string
 	err := filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

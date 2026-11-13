@@ -1,4 +1,4 @@
-//go:build cmmtest
+//go:build preentest
 
 package plan
 

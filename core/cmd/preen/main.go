@@ -1,4 +1,4 @@
-// Command cmm is a cleaner for developer machines.
+// Command preen is a cleaner for developer machines.
 package main
 
 import (
@@ -13,9 +13,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"gitlab.com/koushamad/cmm/core/disk"
-	"gitlab.com/koushamad/cmm/core/engine"
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/disk"
+	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -127,7 +127,7 @@ func (a *app) engine() (*engine.Engine, error) {
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "cmm",
+		Use:           "preen",
 		Short:         "A cleaner for developer machines",
 		Version:       a.version,
 		SilenceUsage:  true,
@@ -143,7 +143,7 @@ func (a *app) root() *cobra.Command {
 			return &exitCode{exitUsage, nil}
 		},
 	}
-	root.SetVersionTemplate("cmm {{.Version}}\n")
+	root.SetVersionTemplate("preen {{.Version}}\n")
 	root.SetIn(a.stdin)
 	root.SetOut(a.stdout)
 	root.SetErr(a.stderr)
@@ -178,11 +178,11 @@ func (a *app) execute(args []string) int {
 	var ec *exitCode
 	if errors.As(err, &ec) {
 		if ec.err != nil {
-			fmt.Fprintf(a.stderr, "cmm: %v\n", ec.err)
+			fmt.Fprintf(a.stderr, "preen: %v\n", ec.err)
 		}
 		return ec.code
 	}
-	fmt.Fprintf(a.stderr, "cmm: %v\n", err)
+	fmt.Fprintf(a.stderr, "preen: %v\n", err)
 	return exitError
 }
 

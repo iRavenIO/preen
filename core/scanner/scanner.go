@@ -17,9 +17,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/fsx"
-	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // ErrUnknownModule is returned when a scan names a module with no entries.

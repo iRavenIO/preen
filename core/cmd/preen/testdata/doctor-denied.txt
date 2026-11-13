@@ -1,4 +1,4 @@
-cmm:              v0.0.0-test
+preen:            v0.0.0-test
 Go: VALUE
 macOS: VALUE
 Architecture: VALUE

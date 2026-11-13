@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.com/koushamad/cmm/core/catalogue"
-	"gitlab.com/koushamad/cmm/core/paths"
-	"gitlab.com/koushamad/cmm/core/procs"
-	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/procs"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 // ScanTTL is how long after a scan ended a plan may still be made from it.
