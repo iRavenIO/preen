@@ -49,6 +49,10 @@ func Parse(s string) (Pattern, error) {
 				return fail("character %q is not supported", r)
 			case r == 0:
 				return fail("NUL character")
+			case r > 0x7e || r < 0x20:
+				// The file system treats some non-ASCII spellings as equal to
+				// ASCII names. Entry paths stay ASCII so matching is exact.
+				return fail("character %q is not printable ASCII", r)
 			}
 		}
 	}

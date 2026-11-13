@@ -124,3 +124,11 @@ func TestCompIntersect(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRefusesNonASCII(t *testing.T) {
+	for _, s := range []string{"~/Library/Me\u00dfages/x", "~/.con\ufb01g/gh", "~/Library/Caf\u00e9/*", "~/a/b\tc"} {
+		if _, err := Parse(s); !errors.Is(err, ErrPattern) {
+			t.Errorf("Parse(%q) = %v, want ErrPattern", s, err)
+		}
+	}
+}

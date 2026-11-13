@@ -1,0 +1,13 @@
+- id: cleanup.installers
+  module: cleanup
+  group: installers
+  title: Old installers and disk images
+  paths:
+    - "~/Downloads/*.dmg"
+    - "~/Downloads/*.pkg"
+    - "~/Downloads/*.iso"
+    - "~/Downloads/*.xip"
+  risk: review
+  remove: trash
+  kind: file
+  min_age_days: 30

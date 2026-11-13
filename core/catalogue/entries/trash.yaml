@@ -1,0 +1,7 @@
+- id: cleanup.trash
+  module: cleanup
+  group: trash
+  title: Trash
+  paths: ["~/.Trash/*"]
+  risk: review
+  remove: delete

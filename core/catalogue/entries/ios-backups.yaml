@@ -1,0 +1,8 @@
+- id: cleanup.ios-backups
+  module: cleanup
+  group: ios-backups
+  title: iOS device backups
+  paths: ["~/Library/Application Support/MobileSync/Backup/*"]
+  risk: never-auto
+  remove: trash
+  kind: dir

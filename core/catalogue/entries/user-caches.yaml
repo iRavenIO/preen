@@ -1,0 +1,7 @@
+- id: cleanup.user-caches
+  module: cleanup
+  group: user-caches
+  title: User caches
+  paths: ["~/Library/Caches/*"]
+  risk: safe
+  remove: delete

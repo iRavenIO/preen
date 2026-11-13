@@ -1,0 +1,72 @@
+- id: browser.safari-cache
+  module: cleanup
+  group: browser-caches
+  title: Safari cache
+  paths: ["~/Library/Caches/com.apple.Safari"]
+  risk: safe
+  remove: delete
+  owners: ["com.apple.Safari"]
+
+- id: browser.chrome-cache
+  module: cleanup
+  group: browser-caches
+  title: Chrome cache
+  paths: ["~/Library/Caches/Google/Chrome"]
+  risk: safe
+  remove: delete
+  owners: ["com.google.Chrome"]
+
+# Firefox and Firefox Developer Edition keep their profile caches in the same folder.
+- id: browser.firefox-cache
+  module: cleanup
+  group: browser-caches
+  title: Firefox cache
+  paths: ["~/Library/Caches/Firefox"]
+  risk: safe
+  remove: delete
+  owners: ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition"]
+
+- id: browser.edge-cache
+  module: cleanup
+  group: browser-caches
+  title: Edge cache
+  paths: ["~/Library/Caches/Microsoft Edge"]
+  risk: safe
+  remove: delete
+  owners: ["com.microsoft.edgemac"]
+
+- id: browser.brave-cache
+  module: cleanup
+  group: browser-caches
+  title: Brave cache
+  paths: ["~/Library/Caches/BraveSoftware/Brave-Browser"]
+  risk: safe
+  remove: delete
+  owners: ["com.brave.Browser"]
+
+- id: browser.arc-cache
+  module: cleanup
+  group: browser-caches
+  title: Arc cache
+  paths: ["~/Library/Caches/company.thebrowser.Browser"]
+  risk: safe
+  remove: delete
+  owners: ["company.thebrowser.Browser"]
+
+- id: browser.vivaldi-cache
+  module: cleanup
+  group: browser-caches
+  title: Vivaldi cache
+  paths: ["~/Library/Caches/Vivaldi"]
+  risk: safe
+  remove: delete
+  owners: ["com.vivaldi.Vivaldi"]
+
+- id: browser.opera-cache
+  module: cleanup
+  group: browser-caches
+  title: Opera cache
+  paths: ["~/Library/Caches/com.operasoftware.Opera"]
+  risk: safe
+  remove: delete
+  owners: ["com.operasoftware.Opera"]
