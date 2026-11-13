@@ -29,14 +29,37 @@ type fakeEngine struct {
 	execute func(ctx context.Context, id string, dry bool, emit func(executor.Result)) (executor.Summary, error)
 	store   *records.Store
 	cat     *catalogue.Catalogue
+
+	// freeBefore and freeAfter are what a real run reports as measured.
+	freeBefore, freeAfter *int64
+	mu                    sync.Mutex
+	dry                   []bool
 }
 
 func (f *fakeEngine) Scan(ctx context.Context, m []string, emit func(scanner.Item)) (*scanner.Session, error) {
 	return f.scan(ctx, m, emit)
 }
 func (f *fakeEngine) Plan(r plan.Request) (*plan.Plan, error) { return f.plan(r) }
-func (f *fakeEngine) Execute(ctx context.Context, id string, dry bool, emit func(executor.Result)) (executor.Summary, error) {
-	return f.execute(ctx, id, dry, emit)
+
+// ExecuteMeasured stands in for the engine: it records the dry flag it was
+// given, and like the engine it measures free space only for a real run.
+func (f *fakeEngine) ExecuteMeasured(ctx context.Context, id string, dry bool, emit func(executor.Result)) (engine.Outcome, error) {
+	f.mu.Lock()
+	f.dry = append(f.dry, dry)
+	f.mu.Unlock()
+	sum, err := f.execute(ctx, id, dry, emit)
+	o := engine.Outcome{Summary: sum}
+	if !dry {
+		o.FreeBefore, o.FreeAfter = f.freeBefore, f.freeAfter
+	}
+	return o, err
+}
+
+// dryFlags returns the dry flag of every Execute call so far.
+func (f *fakeEngine) dryFlags() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]bool(nil), f.dry...)
 }
 func (f *fakeEngine) Records() *records.Store { return f.store }
 
@@ -467,7 +490,7 @@ func TestExecuteErrorCodes(t *testing.T) {
 		}}
 		c := start(t, testServer(f))
 		c.hello()
-		c.send(`{"type":"execute","request_id":"x","plan":"P"}`)
+		c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":false}`)
 		c.expectError("x", tc.code)
 		c.noMore()
 		c.finish()
@@ -545,7 +568,7 @@ func TestCancelRunSkipsTheRest(t *testing.T) {
 	g := newRunGate(3)
 	c := start(t, testServer(&fakeEngine{execute: g.execute}))
 	c.hello()
-	c.send(`{"type":"execute","request_id":"x","plan":"P"}`)
+	c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":false}`)
 	<-g.started
 	c.send(`{"type":"cancel","request_id":"c","target":"x"}`)
 	<-g.seen
@@ -573,7 +596,7 @@ func TestInputClosedMidRunFinishesCurrentItem(t *testing.T) {
 	g := newRunGate(3)
 	c := start(t, testServer(&fakeEngine{execute: g.execute}))
 	c.hello()
-	c.send(`{"type":"execute","request_id":"x","plan":"P"}`)
+	c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":false}`)
 	<-g.started
 	c.closed = true
 	c.in.Close()
@@ -630,9 +653,9 @@ func TestSecondExecuteWhileRunningIsBusy(t *testing.T) {
 	}}
 	c := start(t, testServer(f))
 	c.hello()
-	c.send(`{"type":"execute","request_id":"x1","plan":"P1"}`)
+	c.send(`{"type":"execute","request_id":"x1","plan":"P1","dry_run":false}`)
 	<-g.started
-	c.send(`{"type":"execute","request_id":"x2","plan":"P2"}`)
+	c.send(`{"type":"execute","request_id":"x2","plan":"P2","dry_run":false}`)
 	c.expectError("x2", "busy")
 	close(g.gate)
 	evs := c.until("run_done")
@@ -880,4 +903,171 @@ func TestStatusDuringScanIsNotABusyJob(t *testing.T) {
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestExecuteNeedsDryRun(t *testing.T) {
+	called := false
+	f := &fakeEngine{execute: func(context.Context, string, bool, func(executor.Result)) (executor.Summary, error) {
+		called = true
+		return executor.Summary{}, nil
+	}}
+	c := start(t, testServer(f))
+	c.hello()
+	c.send(`{"type":"execute","request_id":"x","plan":"P"}`)
+	e := c.next()
+	if e.str("type") != "error" || e.str("code") != "bad-request" || e.str("message") != "execute needs dry_run" {
+		t.Errorf("event = %v", e)
+	}
+	c.noMore()
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Error("Execute was called without dry_run")
+	}
+}
+
+func TestExecuteFailureAfterResultsEndsWithRunDone(t *testing.T) {
+	f := &fakeEngine{execute: func(_ context.Context, _ string, _ bool, emit func(executor.Result)) (executor.Summary, error) {
+		emit(executor.Result{ItemID: "i1", Path: "/p/1", State: executor.Deleted, Bytes: 4096})
+		return executor.Summary{Deleted: 1, FreedBytes: 4096}, errors.New("log write failed")
+	}}
+	c := start(t, testServer(f))
+	c.hello()
+	c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":false}`)
+	evs := c.until("run_done")
+	if len(evs) != 2 || evs[0].str("type") != "result" {
+		t.Fatalf("events = %v", evs)
+	}
+	done := evs[1]
+	eb, _ := done["error"].(map[string]any)
+	if eb["code"] != "run-failed" || eb["message"] != "log write failed" {
+		t.Errorf("error = %v", done["error"])
+	}
+	if s := done["summary"].(map[string]any); s["deleted"] != float64(1) || s["freed_bytes"] != float64(4096) {
+		t.Errorf("summary = %v", s)
+	}
+	c.noMore() // no separate error event
+	c.finish()
+}
+
+func TestExecuteFailureBeforeResultsIsOnlyAnError(t *testing.T) {
+	f := &fakeEngine{execute: func(context.Context, string, bool, func(executor.Result)) (executor.Summary, error) {
+		return executor.Summary{}, errors.New("no checker")
+	}}
+	c := start(t, testServer(f))
+	c.hello()
+	c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":false}`)
+	c.expectError("x", "run-failed")
+	c.noMore()
+	c.finish()
+}
+
+func i64(n int64) *int64 { return &n }
+
+func TestRunDoneFreeSpace(t *testing.T) {
+	run := func(dry bool, before, after *int64) (event, []bool) {
+		f := &fakeEngine{freeBefore: before, freeAfter: after,
+			execute: func(context.Context, string, bool, func(executor.Result)) (executor.Summary, error) {
+				return executor.Summary{}, nil
+			}}
+		s := testServer(f)
+		// The server must not measure on its own for a run.
+		s.free = func(string) (int64, int64, error) {
+			t.Error("serve measured free space for execute")
+			return 0, 0, errors.New("not expected")
+		}
+		c := start(t, s)
+		c.hello()
+		c.send(fmt.Sprintf(`{"type":"execute","request_id":"x","plan":"P","dry_run":%v}`, dry))
+		evs := c.until("run_done")
+		c.finish()
+		return evs[len(evs)-1], f.dryFlags()
+	}
+	e, flags := run(false, i64(100), i64(250))
+	if len(flags) != 1 || flags[0] {
+		t.Errorf("Execute got dry flags %v, want [false]", flags)
+	}
+	b, _ := e["free_before"].(map[string]any)
+	a, _ := e["free_after"].(map[string]any)
+	if b["raw"] != float64(100) || a["raw"] != float64(250) {
+		t.Errorf("free_before %v, free_after %v", e["free_before"], e["free_after"])
+	}
+	e, flags = run(true, i64(1), i64(2)) // the engine gives nothing for a dry run
+	if len(flags) != 1 || !flags[0] {
+		t.Errorf("Execute got dry flags %v, want [true]", flags)
+	}
+	if _, ok := e["free_before"]; ok {
+		t.Errorf("dry run has free_before: %v", e)
+	}
+	if _, ok := e["free_after"]; ok {
+		t.Errorf("dry run has free_after: %v", e)
+	}
+	e, _ = run(false, nil, nil) // a failed measurement is left out
+	if _, ok := e["free_before"]; ok {
+		t.Errorf("failed measurement left free_before: %v", e)
+	}
+	if _, ok := e["free_after"]; ok {
+		t.Errorf("failed measurement left free_after: %v", e)
+	}
+	e, _ = run(false, nil, i64(7)) // each one stands on its own
+	if _, ok := e["free_before"]; ok {
+		t.Errorf("free_before present: %v", e)
+	}
+	if a, _ := e["free_after"].(map[string]any); a["raw"] != float64(7) {
+		t.Errorf("free_after = %v", e["free_after"])
+	}
+}
+
+func TestExecuteNullDryRunIsRefused(t *testing.T) {
+	f := &fakeEngine{execute: func(context.Context, string, bool, func(executor.Result)) (executor.Summary, error) {
+		return executor.Summary{}, nil
+	}}
+	c := start(t, testServer(f))
+	c.hello()
+	c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":null}`)
+	c.expectError("x", "bad-request")
+	c.noMore()
+	c.finish()
+	if got := f.dryFlags(); len(got) != 0 {
+		t.Errorf("Execute was called: %v", got)
+	}
+}
+
+func TestCancelThenErrorGivesOneRunDoneWithError(t *testing.T) {
+	started := make(chan struct{})
+	f := &fakeEngine{execute: func(ctx context.Context, _ string, _ bool, emit func(executor.Result)) (executor.Summary, error) {
+		emit(executor.Result{ItemID: "i1", Path: "/p/1", State: executor.Deleted, Bytes: 10})
+		close(started)
+		<-ctx.Done()
+		emit(executor.Result{ItemID: "i2", Path: "/p/2", State: executor.Skipped, Reason: "cancelled"})
+		return executor.Summary{Deleted: 1, Skipped: 1, FreedBytes: 10}, errors.New("log write failed")
+	}}
+	c := start(t, testServer(f))
+	c.hello()
+	c.send(`{"type":"execute","request_id":"x","plan":"P","dry_run":false}`)
+	<-started
+	c.send(`{"type":"cancel","request_id":"c","target":"x"}`)
+	evs := c.until("run_done")
+	var errs, dones int
+	for _, e := range evs {
+		switch e.str("type") {
+		case "error":
+			errs++
+		case "run_done":
+			dones++
+		}
+	}
+	last := evs[len(evs)-1]
+	if errs != 0 || dones != 1 {
+		t.Fatalf("%d error events, %d run_done: %v", errs, dones, evs)
+	}
+	if eb, _ := last["error"].(map[string]any); eb["code"] != "run-failed" {
+		t.Errorf("error = %v", last["error"])
+	}
+	if s := last["summary"].(map[string]any); s["deleted"] != float64(1) || s["skipped"] != float64(1) {
+		t.Errorf("summary = %v", s)
+	}
+	c.noMore()
+	c.finish()
 }

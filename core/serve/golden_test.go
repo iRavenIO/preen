@@ -161,6 +161,12 @@ func runGolden(t *testing.T, name string, setup func(home string)) string {
 	if setup != nil {
 		setup(home)
 	}
+	// The engine measures a real run: 1000 bytes before, 2000 after.
+	var reads int
+	t.Cleanup(engine.SetFreeForTest(func() (int64, error) {
+		reads++
+		return int64(reads) * 1000, nil
+	}))
 	eng, err := engine.New(engine.Options{RecordsDir: filepath.Join(t.TempDir(), "records")})
 	if err != nil {
 		t.Fatal(err)

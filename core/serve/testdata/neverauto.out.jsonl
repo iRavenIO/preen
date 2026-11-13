@@ -5,4 +5,4 @@
 {"accepted":[],"plan":"$PLAN","rejected":[{"detail":"this item needs to be confirmed on its own","item":"$ITEM[0]","reason":"needs-confirmation"}],"request_id":"4","type":"plan_ready"}
 {"accepted":[{"action":"trash","item":"$ITEM[0]"}],"plan":"$PLAN","rejected":[],"request_id":"5","type":"plan_ready"}
 {"bytes":"$SIZE","dry_run":false,"item":"$ITEM[0]","path":"$HOME/Library/Application Support/MobileSync/Backup/device1","reason":"","request_id":"6","state":"trashed","trashed_to":"$HOME/.Trash/device1","type":"result"}
-{"request_id":"6","summary":{"deleted":0,"dry_run":false,"failed":0,"freed_bytes":0,"skipped":0,"trashed":1,"trashed_bytes":"$SIZE"},"type":"run_done"}
+{"free_after":{"raw":2000},"free_before":{"raw":1000},"request_id":"6","summary":{"deleted":0,"dry_run":false,"failed":0,"freed_bytes":0,"skipped":0,"trashed":1,"trashed_bytes":"$SIZE"},"type":"run_done"}

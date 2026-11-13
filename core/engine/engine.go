@@ -258,22 +258,39 @@ func modulesOf(p *plan.Plan) []string {
 // time, and none while a scan of a module it touches is going on. In both
 // cases the answer is ErrBusy and the plan is not used up.
 func (e *Engine) Execute(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (executor.Summary, error) {
+	o, err := e.ExecuteMeasured(ctx, planID, dryRun, emit)
+	return o.Summary, err
+}
+
+// Outcome is what a run reports: the summary and, for a real run, the two free
+// space measurements that the operations log line also holds. A value that
+// could not be measured is nil, and a dry run measures nothing.
+type Outcome struct {
+	Summary    executor.Summary
+	FreeBefore *int64
+	FreeAfter  *int64
+}
+
+// ExecuteMeasured is Execute that also returns the free space measurements. The
+// two it returns are the very values written to the log, so a front end that
+// shows them agrees with the log.
+func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (Outcome, error) {
 	e.mu.Lock()
 	if e.busy {
 		e.mu.Unlock()
-		return executor.Summary{}, ErrBusy
+		return Outcome{}, ErrBusy
 	}
 	mods, _ := e.planner.Modules(planID)
 	for _, m := range mods {
 		if e.scanning[m] > 0 {
 			e.mu.Unlock()
-			return executor.Summary{}, ErrBusy
+			return Outcome{}, ErrBusy
 		}
 	}
 	p, err := e.planner.Take(planID)
 	if err != nil {
 		e.mu.Unlock()
-		return executor.Summary{}, err
+		return Outcome{}, err
 	}
 	e.busy = true
 	e.running = map[string]bool{}
@@ -296,10 +313,11 @@ func (e *Engine) Execute(ctx context.Context, planID string, dryRun bool, emit f
 		Now:        e.now,
 	})
 	if err != nil {
-		return executor.Summary{}, err
+		return Outcome{}, err
 	}
 	if dryRun {
-		return x.Run(ctx, p, dryRun, emit)
+		sum, err := x.Run(ctx, p, dryRun, emit)
+		return Outcome{Summary: sum}, err
 	}
 	// A real run ends with one line of its own, also when it stopped early
 	// or was cancelled. A value that cannot be measured is left out.
@@ -314,7 +332,7 @@ func (e *Engine) Execute(ctx context.Context, planID string, dryRun bool, emit f
 	if lerr := e.store.AppendRun(run); lerr != nil && err == nil {
 		err = fmt.Errorf("engine: log: %w", lerr)
 	}
-	return sum, err
+	return Outcome{Summary: sum, FreeBefore: run.FreeBefore, FreeAfter: run.FreeAfter}, err
 }
 
 // measure returns the free space now, or nil when it cannot be read.
