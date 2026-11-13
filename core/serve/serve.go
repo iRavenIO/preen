@@ -34,7 +34,7 @@ import (
 type Engine interface {
 	Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error)
 	Plan(req plan.Request) (*plan.Plan, error)
-	Execute(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (executor.Summary, error)
+	ExecuteMeasured(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (engine.Outcome, error)
 	Records() *records.Store
 	Catalogue() *catalogue.Catalogue
 }
@@ -442,7 +442,21 @@ func (s *server) plan(req request) {
 	}()
 }
 
+// runFree turns a measurement of the engine into its event form.
+func runFree(n *int64) *runFreeBody {
+	if n == nil {
+		return nil
+	}
+	return &runFreeBody{Raw: *n}
+}
+
 func (s *server) execute(req request) {
+	if req.DryRun == nil {
+		// A missing field must never mean a real run.
+		s.sendError(req.RequestID, codeBadRequest, "execute needs dry_run")
+		return
+	}
+	dry := *req.DryRun
 	ctx, ok := s.start(req.RequestID, "execute")
 	if !ok {
 		return
@@ -451,13 +465,14 @@ func (s *server) execute(req request) {
 		defer s.wg.Done()
 		id := req.RequestID
 		results := 0
-		sum, err := s.eng.Execute(ctx, req.Plan, req.DryRun, func(r executor.Result) {
+		out, err := s.eng.ExecuteMeasured(ctx, req.Plan, dry, func(r executor.Result) {
 			results++
 			s.send(resultEvent{
 				Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
 				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo,
 			})
 		})
+		sum := out.Summary
 		s.finish(id)
 		switch {
 		case errors.Is(err, plan.ErrUnknownPlan):
@@ -472,17 +487,23 @@ func (s *server) execute(req request) {
 		case errors.Is(err, engine.ErrBusy):
 			s.sendError(id, codeBusy, err.Error())
 			return
-		case err != nil:
+		case err != nil && results == 0:
 			s.sendError(id, codeRunFailed, err.Error())
-			if results == 0 {
-				return
-			}
-			// Some items were reported, so the app also gets the totals.
+			return
 		}
-		s.send(runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
+		// The run ends with one event. When it failed after items were
+		// reported, run_done carries the error so the totals are not lost.
+		done := runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
 			Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
 			FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: sum.DryRun,
-		}})
+		}}
+		if err != nil {
+			done.Error = &errorBody{Code: codeRunFailed, Message: err.Error()}
+		}
+		// The engine measured these for the log line of the run; they are
+		// passed on as they are.
+		done.FreeBefore, done.FreeAfter = runFree(out.FreeBefore), runFree(out.FreeAfter)
+		s.send(done)
 	}()
 }
 

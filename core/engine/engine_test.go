@@ -545,13 +545,19 @@ func TestRealRunWritesOneRunLineAndDryRunNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum, err := e.Execute(context.Background(), p.ID, false, nil)
+	out, err := e.ExecuteMeasured(context.Background(), p.ID, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	sum := out.Summary
 	got := runLines(t, e)
 	if len(got) != 1 {
 		t.Fatalf("%d run lines, want 1", len(got))
+	}
+	if out.FreeBefore == nil || got[0].FreeBefore == nil || *out.FreeBefore != *got[0].FreeBefore ||
+		out.FreeAfter == nil || got[0].FreeAfter == nil || *out.FreeAfter != *got[0].FreeAfter {
+		t.Errorf("outcome free space %v -> %v differs from the log line %v -> %v",
+			out.FreeBefore, out.FreeAfter, got[0].FreeBefore, got[0].FreeAfter)
 	}
 	r := got[0]
 	if r.Plan != p.ID || r.Session != sess.ID() || r.Kind != "run" ||

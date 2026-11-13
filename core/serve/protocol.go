@@ -43,7 +43,7 @@ type request struct {
 	Items     []string        `json:"items"`
 	Confirmed map[string]bool `json:"confirmed"`
 	Plan      string          `json:"plan"`
-	DryRun    bool            `json:"dry_run"`
+	DryRun    *bool           `json:"dry_run"`
 	Op        string          `json:"op"`
 	Module    string          `json:"module"`
 	Path      string          `json:"path"`
@@ -129,6 +129,12 @@ type freeBody struct {
 	WithPurgeable int64 `json:"with_purgeable"`
 }
 
+// runFreeBody is a free space measurement of a real run. It is the raw figure
+// that the engine also writes to the operations log.
+type runFreeBody struct {
+	Raw int64 `json:"raw"`
+}
+
 // groupBody is the summary of one group of the scanned modules.
 type groupBody struct {
 	ID           string   `json:"id"`
@@ -192,10 +198,23 @@ type summaryBody struct {
 	DryRun       bool  `json:"dry_run"`
 }
 
+// errorBody is the code and message of a failure that is reported inside
+// another event.
+type errorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// runDoneEvent ends a run. Error is set when the run failed after items were
+// reported. FreeBefore and FreeAfter are set for a real run when the
+// measurement worked.
 type runDoneEvent struct {
-	Type      string      `json:"type"`
-	RequestID string      `json:"request_id"`
-	Summary   summaryBody `json:"summary"`
+	Type       string       `json:"type"`
+	RequestID  string       `json:"request_id"`
+	Summary    summaryBody  `json:"summary"`
+	Error      *errorBody   `json:"error,omitempty"`
+	FreeBefore *runFreeBody `json:"free_before,omitempty"`
+	FreeAfter  *runFreeBody `json:"free_after,omitempty"`
 }
 
 type ignoreEvent struct {

@@ -15,3 +15,4 @@
 {"code":"unknown-plan","message":"plan: unknown plan","request_id":"10","type":"error"}
 {"code":"bad-request","message":"ignore path \"relative\" is not absolute","request_id":"11","type":"error"}
 {"code":"bad-request","message":"ignore needs a module","request_id":"12","type":"error"}
+{"code":"bad-request","message":"execute needs dry_run","request_id":"13","type":"error"}

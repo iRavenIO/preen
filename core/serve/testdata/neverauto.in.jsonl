@@ -4,4 +4,4 @@
 {"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]"]}
 {"type":"plan","request_id":"4","session":"$SESSION","items":["$ITEM[0]"],"confirmed":{"$ITEM[0]":false}}
 {"type":"plan","request_id":"5","session":"$SESSION","items":["$ITEM[0]"],"confirmed":{"$ITEM[0]":true}}
-{"type":"execute","request_id":"6","plan":"$PLAN"}
+{"type":"execute","request_id":"6","plan":"$PLAN","dry_run":false}

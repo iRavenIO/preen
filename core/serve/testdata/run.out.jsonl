@@ -5,4 +5,4 @@
 {"accepted":[{"action":"delete","item":"$ITEM[0]"},{"action":"delete","item":"$ITEM[1]"}],"plan":"$PLAN","rejected":[{"detail":"no such item in this scan","item":"bogus-id","reason":"unknown-item"}],"request_id":"3","type":"plan_ready"}
 {"bytes":"$SIZE","dry_run":false,"item":"$ITEM[0]","path":"$HOME/Library/Logs/a.log","reason":"","request_id":"4","state":"deleted","trashed_to":"","type":"result"}
 {"bytes":"$SIZE","dry_run":false,"item":"$ITEM[1]","path":"$HOME/Library/Logs/b.log","reason":"","request_id":"4","state":"deleted","trashed_to":"","type":"result"}
-{"request_id":"4","summary":{"deleted":2,"dry_run":false,"failed":0,"freed_bytes":"$SIZE","skipped":0,"trashed":0,"trashed_bytes":0},"type":"run_done"}
+{"free_after":{"raw":2000},"free_before":{"raw":1000},"request_id":"4","summary":{"deleted":2,"dry_run":false,"failed":0,"freed_bytes":"$SIZE","skipped":0,"trashed":0,"trashed_bytes":0},"type":"run_done"}

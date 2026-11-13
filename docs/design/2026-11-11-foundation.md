@@ -318,7 +318,16 @@ One JSON object per line on the child process's stdin and stdout.
 - `scan_done` carries the notes and the group list of section 6.
 - `plan` carries item ids, and `confirmed: true` per `never-auto` item.
 - `execute` carries a plan id and `dry_run`. A dry run performs every check and reports what would
-  happen without removing anything.
+  happen without removing anything. `dry_run` is required: an `execute` without it is refused, so a
+  missing field never means a real run.
+- An `execute` ends with exactly one event: `error` when nothing was run (unknown, used or expired
+  plan, engine busy, a failure before the first item), or `run_done` once any item was reported.
+  A run that fails after items were reported ends with `run_done` carrying the totals so far and an
+  `error` object (code and message), so the app shows what was already removed next to the error.
+  A real run's `run_done` carries `free_before` and `free_after`: the same two measurements the
+  engine writes to the run line of the operations log, so the window and the log agree. If the
+  engine process itself ends during a run, no event follows; the app treats that as an
+  interrupted run.
 - `result` is sent per item with one state and a reason code:
   `deleted`, `trashed`, `skipped` or `failed`. Only `deleted` counts as space freed. `trashed` is
   reported as space that is freed when the Trash is emptied.
