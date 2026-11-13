@@ -1,0 +1,450 @@
+// Package catalogue holds the rule entries that say which locations a module
+// may touch, and the load-time checks that keep those rules safe.
+package catalogue
+
+import (
+	"bytes"
+	"embed"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Each load-time check wraps its own error, so callers and tests can tell
+// them apart with errors.Is.
+var (
+	ErrDecode       = errors.New("catalogue file cannot be read")
+	ErrField        = errors.New("invalid entry field")
+	ErrRemovePolicy = errors.New("remove method not allowed for this risk")
+	ErrOverlap      = errors.New("unresolvable path overlap")
+	ErrProtected    = errors.New("path breaks the protected-path rules")
+	ErrOwners       = errors.New("owners required")
+	ErrOptions      = errors.New("missing option")
+)
+
+type (
+	Risk   string
+	Remove string
+	Kind   string
+)
+
+const (
+	RiskSafe      Risk = "safe"
+	RiskReview    Risk = "review"
+	RiskNeverAuto Risk = "never-auto"
+
+	RemoveDelete Remove = "delete"
+	RemoveTrash  Remove = "trash"
+
+	KindAny  Kind = "any"
+	KindFile Kind = "file"
+	KindDir  Kind = "dir"
+)
+
+// Groups that carry a rule of their own.
+const (
+	GroupTrash         = "trash"
+	GroupBrowserCaches = "browser-caches"
+)
+
+var knownModules = map[string]bool{"cleanup": true}
+
+var (
+	idRE    = regexp.MustCompile(`^[a-z0-9.-]+$`)
+	bundRE  = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+	entryFS = "entries"
+)
+
+// Entry is one rule. Excludes is filled in by Load: paths that another entry
+// claims and that the scanner must leave to that entry.
+type Entry struct {
+	ID         string
+	Module     string
+	Group      string
+	Title      string
+	Paths      []Pattern
+	Risk       Risk
+	Remove     Remove
+	Owners     []string
+	Kind       Kind
+	Requires   []string
+	MinAgeDays int
+	Excludes   []Pattern
+}
+
+func (e Entry) clone() Entry {
+	e.Paths = append([]Pattern(nil), e.Paths...)
+	e.Owners = append([]string(nil), e.Owners...)
+	e.Requires = append([]string(nil), e.Requires...)
+	e.Excludes = append([]Pattern(nil), e.Excludes...)
+	return e
+}
+
+// Options injects what the catalogue must not know itself. All three
+// functions are required; a nil one makes Load fail rather than skip a check.
+type Options struct {
+	// Expand turns a "~/..." path into an absolute one.
+	Expand func(string) (string, error)
+	// CheckItem vets the absolute path of a literal pattern.
+	CheckItem func(string) error
+	// CheckParent vets the absolute literal prefix of a wildcard pattern.
+	// Items sit inside that folder, so the folder itself may be protected.
+	CheckParent func(string) error
+}
+
+func (o Options) validate() error {
+	switch {
+	case o.Expand == nil:
+		return fmt.Errorf("%w: Expand", ErrOptions)
+	case o.CheckItem == nil:
+		return fmt.Errorf("%w: CheckItem", ErrOptions)
+	case o.CheckParent == nil:
+		return fmt.Errorf("%w: CheckParent", ErrOptions)
+	}
+	return nil
+}
+
+// Catalogue is a validated set of entries.
+type Catalogue struct {
+	entries []Entry // sorted by id
+	byID    map[string]int
+}
+
+//go:embed entries/*.yaml
+var builtinFS embed.FS
+
+// Builtin loads the entries embedded in the binary.
+func Builtin(opts Options) (*Catalogue, error) {
+	sub, err := fs.Sub(builtinFS, entryFS)
+	if err != nil {
+		return nil, err
+	}
+	return Load(sub, opts)
+}
+
+type rawEntry struct {
+	ID         string   `yaml:"id"`
+	Module     string   `yaml:"module"`
+	Group      string   `yaml:"group"`
+	Title      string   `yaml:"title"`
+	Paths      []string `yaml:"paths"`
+	Risk       string   `yaml:"risk"`
+	Remove     string   `yaml:"remove"`
+	Owners     []string `yaml:"owners"`
+	Kind       string   `yaml:"kind"`
+	Requires   []string `yaml:"requires"`
+	MinAgeDays int      `yaml:"min_age_days"`
+}
+
+// Load reads every *.yaml file at the top of fsys, in name order, and runs
+// all load-time checks. It returns no catalogue when any check fails.
+func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
+	if err := opts.validate(); err != nil {
+		return nil, err
+	}
+	names, err := yamlNames(fsys)
+	if err != nil {
+		return nil, err
+	}
+	var entries []Entry
+	seen := map[string]string{}
+	for _, name := range names {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrDecode, name, err)
+		}
+		raws, err := decode(name, data)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range raws {
+			e, err := buildEntry(name, r, opts)
+			if err != nil {
+				return nil, err
+			}
+			if prev, dup := seen[e.ID]; dup {
+				return nil, fmt.Errorf("%w: %s: entry %q: id already used in %s", ErrField, name, e.ID, prev)
+			}
+			seen[e.ID] = name
+			entries = append(entries, e)
+		}
+	}
+	if err := resolveOverlaps(entries); err != nil {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries))}
+	for i, e := range entries {
+		c.byID[e.ID] = i
+	}
+	return c, nil
+}
+
+func yamlNames(fsys fs.FS) ([]string, error) {
+	if fsys == nil {
+		return nil, fmt.Errorf("%w: file system", ErrOptions)
+	}
+	items, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDecode, err)
+	}
+	var names []string
+	for _, it := range items {
+		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" {
+			names = append(names, it.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func decode(name string, data []byte) ([]rawEntry, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var raws []rawEntry
+	if err := dec.Decode(&raws); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%w: %s: %v", ErrDecode, name, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: %s: more than one YAML document", ErrDecode, name)
+	}
+	return raws, nil
+}
+
+func buildEntry(file string, r rawEntry, opts Options) (Entry, error) {
+	field := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s: entry %q: %s", ErrField, file, r.ID, fmt.Sprintf(format, args...))
+	}
+	if !idRE.MatchString(r.ID) {
+		return Entry{}, field("id must match [a-z0-9.-]+")
+	}
+	if !knownModules[r.Module] {
+		return Entry{}, field("unknown module %q", r.Module)
+	}
+	if strings.TrimSpace(r.Group) == "" {
+		return Entry{}, field("group is empty")
+	}
+	if strings.TrimSpace(r.Title) == "" {
+		return Entry{}, field("title is empty")
+	}
+	if len(r.Paths) == 0 {
+		return Entry{}, field("paths is empty")
+	}
+	e := Entry{
+		ID: r.ID, Module: r.Module, Group: r.Group, Title: r.Title,
+		Risk: Risk(r.Risk), Remove: Remove(r.Remove), Kind: Kind(r.Kind),
+		Owners: r.Owners, Requires: r.Requires, MinAgeDays: r.MinAgeDays,
+	}
+	switch e.Risk {
+	case RiskSafe, RiskReview, RiskNeverAuto:
+	default:
+		return Entry{}, field("risk %q is not safe, review or never-auto", r.Risk)
+	}
+	switch e.Remove {
+	case RemoveDelete, RemoveTrash:
+	default:
+		return Entry{}, field("remove %q is not delete or trash", r.Remove)
+	}
+	switch e.Kind {
+	case "":
+		e.Kind = KindAny
+	case KindAny, KindFile, KindDir:
+	default:
+		return Entry{}, field("kind %q is not any, file or dir", r.Kind)
+	}
+	if e.MinAgeDays < 0 {
+		return Entry{}, field("min_age_days is negative")
+	}
+	for _, o := range e.Owners {
+		if !validOwner(o) {
+			return Entry{}, field("owner %q is neither a bundle id nor an absolute path", o)
+		}
+	}
+	for _, q := range e.Requires {
+		if !validRequire(q) {
+			return Entry{}, field("requires %q must be a relative name without ..", q)
+		}
+	}
+	for _, s := range r.Paths {
+		p, err := Parse(s)
+		if err != nil {
+			return Entry{}, fmt.Errorf("%s: entry %q: %w", file, r.ID, err)
+		}
+		e.Paths = append(e.Paths, p)
+	}
+
+	// Removal policy.
+	switch {
+	case e.Risk == RiskNeverAuto && e.Remove != RemoveTrash:
+		return Entry{}, fmt.Errorf("%w: %s: entry %q: never-auto must use remove: trash", ErrRemovePolicy, file, e.ID)
+	case e.Remove == RemoveDelete && e.Risk != RiskSafe && !(e.Risk == RiskReview && e.Group == GroupTrash):
+		return Entry{}, fmt.Errorf("%w: %s: entry %q: only safe entries may use remove: delete", ErrRemovePolicy, file, e.ID)
+	}
+
+	if e.Group == GroupBrowserCaches && len(e.Owners) == 0 {
+		return Entry{}, fmt.Errorf("%w: %s: entry %q: browser-caches entries need at least one owner", ErrOwners, file, e.ID)
+	}
+
+	for _, p := range e.Paths {
+		if err := checkProtected(p, opts); err != nil {
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: %s: %v", ErrProtected, file, e.ID, p, err)
+		}
+	}
+	return e, nil
+}
+
+func validOwner(o string) bool {
+	if strings.HasPrefix(o, "/") {
+		return path.Clean(o) == o && o != "/" && !strings.Contains(o, "\x00")
+	}
+	return bundRE.MatchString(o)
+}
+
+func validRequire(q string) bool {
+	if q == "" || strings.HasPrefix(q, "/") || strings.Contains(q, "\x00") {
+		return false
+	}
+	for _, c := range strings.Split(q, "/") {
+		if c == "" || c == "." || c == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func checkProtected(p Pattern, opts Options) error {
+	if p.Literal() {
+		abs, err := opts.Expand(p.String())
+		if err != nil {
+			return err
+		}
+		return opts.CheckItem(abs)
+	}
+	abs, err := opts.Expand("~/" + strings.Join(p.prefix(), "/"))
+	if err != nil {
+		return err
+	}
+	return opts.CheckParent(abs)
+}
+
+// item is one pattern of one entry, for the pairwise overlap pass.
+type item struct {
+	entry int
+	pat   Pattern
+}
+
+// resolveOverlaps enforces "one rule per path": it fills in Excludes, or fails
+// when two patterns cannot be told apart.
+func resolveOverlaps(entries []Entry) error {
+	var items []item
+	for i, e := range entries {
+		for _, p := range e.Paths {
+			items = append(items, item{i, p})
+		}
+	}
+	excl := make([]map[string]Pattern, len(entries))
+	exclude := func(owner int, p Pattern) {
+		if excl[owner] == nil {
+			excl[owner] = map[string]Pattern{}
+		}
+		excl[owner][p.String()] = p
+	}
+	// ancestor[a][b] is set when a pattern of a can match a strict ancestor of b's.
+	ancestor := map[[2]int]bool{}
+	overlap := func(a, b item, why string) error {
+		if a.entry == b.entry {
+			return fmt.Errorf("%w: entry %q: %s and %s %s", ErrOverlap, entries[a.entry].ID, a.pat, b.pat, why)
+		}
+		return fmt.Errorf("%w: entries %q (%s) and %q (%s) %s",
+			ErrOverlap, entries[a.entry].ID, a.pat, entries[b.entry].ID, b.pat, why)
+	}
+	for i := range items {
+		for j := i + 1; j < len(items); j++ {
+			a, b := items[i], items[j]
+			la, lb := len(a.pat.comps), len(b.pat.comps)
+			switch {
+			case la == lb:
+				if !intersects(a.pat, b.pat) {
+					continue
+				}
+				switch moreSpecific(a.pat, b.pat) {
+				case 1:
+					if a.entry != b.entry {
+						exclude(b.entry, a.pat)
+					}
+				case -1:
+					if a.entry != b.entry {
+						exclude(a.entry, b.pat)
+					}
+				default:
+					return overlap(a, b, "match the same paths and neither is more specific")
+				}
+			default:
+				short, long := a, b
+				if la > lb {
+					short, long = b, a
+				}
+				if !prefixIntersects(short.pat, long.pat, len(short.pat.comps)) {
+					continue
+				}
+				// Within one entry the outer item simply covers the inner one.
+				if short.entry != long.entry {
+					exclude(short.entry, long.pat)
+					ancestor[[2]int{short.entry, long.entry}] = true
+					if ancestor[[2]int{long.entry, short.entry}] {
+						return overlap(a, b, "each match an ancestor of the other's paths")
+					}
+				}
+			}
+		}
+	}
+	for i := range entries {
+		for _, p := range excl[i] {
+			entries[i].Excludes = append(entries[i].Excludes, p)
+		}
+		sort.Slice(entries[i].Excludes, func(x, y int) bool {
+			return entries[i].Excludes[x].String() < entries[i].Excludes[y].String()
+		})
+	}
+	return nil
+}
+
+// Entries returns copies of all entries, sorted by id.
+func (c *Catalogue) Entries() []Entry {
+	out := make([]Entry, len(c.entries))
+	for i, e := range c.entries {
+		out[i] = e.clone()
+	}
+	return out
+}
+
+// Entry returns a copy of the entry with the given id.
+func (c *Catalogue) Entry(id string) (Entry, bool) {
+	i, ok := c.byID[id]
+	if !ok {
+		return Entry{}, false
+	}
+	return c.entries[i].clone(), true
+}
+
+// Module returns copies of the entries of one module, sorted by id.
+func (c *Catalogue) Module(name string) []Entry {
+	var out []Entry
+	for _, e := range c.entries {
+		if e.Module == name {
+			out = append(out, e.clone())
+		}
+	}
+	return out
+}
