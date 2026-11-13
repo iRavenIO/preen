@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"gitlab.com/koushamad/preen/core/access"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -375,8 +377,14 @@ func TestScanPrintsEveryGroupWithIDs(t *testing.T) {
 }
 
 func TestPrintGroupsNoAccessUnknownAndNotes(t *testing.T) {
+	fakeHome(t)
 	var out strings.Builder
 	a := newApp(strings.NewReader(""), &out, &out)
+	cat, err := catalogue.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.titles = cat.GroupTitle
 	groups := []scanner.GroupSummary{
 		{ID: "trash", Rules: []string{"cleanup.trash"}, State: scanner.GroupNoAccess},
 		{ID: "user-caches", Rules: []string{"cleanup.user-caches"}, Items: 1, Size: 4096, State: scanner.GroupOK},
@@ -389,7 +397,7 @@ func TestPrintGroupsNoAccessUnknownAndNotes(t *testing.T) {
 	}}
 	a.printGroups(groups, items)
 	a.printNotes([]scanner.RuleNote{{RuleID: "cleanup.trash", Path: "/Volumes/Backup", Reason: scanner.ReasonOtherVolume}})
-	a.printAccessHelp(unreadableTitles(groups))
+	a.printAccessHelp(a.unreadableTitles(groups))
 	want := `Trash [trash]: cannot be read (needs Full Disk Access)
   rules: cleanup.trash
 
@@ -418,19 +426,19 @@ switch on the app you run preen from (your terminal), then quit and reopen it.
 
 func TestProbeLocation(t *testing.T) {
 	home := fakeHome(t)
-	if got := probeLocation(filepath.Join(home, "missing")); got != locNotPresent {
+	if got := access.ProbeLocation(filepath.Join(home, "missing")); got != locNotPresent {
 		t.Errorf("missing: %q", got)
 	}
 	dir := filepath.Join(home, "d")
 	put(t, filepath.Join(dir, "f"), 1)
-	if got := probeLocation(dir); got != locReadable {
+	if got := access.ProbeLocation(dir); got != locReadable {
 		t.Errorf("readable: %q", got)
 	}
 	empty := filepath.Join(home, "empty")
 	if err := os.Mkdir(empty, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := probeLocation(empty); got != locReadable {
+	if got := access.ProbeLocation(empty); got != locReadable {
 		t.Errorf("empty: %q", got)
 	}
 	if err := os.Chmod(dir, 0); err != nil {
@@ -438,7 +446,7 @@ func TestProbeLocation(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 	if os.Geteuid() != 0 {
-		if got := probeLocation(dir); got != locNotReadable {
+		if got := access.ProbeLocation(dir); got != locNotReadable {
 			t.Errorf("locked: %q", got)
 		}
 	}

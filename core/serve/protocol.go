@@ -49,11 +49,40 @@ type request struct {
 	Path      string          `json:"path"`
 }
 
+// groupRef names a group of a module.
+type groupRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// moduleBody is a module the engine offers.
+type moduleBody struct {
+	ID      string     `json:"id"`
+	Title   string     `json:"title"`
+	Summary string     `json:"summary"`
+	Groups  []groupRef `json:"groups"`
+}
+
 type helloEvent struct {
-	Type      string `json:"type"`
-	RequestID string `json:"request_id"`
-	Protocol  int    `json:"protocol"`
-	Version   string `json:"version"`
+	Type      string       `json:"type"`
+	RequestID string       `json:"request_id"`
+	Protocol  int          `json:"protocol"`
+	Version   string       `json:"version"`
+	Modules   []moduleBody `json:"modules"`
+}
+
+type locationBody struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"` // readable, not readable or not present
+}
+
+type statusEvent struct {
+	Type           string         `json:"type"`
+	RequestID      string         `json:"request_id"`
+	Version        string         `json:"version"`
+	FullDiskAccess string         `json:"full_disk_access"` // granted, denied or unknown
+	Locations      []locationBody `json:"locations"`
 }
 
 type progressEvent struct {
@@ -103,6 +132,7 @@ type freeBody struct {
 // groupBody is the summary of one group of the scanned modules.
 type groupBody struct {
 	ID           string   `json:"id"`
+	Title        string   `json:"title"`
 	Rules        []string `json:"rules"`
 	Items        int      `json:"items"`
 	Size         int64    `json:"size"`

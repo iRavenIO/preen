@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -19,10 +20,30 @@ func allowAll() Options {
 	}
 }
 
+var groupLineRE = regexp.MustCompile(`(?m)^\s*(?:- )?group:\s*"?([a-z0-9.-]+)"?\s*$`)
+
+// one builds a file system from files. Unless the files bring their own
+// modules.yaml, it adds one that describes the module cleanup and every group
+// the entry files use.
 func one(files map[string]string) fs.FS {
 	m := fstest.MapFS{}
+	seen := map[string]bool{}
+	var desc strings.Builder
+	desc.WriteString("modules:\n  - id: cleanup\n    title: Cleanup\n    summary: Test module.\ngroups:\n")
 	for k, v := range files {
 		m[k] = &fstest.MapFile{Data: []byte(v)}
+		if !strings.HasSuffix(k, ".yaml") {
+			continue
+		}
+		for _, g := range groupLineRE.FindAllStringSubmatch(v, -1) {
+			if !seen[g[1]] {
+				seen[g[1]] = true
+				fmt.Fprintf(&desc, "  - id: %s\n    title: Title of %s\n    module: cleanup\n", g[1], g[1])
+			}
+		}
+	}
+	if _, own := files[descFile]; !own {
+		m[descFile] = &fstest.MapFile{Data: []byte(desc.String())}
 	}
 	return m
 }
@@ -443,5 +464,118 @@ func TestBuiltinLoads(t *testing.T) {
 		if e.Group == GroupBrowserCaches && len(e.Owners) == 0 {
 			t.Errorf("%s: no owners", e.ID)
 		}
+	}
+}
+
+// withDesc loads the entries of one file with the given modules.yaml.
+func withDesc(desc, entries string) (*Catalogue, error) {
+	return Load(one(map[string]string{"a.yaml": entries, descFile: desc}), allowAll())
+}
+
+const goodDesc = `modules:
+  - id: cleanup
+    title: Cleanup
+    summary: Test module.
+groups:
+  - id: g
+    title: Group G
+    module: cleanup
+`
+
+func TestDescriptionChecks(t *testing.T) {
+	entries := entry("x", "~/a/b")
+	tests := map[string]struct{ desc, want string }{
+		"group without title": {
+			"modules:\n  - id: cleanup\n    title: Cleanup\n    summary: S\n", "has no title"},
+		"group with empty title": {
+			strings.Replace(goodDesc, "title: Group G", "title: \"\"", 1), "title is empty"},
+		"described group not used": {
+			goodDesc + "  - id: unused\n    title: Unused\n    module: cleanup\n", "no entry uses it"},
+		"duplicate group": {
+			goodDesc + "  - id: g\n    title: Again\n    module: cleanup\n", "described twice"},
+		"duplicate module": {
+			strings.Replace(goodDesc, "groups:", "  - id: cleanup\n    title: C2\n    summary: S\ngroups:", 1), "described twice"},
+		"group of unknown module": {
+			strings.Replace(goodDesc, "module: cleanup\n", "module: other\n", 1), "is not described"},
+		"module without summary": {
+			strings.Replace(goodDesc, "summary: Test module.", "summary: \"\"", 1), "summary is empty"},
+		"module without title": {
+			strings.Replace(goodDesc, "title: Cleanup", "title: \"\"", 1), "title is empty"},
+		"bad group id": {
+			strings.Replace(goodDesc, "id: g\n", "id: G\n", 1), "must match"},
+		"unknown field": {
+			goodDesc + "extra: 1\n", ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, err := withDesc(tc.desc, entries)
+			if c != nil || err == nil {
+				t.Fatalf("got %v, %v", c, err)
+			}
+			if tc.want == "" {
+				if !errors.Is(err, ErrDecode) {
+					t.Fatalf("got %v, want ErrDecode", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrDescribe) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want ErrDescribe containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDescriptionFileMissing(t *testing.T) {
+	m := fstest.MapFS{"a.yaml": &fstest.MapFile{Data: []byte(entry("x", "~/a/b"))}}
+	if _, err := Load(m, allowAll()); !errors.Is(err, ErrDescribe) {
+		t.Fatalf("got %v, want ErrDescribe", err)
+	}
+}
+
+func TestDescriptionGroupInOtherModule(t *testing.T) {
+	desc := "modules:\n  - id: cleanup\n    title: Cleanup\n    summary: S\n  - id: other\n    title: Other\n    summary: S\ngroups:\n  - id: g\n    title: G\n    module: other\n"
+	_, err := withDesc(desc, entry("x", "~/a/b"))
+	if !errors.Is(err, ErrDescribe) || !strings.Contains(err.Error(), "belongs to module") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestModulesAndGroupAccessors(t *testing.T) {
+	desc := goodDesc + "  - id: h\n    title: Group H\n    module: cleanup\n"
+	c, err := withDesc(desc, entry("x", "~/a/b")+strings.Replace(entry("y", "~/c/d"), "group: g", "group: h", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods := c.Modules()
+	if len(mods) != 1 || mods[0].ID != "cleanup" || mods[0].Title != "Cleanup" || mods[0].Summary != "Test module." {
+		t.Fatalf("modules %+v", mods)
+	}
+	want := []Group{{"g", "Group G", "cleanup"}, {"h", "Group H", "cleanup"}}
+	if !reflect.DeepEqual(mods[0].Groups, want) {
+		t.Fatalf("groups %+v", mods[0].Groups)
+	}
+	mods[0].Groups[0].Title = "changed"
+	if c.Modules()[0].Groups[0].Title != "Group G" {
+		t.Error("Modules returned shared storage")
+	}
+	if c.GroupTitle("h") != "Group H" || c.GroupTitle("nope") != "nope" {
+		t.Error("GroupTitle")
+	}
+	if g, ok := c.Group("g"); !ok || g.Module != "cleanup" {
+		t.Errorf("Group: %+v %v", g, ok)
+	}
+}
+
+func TestBuiltinDescriptions(t *testing.T) {
+	c, err := Builtin(allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods := c.Modules()
+	if len(mods) != 1 || mods[0].ID != "cleanup" || mods[0].Title != "Cleanup" || mods[0].Summary == "" {
+		t.Fatalf("modules %+v", mods)
+	}
+	if len(mods[0].Groups) != 8 || mods[0].Groups[0].ID != "user-caches" {
+		t.Errorf("groups %+v", mods[0].Groups)
 	}
 }

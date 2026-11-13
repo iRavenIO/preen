@@ -27,6 +27,7 @@ var (
 	ErrProtected    = errors.New("path breaks the protected-path rules")
 	ErrOwners       = errors.New("owners required")
 	ErrOptions      = errors.New("missing option")
+	ErrDescribe     = errors.New("invalid module or group description")
 )
 
 type (
@@ -115,6 +116,7 @@ func (o Options) validate() error {
 type Catalogue struct {
 	entries []Entry // sorted by id
 	byID    map[string]int
+	modules []Module // in modules.yaml order
 }
 
 //go:embed entries/*.yaml
@@ -143,13 +145,18 @@ type rawEntry struct {
 	MinAgeDays int      `yaml:"min_age_days"`
 }
 
-// Load reads every *.yaml file at the top of fsys, in name order, and runs
-// all load-time checks. It returns no catalogue when any check fails.
+// Load reads modules.yaml and every other *.yaml file at the top of fsys, in
+// name order, and runs all load-time checks. It returns no catalogue when any
+// check fails.
 func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 	if err := opts.validate(); err != nil {
 		return nil, err
 	}
 	names, err := yamlNames(fsys)
+	if err != nil {
+		return nil, err
+	}
+	mods, err := loadDesc(fsys)
 	if err != nil {
 		return nil, err
 	}
@@ -176,11 +183,14 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 			entries = append(entries, e)
 		}
 	}
+	if err := checkDesc(mods, entries); err != nil {
+		return nil, err
+	}
 	if err := resolveOverlaps(entries); err != nil {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries))}
+	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods}
 	for i, e := range entries {
 		c.byID[e.ID] = i
 	}
@@ -197,7 +207,7 @@ func yamlNames(fsys fs.FS) ([]string, error) {
 	}
 	var names []string
 	for _, it := range items {
-		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" {
+		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile {
 			names = append(names, it.Name())
 		}
 	}

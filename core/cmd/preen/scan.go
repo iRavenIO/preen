@@ -17,24 +17,13 @@ import (
 
 func init() { commands = append(commands, newScanCmd) }
 
-// groupTitles are the display names of the catalogue groups. A group that is
-// not listed shows under its id.
-var groupTitles = map[string]string{
-	"user-caches":    "User caches",
-	"user-logs":      "User logs",
-	"crash-reports":  "Crash and diagnostic reports",
-	"browser-caches": "Browser caches",
-	"trash":          "Trash",
-	"installers":     "Old installers and disk images",
-	"mail-downloads": "Mail downloads",
-	"ios-backups":    "iOS device backups",
-}
-
-func groupTitle(id string) string {
-	if t, ok := groupTitles[id]; ok {
-		return t
+// groupTitle returns the display name of a catalogue group. Without an
+// engine a group shows under its id.
+func (a *app) groupTitle(id string) string {
+	if a.titles == nil {
+		return id
 	}
-	return id
+	return a.titles(id)
 }
 
 type jsonItem struct {
@@ -206,7 +195,7 @@ func newScanCmd(a *app) *cobra.Command {
 					out.Items = append(out.Items, toJSONItem(it))
 				}
 				for _, g := range groups {
-					out.Groups = append(out.Groups, jsonGroup{ID: g.ID, Title: groupTitle(g.ID),
+					out.Groups = append(out.Groups, jsonGroup{ID: g.ID, Title: a.groupTitle(g.ID),
 						Rules: g.Rules, Items: g.Items, Size: g.Size, Selected: g.Selected,
 						SelectedSize: g.SelectedSize, State: g.State})
 				}
@@ -224,7 +213,7 @@ func newScanCmd(a *app) *cobra.Command {
 				fmt.Fprintf(a.stdout, "Free space: %s, %s including purgeable\n",
 					formatSize(free.Raw), formatSize(free.WithPurgeable))
 			}
-			if titles := unreadableTitles(groups); len(titles) > 0 {
+			if titles := a.unreadableTitles(groups); len(titles) > 0 {
 				a.printAccessHelp(titles)
 			}
 			return nil
@@ -242,7 +231,7 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 		byGroup[it.Group] = append(byGroup[it.Group], it)
 	}
 	for _, g := range groups {
-		head := fmt.Sprintf("%s [%s]: ", groupTitle(g.ID), g.ID)
+		head := fmt.Sprintf("%s [%s]: ", a.groupTitle(g.ID), g.ID)
 		switch g.State {
 		case scanner.GroupNoAccess:
 			head += "cannot be read (needs Full Disk Access)"
@@ -296,11 +285,11 @@ func (a *app) printNotes(notes []scanner.RuleNote) {
 }
 
 // unreadableTitles returns the titles of the groups that could not be read.
-func unreadableTitles(groups []scanner.GroupSummary) []string {
+func (a *app) unreadableTitles(groups []scanner.GroupSummary) []string {
 	var out []string
 	for _, g := range groups {
 		if g.State == scanner.GroupNoAccess {
-			out = append(out, groupTitle(g.ID))
+			out = append(out, a.groupTitle(g.ID))
 		}
 	}
 	return out

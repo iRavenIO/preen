@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/access"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
@@ -34,6 +36,7 @@ type Engine interface {
 	Plan(req plan.Request) (*plan.Plan, error)
 	Execute(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (executor.Summary, error)
 	Records() *records.Store
+	Catalogue() *catalogue.Catalogue
 }
 
 // progressEvery is the least time between two progress events of one scan.
@@ -69,6 +72,7 @@ type server struct {
 	free    freeFunc
 	home    func() (string, error)
 	now     func() time.Time
+	probe   access.Prober
 
 	outMu  sync.Mutex
 	out    io.Writer
@@ -92,10 +96,11 @@ func newServer(eng Engine, version string, out, errw io.Writer) *server {
 	}
 	return &server{
 		eng: eng, version: version, out: out, errw: errw,
-		free: disk.Free,
-		home: func() (string, error) { return paths.Expand("~") },
-		now:  time.Now,
-		jobs: map[string]*job{},
+		free:  disk.Free,
+		home:  func() (string, error) { return paths.Expand("~") },
+		now:   time.Now,
+		probe: access.Real(),
+		jobs:  map[string]*job{},
 	}
 }
 
@@ -220,6 +225,8 @@ func (s *server) handle(line []byte) {
 		return
 	}
 	switch req.Type {
+	case "status":
+		s.status(req)
 	case "scan":
 		s.scan(req)
 	case "cancel":
@@ -247,7 +254,33 @@ func (s *server) hello(req request) {
 		return
 	}
 	s.helloDone = true
-	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version})
+	mods := []moduleBody{}
+	for _, m := range s.eng.Catalogue().Modules() {
+		b := moduleBody{ID: m.ID, Title: m.Title, Summary: m.Summary, Groups: []groupRef{}}
+		for _, g := range m.Groups {
+			b.Groups = append(b.Groups, groupRef{ID: g.ID, Title: g.Title})
+		}
+		mods = append(mods, b)
+	}
+	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods})
+}
+
+// status answers with the Full Disk Access state and the state of each
+// location that needs it. It is not a job: it may run during a scan and it
+// cannot be cancelled.
+func (s *server) status(req request) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		st := s.probe.Check()
+		cat := s.eng.Catalogue()
+		ev := statusEvent{Type: "status", RequestID: req.RequestID, Version: s.version,
+			FullDiskAccess: st.FullDiskAccess, Locations: []locationBody{}}
+		for _, l := range st.Locations {
+			ev.Locations = append(ev.Locations, locationBody{ID: l.Location.ID, Title: cat.GroupTitle(l.Location.ID), State: l.State})
+		}
+		s.send(ev)
+	}()
 }
 
 // start registers a job under id and returns its context. It reports false,
@@ -351,7 +384,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 			done.Notes = append(done.Notes, noteBody{Rule: n.RuleID, Path: n.Path, Reason: n.Reason})
 		}
 		for _, g := range sess.Groups() {
-			done.Groups = append(done.Groups, groupBody{ID: g.ID, Rules: g.Rules, Items: g.Items, Size: g.Size,
+			done.Groups = append(done.Groups, groupBody{ID: g.ID, Title: s.eng.Catalogue().GroupTitle(g.ID), Rules: g.Rules, Items: g.Items, Size: g.Size,
 				Selected: g.Selected, SelectedSize: g.SelectedSize, State: g.State})
 		}
 	}

@@ -65,7 +65,7 @@ func exists(p string) bool {
 // An error event ends any answer.
 var lastEvent = map[string]string{
 	"hello": "hello", "scan": "scan_done", "plan": "plan_ready",
-	"execute": "run_done", "ignore": "ignore",
+	"execute": "run_done", "ignore": "ignore", "status": "status",
 }
 
 type golden struct {
@@ -355,3 +355,15 @@ func TestGoldenBlockedItem(t *testing.T) {
 func TestGoldenVersionMismatch(t *testing.T) { runGolden(t, "mismatch", logsTree) }
 
 func TestGoldenErrors(t *testing.T) { runGolden(t, "errors", logsTree) }
+
+// statusTree gives the fake home a readable TCC database and a Trash with one
+// file. The mail and backup folders are left out.
+func statusTree(home string) {
+	for _, rel := range []string{"Library/Application Support/com.apple.TCC/TCC.db", ".Trash/old.txt"} {
+		p := filepath.Join(home, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+}
+
+func TestGoldenStatus(t *testing.T) { runGolden(t, "status", statusTree) }
