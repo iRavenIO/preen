@@ -1,0 +1,423 @@
+package records
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) (*Store, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "cmm")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, dir
+}
+
+func mustAdd(t *testing.T, s *Store, m, p string) bool {
+	t.Helper()
+	ok, err := s.AddIgnore(m, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func TestOpenRejectsRelative(t *testing.T) {
+	if _, err := Open("relative/dir"); err == nil {
+		t.Fatal("relative folder accepted")
+	}
+}
+
+func TestIgnoreAddRemoveList(t *testing.T) {
+	s, _ := open(t)
+	if got, err := s.Ignored("cleanup"); err != nil || len(got) != 0 {
+		t.Fatalf("empty store: %v %v", got, err)
+	}
+	if !mustAdd(t, s, "cleanup", "/b/two") || !mustAdd(t, s, "cleanup", "/a/one") {
+		t.Fatal("add reported false")
+	}
+	if !mustAdd(t, s, "other", "/a/one") || !mustAdd(t, s, "other", "/c/three") {
+		t.Fatal("add reported false")
+	}
+	got, _ := s.Ignored("cleanup")
+	if want := []string{"/a/one", "/b/two"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Ignored = %v, want %v", got, want)
+	}
+	all, _ := s.AllIgnored()
+	if want := []string{"/a/one", "/b/two", "/c/three"}; !reflect.DeepEqual(all, want) {
+		t.Fatalf("AllIgnored = %v, want %v", all, want)
+	}
+	if ok, err := s.RemoveIgnore("cleanup", "/a/one"); !ok || err != nil {
+		t.Fatalf("remove = %v %v", ok, err)
+	}
+	if ok, _ := s.RemoveIgnore("cleanup", "/a/one"); ok {
+		t.Fatal("second remove reported true")
+	}
+	if ok, _ := s.RemoveIgnore("nomodule", "/x"); ok {
+		t.Fatal("remove from unknown module reported true")
+	}
+	got, _ = s.Ignored("cleanup")
+	if want := []string{"/b/two"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after remove = %v, want %v", got, want)
+	}
+	other, _ := s.Ignored("other")
+	if len(other) != 2 {
+		t.Fatalf("other module changed: %v", other)
+	}
+}
+
+func TestIgnoreDuplicateDoesNotRewrite(t *testing.T) {
+	s, dir := open(t)
+	mustAdd(t, s, "cleanup", "/a")
+	file := filepath.Join(dir, "ignore.json")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if mustAdd(t, s, "cleanup", "/a/") {
+		t.Fatal("duplicate reported added")
+	}
+	fi, _ := os.Stat(file)
+	if !fi.ModTime().Equal(old.Truncate(time.Second)) && fi.ModTime().After(old.Add(time.Minute)) {
+		t.Fatal("file was rewritten")
+	}
+}
+
+func TestIgnoreCleansPaths(t *testing.T) {
+	s, _ := open(t)
+	mustAdd(t, s, "m", "/a/b/../c//d/")
+	if mustAdd(t, s, "m", "/a/c/d") {
+		t.Fatal("cleaned duplicate reported added")
+	}
+	got, _ := s.Ignored("m")
+	if want := []string{"/a/c/d"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if ok, _ := s.RemoveIgnore("m", "/a/c/./d/"); !ok {
+		t.Fatal("remove by uncleaned path failed")
+	}
+}
+
+func TestIgnoreRefusals(t *testing.T) {
+	s, dir := open(t)
+	if _, err := s.AddIgnore("m", "relative/path"); err == nil {
+		t.Fatal("relative path accepted")
+	}
+	if _, err := s.AddIgnore("m", ""); err == nil {
+		t.Fatal("empty path accepted")
+	}
+	if _, err := s.AddIgnore("", "/a"); err == nil {
+		t.Fatal("empty module accepted")
+	}
+	if _, err := s.RemoveIgnore("m", "rel"); err == nil {
+		t.Fatal("relative remove accepted")
+	}
+	if _, err := s.Ignored(""); err == nil {
+		t.Fatal("empty module read accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ignore.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("refused calls created the file")
+	}
+}
+
+func TestIgnoreRoundTripSecondOpen(t *testing.T) {
+	s, dir := open(t)
+	mustAdd(t, s, "cleanup", "/x/y")
+	mustAdd(t, s, "other", "/z")
+	s2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s2.Ignored("cleanup")
+	if !reflect.DeepEqual(got, []string{"/x/y"}) {
+		t.Fatalf("got %v", got)
+	}
+	all, _ := s2.AllIgnored()
+	if !reflect.DeepEqual(all, []string{"/x/y", "/z"}) {
+		t.Fatalf("all = %v", all)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "ignore.json"))
+	if !strings.Contains(string(data), `"version": 1`) {
+		t.Fatalf("no version in file: %s", data)
+	}
+}
+
+func TestDamagedIgnore(t *testing.T) {
+	cases := map[string]string{
+		"not json":         "this is not json",
+		"wrong shape":      `["/a"]`,
+		"modules wrong":    `{"version":1,"modules":{"m":"/a"}}`,
+		"unknown version":  `{"version":2,"modules":{}}`,
+		"missing version":  `{"modules":{}}`,
+		"relative path":    `{"version":1,"modules":{"m":["rel/path"]}}`,
+		"empty module":     `{"version":1,"modules":{"":["/a"]}}`,
+		"trailing data":    `{"version":1,"modules":{}} {}`,
+		"empty file":       ``,
+		"unknown property": `{"version":1,"modules":{},"extra":1}`,
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, dir := open(t)
+			file := filepath.Join(dir, "ignore.json")
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Ignored("m"); !errors.Is(err, ErrDamaged) {
+				t.Fatalf("Ignored err = %v", err)
+			} else if !strings.Contains(err.Error(), file) {
+				t.Fatalf("error does not name the file: %v", err)
+			}
+			if _, err := s.AllIgnored(); !errors.Is(err, ErrDamaged) {
+				t.Fatalf("AllIgnored err = %v", err)
+			}
+			if _, err := s.AddIgnore("m", "/a"); !errors.Is(err, ErrDamaged) {
+				t.Fatalf("AddIgnore err = %v", err)
+			}
+			if _, err := s.RemoveIgnore("m", "/a"); !errors.Is(err, ErrDamaged) {
+				t.Fatalf("RemoveIgnore err = %v", err)
+			}
+			after, _ := os.ReadFile(file)
+			if string(after) != content {
+				t.Fatalf("file changed: %q", after)
+			}
+			entries, _ := os.ReadDir(dir)
+			if len(entries) != 1 {
+				t.Fatalf("stray files left: %v", entries)
+			}
+		})
+	}
+}
+
+func rec(state State, path string) Record {
+	return Record{
+		Time:    time.Date(2026, 11, 13, 10, 0, 0, 123, time.UTC),
+		Session: "s1", Plan: "p1", Item: "i1", Rule: "r1", Path: path,
+		State: state, Reason: "why", Bytes: 4096,
+	}
+}
+
+func readAll(t *testing.T, s *Store) []Record {
+	t.Helper()
+	var out []Record
+	if err := s.ReadLog(func(r Record) error { out = append(out, r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestLogAllStates(t *testing.T) {
+	s, _ := open(t)
+	var want []Record
+	for i, st := range []State{Deleted, Trashed, Skipped, Failed} {
+		r := rec(st, fmt.Sprintf("/p/%d", i))
+		r.DryRun = i%2 == 0
+		if st == Trashed {
+			r.TrashedTo = "/Users/x/.Trash/p"
+		}
+		if err := s.Append(r); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, r)
+	}
+	got := readAll(t, s)
+	if len(got) != len(want) {
+		t.Fatalf("got %d records", len(got))
+	}
+	for i := range want {
+		if !got[i].Time.Equal(want[i].Time) {
+			t.Fatalf("time %d: %v vs %v", i, got[i].Time, want[i].Time)
+		}
+		got[i].Time = want[i].Time
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Fatalf("record %d: %+v vs %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestLogRefusals(t *testing.T) {
+	s, dir := open(t)
+	if err := s.Append(rec("gone", "/p")); err == nil {
+		t.Fatal("unknown state accepted")
+	}
+	if err := s.Append(rec("", "/p")); err == nil {
+		t.Fatal("empty state accepted")
+	}
+	if err := s.Append(rec(Deleted, "")); err == nil {
+		t.Fatal("empty path accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "operations.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("refused appends created the log")
+	}
+}
+
+func TestLogFillsTime(t *testing.T) {
+	s, _ := open(t)
+	r := rec(Deleted, "/p")
+	r.Time = time.Time{}
+	before := time.Now().Add(-time.Second)
+	if err := s.Append(r); err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, s)
+	if len(got) != 1 || got[0].Time.Before(before) || got[0].Time.After(time.Now().Add(time.Second)) {
+		t.Fatalf("time not filled: %+v", got)
+	}
+}
+
+func TestLogMissingIsEmpty(t *testing.T) {
+	s, _ := open(t)
+	if got := readAll(t, s); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestLogOnlyGrows(t *testing.T) {
+	s, dir := open(t)
+	file := filepath.Join(dir, "operations.jsonl")
+	var prev []byte
+	for i := 0; i < 5; i++ {
+		if err := s.Append(rec(Deleted, fmt.Sprintf("/p/%d", i))); err != nil {
+			t.Fatal(err)
+		}
+		cur, _ := os.ReadFile(file)
+		if len(cur) <= len(prev) || !bytes.HasPrefix(cur, prev) {
+			t.Fatalf("append %d: log did not only grow", i)
+		}
+		prev = cur
+	}
+	// A second Open must not touch the log either.
+	if _, err := Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := os.ReadFile(file)
+	if !bytes.Equal(cur, prev) {
+		t.Fatal("Open changed the log")
+	}
+}
+
+func TestLogCallbackError(t *testing.T) {
+	s, _ := open(t)
+	for i := 0; i < 3; i++ {
+		s.Append(rec(Deleted, "/p"))
+	}
+	stop := errors.New("stop")
+	n := 0
+	err := s.ReadLog(func(Record) error { n++; return stop })
+	if err != stop || n != 1 {
+		t.Fatalf("err=%v n=%d", err, n)
+	}
+}
+
+func TestLogDamagedLine(t *testing.T) {
+	s, dir := open(t)
+	file := filepath.Join(dir, "operations.jsonl")
+	s.Append(rec(Deleted, "/one"))
+	s.Append(rec(Trashed, "/two"))
+	f, _ := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString("{this is broken\n")
+	f.Close()
+	s.Append(rec(Failed, "/four"))
+	before, _ := os.ReadFile(file)
+
+	n := 0
+	err := s.ReadLog(func(Record) error { n++; return nil })
+	if !errors.Is(err, ErrDamaged) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("no line number: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("read %d records before the damage", n)
+	}
+	if err := s.Append(rec(Skipped, "/five")); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(file)
+	if !bytes.HasPrefix(after, before) || len(after) <= len(before) {
+		t.Fatal("append did not only append")
+	}
+}
+
+func TestLogUnknownStateOnDisk(t *testing.T) {
+	s, dir := open(t)
+	line := `{"time":"2026-11-13T10:00:00Z","path":"/p","state":"vanished"}` + "\n"
+	os.WriteFile(filepath.Join(dir, "operations.jsonl"), []byte(line), 0o600)
+	if err := s.ReadLog(func(Record) error { return nil }); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPermissions(t *testing.T) {
+	s, dir := open(t)
+	mustAdd(t, s, "m", "/a")
+	mustAdd(t, s, "m", "/b")
+	s.Append(rec(Deleted, "/p"))
+	check := func(path string, want os.FileMode) {
+		t.Helper()
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Fatalf("%s mode %o, want %o", path, got, want)
+		}
+	}
+	check(dir, 0o700)
+	check(filepath.Join(dir, "ignore.json"), 0o600)
+	check(filepath.Join(dir, "operations.jsonl"), 0o600)
+}
+
+func TestConcurrentAppend(t *testing.T) {
+	s, _ := open(t)
+	const workers, each = 8, 50
+	long := strings.Repeat("x", 3000)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				r := rec(Deleted, fmt.Sprintf("/w%d/%d", w, i))
+				r.Reason = long
+				if err := s.Append(r); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}(w)
+	}
+	// Ignore edits run alongside to exercise the lock.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			s.AddIgnore("m", fmt.Sprintf("/i/%d", i))
+		}
+	}()
+	wg.Wait()
+
+	seen := map[string]bool{}
+	for _, r := range readAll(t, s) {
+		if r.Reason != long {
+			t.Fatal("torn record")
+		}
+		seen[r.Path] = true
+	}
+	if len(seen) != workers*each {
+		t.Fatalf("got %d distinct records, want %d", len(seen), workers*each)
+	}
+	if got, _ := s.Ignored("m"); len(got) != 20 {
+		t.Fatalf("ignored %d, want 20", len(got))
+	}
+}
