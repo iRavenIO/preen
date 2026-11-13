@@ -86,61 +86,121 @@ func importNames(f *ast.File) map[string]string {
 
 var bannedCalls = map[string]bool{
 	"os.Getenv": true, "os.LookupEnv": true, "os.Environ": true, "os.ExpandEnv": true,
-	"os.Expand": true, "syscall.Getenv": true, "syscall.Environ": true,
+	"os.Expand": true, "os.UserHomeDir": true, "os.Args": true, "syscall.Getenv": true, "syscall.Environ": true,
 	"golang.org/x/sys/unix.Getenv": true, "golang.org/x/sys/unix.Environ": true,
 }
 
+// homeVars are the variables that hold the root.
+var homeVars = map[string]bool{"homePlain": true, "homeResolved": true}
+
+func isHomeVar(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && homeVars[id.Name]
+}
+
 // violations lists what a release file must not do. Imports are resolved
-// by path, so an alias does not hide a call.
-func violations(f *ast.File) []string {
+// by path, so an alias does not hide a use. name is the file name.
+func violations(name string, f *ast.File) []string {
 	var out []string
+	add := func(s string) { out = append(out, s) }
 	names := importNames(f)
-	for name, p := range names {
+	for local, p := range names {
 		if p == "flag" {
-			out = append(out, "imports flag")
+			add("imports flag")
 		}
-		if name == "." && (p == "os" || p == "syscall" || p == "golang.org/x/sys/unix") {
-			out = append(out, "dot-imports "+p)
+		if local == "." && (p == "os" || p == "syscall" || p == "golang.org/x/sys/unix") {
+			add("dot-imports " + p)
 		}
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.SelectorExpr:
-			if id, ok := x.X.(*ast.Ident); ok {
-				if p, ok := names[id.Name]; ok && bannedCalls[p+"."+x.Sel.Name] {
-					out = append(out, "uses "+p+"."+x.Sel.Name)
-				}
-			}
-		case *ast.FuncDecl:
-			if x.Recv == nil && strings.HasSuffix(x.Name.Name, "ForTest") {
-				out = append(out, "declares "+x.Name.Name)
-			}
-		case *ast.ValueSpec:
-			for _, id := range x.Names {
-				if strings.HasSuffix(id.Name, "ForTest") {
-					out = append(out, "declares "+id.Name)
-				}
-			}
-		}
-		return true
-	})
-	// homePlain and homeResolved are set only in loadHome.
+	homeFile := name == "home.go"
+	allowedIdents := homeFile || name == "root_release.go"
+
+	// Package-level variables initialised by a call of a function literal
+	// run code at start-up; only home.go may.
 	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Name.Name == "loadHome" {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || homeFile {
 			continue
 		}
-		ast.Inspect(fd, func(n ast.Node) bool {
+		for _, sp := range gd.Specs {
+			vs, ok := sp.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, v := range vs.Values {
+				if call, ok := v.(*ast.CallExpr); ok {
+					fun := call.Fun
+					for {
+						p, ok := fun.(*ast.ParenExpr)
+						if !ok {
+							break
+						}
+						fun = p.X
+					}
+					if _, ok := fun.(*ast.FuncLit); ok {
+						add("package variable initialised by a function literal call")
+					}
+				}
+			}
+		}
+	}
+
+	for _, d := range f.Decls {
+		fn := ""
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			fn = fd.Name.Name
+			if fd.Recv == nil && fn == "init" && !homeFile {
+				add("declares init")
+			}
+			if fd.Recv == nil && strings.HasSuffix(fn, "ForTest") {
+				add("declares " + fn)
+			}
+		}
+		ast.Inspect(d, func(n ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.Ident:
+				if homeVars[x.Name] && !allowedIdents {
+					add("mentions " + x.Name)
+				}
+			case *ast.SelectorExpr:
+				if id, ok := x.X.(*ast.Ident); ok {
+					p := names[id.Name]
+					if bannedCalls[p+"."+x.Sel.Name] {
+						add("uses " + p + "." + x.Sel.Name)
+					}
+					if p == "flag" {
+						add("uses flag")
+					}
+				}
+			case *ast.ValueSpec:
+				for _, id := range x.Names {
+					if strings.HasSuffix(id.Name, "ForTest") {
+						add("declares " + id.Name)
+					}
+					if homeVars[id.Name] && len(x.Values) > 0 {
+						add("initialises " + id.Name)
+					}
+				}
+			case *ast.UnaryExpr:
+				if x.Op == token.AND && isHomeVar(x.X) {
+					add("takes the address of a home variable")
+				}
 			case *ast.AssignStmt:
+				if fn == "loadHome" {
+					return true
+				}
 				for _, l := range x.Lhs {
-					if id, ok := l.(*ast.Ident); ok && (id.Name == "homePlain" || id.Name == "homeResolved") {
-						out = append(out, fd.Name.Name+" assigns "+id.Name)
+					if isHomeVar(l) {
+						add("assigns a home variable outside loadHome")
 					}
 				}
 			case *ast.IncDecStmt:
-				if id, ok := x.X.(*ast.Ident); ok && (id.Name == "homePlain" || id.Name == "homeResolved") {
-					out = append(out, fd.Name.Name+" changes "+id.Name)
+				if fn != "loadHome" && isHomeVar(x.X) {
+					add("changes a home variable outside loadHome")
+				}
+			case *ast.RangeStmt:
+				if fn != "loadHome" && (isHomeVar(x.Key) || isHomeVar(x.Value)) {
+					add("ranges into a home variable outside loadHome")
 				}
 			}
 			return true
@@ -151,25 +211,36 @@ func violations(f *ast.File) []string {
 
 func TestViolationsDetectsEachRule(t *testing.T) {
 	cases := map[string]string{
-		"setter":         `package p; func SetRootForTest(d string) {}`,
-		"setter renamed": `package p; func MoveRootForTest(d string) {}`,
-		"setter var":     `package p; var SetRootForTest = func(d string) {}`,
-		"getenv":         `package p; import "os"; var _ = os.Getenv("X")`,
-		"lookup":         `package p; import "os"; var _, _ = os.LookupEnv("X")`,
-		"environ":        `package p; import "os"; var _ = os.Environ()`,
-		"aliased os":     `package p; import o "os"; var _ = o.Getenv("CMM_ROOT")`,
-		"syscall":        `package p; import sc "syscall"; var _, _ = sc.Getenv("X")`,
-		"unix":           `package p; import u "golang.org/x/sys/unix"; var _, _ = u.Getenv("X")`,
-		"dot import":     `package p; import . "os"; var _ = 1`,
-		"flag":           `package p; import f "flag"; var _ = f.Parse`,
-		"home assigned":  `package p; var homePlain string; func other() { homePlain = "x" }`,
+		"setter":                    `package p; func SetRootForTest(d string) {}`,
+		"setter renamed":            `package p; func MoveRootForTest(d string) {}`,
+		"setter var":                `package p; var SetRootForTest = func(d string) {}`,
+		"getenv":                    `package p; import "os"; var _ = os.Getenv("X")`,
+		"lookup":                    `package p; import "os"; var _, _ = os.LookupEnv("X")`,
+		"environ":                   `package p; import "os"; var _ = os.Environ()`,
+		"aliased os":                `package p; import o "os"; var _ = o.Getenv("CMM_ROOT")`,
+		"syscall":                   `package p; import sc "syscall"; var _, _ = sc.Getenv("X")`,
+		"unix":                      `package p; import u "golang.org/x/sys/unix"; var _, _ = u.Getenv("X")`,
+		"dot import":                `package p; import . "os"; var _ = 1`,
+		"flag":                      `package p; import f "flag"; var _ = f.Parse`,
+		"home assigned":             `package p; var homePlain string; func other() { homePlain = "x" }`,
+		"bypass a: setter var":      `package p; var useRoot = func(d string) { loadHome(); homePlain, homeResolved = d, d }`,
+		"bypass b: address + init":  `package p; import "os"; var hp, hr = &homePlain, &homeResolved; func init() { *hp = os.Args[1]; *hr = os.Args[1] }`,
+		"bypass c: var initialiser": `package p; var _ = func() bool { homePlain = "x"; return true }()`,
+		"bypass d: UserHomeDir":     `package p; import o "os"; func f() { _, _ = o.UserHomeDir() }`,
+		"os.Args":                   `package p; import o "os"; var _ = o.Args`,
+		"define":                    `package p; func f() { homePlain := "x"; _ = homePlain }`,
+		"incdec":                    `package p; func f() { homeResolved++ }`,
+		"range":                     `package p; func f() { for homePlain = range []string{} {} }`,
+		"init only":                 `package p; func init() {}`,
+		"func lit call":             `package p; var v = (func() int { return 1 })()`,
+		"flag use":                  `package p; import "flag"; var _ = flag.Args`,
 	}
 	for name, src := range cases {
 		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if len(violations(f)) == 0 {
+		if len(violations("x.go", f)) == 0 {
 			t.Errorf("%s: violation not detected", name)
 		}
 	}
@@ -177,8 +248,8 @@ func TestViolationsDetectsEachRule(t *testing.T) {
 		`package p; func F() {}`,
 		`package p; var homePlain string; func loadHome() { homePlain = "x" }`,
 	} {
-		f, _ := parser.ParseFile(token.NewFileSet(), "ok.go", src, 0)
-		if v := violations(f); len(v) != 0 {
+		f, _ := parser.ParseFile(token.NewFileSet(), "home.go", src, 0)
+		if v := violations("home.go", f); len(v) != 0 {
 			t.Errorf("clean source reported: %v", v)
 		}
 	}
@@ -307,7 +378,7 @@ func TestReleaseBuildCannotChangeRoot(t *testing.T) {
 			continue
 		}
 		released++
-		if v := violations(f); len(v) > 0 {
+		if v := violations(name, f); len(v) > 0 {
 			t.Errorf("%s is part of the release build and %s", name, strings.Join(v, ", "))
 		}
 		api = append(api, exported(f)...)
@@ -323,7 +394,7 @@ func TestReleaseBuildCannotChangeRoot(t *testing.T) {
 	}
 	// The setter must be in the tagged file, so the guard is not vacuous.
 	f, _ := parser.ParseFile(token.NewFileSet(), "root_test_tag.go", nil, 0)
-	if v := violations(f); len(v) == 0 {
+	if v := violations("root_test_tag.go", f); len(v) == 0 {
 		t.Error("root_test_tag.go holds no setter to exclude")
 	}
 }

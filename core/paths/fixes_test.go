@@ -243,29 +243,183 @@ func TestCheckResolvedAgreesWithCheck(t *testing.T) {
 	}
 }
 
-// m1 and M3: a protected entry that cannot be resolved makes everything unresolvable.
+// A protected entry that is a dangling link must not stop the tool: the
+// entry and its link target stay protected, everything else is judged normally.
 func TestProtectedEntryDanglingLink(t *testing.T) {
-	for _, entry := range []string{".aws", "Downloads", ".config/gh", "Library/Caches"} {
+	cases := []struct {
+		entry   string
+		equal   Reason
+		subtree bool
+	}{
+		{".aws", ReasonSubtreeEqual, true},
+		{".config/gh", ReasonSubtreeEqual, true},
+		{"Downloads", ReasonRootEqual, false},
+		{"Library/Caches", ReasonRootEqual, false},
+	}
+	for _, c := range cases {
 		home := fakeHome(t)
-		l := filepath.Join(home, entry)
+		l := filepath.Join(home, c.entry)
 		if err := os.MkdirAll(filepath.Dir(l), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		_ = os.RemoveAll(l)
-		if err := os.Symlink(filepath.Join(home, "gone", "away"), l); err != nil {
+		target := filepath.Join(home, "gone", "away")
+		if err := os.Symlink(target, l); err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range []string{home + "/Projects/x", l, home + "/Library/Caches/app"} {
-			if v := Check(p); v.Reason != ReasonUnresolvable {
-				t.Errorf("%s: Check(%q) = %+v", entry, p, v)
-			}
-			if v := CheckResolved(p); v.Reason != ReasonUnresolvable {
-				t.Errorf("%s: CheckResolved(%q) = %+v", entry, p, v)
+		if _, err := NewChecker(); err != nil {
+			t.Fatalf("%s: NewChecker failed: %v", c.entry, err)
+		}
+		if v := Check(home + "/Projects/x"); !v.Allowed {
+			t.Errorf("%s: unrelated path: %+v", c.entry, v)
+		}
+		if v := Check(home + "/Documents/x"); !v.Allowed {
+			t.Errorf("%s: unrelated path: %+v", c.entry, v)
+		}
+		if c.entry != "Library/Caches" {
+			if v := Check(home + "/Library/Caches/x"); !v.Allowed {
+				t.Errorf("%s: Library/Caches/x: %+v", c.entry, v)
 			}
 		}
-		if _, err := NewChecker(); err == nil {
-			t.Errorf("%s: NewChecker succeeded", entry)
+		if v := Check(l); v.Allowed {
+			t.Errorf("%s: Check(entry) allowed", c.entry)
 		}
+		if v := CheckResolved(l); v.Reason != c.equal {
+			t.Errorf("%s: CheckResolved(entry) = %+v", c.entry, v)
+		}
+		if v := CheckResolved(target); v.Reason != c.equal {
+			t.Errorf("%s: CheckResolved(target) = %+v", c.entry, v)
+		}
+		if c.subtree {
+			for _, p := range []string{l + "/x", target + "/x"} {
+				if v := CheckResolved(p); v.Reason != ReasonSubtreeInside {
+					t.Errorf("%s: CheckResolved(%q) = %+v", c.entry, p, v)
+				}
+				if v := Check(p); v.Allowed {
+					t.Errorf("%s: Check(%q) allowed", c.entry, p)
+				}
+			}
+		}
+	}
+}
+
+func TestDanglingEntryWithRelativeTarget(t *testing.T) {
+	home := fakeHome(t)
+	if err := os.Symlink("dotfiles/npmrc", filepath.Join(home, ".npmrc")); err != nil {
+		t.Fatal(err)
+	}
+	if v := CheckResolved(home + "/dotfiles/npmrc"); v.Reason != ReasonSubtreeEqual || v.Protected != "~/.npmrc" {
+		t.Errorf("target: %+v", v)
+	}
+	if v := CheckResolved(home + "/dotfiles/other"); !v.Allowed {
+		t.Errorf("sibling of target: %+v", v)
+	}
+}
+
+// A folder with mode 000 provokes a permission error on stat.
+func lockedDir(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+}
+
+func TestStatErrorOnInput(t *testing.T) {
+	home := fakeHome(t)
+	locked := filepath.Join(home, "Projects", "locked")
+	lockedDir(t, locked)
+	p := locked + "/x"
+	if v := Check(p); v.Reason != ReasonUnresolvable {
+		t.Errorf("Check: %+v", v)
+	}
+	// CheckResolved does not resolve, so the failure comes from the identity stat.
+	if v := CheckResolved(p); v.Reason != ReasonUnresolvable {
+		t.Errorf("CheckResolved: %+v", v)
+	}
+}
+
+func TestStatErrorOnProtectedEntry(t *testing.T) {
+	home := fakeHome(t)
+	lockedDir(t, filepath.Join(home, ".config"))
+	c, err := NewChecker()
+	if err != nil {
+		t.Fatalf("NewChecker failed: %v", err)
+	}
+	// The entry could not be examined, but it is not ignored.
+	if v := c.CheckResolved(home + "/.config/gh"); v.Reason != ReasonSubtreeEqual {
+		t.Errorf("entry: %+v", v)
+	}
+	if v := c.CheckResolved(home + "/.config/gh/hosts.yml"); v.Reason != ReasonSubtreeInside {
+		t.Errorf("inside entry: %+v", v)
+	}
+	if v := c.Check(home + "/Projects/x"); !v.Allowed {
+		t.Errorf("unrelated: %+v", v)
+	}
+	if v := c.Check(home + "/Library/Caches/x"); !v.Allowed {
+		t.Errorf("unrelated: %+v", v)
+	}
+}
+
+// The ancestors of the typed path are compared by identity too, which
+// differ from the resolved path's when the last part is a link.
+func TestIdentityOfTypedPathAncestors(t *testing.T) {
+	home := fakeHome(t)
+	mkdirs(t, home, "Projects", "Elsewhere/target")
+	l := filepath.Join(home, "Projects", "lnk")
+	if err := os.Symlink(filepath.Join(home, "Elsewhere", "target"), l); err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewChecker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok, err := statID(filepath.Join(home, "Projects"))
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	if v := c.Check(l); !v.Allowed {
+		t.Fatalf("before: %+v", v)
+	}
+	for i := range c.subtree {
+		if c.subtree[i].name == "~/.aws" {
+			c.subtree[i].id, c.subtree[i].exists = id, true
+		}
+	}
+	if v := c.Check(l); v.Reason != ReasonSubtreeInside || v.Protected != "~/.aws" {
+		t.Fatalf("typed ancestor not compared: %+v", v)
+	}
+}
+
+func TestEmptyHomeRefusesEverything(t *testing.T) {
+	rootMu.Lock()
+	prev := [3]any{overridden, overridePlain, overrideRes}
+	overridden, overridePlain, overrideRes = true, "", ""
+	rootMu.Unlock()
+	defer func() {
+		rootMu.Lock()
+		overridden, overridePlain, overrideRes = prev[0].(bool), prev[1].(string), prev[2].(string)
+		rootMu.Unlock()
+	}()
+	if _, err := NewChecker(); err == nil {
+		t.Error("NewChecker succeeded without a home")
+	}
+	for _, p := range []string{"/", "/etc", "/Users/x/Projects/a", "/tmp/x"} {
+		if v := Check(p); v.Allowed || v.Reason != ReasonUnresolvable {
+			t.Errorf("Check(%q) = %+v", p, v)
+		}
+		if v := CheckResolved(p); v.Allowed || v.Reason != ReasonUnresolvable {
+			t.Errorf("CheckResolved(%q) = %+v", p, v)
+		}
+	}
+	if _, err := Expand("~/x"); err == nil {
+		t.Error("Expand succeeded without a home")
 	}
 }
 

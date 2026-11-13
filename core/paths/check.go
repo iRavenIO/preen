@@ -180,22 +180,17 @@ type Checker struct {
 	subtree, root   []entry
 }
 
-// NewChecker expands and resolves the protected lists. It fails if a
-// protected entry cannot be resolved (for example a dangling link), in
-// which case nothing may be touched.
+// NewChecker expands and resolves the protected lists. It fails only if
+// the home folder is unknown; an entry that cannot be resolved keeps its
+// plain spelling instead.
 func NewChecker() (*Checker, error) {
 	plain, resolved := root()
 	if plain == "" || resolved == "" {
 		return nil, errors.New("paths: home folder unknown")
 	}
 	c := &Checker{plain: plain, resolved: resolved}
-	var err error
-	if c.subtree, err = c.expand(subtreeProtected); err != nil {
-		return nil, err
-	}
-	if c.root, err = c.expand(rootProtected); err != nil {
-		return nil, err
-	}
+	c.subtree = c.expand(subtreeProtected)
+	c.root = c.expand(rootProtected)
 	return c, nil
 }
 
@@ -209,20 +204,42 @@ func resolveEntry(p string) (string, error) {
 	return r, err
 }
 
-func (c *Checker) expand(list []string) ([]entry, error) {
+// linkTarget returns the lexical target of the link at p, made absolute
+// against the link's folder and cleaned, or "" if p is not a readable link.
+func linkTarget(p string) string {
+	fi, err := os.Lstat(p)
+	if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		return ""
+	}
+	t, err := os.Readlink(p)
+	if err != nil || t == "" {
+		return ""
+	}
+	if !filepath.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(p), t)
+	}
+	return filepath.Clean(t)
+}
+
+// expand turns list entries into spellings. An entry that cannot be
+// resolved (a dangling link, no permission) is not an error: its plain
+// spelling stays, and so does the target of the link if it can be read,
+// both without file identity. One bad entry must not stop the tool.
+func (c *Checker) expand(list []string) []entry {
 	var out []entry
 	seen := map[string]bool{}
 	ids := map[string]fid{}
 	have := map[string]bool{}
-	stat := func(p string) (fid, bool, error) {
+	stat := func(p string) (fid, bool) {
 		if v, ok := ids[p]; ok {
-			return v, have[p], nil
+			return v, have[p]
 		}
 		id, ok, err := statID(p)
-		if err == nil {
-			ids[p], have[p] = id, ok
+		if err != nil {
+			ok = false
 		}
-		return id, ok, err
+		ids[p], have[p] = id, ok
+		return id, ok
 	}
 	for _, name := range list {
 		rel := strings.TrimPrefix(strings.TrimPrefix(name, "~"), "/")
@@ -232,11 +249,11 @@ func (c *Checker) expand(list []string) ([]entry, error) {
 				p = filepath.Join(base, rel)
 			}
 			forms := []string{p}
-			r, err := resolveEntry(p)
-			if err != nil {
-				return nil, err
-			}
-			if r != p {
+			if r, err := resolveEntry(p); err != nil {
+				if t := linkTarget(p); t != "" {
+					forms = append(forms, t)
+				}
+			} else if r != p {
 				forms = append(forms, r)
 			}
 			for _, f := range forms {
@@ -245,16 +262,9 @@ func (c *Checker) expand(list []string) ([]entry, error) {
 				}
 				seen[name+"\x00"+f] = true
 				e := entry{name: name, comps: split(f)}
-				var err error
-				if e.id, e.exists, err = stat(f); err != nil {
-					return nil, err
-				}
+				e.id, e.exists = stat(f)
 				for a := filepath.Dir(f); ; a = filepath.Dir(a) {
-					id, ok, err := stat(a)
-					if err != nil {
-						return nil, err
-					}
-					if ok {
+					if id, ok := stat(a); ok {
 						e.anc = append(e.anc, id)
 					}
 					if a == "/" || a == "." {
@@ -265,7 +275,7 @@ func (c *Checker) expand(list []string) ([]entry, error) {
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // resolvePath resolves symbolic links. If the path does not exist, the
@@ -440,10 +450,6 @@ func (c *Checker) check(path string, follow bool) Verdict {
 		return refuse(ReasonUnresolvable, "")
 	}
 	last := forms[len(forms)-1]
-	ch, err := chainOf(last)
-	if err != nil {
-		return refuse(ReasonUnresolvable, "")
-	}
 
 	for _, form := range forms {
 		comps := strings.Split(filepath.Clean(form), "/")
@@ -467,13 +473,26 @@ func (c *Checker) check(path string, follow bool) Verdict {
 			}
 		}
 	}
-	switch rel, name := byIdentity(ch, c.subtree, true); rel {
-	case Equal:
-		return refuse(ReasonSubtreeEqual, name)
-	case Inside:
-		return refuse(ReasonSubtreeInside, name)
-	case Contains:
-		return refuse(ReasonSubtreeContains, name)
+
+	// File identity of each form: the typed path and the resolved path have
+	// different ancestors when the last part is a link.
+	var chains []idChain
+	for _, form := range forms {
+		ch, err := chainOf(form)
+		if err != nil {
+			return refuse(ReasonUnresolvable, "")
+		}
+		chains = append(chains, ch)
+	}
+	for _, ch := range chains {
+		switch rel, name := byIdentity(ch, c.subtree, true); rel {
+		case Equal:
+			return refuse(ReasonSubtreeEqual, name)
+		case Inside:
+			return refuse(ReasonSubtreeInside, name)
+		case Contains:
+			return refuse(ReasonSubtreeContains, name)
+		}
 	}
 
 	for _, form := range forms {
@@ -487,11 +506,13 @@ func (c *Checker) check(path string, follow bool) Verdict {
 			}
 		}
 	}
-	switch rel, name := byIdentity(ch, c.root, false); rel {
-	case Equal:
-		return refuse(ReasonRootEqual, name)
-	case Contains:
-		return refuse(ReasonRootContains, name)
+	for _, ch := range chains {
+		switch rel, name := byIdentity(ch, c.root, false); rel {
+		case Equal:
+			return refuse(ReasonRootEqual, name)
+		case Contains:
+			return refuse(ReasonRootContains, name)
+		}
 	}
 
 	// With links followed, the resolved form is where the item really is, so
