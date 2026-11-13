@@ -2,3 +2,7 @@
 .DS_Store
 docs/research/
 build/
+app/.build/
+app/.swiftpm/
+app/Package.resolved
+*.xcodeproj
