@@ -1,0 +1,376 @@
+// Package procs reports which programs the current user is running, so that
+// an item is left alone while one of its owners is in use.
+package procs
+
+/*
+#cgo LDFLAGS: -framework CoreFoundation
+#include <errno.h>
+#include <libproc.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/proc_info.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+#include <CoreFoundation/CoreFoundation.h>
+
+static int cmm_list(int *buf, int bytes) {
+	return proc_listallpids(buf, bytes);
+}
+
+// cmm_uid stores the real uid of pid and whether it is a zombie. It returns
+// 0 on success, else errno.
+static int cmm_uid(int pid, unsigned int *uid, int *zombie) {
+	struct proc_bsdinfo info;
+	memset(&info, 0, sizeof info);
+	errno = 0;
+	int n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info);
+	if (n < (int)sizeof info) {
+		return errno != 0 ? errno : ESRCH;
+	}
+	*uid = info.pbi_ruid;
+	*zombie = info.pbi_status == 5; // SZOMB
+	return 0;
+}
+
+// cmm_path copies the executable path of pid into buf. It returns the
+// length, or 0 on failure with errno in *err.
+static int cmm_path(int pid, char *buf, int size, int *err) {
+	errno = 0;
+	int n = proc_pidpath(pid, buf, size);
+	*err = n > 0 ? 0 : errno;
+	return n;
+}
+
+// cmm_args_path copies the executable path a process was started from (from
+// KERN_PROCARGS2) into buf. It returns the length, or 0 on failure with
+// errno in *err.
+static int cmm_args_path(int pid, char *buf, int size, int *err) {
+	int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+	size_t len = 0;
+	errno = 0;
+	if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len <= sizeof(int)) {
+		*err = errno != 0 ? errno : EINVAL;
+		return 0;
+	}
+	len += 4096; // the arguments may grow between the two calls
+	char *args = malloc(len);
+	if (args == NULL) {
+		*err = ENOMEM;
+		return 0;
+	}
+	errno = 0;
+	if (sysctl(mib, 3, args, &len, NULL, 0) != 0 || len <= sizeof(int)) {
+		*err = errno != 0 ? errno : EINVAL;
+		free(args);
+		return 0;
+	}
+	size_t max = len - sizeof(int);
+	const char *p = args + sizeof(int);
+	size_t n = strnlen(p, max);
+	if (n == 0 || n >= max || n >= (size_t)size) {
+		*err = EINVAL;
+		free(args);
+		return 0;
+	}
+	memcpy(buf, p, n);
+	free(args);
+	*err = 0;
+	return (int)n;
+}
+
+// cmm_bundle_id copies the identifier of the bundle at path into buf.
+// It returns 1 when the bundle has one, else 0.
+static int cmm_bundle_id(const char *path, char *buf, int size) {
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+		kCFAllocatorDefault, (const UInt8 *)path, strlen(path), true);
+	if (url == NULL) {
+		return 0;
+	}
+	int ok = 0;
+	CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, url);
+	if (bundle != NULL) {
+		CFStringRef id = CFBundleGetIdentifier(bundle);
+		if (id != NULL && CFStringGetCString(id, buf, size, kCFStringEncodingUTF8)) {
+			ok = 1;
+		}
+		CFRelease(bundle);
+	}
+	CFRelease(url);
+	return ok;
+}
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+// ErrIncomplete means some processes of the user could not be inspected and
+// none of the owners matched, so an owner may still be running.
+var ErrIncomplete = errors.New("procs: some processes could not be inspected")
+
+// Snap is the result of Snapshot.
+type Snap struct {
+	Procs []Process
+	// Unreadable counts same-user processes whose executable path could not
+	// be read for a reason other than having exited.
+	Unreadable int
+}
+
+// Process is one running process of the current user.
+type Process struct {
+	PID int
+	Exe string
+	// StartExe is the path the process was started from when it differs from
+	// Exe, for example after the program was moved or replaced. Else empty.
+	StartExe string
+	// BundleIDs holds the identifier of every bundle that encloses Exe.
+	BundleIDs []string
+}
+
+const pathMax = 4096
+
+var bundleSuffixes = []string{".app", ".appex", ".xpc", ".framework"}
+
+// Snapshot lists the processes of the current user.
+func Snapshot() (Snap, error) {
+	pids, got, err := listPIDs()
+	if err != nil {
+		return Snap{}, err
+	}
+	uid := uint(os.Getuid())
+	cache := map[string]string{}
+	var out Snap
+	for _, p := range pids[:got] {
+		pid := int(p)
+		if pid <= 0 {
+			continue
+		}
+		var u C.uint
+		var zombie C.int
+		if C.cmm_uid(C.int(pid), &u, &zombie) != 0 || uint(u) != uid {
+			continue
+		}
+		buf := make([]byte, pathMax)
+		var e C.int
+		fromArgs, start := "", ""
+		l := int(C.cmm_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+		if l <= 0 {
+			// A zombie has no executable and a vanished process is gone.
+			if zombie != 0 || syscall.Errno(e) == syscall.ESRCH {
+				continue
+			}
+			// The file may have been replaced or deleted while the process
+			// runs. Fall back to the path it was started from.
+			l = int(C.cmm_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+			if l <= 0 {
+				if syscall.Errno(e) != syscall.ESRCH {
+					out.Unreadable++
+				}
+				continue
+			}
+			if buf[0] != '/' {
+				out.Unreadable++
+				continue
+			}
+			fromArgs = filepath.Clean(string(buf[:l]))
+		}
+		exe := string(buf[:l])
+		if fromArgs != "" {
+			exe = fromArgs
+		} else {
+			// Best effort: the file may have been moved since the start.
+			var e2 C.int
+			sb := make([]byte, pathMax)
+			if n := int(C.cmm_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&sb[0])), C.int(len(sb)), &e2)); n > 0 && sb[0] == '/' {
+				if sp := filepath.Clean(string(sb[:n])); sp != exe {
+					start = sp
+				}
+			}
+		}
+		ids := bundleIDs(exe, cache)
+		if start != "" {
+			for _, id := range bundleIDs(start, cache) {
+				if !contains(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+		}
+		out.Procs = append(out.Procs, Process{PID: pid, Exe: exe, StartExe: start, BundleIDs: ids})
+	}
+	return out, nil
+}
+
+// listPIDs returns a buffer and the number of valid entries. It grows the
+// buffer until the list fits with room to spare, so it is never cut short.
+func listPIDs() ([]C.int, int, error) {
+	n := int(C.cmm_list(nil, 0))
+	if n <= 0 {
+		return nil, 0, errors.New("procs: cannot list processes")
+	}
+	size := n + n/2 + 64
+	for attempt := 0; attempt < 4; attempt++ {
+		pids := make([]C.int, size)
+		got := int(C.cmm_list(&pids[0], C.int(size*int(unsafe.Sizeof(pids[0])))))
+		if got <= 0 {
+			return nil, 0, errors.New("procs: cannot list processes")
+		}
+		if got < size {
+			return pids, got, nil
+		}
+		size *= 2
+	}
+	return nil, 0, errors.New("procs: process list did not fit the buffer")
+}
+
+// bundleIDs returns the identifiers of all bundles enclosing exe.
+func bundleIDs(exe string, cache map[string]string) []string {
+	var ids []string
+	for dir := filepath.Dir(exe); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+		if !hasBundleSuffix(dir) {
+			continue
+		}
+		id, ok := cache[dir]
+		if !ok {
+			id = bundleID(dir)
+			cache[dir] = id
+		}
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func hasBundleSuffix(p string) bool {
+	base := strings.ToLower(filepath.Base(p))
+	for _, s := range bundleSuffixes {
+		if strings.HasSuffix(base, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func bundleID(dir string) string {
+	cdir := C.CString(dir)
+	defer C.free(unsafe.Pointer(cdir))
+	buf := make([]byte, 1024)
+	if C.cmm_bundle_id(cdir, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
+}
+
+// Set is a snapshot indexed for matching.
+type Set struct {
+	ids        map[string]string // lower-case bundle id -> id as found
+	exes       map[string]bool   // lower-case executable paths, plain and resolved
+	unreadable int
+}
+
+// NewSet indexes a snapshot for Set.Running.
+func NewSet(snap Snap) Set {
+	s := Set{ids: map[string]string{}, exes: map[string]bool{}, unreadable: snap.Unreadable}
+	for _, p := range snap.Procs {
+		for _, id := range p.BundleIDs {
+			s.ids[strings.ToLower(id)] = id
+		}
+		for _, e := range []string{p.Exe, p.StartExe} {
+			if e == "" {
+				continue
+			}
+			e = filepath.Clean(e)
+			s.exes[strings.ToLower(e)] = true
+			if r, err := filepath.EvalSymlinks(e); err == nil {
+				s.exes[strings.ToLower(r)] = true
+			}
+		}
+	}
+	return s
+}
+
+// Running reports whether any owner runs in the snapshot, and which one.
+// An invalid owner is an error. If nothing matched but some processes could
+// not be inspected, the answer is ErrIncomplete.
+func (s Set) Running(owners []string) (bool, string, error) {
+	for _, o := range owners {
+		if err := validOwner(o); err != nil {
+			return false, "", err
+		}
+	}
+	for _, o := range owners {
+		if s.match(o) {
+			return true, o, nil
+		}
+	}
+	if len(owners) > 0 && s.unreadable > 0 {
+		return false, "", ErrIncomplete
+	}
+	return false, "", nil
+}
+
+func (s Set) match(owner string) bool {
+	if strings.HasPrefix(owner, "/") {
+		c := filepath.Clean(owner)
+		if s.exes[strings.ToLower(c)] {
+			return true
+		}
+		if r, err := filepath.EvalSymlinks(c); err == nil {
+			return s.exes[strings.ToLower(r)]
+		}
+		return false
+	}
+	_, ok := s.ids[strings.ToLower(owner)]
+	return ok
+}
+
+// Running takes a fresh snapshot and reports whether any owner runs. An
+// invalid owner or a failed snapshot is an error, so callers fail closed.
+func Running(owners []string) (bool, string, error) {
+	if len(owners) == 0 {
+		return false, "", nil
+	}
+	snap, err := Snapshot()
+	if err != nil {
+		return false, "", err
+	}
+	return NewSet(snap).Running(owners)
+}
+
+// validOwner accepts an absolute path or a dotted bundle id. A bare process
+// name is refused on purpose.
+func validOwner(o string) error {
+	if strings.HasPrefix(o, "/") {
+		return nil
+	}
+	if strings.Contains(o, ".") && !strings.HasPrefix(o, ".") && !strings.HasSuffix(o, ".") {
+		ok := true
+		for _, r := range o {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			default:
+				ok = false
+			}
+		}
+		if ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("procs: owner %q is neither a bundle id nor an absolute path", o)
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
