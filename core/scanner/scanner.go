@@ -1,0 +1,527 @@
+// Package scanner finds what the catalogue's rules allow to be removed, and
+// measures it. It is a safety package: when anything is unclear the item is
+// skipped or marked partial, never offered on a guess. It never writes,
+// renames or removes anything and never opens a file's contents.
+package scanner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/cmm/core/catalogue"
+	"gitlab.com/koushamad/cmm/core/fsx"
+	"gitlab.com/koushamad/cmm/core/paths"
+)
+
+// ErrUnknownModule is returned when a scan names a module with no entries.
+var ErrUnknownModule = errors.New("scanner: unknown module")
+
+// Scanner scans a catalogue. Now defaults to time.Now.
+type Scanner struct {
+	Catalogue *catalogue.Catalogue
+	Now       func() time.Time
+}
+
+func (sc *Scanner) now() time.Time {
+	if sc.Now != nil {
+		return sc.Now()
+	}
+	return time.Now()
+}
+
+// Scan walks the rules of the named modules and calls emit for each item as
+// soon as it is measured. It returns the session even when it was cancelled
+// or failed; the error is then ctx.Err() or the cause. An unknown module is
+// an error before anything is walked, and no session is returned.
+func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) (*Session, error) {
+	if sc.Catalogue == nil {
+		return nil, errors.New("scanner: no catalogue")
+	}
+	if len(modules) == 0 {
+		return nil, fmt.Errorf("%w: no module named", ErrUnknownModule)
+	}
+	var mods []string
+	var entries []catalogue.Entry
+	seen := map[string]bool{}
+	for _, m := range modules {
+		if seen[m] {
+			continue
+		}
+		seen[m] = true
+		es := sc.Catalogue.Module(m)
+		if len(es) == 0 {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownModule, m)
+		}
+		mods = append(mods, m)
+		entries = append(entries, es...)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+
+	sess := newSession(mods)
+	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue,
+		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{}}
+	err := r.scan(entries)
+	state := Finished
+	switch {
+	case ctx.Err() != nil:
+		state, err = Cancelled, ctx.Err()
+	case err != nil:
+		state = Failed
+	}
+	sess.end(state, sc.now())
+	return sess, err
+}
+
+// run is the state of one scan.
+type run struct {
+	sc      *Scanner
+	ctx     context.Context
+	sess    *Session
+	emit    func(Item)
+	cat     *catalogue.Catalogue
+	checker *paths.Checker
+
+	plainHome    string
+	resolvedHome string
+
+	seen  map[string]bool // lower-cased relative paths already offered
+	kept  [][]string      // lower-cased components of this entry's offered items
+	notes map[RuleNote]bool
+	comps map[string]catalogue.Pattern
+}
+
+func (r *run) scan(entries []catalogue.Entry) error {
+	plain, err := paths.Expand("~")
+	if err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(plain)
+	if err != nil {
+		return fmt.Errorf("scanner: home folder: %w", err)
+	}
+	r.plainHome, r.resolvedHome = plain, resolved
+	if r.checker, err = paths.NewChecker(); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		if err := r.scanEntry(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *run) note(e catalogue.Entry, rel []string, reason string) {
+	n := RuleNote{RuleID: e.ID, Path: filepath.Join(append([]string{r.plainHome}, rel...)...), Reason: reason}
+	if r.notes[n] {
+		return
+	}
+	r.notes[n] = true
+	r.sess.note(n)
+}
+
+// scanEntry offers the items of one entry. Shallow patterns go first, so an
+// item that covers another one of the same entry is found before the inner one.
+func (r *run) scanEntry(e catalogue.Entry) error {
+	r.kept = nil
+	pats := append([]catalogue.Pattern(nil), e.Paths...)
+	sort.SliceStable(pats, func(i, j int) bool {
+		a, b := pats[i].Components(), pats[j].Components()
+		if len(a) != len(b) {
+			return len(a) < len(b)
+		}
+		return pats[i].String() < pats[j].String()
+	})
+	for _, p := range pats {
+		if err := r.scanPattern(e, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prefixLen returns how many leading components of a pattern are the rule's
+// folder: those before the first wildcard, or all but the last when literal.
+func prefixLen(comps []string) int {
+	for i, c := range comps {
+		if strings.Contains(c, "*") {
+			return i
+		}
+	}
+	return len(comps) - 1
+}
+
+func (r *run) scanPattern(e catalogue.Entry, p catalogue.Pattern) error {
+	comps := p.Components()
+	n := prefixLen(comps)
+	if n < 1 {
+		return nil // the catalogue never lets this happen; offer nothing
+	}
+	prefix, rest := comps[:n], comps[n:]
+	root, err := fsx.OpenRoot(filepath.Join(append([]string{r.resolvedHome}, prefix...)...))
+	if err != nil {
+		switch {
+		case errors.Is(err, fsx.ErrLink):
+			r.note(e, prefix, ReasonLink)
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOTDIR):
+			// Nothing there: not worth a note.
+		default:
+			r.note(e, prefix, ReasonUnreadable)
+		}
+		return nil
+	}
+	defer root.Close()
+
+	path, err := root.Path()
+	if err != nil {
+		r.note(e, prefix, ReasonUnreadable)
+		return nil
+	}
+	if !r.ruleFolderAllowed(path) {
+		r.note(e, prefix, ReasonProtected)
+		return nil
+	}
+	id, err := root.Identity()
+	if err != nil {
+		r.note(e, prefix, ReasonUnreadable)
+		return nil
+	}
+	return r.walk(e, root, id.Dev, append([]string(nil), prefix...), rest)
+}
+
+// ruleFolderAllowed accepts a rule folder that is allowed, or that is refused
+// only because it is, holds or sits above a protected path: its items are
+// checked one by one.
+func (r *run) ruleFolderAllowed(path string) bool {
+	v := r.checker.CheckResolved(path)
+	if v.Allowed {
+		return true
+	}
+	switch v.Reason {
+	case paths.ReasonRootEqual, paths.ReasonRootContains, paths.ReasonSubtreeContains:
+		return true
+	}
+	return false
+}
+
+// match reports whether name fits one component of a pattern. Pattern keeps
+// its component matcher private, so a one-component stand-in does the work.
+func (r *run) match(comp, name string) bool {
+	if !strings.Contains(comp, "*") {
+		return strings.EqualFold(comp, name)
+	}
+	p, ok := r.comps[comp]
+	if !ok {
+		var err error
+		if p, err = catalogue.Parse("~/x/" + comp); err != nil {
+			return false
+		}
+		r.comps[comp] = p
+	}
+	return p.Match([]string{"x", name})
+}
+
+// walk matches the remaining pattern components below dir, which holds the
+// path rel.
+func (r *run) walk(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel, rest []string) error {
+	names, err := dir.Names()
+	if err != nil {
+		r.note(e, rel, ReasonUnreadable)
+		return nil
+	}
+	for _, name := range names {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		if !r.match(rest[0], name) {
+			continue
+		}
+		nrel := append(append([]string(nil), rel...), name)
+		if len(rest) == 1 {
+			if c, ok := r.cat.Claim(nrel); !ok || c.ID != e.ID {
+				continue
+			}
+			if err := r.offer(e, dir, dev, nrel); err != nil {
+				return err
+			}
+			continue
+		}
+		id, _, err := dir.Lstat(name)
+		if err != nil {
+			continue
+		}
+		switch {
+		case id.Type == unix.S_IFLNK:
+			r.note(e, nrel, ReasonLink)
+			continue
+		case id.Type != unix.S_IFDIR:
+			continue
+		case id.Dev != dev:
+			r.note(e, nrel, ReasonOtherDevice)
+			continue
+		}
+		sub, err := dir.OpenDir(name)
+		if err != nil {
+			r.noteOpenError(e, nrel, err)
+			continue
+		}
+		err = r.walk(e, sub, dev, nrel, rest[1:])
+		sub.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *run) noteOpenError(e catalogue.Entry, rel []string, err error) {
+	switch {
+	case errors.Is(err, fsx.ErrLink):
+		r.note(e, rel, ReasonLink)
+	case errors.Is(err, fs.ErrNotExist):
+	default:
+		r.note(e, rel, ReasonUnreadable)
+	}
+}
+
+// aboveExclude reports whether rel is a strict leading part of one of the
+// entry's excludes.
+func (r *run) aboveExclude(e catalogue.Entry, rel []string) bool {
+	for _, x := range e.Excludes {
+		xc := x.Components()
+		if len(xc) <= len(rel) {
+			continue
+		}
+		ok := true
+		for i, name := range rel {
+			if !r.match(xc[i], name) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *run) excluded(e catalogue.Entry, rel []string) bool {
+	for _, x := range e.Excludes {
+		if x.Match(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// offer turns the claimed path rel (a name inside dir) into an item, or, for
+// a folder that holds paths another rule owns, into its children.
+func (r *run) offer(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string) error {
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	name := rel[len(rel)-1]
+	id, st, err := dir.Lstat(name)
+	if err != nil {
+		return nil // gone since the listing
+	}
+	if id.Type == unix.S_IFDIR && r.aboveExclude(e, rel) {
+		sub, err := dir.OpenDir(name)
+		if err != nil {
+			r.noteOpenError(e, rel, err)
+			return nil
+		}
+		defer sub.Close()
+		children, err := sub.Names()
+		if err != nil {
+			r.note(e, rel, ReasonUnreadable)
+			return nil
+		}
+		for _, c := range children {
+			crel := append(append([]string(nil), rel...), c)
+			if r.excluded(e, crel) {
+				continue // left to its own rule
+			}
+			if err := r.offer(e, sub, dev, crel); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return r.item(e, dir, dev, rel, id, st)
+}
+
+func lowerKey(rel []string) []string {
+	out := make([]string, len(rel))
+	for i, c := range rel {
+		out[i] = strings.ToLower(c)
+	}
+	return out
+}
+
+func (r *run) coveredByKept(key []string) bool {
+	for _, k := range r.kept {
+		if len(k) >= len(key) {
+			continue
+		}
+		in := true
+		for i := range k {
+			if k[i] != key[i] {
+				in = false
+				break
+			}
+		}
+		if in {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *run) item(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id fsx.Identity, st unix.Stat_t) error {
+	name := rel[len(rel)-1]
+	key := lowerKey(rel)
+	flat := strings.Join(key, "/")
+	if r.seen[flat] || r.coveredByKept(key) {
+		return nil
+	}
+	full := filepath.Join(append([]string{r.plainHome}, rel...)...)
+	if !r.checker.Check(full).Allowed {
+		return nil
+	}
+	if id.Dev != dev {
+		r.note(e, rel, ReasonOtherDevice)
+		return nil
+	}
+	mtime := time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))
+	switch e.Kind {
+	case catalogue.KindFile:
+		if id.Type == unix.S_IFDIR || id.Type == unix.S_IFLNK {
+			return nil
+		}
+	case catalogue.KindDir:
+		if id.Type != unix.S_IFDIR {
+			return nil
+		}
+	}
+	if e.MinAgeDays > 0 {
+		cutoff := r.sc.now().Add(-time.Duration(e.MinAgeDays) * 24 * time.Hour)
+		if !mtime.Before(cutoff) {
+			return nil
+		}
+	}
+	if len(e.Requires) > 0 && !r.hasRequired(dir, name, id, e.Requires) {
+		return nil
+	}
+
+	use, err := dir.Measure(r.ctx, name, paths.ProtectedName)
+	if err != nil {
+		if cerr := r.ctx.Err(); cerr != nil {
+			return cerr
+		}
+		r.note(e, rel, ReasonUnreadable)
+		return nil
+	}
+	if use.Refused {
+		r.note(e, rel, ReasonProtected)
+		return nil
+	}
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+
+	it := Item{
+		ID: newID(), Session: r.sess.id, Path: full,
+		RuleID: e.ID, Module: e.Module, Group: e.Group, Title: e.Title,
+		Risk: e.Risk, Remove: e.Remove, Preselected: e.Risk == catalogue.RiskSafe,
+		SizeOnDisk: use.OnDisk, NominalSize: use.Nominal,
+		Partial:  use.Partial,
+		Owners:   owners(e, name),
+		Identity: id,
+		IsLink:   id.Type == unix.S_IFLNK,
+	}
+	switch id.Type {
+	case unix.S_IFDIR:
+		it.LastUsed = use.Newest
+	case unix.S_IFLNK:
+		it.LastUsed = mtime
+	default:
+		it.LastUsed = mtime
+		if p, err := dir.Path(); err == nil {
+			if t, ok := lastUsedLookup(filepath.Join(p, name)); ok {
+				it.LastUsed = t
+			}
+		}
+	}
+
+	r.seen[flat] = true
+	r.kept = append(r.kept, key)
+	r.sess.add(it)
+	if r.emit != nil {
+		r.emit(it.clone())
+	}
+	return nil
+}
+
+// hasRequired reports whether every required name exists inside the item,
+// checked through handles. Anything unclear counts as missing.
+func (r *run) hasRequired(dir *fsx.Dir, name string, id fsx.Identity, requires []string) bool {
+	if id.Type != unix.S_IFDIR {
+		return false
+	}
+	sub, err := dir.OpenDir(name)
+	if err != nil {
+		return false
+	}
+	defer sub.Close()
+	for _, q := range requires {
+		if !existsBelow(sub, strings.Split(q, "/")) {
+			return false
+		}
+	}
+	return true
+}
+
+func existsBelow(d *fsx.Dir, parts []string) bool {
+	id, _, err := d.Lstat(parts[0])
+	if err != nil {
+		return false
+	}
+	if len(parts) == 1 {
+		return true
+	}
+	if id.Type != unix.S_IFDIR {
+		return false
+	}
+	sub, err := d.OpenDir(parts[0])
+	if err != nil {
+		return false
+	}
+	defer sub.Close()
+	return existsBelow(sub, parts[1:])
+}
+
+var bundleLike = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$`)
+
+// owners returns the entry's owners. An entry with none gets the item's own
+// name as owner when that name looks like a bundle id.
+func owners(e catalogue.Entry, name string) []string {
+	out := append([]string(nil), e.Owners...)
+	if len(out) == 0 && bundleLike.MatchString(name) {
+		out = append(out, name)
+	}
+	return out
+}
