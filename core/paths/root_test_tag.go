@@ -42,3 +42,11 @@ func SetRootForTest(dir string) (restore func()) {
 		rootMu.Unlock()
 	}
 }
+
+// TestRootSet reports whether SetRootForTest is in effect. Code that moves
+// things in test builds uses it to refuse to work against the real home.
+func TestRootSet() bool {
+	rootMu.Lock()
+	defer rootMu.Unlock()
+	return overridden
+}

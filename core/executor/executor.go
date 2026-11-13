@@ -1,0 +1,370 @@
+// Package executor runs a plan. It is the code that removes things, so
+// every doubt ends an item as skipped or failed. An item is removed only
+// through the handle of its parent folder, never by a path string below it,
+// and only if it is still the object the scan saw.
+package executor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/cmm/core/catalogue"
+	"gitlab.com/koushamad/cmm/core/fsx"
+	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/cmm/core/plan"
+	"gitlab.com/koushamad/cmm/core/records"
+	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/cmm/core/trash"
+)
+
+// State is how an item ended.
+type State string
+
+const (
+	Deleted State = "deleted"
+	Trashed State = "trashed"
+	Skipped State = "skipped"
+	Failed  State = "failed"
+)
+
+// Reason codes.
+const (
+	ReasonCancelled          = "cancelled"
+	ReasonLink               = "link"
+	ReasonGone               = "gone"
+	ReasonProtected          = "protected"
+	ReasonChanged            = "changed"
+	ReasonOtherDevice        = "other-device"
+	ReasonOwnerRunning       = "owner-running"
+	ReasonOwnerUnknown       = "owner-unknown"
+	ReasonPolicy             = "policy"
+	ReasonTrashFailed        = "trash-failed"
+	ReasonChangedDuringTrash = "changed-during-trash"
+	ReasonLogFailed          = "log-failed"
+	ReasonOpenFailed         = "open-failed"
+	ReasonIgnored            = "ignored"
+	ReasonUnverified         = "unverified"
+	ReasonIncomplete         = "incomplete"
+	ReasonRemoveFailed       = "remove-failed"
+)
+
+// Result is the outcome of one item. Bytes is the space freed for a deleted
+// item, what the item took on disk for a trashed one (freed when the Trash
+// is emptied), and what a dry run says would be freed.
+type Result struct {
+	ItemID, Path, RuleID string
+	State                State
+	Reason               string
+	Bytes                int64
+	DryRun               bool
+	TrashedTo            string
+}
+
+// Summary totals a run. In a dry run the counts and bytes are those the
+// run would have had, and DryRun is set.
+type Summary struct {
+	Deleted, Trashed, Skipped, Failed int
+	FreedBytes, TrashedBytes          int64
+	DryRun                            bool
+}
+
+// Deps are what an Executor needs. Every field is required.
+type Deps struct {
+	Trash trash.Mover
+	Log   func(records.Record) error
+	// Owners must take a fresh process snapshot on every call.
+	Owners func(owners []string) (bool, string, error)
+	// Ignored returns the ignore paths of all modules. It is read once per run.
+	Ignored    func() ([]string, error)
+	NewChecker func() (*paths.Checker, error)
+	Now        func() time.Time
+}
+
+// Executor runs plans. It holds no state between runs.
+type Executor struct{ d Deps }
+
+// New returns an Executor. A missing dependency is an error.
+func New(d Deps) (*Executor, error) {
+	switch {
+	case d.Trash == nil:
+		return nil, errors.New("executor: no Trash mover")
+	case d.Log == nil:
+		return nil, errors.New("executor: no log")
+	case d.Owners == nil:
+		return nil, errors.New("executor: no owner check")
+	case d.Ignored == nil:
+		return nil, errors.New("executor: no ignore list reader")
+	case d.NewChecker == nil:
+		return nil, errors.New("executor: no path checker constructor")
+	case d.Now == nil:
+		return nil, errors.New("executor: no clock")
+	}
+	return &Executor{d: d}, nil
+}
+
+// beforeRemove is called by tests only, after every check of an item has
+// passed and before anything is removed. It is nil in normal use.
+var beforeRemove func(path string)
+
+// parentDevice says which device the parent folder is on. Tests replace it
+// to stand in for a mount point, which a test cannot make.
+var parentDevice = func(parent fsx.Identity) uint64 { return parent.Dev }
+
+// run is the state of one Run.
+type run struct {
+	e       *Executor
+	plain   string // the home folder as the scan wrote item paths
+	home    string // the home folder with links resolved
+	checker *paths.Checker
+	ignored []string
+	dryRun  bool
+}
+
+// Run executes the accepted items of p in order. A cancelled ctx stops the
+// run after the current item: the rest are skipped as "cancelled". One failed
+// item never stops the others. Every result is logged before the next item
+// starts and then passed to emit (which may be nil). If the log fails the run
+// stops, the remaining items are skipped as "log-failed" and the error is
+// returned: an unlogged removal must not go on.
+func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func(Result)) (Summary, error) {
+	sum := Summary{DryRun: dryRun}
+	if p == nil {
+		return sum, errors.New("executor: no plan")
+	}
+	plain, err := paths.Expand("~")
+	if err != nil {
+		return sum, fmt.Errorf("executor: home folder: %w", err)
+	}
+	home, err := filepath.EvalSymlinks(plain)
+	if err != nil {
+		return sum, fmt.Errorf("executor: home folder: %w", err)
+	}
+	checker, err := e.d.NewChecker()
+	if err != nil {
+		return sum, fmt.Errorf("executor: path checker: %w", err)
+	}
+	if checker == nil {
+		return sum, errors.New("executor: path checker: none returned")
+	}
+	ignored, err := e.d.Ignored()
+	if err != nil {
+		return sum, fmt.Errorf("executor: ignore lists: %w", err)
+	}
+	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun}
+
+	var logErr error
+	for _, a := range p.Accepted {
+		var res Result
+		switch {
+		case logErr != nil:
+			res = r.skip(a.Item, ReasonLogFailed)
+		case ctx.Err() != nil:
+			res = r.skip(a.Item, ReasonCancelled)
+		default:
+			res = r.item(ctx, a)
+		}
+		sum.add(res)
+		if logErr == nil {
+			rec := records.Record{
+				Time: e.d.Now(), Session: a.Item.Session, Plan: p.ID, Item: res.ItemID,
+				Rule: res.RuleID, Path: res.Path, State: records.State(res.State),
+				Reason: res.Reason, Bytes: res.Bytes, DryRun: res.DryRun, TrashedTo: res.TrashedTo,
+			}
+			if err := e.d.Log(rec); err != nil {
+				logErr = fmt.Errorf("executor: log: %w", err)
+			}
+		}
+		if emit != nil {
+			emit(res)
+		}
+	}
+	return sum, logErr
+}
+
+func (s *Summary) add(r Result) {
+	switch r.State {
+	case Deleted:
+		s.Deleted++
+		s.FreedBytes += r.Bytes
+	case Trashed:
+		s.Trashed++
+		s.TrashedBytes += r.Bytes
+	case Skipped:
+		s.Skipped++
+	default:
+		s.Failed++
+	}
+}
+
+func (r *run) result(it scanner.Item, st State, reason string) Result {
+	return Result{ItemID: it.ID, Path: it.Path, RuleID: it.RuleID, State: st, Reason: reason, DryRun: r.dryRun}
+}
+
+func (r *run) skip(it scanner.Item, reason string) Result { return r.result(it, Skipped, reason) }
+func (r *run) fail(it scanner.Item, reason string) Result { return r.result(it, Failed, reason) }
+
+// item runs the checks and the removal for one accepted item.
+func (r *run) item(ctx context.Context, a plan.Accepted) Result {
+	it := a.Item
+
+	// The parent folder, opened through a resolved path with no link in it.
+	// The scan wrote paths with the plain home; the resolved home replaces it.
+	if !strings.HasPrefix(it.Path, r.plain+"/") || filepath.Clean(it.Path) != it.Path {
+		return r.skip(it, ReasonProtected)
+	}
+	resolved := filepath.Join(r.home, strings.TrimPrefix(it.Path, r.plain+"/"))
+	parent, name := filepath.Split(resolved)
+	parent = filepath.Clean(parent)
+	if name == "" || name == "." || name == ".." {
+		return r.skip(it, ReasonProtected)
+	}
+	dir, err := fsx.OpenRoot(parent)
+	if err != nil {
+		switch {
+		case errors.Is(err, fsx.ErrLink):
+			return r.skip(it, ReasonLink)
+		case errors.Is(err, unix.ENOENT):
+			return r.skip(it, ReasonGone)
+		case errors.Is(err, unix.ENOTDIR):
+			return r.skip(it, ReasonChanged)
+		}
+		return r.fail(it, ReasonOpenFailed)
+	}
+	defer dir.Close()
+	if got, err := dir.Path(); err != nil || got != parent {
+		return r.skip(it, ReasonProtected)
+	}
+	if !r.checker.Check(it.Path).Allowed {
+		return r.skip(it, ReasonProtected)
+	}
+	switch v := r.checker.CheckResolved(parent); {
+	case v.Allowed:
+	case v.Reason == paths.ReasonRootEqual, v.Reason == paths.ReasonRootContains, v.Reason == paths.ReasonSubtreeContains:
+	default:
+		return r.skip(it, ReasonProtected)
+	}
+
+	// The ignore lists may have grown since the plan was made.
+	if _, _, hit := plan.IgnoredBy(it.Path, r.ignored); hit {
+		return r.skip(it, ReasonIgnored)
+	}
+
+	// Identity: still the object the scan saw, on the parent's device.
+	id, _, err := dir.Lstat(name)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return r.skip(it, ReasonGone)
+		}
+		return r.fail(it, ReasonOpenFailed)
+	}
+	if !sameIdentity(id, it.Identity) {
+		return r.skip(it, ReasonChanged)
+	}
+	self, err := dir.Identity()
+	if err != nil {
+		return r.fail(it, ReasonOpenFailed)
+	}
+	if id.Dev != parentDevice(self) {
+		return r.skip(it, ReasonOtherDevice)
+	}
+
+	// Owners, asked now and not at plan time.
+	if len(it.Owners) > 0 {
+		running, _, err := r.e.d.Owners(it.Owners)
+		switch {
+		case err != nil:
+			return r.skip(it, ReasonOwnerUnknown)
+		case running:
+			return r.skip(it, ReasonOwnerRunning)
+		}
+	}
+
+	// Policy again, in case the plan was altered.
+	switch a.Action {
+	case plan.ActionDelete:
+		if it.Risk != catalogue.RiskSafe && it.Group != catalogue.GroupTrash || it.Risk == catalogue.RiskNeverAuto {
+			return r.fail(it, ReasonPolicy)
+		}
+	case plan.ActionTrash:
+		if it.Risk != catalogue.RiskSafe && it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto {
+			return r.fail(it, ReasonPolicy)
+		}
+	default:
+		return r.fail(it, ReasonPolicy)
+	}
+
+	if r.dryRun {
+		st := Deleted
+		if a.Action == plan.ActionTrash {
+			st = Trashed
+		}
+		res := r.result(it, st, "")
+		res.Bytes = it.SizeOnDisk
+		return res
+	}
+
+	if beforeRemove != nil {
+		beforeRemove(it.Path)
+	}
+	if a.Action == plan.ActionDelete {
+		return r.remove(ctx, dir, name, it)
+	}
+	return r.trash(resolved, it)
+}
+
+func sameIdentity(a, b fsx.Identity) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.Type == b.Type && a.Birth.Equal(b.Birth)
+}
+
+func (r *run) remove(ctx context.Context, dir *fsx.Dir, name string, it scanner.Item) Result {
+	st, err := dir.RemoveItem(ctx, name, it.Identity, paths.ProtectedName)
+	switch {
+	case err == nil:
+		res := r.result(it, Deleted, "")
+		res.Bytes = st.Freed
+		return res
+	case errors.Is(err, fsx.ErrChanged):
+		return r.skip(it, ReasonChanged)
+	case errors.Is(err, fsx.ErrGone):
+		return r.skip(it, ReasonGone)
+	case errors.Is(err, fsx.ErrOtherDevice):
+		return r.skip(it, ReasonOtherDevice)
+	}
+	reason := ReasonRemoveFailed
+	if errors.Is(err, fsx.ErrIncomplete) {
+		reason = ReasonIncomplete
+	}
+	res := r.fail(it, reason)
+	res.Bytes = st.Freed
+	return res
+}
+
+func (r *run) trash(resolved string, it scanner.Item) Result {
+	to, err := r.e.d.Trash.Move(resolved)
+	if err != nil {
+		return r.fail(it, ReasonTrashFailed)
+	}
+	res := r.result(it, Trashed, "")
+	res.Bytes = it.SizeOnDisk
+	res.TrashedTo = to
+	// The mover works by path. Check that what it moved is what was scanned:
+	// the inode survives a move on one volume. If not, the object is in the
+	// Trash and can be put back. A location that cannot be looked at for
+	// want of permission is reported as moved but unverified.
+	var st unix.Stat_t
+	switch err := unix.Lstat(to, &st); {
+	case to == "":
+		res.State, res.Reason, res.Bytes = Failed, ReasonChangedDuringTrash, 0
+	case err == unix.EPERM || err == unix.EACCES:
+		res.Reason = ReasonUnverified
+	case err != nil, uint64(uint32(st.Dev)) != it.Identity.Dev || st.Ino != it.Identity.Ino:
+		res.State, res.Reason, res.Bytes = Failed, ReasonChangedDuringTrash, 0
+	}
+	return res
+}

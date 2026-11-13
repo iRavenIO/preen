@@ -1,0 +1,253 @@
+// Package engine is the one front door to the core: the command line and
+// `cmm serve` call it and nothing else. It wires the real dependencies and
+// keeps the rules about what may run at the same time. There is no method
+// here that takes a path to remove: a plan is made from scanned items and
+// run by its id.
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"gitlab.com/koushamad/cmm/core/catalogue"
+	"gitlab.com/koushamad/cmm/core/executor"
+	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/cmm/core/plan"
+	"gitlab.com/koushamad/cmm/core/procs"
+	"gitlab.com/koushamad/cmm/core/records"
+	"gitlab.com/koushamad/cmm/core/scanner"
+	"gitlab.com/koushamad/cmm/core/trash"
+)
+
+// ErrBusy means another run or scan on the same module is going on.
+var ErrBusy = errors.New("engine: busy")
+
+// Options configure an Engine.
+type Options struct {
+	// RecordsDir holds the ignore lists and the operations log. The default
+	// is ~/Library/Application Support/cmm.
+	RecordsDir string
+}
+
+// seams are the parts a test replaces. Zero values mean the real ones.
+type seams struct {
+	trash      trash.Mover
+	now        func() time.Time
+	planOwners func() (func([]string) (bool, string, error), error)
+	execOwners func([]string) (bool, string, error)
+}
+
+// Engine is safe for concurrent use.
+type Engine struct {
+	cat      *catalogue.Catalogue
+	store    *records.Store
+	scanner  *scanner.Scanner
+	sessions *scanner.Registry
+	planner  *plan.Planner
+	trash    trash.Mover
+	now      func() time.Time
+
+	execOwners func([]string) (bool, string, error)
+	planOwners func() (func([]string) (bool, string, error), error)
+
+	// planMu serialises Plan calls, because each one has its own process
+	// snapshot, kept in snapOwners while Make runs.
+	planMu     sync.Mutex
+	snapOwners func([]string) (bool, string, error)
+
+	mu       sync.Mutex
+	scanning map[string]int  // module -> scans in progress
+	running  map[string]bool // modules of the plan being executed, nil when idle
+	busy     bool            // an Execute is running
+}
+
+// New loads the built-in catalogue and the records, and wires the real
+// dependencies. A catalogue that fails its checks is an error.
+func New(o Options) (*Engine, error) { return build(o, seams{}) }
+
+func build(o Options, s seams) (*Engine, error) {
+	cat, err := catalogue.Default()
+	if err != nil {
+		return nil, fmt.Errorf("engine: catalogue: %w", err)
+	}
+	dir := o.RecordsDir
+	if dir == "" {
+		if dir, err = paths.Expand("~/Library/Application Support/cmm"); err != nil {
+			return nil, fmt.Errorf("engine: records folder: %w", err)
+		}
+	}
+	store, err := records.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
+	}
+	e := &Engine{
+		cat: cat, store: store, sessions: &scanner.Registry{},
+		trash: s.trash, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners,
+		scanning: map[string]int{},
+	}
+	if e.trash == nil {
+		e.trash = trash.Default()
+	}
+	if e.now == nil {
+		e.now = time.Now
+	}
+	if e.planOwners == nil {
+		e.planOwners = plan.SnapshotOwners
+	}
+	if e.execOwners == nil {
+		// A fresh process snapshot on every call.
+		e.execOwners = procs.Running
+	}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now}
+	e.planner, err = plan.New(plan.Deps{
+		Sessions:   e.sessions,
+		Ignored:    store.AllIgnored,
+		Owners:     e.owners,
+		NewChecker: paths.NewChecker,
+		Now:        e.now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("engine: %w", err)
+	}
+	return e, nil
+}
+
+// owners is the owner check the planner uses. It answers from the snapshot
+// that Plan took for the plan being made, so all its items see one process
+// list. Outside a Plan call there is none, and the answer is an error.
+func (e *Engine) owners(o []string) (bool, string, error) {
+	if e.snapOwners == nil {
+		return false, "", errors.New("engine: no process snapshot")
+	}
+	return e.snapOwners(o)
+}
+
+// Catalogue returns the loaded catalogue.
+func (e *Engine) Catalogue() *catalogue.Catalogue { return e.cat }
+
+// Records returns the ignore lists and the operations log.
+func (e *Engine) Records() *records.Store { return e.store }
+
+// Session returns a scan session by id.
+func (e *Engine) Session(id string) (*scanner.Session, bool) { return e.sessions.Get(id) }
+
+// Scan scans the named modules and streams the items to emit. It returns
+// ErrBusy if a plan that touches one of the modules is being executed.
+func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error) {
+	set := map[string]bool{}
+	for _, m := range modules {
+		set[m] = true
+	}
+	e.mu.Lock()
+	if e.busy {
+		for m := range set {
+			if e.running[m] {
+				e.mu.Unlock()
+				return nil, ErrBusy
+			}
+		}
+	}
+	for m := range set {
+		e.scanning[m]++
+	}
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		for m := range set {
+			if e.scanning[m]--; e.scanning[m] <= 0 {
+				delete(e.scanning, m)
+			}
+		}
+		e.mu.Unlock()
+	}()
+
+	sess, err := e.scanner.Scan(ctx, modules, emit)
+	if sess != nil {
+		e.sessions.Add(sess)
+	}
+	return sess, err
+}
+
+// Plan checks the requested items and makes a plan. The owners of all its
+// items are looked up in one process snapshot.
+func (e *Engine) Plan(req plan.Request) (*plan.Plan, error) {
+	e.planMu.Lock()
+	defer e.planMu.Unlock()
+	check, err := e.planOwners()
+	if err != nil {
+		// Without a snapshot no owner can be ruled out: every item that has
+		// owners is rejected as owner-unknown.
+		check = func([]string) (bool, string, error) { return false, "", err }
+	}
+	e.snapOwners = check
+	defer func() { e.snapOwners = nil }()
+
+	p, err := e.planner.Make(req)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func modulesOf(p *plan.Plan) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range p.Accepted {
+		if !seen[a.Item.Module] {
+			seen[a.Item.Module] = true
+			out = append(out, a.Item.Module)
+		}
+	}
+	return out
+}
+
+// Execute runs a plan, once: the plan is taken from the planner, so a second
+// Execute of the same id fails, a dry run included. Only one plan runs at a
+// time, and none while a scan of a module it touches is going on. In both
+// cases the answer is ErrBusy and the plan is not used up.
+func (e *Engine) Execute(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (executor.Summary, error) {
+	e.mu.Lock()
+	if e.busy {
+		e.mu.Unlock()
+		return executor.Summary{}, ErrBusy
+	}
+	mods, _ := e.planner.Modules(planID)
+	for _, m := range mods {
+		if e.scanning[m] > 0 {
+			e.mu.Unlock()
+			return executor.Summary{}, ErrBusy
+		}
+	}
+	p, err := e.planner.Take(planID)
+	if err != nil {
+		e.mu.Unlock()
+		return executor.Summary{}, err
+	}
+	e.busy = true
+	e.running = map[string]bool{}
+	for _, m := range modulesOf(p) {
+		e.running[m] = true
+	}
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.busy, e.running = false, nil
+		e.mu.Unlock()
+	}()
+
+	x, err := executor.New(executor.Deps{
+		Trash:      e.trash,
+		Log:        e.store.Append,
+		Owners:     e.execOwners,
+		Ignored:    e.store.AllIgnored,
+		NewChecker: paths.NewChecker,
+		Now:        e.now,
+	})
+	if err != nil {
+		return executor.Summary{}, err
+	}
+	return x.Run(ctx, p, dryRun, emit)
+}

@@ -30,6 +30,7 @@ var (
 	ErrEmpty           = errors.New("plan: no items named")
 	ErrUnknownPlan     = errors.New("plan: unknown plan")
 	ErrPlanUsed        = errors.New("plan: this plan was already taken")
+	ErrPlanExpired     = errors.New("plan: the plan is too old to run")
 )
 
 // Action is how an accepted item will be removed.
@@ -87,7 +88,7 @@ type Request struct {
 // Deps are what a Planner needs. Every field is required.
 type Deps struct {
 	Sessions   *scanner.Registry
-	Ignored    func(module string) ([]string, error)
+	Ignored    func() ([]string, error) // the ignore lists of all modules
 	Owners     func(owners []string) (running bool, who string, err error)
 	NewChecker func() (*paths.Checker, error)
 	Now        func() time.Time
@@ -171,8 +172,8 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		return nil, fmt.Errorf("%w (scan is %s)", ErrScanNotFinished, st)
 	}
 	now := p.d.Now()
-	if age := now.Sub(sess.EndedAt()); age > ScanTTL {
-		return nil, fmt.Errorf("%w (ended %s ago, limit %s)", ErrScanExpired, age.Round(time.Second), ScanTTL)
+	if age := now.Sub(sess.EndedAt()); age < 0 || age > ScanTTL {
+		return nil, fmt.Errorf("%w (ended %s ago, limit %s; a negative age means the clock went back)", ErrScanExpired, age.Round(time.Second), ScanTTL)
 	}
 
 	// Look each id up once, in request order.
@@ -183,7 +184,6 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	}
 	var list []found
 	seen := map[string]bool{}
-	modules := map[string]bool{}
 	for _, id := range req.Items {
 		if seen[id] {
 			continue
@@ -191,9 +191,6 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		seen[id] = true
 		it, ok := sess.Item(id)
 		list = append(list, found{id, it, ok})
-		if ok {
-			modules[it.Module] = true
-		}
 	}
 
 	// Anything that cannot be read stops the whole plan.
@@ -204,13 +201,10 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if checker == nil {
 		return nil, errors.New("plan: path checker: none returned")
 	}
-	ignored := map[string][]string{}
-	for m := range modules {
-		l, err := p.d.Ignored(m)
-		if err != nil {
-			return nil, fmt.Errorf("plan: ignore list of %q: %w", m, err)
-		}
-		ignored[m] = l
+	// Every module's list counts: an ignore is about a path, not a module.
+	ignored, err := p.d.Ignored()
+	if err != nil {
+		return nil, fmt.Errorf("plan: ignore lists: %w", err)
 	}
 
 	id, err := newID()
@@ -224,7 +218,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 				Detail: "no such item in this scan"})
 			continue
 		}
-		act, rej := p.check(f.item, checker, ignored[f.item.Module], req.Confirmed[f.id])
+		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id])
 		if rej != nil {
 			pl.Rejected = append(pl.Rejected, *rej)
 			continue
@@ -270,13 +264,13 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		return rej(ReasonProtected, "%s (%s)", v.Reason, v.Protected)
 	}
 
-	for _, ig := range ignored {
-		switch paths.Relate(it.Path, ig) {
+	if ig, rel, hit := IgnoredBy(it.Path, ignored); hit {
+		switch rel {
 		case paths.Equal:
 			return rej(ReasonIgnored, "the path is on the ignore list: %s", ig)
 		case paths.Inside:
 			return rej(ReasonIgnored, "the item is inside the ignored path %s", ig)
-		case paths.Contains:
+		default:
 			return rej(ReasonIgnored, "the item contains the ignored path %s", ig)
 		}
 	}
@@ -310,8 +304,33 @@ func (p *Planner) Take(planID string) (*Plan, error) {
 	if s.taken {
 		return nil, ErrPlanUsed
 	}
+	// A plan is not run long after it was made, and a clock that went back
+	// is no reason to trust it. It stays in the store, untaken and dead.
+	if age := p.d.Now().Sub(s.plan.Created); age < 0 || age > ScanTTL {
+		return nil, ErrPlanExpired
+	}
 	s.taken = true
 	return clonePlan(s.plan), nil
+}
+
+// Modules reports the modules of the accepted items of a stored plan,
+// without taking it.
+func (p *Planner) Modules(planID string) ([]string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.plans[planID]
+	if !ok {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range s.plan.Accepted {
+		if !seen[a.Item.Module] {
+			seen[a.Item.Module] = true
+			out = append(out, a.Item.Module)
+		}
+	}
+	return out, true
 }
 
 func clonePlan(p *Plan) *Plan {

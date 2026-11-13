@@ -97,7 +97,7 @@ func newEnv(t *testing.T, specs ...spec) *env {
 	}
 	e.deps = Deps{
 		Sessions:   e.reg,
-		Ignored:    e.store.Ignored,
+		Ignored:    e.store.AllIgnored,
 		Owners:     func(o []string) (bool, string, error) { return e.owner(o) },
 		NewChecker: paths.NewChecker,
 		Now:        func() time.Time { return e.now },
@@ -585,7 +585,7 @@ func TestCheckerErrorIsAnError(t *testing.T) {
 
 func TestIgnoreListErrorIsAnError(t *testing.T) {
 	e := newEnv(t, spec{name: "a"})
-	e.p.d.Ignored = func(string) ([]string, error) { return nil, errors.New("damaged") }
+	e.p.d.Ignored = func() ([]string, error) { return nil, errors.New("damaged") }
 	if _, err := e.make([]string{"a"}); err == nil {
 		t.Fatal("plan made without the ignore list")
 	}
@@ -594,7 +594,7 @@ func TestIgnoreListErrorIsAnError(t *testing.T) {
 func TestIgnoreListErrorEvenWhenItemRejectedEarlier(t *testing.T) {
 	// A damaged list must stop the plan even if no item reaches that check.
 	e := newEnv(t, spec{name: "a", risk: "never-auto"})
-	e.p.d.Ignored = func(string) ([]string, error) { return nil, errors.New("damaged") }
+	e.p.d.Ignored = func() ([]string, error) { return nil, errors.New("damaged") }
 	// The item would be rejected for want of confirmation, which comes after
 	// the ignore check, but the read happens first.
 	if _, err := e.make([]string{"a"}); err == nil {
@@ -708,5 +708,135 @@ func TestSnapshotOwners(t *testing.T) {
 	}
 	if _, _, err := f([]string{"not-a-bundle-id-or-path"}); err == nil {
 		t.Error("a bare name was accepted as an owner")
+	}
+}
+
+func TestIgnoreWrittenThroughALink(t *testing.T) {
+	e := newEnv(t, spec{name: "a"})
+	lnk := filepath.Join(t.TempDir(), "lnk")
+	if err := os.Symlink(filepath.Join(e.home, "Library", "Caches"), lnk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.AddIgnore("cleanup", filepath.Join(lnk, "a")); err != nil {
+		t.Fatal(err)
+	}
+	wantRejected(t, e.mustMake([]string{"a"}), ReasonIgnored)
+}
+
+func TestIgnoreWithResolvedSpellingOfTheHome(t *testing.T) {
+	e := newEnv(t, spec{name: "a"})
+	res, err := filepath.EvalSymlinks(e.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res == e.home {
+		t.Skip("the temporary folder is not behind a link here")
+	}
+	if _, err := e.store.AddIgnore("cleanup", filepath.Join(res, "Library", "Caches", "a")); err != nil {
+		t.Fatal(err)
+	}
+	wantRejected(t, e.mustMake([]string{"a"}), ReasonIgnored)
+}
+
+func TestIgnoreOfNonexistentPathBehindALink(t *testing.T) {
+	e := newEnv(t, spec{name: "a"})
+	lnk := filepath.Join(t.TempDir(), "lnk")
+	if err := os.Symlink(filepath.Join(e.home, "Library", "Caches", "a"), lnk); err != nil {
+		t.Fatal(err)
+	}
+	// Does not exist below the link: the existing ancestor is resolved.
+	if _, err := e.store.AddIgnore("cleanup", filepath.Join(lnk, "not", "there")); err != nil {
+		t.Fatal(err)
+	}
+	wantRejected(t, e.mustMake([]string{"a"}), ReasonIgnored)
+}
+
+func TestIgnoreOfAnotherModuleStillCounts(t *testing.T) {
+	e := newEnv(t, spec{name: "a"})
+	if _, err := e.store.AddIgnore("other", filepath.Join(e.home, "Library", "Caches", "a")); err != nil {
+		t.Fatal(err)
+	}
+	wantRejected(t, e.mustMake([]string{"a"}), ReasonIgnored)
+}
+
+func TestScanEndedInTheFutureIsRefused(t *testing.T) {
+	e := newEnv(t, spec{name: "a"})
+	e.now = t0.Add(-time.Second)
+	if _, err := e.make([]string{"a"}); !errors.Is(err, ErrScanExpired) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTakeRefusesAnOldOrFuturePlan(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		move time.Duration
+		ok   bool
+	}{
+		{"14m59s", 14*time.Minute + 59*time.Second, true},
+		{"15m01s", 15*time.Minute + time.Second, false},
+		{"clock went back", -time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, spec{name: "a"})
+			pl := e.mustMake([]string{"a"})
+			e.now = t0.Add(c.move)
+			got, err := e.p.Take(pl.ID)
+			if c.ok {
+				if err != nil || got == nil {
+					t.Fatalf("err = %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrPlanExpired) || got != nil {
+				t.Fatalf("err = %v", err)
+			}
+			// Dead, not used: it never becomes takeable, nor "used".
+			if _, err := e.p.Take(pl.ID); !errors.Is(err, ErrPlanExpired) {
+				t.Errorf("second Take err = %v", err)
+			}
+			e.now = t0
+			if _, err := e.p.Take(pl.ID); err != nil {
+				t.Errorf("Take with the clock back in range: %v", err)
+			}
+		})
+	}
+}
+
+func TestModules(t *testing.T) {
+	e := newEnv(t, spec{name: "a"})
+	pl := e.mustMake([]string{"a"})
+	m, ok := e.p.Modules(pl.ID)
+	if !ok || len(m) != 1 || m[0] != "cleanup" {
+		t.Fatalf("Modules = %v, %v", m, ok)
+	}
+	if _, err := e.p.Take(pl.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := e.p.Modules(pl.ID); !ok || len(m) != 1 {
+		t.Errorf("Modules after Take = %v, %v", m, ok)
+	}
+	if _, ok := e.p.Modules("nope"); ok {
+		t.Error("unknown plan reported")
+	}
+}
+
+func TestOwnersOfReturnedPlansAreCopies(t *testing.T) {
+	e := newEnv(t, spec{name: "a", owners: []string{"com.example.app"}})
+	pl := e.mustMake([]string{"a"})
+	if len(pl.Accepted[0].Item.Owners) != 1 {
+		t.Fatalf("owners = %v", pl.Accepted[0].Item.Owners)
+	}
+	pl.Accepted[0].Item.Owners[0] = "tampered"
+	got, err := e.p.Take(pl.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := got.Accepted[0].Item.Owners[0]; o != "com.example.app" {
+		t.Fatalf("Take returned tampered owners: %q", o)
+	}
+	got.Accepted[0].Item.Owners[0] = "tampered-again"
+	if o := e.p.plans[pl.ID].plan.Accepted[0].Item.Owners[0]; o != "com.example.app" {
+		t.Fatalf("stored plan changed: %q", o)
 	}
 }
