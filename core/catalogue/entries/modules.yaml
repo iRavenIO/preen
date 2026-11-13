@@ -1,0 +1,30 @@
+modules:
+  - id: cleanup
+    title: Cleanup
+    summary: Clears caches, logs and other files that come back on their own, and the Trash and old downloads.
+
+groups:
+  - id: user-caches
+    title: User caches
+    module: cleanup
+  - id: user-logs
+    title: User logs
+    module: cleanup
+  - id: crash-reports
+    title: Crash and diagnostic reports
+    module: cleanup
+  - id: browser-caches
+    title: Browser caches
+    module: cleanup
+  - id: trash
+    title: Trash
+    module: cleanup
+  - id: installers
+    title: Old installers and disk images
+    module: cleanup
+  - id: mail-downloads
+    title: Mail downloads
+    module: cleanup
+  - id: ios-backups
+    title: iOS device backups
+    module: cleanup

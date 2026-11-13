@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gitlab.com/koushamad/preen/core/access"
 )
 
 func TestScanText(t *testing.T) {
@@ -404,18 +406,18 @@ func normaliseDoctor(s string) string {
 
 func TestFullDiskAccessProbe(t *testing.T) {
 	home := fakeHome(t)
-	if got := probeFullDiskAccess(); got != fdaUnknown {
+	if got := access.ProbeFDA(); got != fdaUnknown {
 		t.Errorf("missing file: %q, want unknown", got)
 	}
 	db := filepath.Join(home, "Library/Application Support/com.apple.TCC/TCC.db")
 	put(t, db, 1)
-	if got := probeFullDiskAccess(); got != fdaGranted {
+	if got := access.ProbeFDA(); got != fdaGranted {
 		t.Errorf("readable file: %q, want granted", got)
 	}
 	if err := os.Chmod(db, 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := probeFullDiskAccess(); got != fdaDenied {
+	if got := access.ProbeFDA(); got != fdaDenied {
 		t.Errorf("unreadable file: %q, want denied", got)
 	}
 }

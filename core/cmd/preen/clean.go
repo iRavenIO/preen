@@ -311,7 +311,7 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 	if len(o.NoAccess) > 0 {
 		titles := make([]string, len(o.NoAccess))
 		for i, id := range o.NoAccess {
-			titles[i] = groupTitle(id)
+			titles[i] = a.groupTitle(id)
 		}
 		a.printAccessHelp(titles)
 	}

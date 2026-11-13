@@ -1,0 +1,163 @@
+package catalogue
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// descFile is the file, next to the entry files, that gives modules and
+// groups their display names. Load reads it and does not treat it as entries.
+const descFile = "modules.yaml"
+
+// Module is a module as the person sees it.
+type Module struct {
+	ID      string
+	Title   string
+	Summary string
+	Groups  []Group // in file order
+}
+
+// Group is one results tile of a module.
+type Group struct {
+	ID     string
+	Title  string
+	Module string
+}
+
+type rawDesc struct {
+	Modules []struct {
+		ID      string `yaml:"id"`
+		Title   string `yaml:"title"`
+		Summary string `yaml:"summary"`
+	} `yaml:"modules"`
+	Groups []struct {
+		ID     string `yaml:"id"`
+		Title  string `yaml:"title"`
+		Module string `yaml:"module"`
+	} `yaml:"groups"`
+}
+
+// loadDesc reads and checks modules.yaml on its own: ids, titles, and that
+// every group belongs to a described module.
+func loadDesc(fsys fs.FS) ([]Module, error) {
+	data, err := fs.ReadFile(fsys, descFile)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrDescribe, descFile, err)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var raw rawDesc
+	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: %s: %v", ErrDecode, descFile, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: %s: more than one YAML document", ErrDecode, descFile)
+	}
+	bad := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s: %s", ErrDescribe, descFile, fmt.Sprintf(format, args...))
+	}
+	var mods []Module
+	at := map[string]int{}
+	for _, m := range raw.Modules {
+		switch {
+		case !idRE.MatchString(m.ID):
+			return nil, bad("module id %q must match [a-z0-9.-]+", m.ID)
+		case strings.TrimSpace(m.Title) == "":
+			return nil, bad("module %q: title is empty", m.ID)
+		case strings.TrimSpace(m.Summary) == "":
+			return nil, bad("module %q: summary is empty", m.ID)
+		}
+		if _, dup := at[m.ID]; dup {
+			return nil, bad("module %q is described twice", m.ID)
+		}
+		at[m.ID] = len(mods)
+		mods = append(mods, Module{ID: m.ID, Title: m.Title, Summary: m.Summary})
+	}
+	seen := map[string]bool{}
+	for _, g := range raw.Groups {
+		i, ok := at[g.Module]
+		switch {
+		case !idRE.MatchString(g.ID):
+			return nil, bad("group id %q must match [a-z0-9.-]+", g.ID)
+		case strings.TrimSpace(g.Title) == "":
+			return nil, bad("group %q: title is empty", g.ID)
+		case !ok:
+			return nil, bad("group %q: module %q is not described", g.ID, g.Module)
+		case seen[g.ID]:
+			return nil, bad("group %q is described twice", g.ID)
+		}
+		seen[g.ID] = true
+		mods[i].Groups = append(mods[i].Groups, Group{ID: g.ID, Title: g.Title, Module: g.Module})
+	}
+	return mods, nil
+}
+
+// checkDesc ties the descriptions to the entries: every group an entry uses
+// is described under the entry's own module, and every described group is
+// used by some entry.
+func checkDesc(mods []Module, entries []Entry) error {
+	groups := map[string]Group{}
+	for _, m := range mods {
+		for _, g := range m.Groups {
+			groups[g.ID] = g
+		}
+	}
+	used := map[string]bool{}
+	for _, e := range entries {
+		g, ok := groups[e.Group]
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: entry %q: group %q has no title in %s", ErrDescribe, e.ID, e.Group, descFile)
+		case g.Module != e.Module:
+			return fmt.Errorf("%w: entry %q: group %q belongs to module %q, not %q", ErrDescribe, e.ID, e.Group, g.Module, e.Module)
+		}
+		used[e.Group] = true
+	}
+	for _, m := range mods {
+		for _, g := range m.Groups {
+			if !used[g.ID] {
+				return fmt.Errorf("%w: group %q is described in %s but no entry uses it", ErrDescribe, g.ID, descFile)
+			}
+		}
+	}
+	return nil
+}
+
+// Modules returns copies of the described modules, in file order, each with
+// its groups in file order.
+func (c *Catalogue) Modules() []Module {
+	out := make([]Module, len(c.modules))
+	for i, m := range c.modules {
+		m.Groups = append([]Group(nil), m.Groups...)
+		out[i] = m
+	}
+	return out
+}
+
+// Group returns the description of one group.
+func (c *Catalogue) Group(id string) (Group, bool) {
+	for _, m := range c.modules {
+		for _, g := range m.Groups {
+			if g.ID == id {
+				return g, true
+			}
+		}
+	}
+	return Group{}, false
+}
+
+// GroupTitle returns the display name of a group. A group the catalogue does
+// not describe shows under its id.
+func (c *Catalogue) GroupTitle(id string) string {
+	if g, ok := c.Group(id); ok {
+		return g.Title
+	}
+	return id
+}

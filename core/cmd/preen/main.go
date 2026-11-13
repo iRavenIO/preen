@@ -13,9 +13,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/access"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/engine"
-	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -31,16 +31,16 @@ const (
 
 // Full Disk Access answers of the probe.
 const (
-	fdaGranted = "granted"
-	fdaDenied  = "denied"
-	fdaUnknown = "unknown"
+	fdaGranted = access.FDAGranted
+	fdaDenied  = access.FDADenied
+	fdaUnknown = access.FDAUnknown
 )
 
 // Answers of the location probe.
 const (
-	locReadable    = "readable"
-	locNotReadable = "not readable"
-	locNotPresent  = "not present"
+	locReadable    = access.LocReadable
+	locNotReadable = access.LocNotReadable
+	locNotPresent  = access.LocNotPresent
 )
 
 // app is what every command works with. Tests replace the fields they need.
@@ -58,7 +58,9 @@ type app struct {
 	probeLocation func(path string) string
 	// freeSpace returns the free space of the volume that holds path.
 	freeSpace func(path string) (raw, withPurgeable int64, err error)
-	ctx       context.Context
+	// titles gives a group its display name. It is set once an engine exists.
+	titles func(id string) string
+	ctx    context.Context
 }
 
 // commands holds the constructors of the sub commands. Each command file
@@ -93,8 +95,8 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 		stderr:        stderr,
 		version:       version,
 		isTerminal:    stdinIsTerminal,
-		probeFDA:      probeFullDiskAccess,
-		probeLocation: probeLocation,
+		probeFDA:      access.ProbeFDA,
+		probeLocation: access.ProbeLocation,
 		freeSpace:     disk.Free,
 		ctx:           context.Background(),
 	}
@@ -109,47 +111,12 @@ func stdinIsTerminal(r io.Reader) bool {
 	return err == nil
 }
 
-// probeFullDiskAccess opens the TCC database for reading and closes it at
-// once. The system refuses the open without Full Disk Access. It does not
-// touch Desktop, Documents or Downloads, which raise their own prompts.
-func probeFullDiskAccess() string {
-	p, err := paths.Expand("~/Library/Application Support/com.apple.TCC/TCC.db")
-	if err != nil {
-		return fdaUnknown
-	}
-	f, err := os.Open(p)
-	switch {
-	case err == nil:
-		f.Close()
-		return fdaGranted
-	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EPERM):
-		return fdaDenied
-	}
-	return fdaUnknown
-}
-
-// probeLocation opens a folder for listing and closes it at once. It never
-// reads a file.
-func probeLocation(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return locNotPresent
-		}
-		return locNotReadable
-	}
-	defer f.Close()
-	if _, err := f.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
-		return locNotReadable
-	}
-	return locReadable
-}
-
 func (a *app) engine() (*engine.Engine, error) {
 	e, err := a.newEngine()
 	if err != nil {
 		return nil, fmt.Errorf("cannot start the engine: %w", err)
 	}
+	a.titles = e.Catalogue().GroupTitle
 	return e, nil
 }
 

@@ -15,12 +15,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/catalogue/cattest"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
@@ -90,7 +90,7 @@ func loadWith(t *testing.T, opts catalogue.Options, specs ...spec) *catalogue.Ca
 	for _, s := range specs {
 		b.WriteString(s.yaml())
 	}
-	c, err := catalogue.Load(fstest.MapFS{"e.yaml": &fstest.MapFile{Data: []byte(b.String())}}, opts)
+	c, err := catalogue.Load(cattest.FS(b.String()), opts)
 	if err != nil {
 		t.Fatalf("load catalogue: %v\n%s", err, b.String())
 	}

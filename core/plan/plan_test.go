@@ -12,10 +12,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/catalogue/cattest"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -104,7 +104,7 @@ func newEnv(t *testing.T, specs ...spec) *env {
 			t.Cleanup(func() { os.Chmod(locked, 0o755) })
 		}
 	}
-	cat, err := catalogue.Load(fstest.MapFS{"e.yaml": &fstest.MapFile{Data: []byte(y.String())}}, catalogue.DefaultOptions())
+	cat, err := catalogue.Load(cattest.FS(y.String()), catalogue.DefaultOptions())
 	if err != nil {
 		t.Fatalf("catalogue: %v\n%s", err, y.String())
 	}
@@ -270,7 +270,7 @@ func TestForeignItemIsUnknown(t *testing.T) {
 // rescan scans the same home again into a second registered session.
 func (e *env) rescan() *scanner.Session {
 	e.t.Helper()
-	cat, err := catalogue.Load(fstest.MapFS{"e.yaml": &fstest.MapFile{Data: []byte(spec{name: "a"}.yaml())}}, catalogue.DefaultOptions())
+	cat, err := catalogue.Load(cattest.FS(spec{name: "a"}.yaml()), catalogue.DefaultOptions())
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -580,7 +580,7 @@ func TestWholeRequestRefusals(t *testing.T) {
 
 func TestRealCancelledAndRunningSessions(t *testing.T) {
 	e := newEnv(t, spec{name: "a"})
-	cat, err := catalogue.Load(fstest.MapFS{"e.yaml": &fstest.MapFile{Data: []byte(spec{name: "a"}.yaml())}}, catalogue.DefaultOptions())
+	cat, err := catalogue.Load(cattest.FS(spec{name: "a"}.yaml()), catalogue.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}

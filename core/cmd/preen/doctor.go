@@ -7,6 +7,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/access"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
@@ -23,14 +25,6 @@ type jsonDoctor struct {
 	Locations map[string]string `json:"locations"`
 }
 
-// fdaLocations are the folders the system keeps behind Full Disk Access
-// that a rule reads.
-var fdaLocations = []struct{ key, title, path string }{
-	{"trash", "Trash", "~/.Trash"},
-	{"mail_downloads", "Mail downloads", "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads"},
-	{"ios_backups", "iOS device backups", "~/Library/Application Support/MobileSync/Backup"},
-}
-
 func newDoctorCmd(a *app) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -42,17 +36,22 @@ func newDoctorCmd(a *app) *cobra.Command {
 			if err != nil || mac == "" {
 				mac = "unknown"
 			}
-			d := jsonDoctor{Version: a.version, Go: runtime.Version(), MacOS: mac,
-				Arch: runtime.GOARCH, FullDiskAccess: a.probeFDA(), Locations: map[string]string{}}
-			var unreadable []string
-			for _, l := range fdaLocations {
-				state := locNotReadable
-				if p, err := paths.Expand(l.path); err == nil {
-					state = a.probeLocation(p)
+			if a.titles == nil {
+				cat, err := catalogue.Default()
+				if err != nil {
+					return fmt.Errorf("cannot load the catalogue: %w", err)
 				}
-				d.Locations[l.key] = state
-				if state == locNotReadable {
-					unreadable = append(unreadable, l.title)
+				a.titles = cat.GroupTitle
+			}
+			st := access.Prober{FDA: a.probeFDA, Location: a.probeLocation, Expand: paths.Expand}.Check()
+			d := jsonDoctor{Version: a.version, Go: runtime.Version(), MacOS: mac,
+				Arch: runtime.GOARCH, FullDiskAccess: st.FullDiskAccess, Locations: map[string]string{}}
+			var unreadable []string
+			locs := st.Locations
+			for _, l := range locs {
+				d.Locations[l.Location.Key()] = l.State
+				if l.State == locNotReadable {
+					unreadable = append(unreadable, a.groupTitle(l.Location.ID))
 				}
 			}
 			if asJSON {
@@ -63,8 +62,8 @@ func newDoctorCmd(a *app) *cobra.Command {
 			fmt.Fprintf(a.stdout, "macOS:            %s\n", d.MacOS)
 			fmt.Fprintf(a.stdout, "Architecture:     %s\n", d.Arch)
 			fmt.Fprintf(a.stdout, "Full Disk Access: %s\n", d.FullDiskAccess)
-			for _, l := range fdaLocations {
-				fmt.Fprintf(a.stdout, "%-19s %s\n", l.title+":", d.Locations[l.key])
+			for _, l := range locs {
+				fmt.Fprintf(a.stdout, "%-19s %s\n", a.groupTitle(l.Location.ID)+":", l.State)
 			}
 			if d.FullDiskAccess == fdaDenied {
 				fmt.Fprintln(a.stdout, "Without it some folders cannot be read, and their items show as partial.")

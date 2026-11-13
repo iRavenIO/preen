@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/access"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -25,6 +28,7 @@ type fakeEngine struct {
 	plan    func(req plan.Request) (*plan.Plan, error)
 	execute func(ctx context.Context, id string, dry bool, emit func(executor.Result)) (executor.Summary, error)
 	store   *records.Store
+	cat     *catalogue.Catalogue
 }
 
 func (f *fakeEngine) Scan(ctx context.Context, m []string, emit func(scanner.Item)) (*scanner.Session, error) {
@@ -36,11 +40,38 @@ func (f *fakeEngine) Execute(ctx context.Context, id string, dry bool, emit func
 }
 func (f *fakeEngine) Records() *records.Store { return f.store }
 
+// Catalogue is the built-in one, loaded with stub path checks so that no test
+// depends on a home folder.
+func (f *fakeEngine) Catalogue() *catalogue.Catalogue {
+	if f.cat != nil {
+		return f.cat
+	}
+	cat, err := catalogue.Builtin(catalogue.Options{
+		Expand:      func(s string) (string, error) { return "/fake/home" + strings.TrimPrefix(s, "~"), nil },
+		CheckItem:   func(string) error { return nil },
+		CheckParent: func(string) error { return nil },
+	})
+	if err != nil {
+		panic(err)
+	}
+	return cat
+}
+
+// fakeProbe answers the same for every call and never looks at the machine.
+func fakeProbe(fda, loc string) access.Prober {
+	return access.Prober{
+		FDA:      func() string { return fda },
+		Location: func(string) string { return loc },
+		Expand:   func(s string) (string, error) { return "/fake/home" + strings.TrimPrefix(s, "~"), nil },
+	}
+}
+
 // testServer builds a server over a fake engine with fixed free space and
 // home, so nothing here looks at the real machine.
 func testServer(f *fakeEngine) *server {
 	s := newServer(f, "9.9.9", io.Discard, io.Discard)
 	s.home = func() (string, error) { return "/fake/home", nil }
+	s.probe = fakeProbe(access.FDAGranted, access.LocReadable)
 	s.free = func(p string) (int64, int64, error) {
 		if p != "/fake/home" {
 			return 0, 0, fmt.Errorf("free asked about %q", p)
@@ -108,7 +139,7 @@ func TestProtocolMissingIsMismatch(t *testing.T) {
 
 func TestRequestBeforeHello(t *testing.T) {
 	c := start(t, testServer(&fakeEngine{}))
-	for _, typ := range []string{"scan", "cancel", "plan", "execute", "ignore", "bogus"} {
+	for _, typ := range []string{"status", "scan", "cancel", "plan", "execute", "ignore", "bogus"} {
 		c.send(fmt.Sprintf(`{"type":%q,"request_id":"r-%s"}`, typ, typ))
 		c.expectError("r-"+typ, "hello-required")
 	}
@@ -729,5 +760,124 @@ func TestWriteFailureStopsEverythingAndIsReturned(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return")
+	}
+}
+
+func TestHelloListsModulesFromTheCatalogue(t *testing.T) {
+	c := start(t, testServer(&fakeEngine{}))
+	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
+	e := c.next()
+	mods, _ := e["modules"].([]any)
+	if len(mods) != 1 {
+		t.Fatalf("modules = %v", e["modules"])
+	}
+	m := mods[0].(map[string]any)
+	if m["id"] != "cleanup" || m["title"] != "Cleanup" || m["summary"] == "" {
+		t.Errorf("module = %v", m)
+	}
+	groups, _ := m["groups"].([]any)
+	if len(groups) != 8 {
+		t.Fatalf("groups = %v", m["groups"])
+	}
+	first := groups[0].(map[string]any)
+	last := groups[7].(map[string]any)
+	if first["id"] != "user-caches" || first["title"] != "User caches" || last["id"] != "ios-backups" || last["title"] != "iOS device backups" {
+		t.Errorf("groups = %v", groups)
+	}
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatusAnswers(t *testing.T) {
+	tests := []struct{ fda, loc string }{
+		{access.FDAGranted, access.LocReadable},
+		{access.FDADenied, access.LocNotReadable},
+		{access.FDAUnknown, access.LocNotPresent},
+	}
+	for _, tc := range tests {
+		t.Run(tc.fda+"/"+tc.loc, func(t *testing.T) {
+			s := testServer(&fakeEngine{})
+			s.probe = fakeProbe(tc.fda, tc.loc)
+			c := start(t, s)
+			c.hello()
+			c.send(`{"type":"status","request_id":"s1"}`)
+			e := c.next()
+			if e.str("type") != "status" || e.str("request_id") != "s1" || e.str("version") != "9.9.9" || e.str("full_disk_access") != tc.fda {
+				t.Fatalf("status = %v", e)
+			}
+			locs, _ := e["locations"].([]any)
+			wantIDs := []string{"trash", "mail-downloads", "ios-backups"}
+			wantTitles := []string{"Trash", "Mail downloads", "iOS device backups"}
+			if len(locs) != 3 {
+				t.Fatalf("locations = %v", e["locations"])
+			}
+			for i, l := range locs {
+				m := l.(map[string]any)
+				if m["id"] != wantIDs[i] || m["title"] != wantTitles[i] || m["state"] != tc.loc {
+					t.Errorf("location %d = %v", i, m)
+				}
+			}
+			if err := c.finish(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestStatusStatesPerLocation(t *testing.T) {
+	s := testServer(&fakeEngine{})
+	s.probe = fakeProbe(access.FDAGranted, "")
+	s.probe.Location = func(p string) string {
+		switch {
+		case strings.HasSuffix(p, ".Trash"):
+			return access.LocNotReadable
+		case strings.HasSuffix(p, "Mail Downloads"):
+			return access.LocReadable
+		}
+		return access.LocNotPresent
+	}
+	c := start(t, s)
+	c.hello()
+	c.send(`{"type":"status","request_id":"s1"}`)
+	e := c.next()
+	var got []string
+	for _, l := range e["locations"].([]any) {
+		got = append(got, l.(map[string]any)["state"].(string))
+	}
+	if want := []string{"not readable", "readable", "not present"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("states = %v, want %v", got, want)
+	}
+	c.finish()
+}
+
+func TestStatusDuringScanIsNotABusyJob(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	f := &fakeEngine{scan: func(ctx context.Context, m []string, emit func(scanner.Item)) (*scanner.Session, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil, nil
+	}}
+	c := start(t, testServer(f))
+	c.hello()
+	c.send(`{"type":"scan","request_id":"2","modules":["cleanup"]}`)
+	<-started
+	// The same id as the running scan is refused, a fresh one is answered.
+	c.send(`{"type":"status","request_id":"3"}`)
+	if e := c.next(); e.str("type") != "status" || e.str("request_id") != "3" {
+		t.Fatalf("got %v", e)
+	}
+	c.send(`{"type":"status","request_id":"4"}`)
+	if e := c.next(); e.str("type") != "status" {
+		t.Fatalf("got %v", e)
+	}
+	close(release)
+	c.until("scan_done")
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -13,12 +13,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/catalogue/cattest"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -103,7 +103,7 @@ func exists(p string) bool {
 
 func cat(t *testing.T) *catalogue.Catalogue {
 	t.Helper()
-	c, err := catalogue.Load(fstest.MapFS{"e.yaml": &fstest.MapFile{Data: []byte(rulesYAML)}}, catalogue.DefaultOptions())
+	c, err := catalogue.Load(cattest.FS(rulesYAML), catalogue.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
