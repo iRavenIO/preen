@@ -301,11 +301,16 @@ why, the space freed, and with `--apply` the free space measured before and afte
 
 One JSON object per line on the child process's stdin and stdout.
 
-- Requests: `hello`, `scan`, `cancel`, `plan`, `execute`, `ignore`. Every request has a
+- Requests: `hello`, `status`, `scan`, `cancel`, `plan`, `execute`, `ignore`. Every request has a
   `request_id`, and every event caused by it carries the same id.
 - Events: `progress`, `item`, `scan_done`, `plan_ready`, `result`, `run_done`, `error`.
 - `hello` carries a protocol version from both sides. On a mismatch the app refuses to continue and
-  says so, since the bundled engine should always match.
+  says so, since the bundled engine should always match. The engine's answer also lists the
+  modules it offers, each with id, title, one line of explanation and its groups with titles. All
+  display names come from the catalogue data, so the app and the command line show the same ones.
+- `status` answers with the engine version, Full Disk Access and the state of each location that
+  needs it, as `preen doctor` does. The engine runs as the app's child, so its answer is the app's
+  own access.
 - `scan` names one or more modules and starts one scan session. The engine may scan the named
   modules at the same time.
 - `item` carries the fields listed in section 6. The app shows preselection, blocking and grouping
@@ -341,6 +346,14 @@ Structure:
 
 Look: dark window, purple to pink gradient, translucent sidebar, large rounded tiles, one prominent
 round or pill action button. All artwork and icons are drawn for this app.
+
+Build. SwiftUI on macOS 14 or later, built with Swift Package Manager from `app/`: a `PreenKit`
+library (engine client, models, screen logic, all unit tested) and the `Preen` executable (views).
+The Makefile assembles `Preen.app` with the engine at `Contents/Helpers/preen`; the app starts it
+only from there, with a fixed minimal environment. Until part 8 the bundle is signed ad hoc.
+
+The app never removes, moves or renames a file. `make vet` scans its sources for such calls and
+fails if it finds one.
 
 ## 11. Cleanup module, first version
 
@@ -396,7 +409,8 @@ System caches and logs arrive with the root helper in part 5.
 
 ## 12. First launch
 
-- A short screen explains Full Disk Access and opens the matching page in System Settings.
+- A short screen explains Full Disk Access and opens the matching page in System Settings. The app
+  learns the state from the engine's `status` answer and asks again when it comes back to the front.
 - macOS offers no way for an app to trigger that prompt, and no API to query it. The app detects the
   grant by trying to open a protected location that fails quietly without it (a path inside
   `~/Library`, not Desktop, Documents or Downloads, which raise their own prompts).

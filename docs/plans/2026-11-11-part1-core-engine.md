@@ -2,7 +2,8 @@
 
 Date: 2026-11-11
 Design: [../design/2026-11-11-foundation.md](../design/2026-11-11-foundation.md)
-Status: plan, nothing built
+Status: done (2026-11-13). The first real `--apply` run on the reference Mac removed 173 items,
+10.9 GB, with one item skipped because its app was running and none failed
 
 ## Outcome
 
