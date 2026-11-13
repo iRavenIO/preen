@@ -121,13 +121,20 @@ func runCmd(t *testing.T, o opts, args ...string) result {
 		a.probeLocation = o.location
 	}
 	defer engine.SetRunningForTest(o.running)()
+	// The engine measures around a run too; the fake volume has one value
+	// before and another after, so the log shows a change.
+	var calls int
+	defer engine.SetFreeForTest(func() (int64, error) {
+		calls++
+		return 25_600_000_000 + int64(calls-1)*10_900_000_000, nil
+	})()
 	code := a.execute(args)
 	return result{code, out.String(), errb.String()}
 }
 
 var (
 	idRE   = regexp.MustCompile(`[0-9a-f]{32}`)
-	dateRE = regexp.MustCompile(`\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?`)
+	dateRE = regexp.MustCompile(`\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?`)
 	timeRE = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T[0-9:.]+Z`)
 )
 

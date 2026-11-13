@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -39,6 +40,9 @@ type seams struct {
 	scanOwners func() (scanner.OwnerCheck, error)
 	planOwners func() (scanner.OwnerCheck, error)
 	execOwners func([]string) (bool, string, error)
+	// free returns the raw free space, in bytes, of the volume that holds the
+	// home folder.
+	free func() (int64, error)
 }
 
 // Engine is safe for concurrent use.
@@ -50,6 +54,7 @@ type Engine struct {
 	planner  *plan.Planner
 	trash    trash.Mover
 	now      func() time.Time
+	free     func() (int64, error)
 
 	execOwners func([]string) (bool, string, error)
 	planOwners func() (scanner.OwnerCheck, error)
@@ -81,6 +86,16 @@ func realOwners() (scanner.OwnerCheck, error) {
 	return scanner.OwnerCheck{Running: set.Running, Name: set.Name}, nil
 }
 
+// realFree measures the volume that holds the home folder.
+func realFree() (int64, error) {
+	home, err := paths.Expand("~")
+	if err != nil {
+		return 0, err
+	}
+	raw, _, err := disk.Free(home)
+	return raw, err
+}
+
 func build(o Options, s seams) (*Engine, error) {
 	hookSeams(&s)
 	cat, err := catalogue.Default()
@@ -99,7 +114,7 @@ func build(o Options, s seams) (*Engine, error) {
 	}
 	e := &Engine{
 		cat: cat, store: store, sessions: &scanner.Registry{},
-		trash: s.trash, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners,
+		trash: s.trash, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners, free: s.free,
 		scanning: map[string]int{},
 	}
 	scanOwners := s.scanOwners
@@ -108,6 +123,9 @@ func build(o Options, s seams) (*Engine, error) {
 	}
 	if e.now == nil {
 		e.now = time.Now
+	}
+	if e.free == nil {
+		e.free = realFree
 	}
 	if scanOwners == nil {
 		scanOwners = realOwners
@@ -280,5 +298,30 @@ func (e *Engine) Execute(ctx context.Context, planID string, dryRun bool, emit f
 	if err != nil {
 		return executor.Summary{}, err
 	}
-	return x.Run(ctx, p, dryRun, emit)
+	if dryRun {
+		return x.Run(ctx, p, dryRun, emit)
+	}
+	// A real run ends with one line of its own, also when it stopped early
+	// or was cancelled. A value that cannot be measured is left out.
+	before := e.measure()
+	sum, err := x.Run(ctx, p, dryRun, emit)
+	run := records.Run{
+		Time: e.now(), Session: p.Session, Plan: p.ID,
+		Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
+		FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes,
+		FreeBefore: before, FreeAfter: e.measure(),
+	}
+	if lerr := e.store.AppendRun(run); lerr != nil && err == nil {
+		err = fmt.Errorf("engine: log: %w", lerr)
+	}
+	return sum, err
+}
+
+// measure returns the free space now, or nil when it cannot be read.
+func (e *Engine) measure() *int64 {
+	n, err := e.free()
+	if err != nil {
+		return nil
+	}
+	return &n
 }

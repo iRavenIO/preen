@@ -490,3 +490,109 @@ func TestExecuteDoesNotTouchWhatWasNotPlanned(t *testing.T) {
 		t.Error("the wrong items were removed")
 	}
 }
+
+// runLines returns the run lines of the log.
+func runLines(t *testing.T, e *Engine) []records.Run {
+	t.Helper()
+	var out []records.Run
+	err := e.Records().ReadEntries(func(en records.Entry) error {
+		if en.Run != nil {
+			out = append(out, *en.Run)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestRealRunWritesOneRunLineAndDryRunNone(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Library/Caches/plaincache/f"), "cache data")
+	put(t, filepath.Join(home, "Library/Logs/oldlog"), "log")
+	f := newFakes()
+	s := f.seams()
+	var calls int64
+	s.free = func() (int64, error) {
+		calls++
+		return 1000 * calls, nil
+	}
+	e, err := build(Options{RecordsDir: filepath.Join(t.TempDir(), "records")}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.Scan(context.Background(), []string{"cleanup"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, it := range sess.Items() {
+		ids = append(ids, it.ID)
+	}
+	dryPlan, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute(context.Background(), dryPlan.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := runLines(t, e); len(got) != 0 || calls != 0 {
+		t.Fatalf("dry run wrote %d run lines and measured %d times", len(got), calls)
+	}
+
+	p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := e.Execute(context.Background(), p.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runLines(t, e)
+	if len(got) != 1 {
+		t.Fatalf("%d run lines, want 1", len(got))
+	}
+	r := got[0]
+	if r.Plan != p.ID || r.Session != sess.ID() || r.Kind != "run" ||
+		r.Deleted != sum.Deleted || r.Trashed != sum.Trashed || r.Skipped != sum.Skipped || r.Failed != sum.Failed ||
+		r.FreedBytes != sum.FreedBytes || r.TrashedBytes != sum.TrashedBytes {
+		t.Errorf("run line = %+v, summary %+v", r, sum)
+	}
+	if r.Deleted == 0 {
+		t.Errorf("nothing was deleted: %+v", r)
+	}
+	if r.FreeBefore == nil || *r.FreeBefore != 1000 || r.FreeAfter == nil || *r.FreeAfter != 2000 {
+		t.Errorf("free space = %v -> %v, want 1000 -> 2000", r.FreeBefore, r.FreeAfter)
+	}
+}
+
+func TestRunLineOmitsWhatCannotBeMeasured(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Library/Logs/oldlog"), "log")
+	s := newFakes().seams()
+	s.free = func() (int64, error) { return 0, errors.New("no volume") }
+	e, err := build(Options{RecordsDir: filepath.Join(t.TempDir(), "records")}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.Scan(context.Background(), []string{"cleanup"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, it := range sess.Items() {
+		ids = append(ids, it.ID)
+	}
+	p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute(context.Background(), p.ID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := runLines(t, e)
+	if len(got) != 1 || got[0].FreeBefore != nil || got[0].FreeAfter != nil {
+		t.Errorf("run lines = %+v", got)
+	}
+}

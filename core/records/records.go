@@ -289,6 +289,41 @@ func (s *Store) RemoveIgnore(module, path string) (removed bool, err error) {
 	return true, nil
 }
 
+// kindRun marks the line that closes a run. Item lines have no kind.
+const kindRun = "run"
+
+// Run is the line written when a real run ends: the counts and the space it
+// freed. A dry run writes none. A free space value that could not be measured
+// is left out.
+type Run struct {
+	Time         time.Time `json:"time"`
+	Session      string    `json:"session"`
+	Plan         string    `json:"plan"`
+	Kind         string    `json:"kind"`
+	Deleted      int       `json:"deleted"`
+	Trashed      int       `json:"trashed"`
+	Skipped      int       `json:"skipped"`
+	Failed       int       `json:"failed"`
+	FreedBytes   int64     `json:"freed_bytes"`
+	TrashedBytes int64     `json:"trashed_bytes"`
+	FreeBefore   *int64    `json:"free_space_before,omitempty"`
+	FreeAfter    *int64    `json:"free_space_after,omitempty"`
+}
+
+// Entry is one line of the log: an item record, or a run line when Run is set.
+type Entry struct {
+	Record Record
+	Run    *Run
+}
+
+// MarshalJSON writes the line the way it is stored.
+func (e Entry) MarshalJSON() ([]byte, error) {
+	if e.Run != nil {
+		return json.Marshal(e.Run)
+	}
+	return json.Marshal(e.Record)
+}
+
 // Append adds one record to the operations log. A zero Time is set to now.
 func (s *Store) Append(r Record) error {
 	if !r.State.valid() {
@@ -300,7 +335,23 @@ func (s *Store) Append(r Record) error {
 	if r.Time.IsZero() {
 		r.Time = time.Now().UTC()
 	}
-	line, err := json.Marshal(r)
+	return s.appendLine(r)
+}
+
+// AppendRun adds the closing line of a run. A zero Time is set to now.
+func (s *Store) AppendRun(r Run) error {
+	if r.Plan == "" {
+		return errors.New("records: run without a plan")
+	}
+	r.Kind = kindRun
+	if r.Time.IsZero() {
+		r.Time = time.Now().UTC()
+	}
+	return s.appendLine(r)
+}
+
+func (s *Store) appendLine(v any) error {
+	line, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("records: %w", err)
 	}
@@ -326,10 +377,20 @@ func (s *Store) Append(r Record) error {
 	return nil
 }
 
-// ReadLog calls fn for each record, oldest first. A line that cannot be
-// read stops the walk with ErrDamaged and the line number. An error from
-// fn stops it and is returned as is.
+// ReadLog calls fn for each item record, oldest first, and passes over run
+// lines. A line that cannot be read stops the walk with ErrDamaged and the
+// line number. An error from fn stops it and is returned as is.
 func (s *Store) ReadLog(fn func(Record) error) error {
+	return s.ReadEntries(func(e Entry) error {
+		if e.Run != nil {
+			return nil
+		}
+		return fn(e.Record)
+	})
+}
+
+// ReadEntries is ReadLog with the run lines included.
+func (s *Store) ReadEntries(fn func(Entry) error) error {
 	f, err := os.Open(filepath.Join(s.dir, logName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -343,14 +404,30 @@ func (s *Store) ReadLog(fn func(Record) error) error {
 	for n := 1; ; n++ {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			var r Record
-			if jerr := json.Unmarshal(line, &r); jerr != nil {
+			var e Entry
+			var probe struct {
+				Kind string `json:"kind"`
+			}
+			if jerr := json.Unmarshal(line, &probe); jerr != nil {
 				return s.damaged(logName, "line %d: %v", n, jerr)
 			}
-			if !r.State.valid() {
-				return s.damaged(logName, "line %d: unknown state %q", n, r.State)
+			switch probe.Kind {
+			case "":
+				if jerr := json.Unmarshal(line, &e.Record); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+				if !e.Record.State.valid() {
+					return s.damaged(logName, "line %d: unknown state %q", n, e.Record.State)
+				}
+			case kindRun:
+				e.Run = new(Run)
+				if jerr := json.Unmarshal(line, e.Run); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+			default:
+				return s.damaged(logName, "line %d: unknown kind %q", n, probe.Kind)
 			}
-			if err := fn(r); err != nil {
+			if err := fn(e); err != nil {
 				return err
 			}
 		}

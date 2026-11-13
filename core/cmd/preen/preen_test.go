@@ -334,6 +334,27 @@ func TestLogAfterRun(t *testing.T) {
 	}
 }
 
+func TestDryRunWritesNoRunLine(t *testing.T) {
+	buildHome(t)
+	runCmd(t, opts{}, "clean")
+	r := runCmd(t, opts{}, "log")
+	if strings.Contains(r.stdout, "  run  ") {
+		t.Errorf("a dry run wrote a run line:\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "(dry run)") {
+		t.Errorf("the dry run left no item lines:\n%s", r.stdout)
+	}
+	runCmd(t, opts{}, "clean", "--apply")
+	if out := runCmd(t, opts{}, "log").stdout; strings.Count(out, "  run  ") != 1 {
+		t.Errorf("want one run line after one real run:\n%s", out)
+	}
+	var recs []map[string]any
+	if err := json.Unmarshal([]byte(runCmd(t, opts{}, "log", "-n", "1", "--json").stdout), &recs); err != nil ||
+		len(recs) != 1 || recs[0]["kind"] != "run" || recs[0]["free_space_after"] == nil {
+		t.Errorf("log --json run line: %v %v", err, recs)
+	}
+}
+
 func TestLogNewestLast(t *testing.T) {
 	home := buildHome(t)
 	runCmd(t, opts{}, "clean", "--apply")

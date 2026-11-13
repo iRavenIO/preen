@@ -421,3 +421,80 @@ func TestConcurrentAppend(t *testing.T) {
 		t.Fatalf("ignored %d, want 20", len(got))
 	}
 }
+
+func TestRunLine(t *testing.T) {
+	s, dir := open(t)
+	before, after := int64(25_600_000_000), int64(36_500_000_000)
+	run := Run{
+		Time: time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC), Session: "s1", Plan: "p1",
+		Deleted: 173, Skipped: 1, FreedBytes: 10_900_000_000, FreeBefore: &before, FreeAfter: &after,
+	}
+	if err := s.Append(rec(Deleted, "/p/0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendRun(run); err != nil {
+		t.Fatal(err)
+	}
+	// A value that could not be measured is left out of the line.
+	run.FreeBefore, run.FreeAfter = nil, nil
+	if err := s.AppendRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendRun(Run{}); err == nil {
+		t.Fatal("run without a plan accepted")
+	}
+
+	var entries []Entry
+	if err := s.ReadEntries(func(e Entry) error { entries = append(entries, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 || entries[0].Run != nil || entries[1].Run == nil || entries[2].Run == nil {
+		t.Fatalf("entries = %+v", entries)
+	}
+	got := entries[1].Run
+	if got.Kind != "run" || got.Deleted != 173 || got.FreedBytes != 10_900_000_000 ||
+		got.FreeBefore == nil || *got.FreeBefore != before || *got.FreeAfter != after {
+		t.Errorf("run = %+v", got)
+	}
+	if entries[2].Run.FreeBefore != nil || entries[2].Run.FreeAfter != nil {
+		t.Errorf("unmeasured values came back: %+v", entries[2].Run)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if strings.Contains(lines[0], `"kind"`) {
+		t.Errorf("item line changed: %s", lines[0])
+	}
+	if strings.Contains(lines[2], "free_space") {
+		t.Errorf("unmeasured values written: %s", lines[2])
+	}
+
+	// ReadLog still sees item records only.
+	if recs := readAll(t, s); len(recs) != 1 || recs[0].Path != "/p/0" {
+		t.Errorf("ReadLog = %+v", recs)
+	}
+}
+
+func TestLogOldLinesWithoutKindStillLoad(t *testing.T) {
+	s, dir := open(t)
+	old := `{"time":"2026-11-13T10:00:00Z","session":"s","plan":"p","item":"i","rule":"r","path":"/p","state":"deleted","reason":"","bytes":1,"dry_run":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "operations.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendRun(Run{Plan: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.ReadEntries(func(Entry) error { n++; return nil }); err != nil || n != 2 {
+		t.Fatalf("n = %d, err = %v", n, err)
+	}
+	line := `{"kind":"other","time":"2026-11-13T10:00:00Z"}` + "\n"
+	f, _ := os.OpenFile(filepath.Join(dir, "operations.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(line)
+	f.Close()
+	if err := s.ReadEntries(func(Entry) error { return nil }); !errors.Is(err, ErrDamaged) {
+		t.Errorf("unknown kind: err = %v, want ErrDamaged", err)
+	}
+}
