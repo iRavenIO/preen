@@ -1,0 +1,6 @@
+cmm:              v0.0.0-test
+Go: VALUE
+macOS: VALUE
+Architecture: VALUE
+Full Disk Access: denied
+Without it some folders cannot be read, and their items show as partial.

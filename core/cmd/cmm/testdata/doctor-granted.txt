@@ -1,0 +1,5 @@
+cmm:              v0.0.0-test
+Go: VALUE
+macOS: VALUE
+Architecture: VALUE
+Full Disk Access: granted

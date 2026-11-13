@@ -1,0 +1,15 @@
+Applying: selected items are removed.
+
+  deleted       -                     4.1 kB  $HOME/Library/Caches/com.example.tool
+  deleted       -                    20.5 kB  $HOME/Library/Caches/plaincache
+  deleted       -                        0 B  $HOME/Library/Logs/DiagnosticReports
+  deleted       -                     4.1 kB  $HOME/Library/Logs/app.log
+
+Rejected
+  partial            $HOME/Library/Caches/partialcache  (part of the item could not be read)
+
+Deleted: 4 items, 28.7 kB freed
+Moved to the Trash: 0 items, 0 B freed when the Trash is emptied
+Skipped: 0
+Failed: 0
+Rejected: 1

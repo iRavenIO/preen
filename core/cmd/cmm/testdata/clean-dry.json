@@ -1,0 +1,59 @@
+{
+  "plan": "ID",
+  "session": "ID",
+  "dry_run": true,
+  "results": [
+    {
+      "item": "ID",
+      "path": "$HOME/Library/Caches/com.example.tool",
+      "rule": "cleanup.user-caches",
+      "state": "deleted",
+      "reason": "",
+      "bytes": 4096,
+      "dry_run": true
+    },
+    {
+      "item": "ID",
+      "path": "$HOME/Library/Caches/plaincache",
+      "rule": "cleanup.user-caches",
+      "state": "deleted",
+      "reason": "",
+      "bytes": 20480,
+      "dry_run": true
+    },
+    {
+      "item": "ID",
+      "path": "$HOME/Library/Logs/DiagnosticReports",
+      "rule": "cleanup.user-logs",
+      "state": "deleted",
+      "reason": "",
+      "bytes": 0,
+      "dry_run": true
+    },
+    {
+      "item": "ID",
+      "path": "$HOME/Library/Logs/app.log",
+      "rule": "cleanup.user-logs",
+      "state": "deleted",
+      "reason": "",
+      "bytes": 4096,
+      "dry_run": true
+    }
+  ],
+  "rejections": [
+    {
+      "item": "ID",
+      "path": "$HOME/Library/Caches/partialcache",
+      "reason": "partial",
+      "detail": "part of the item could not be read"
+    }
+  ],
+  "summary": {
+    "deleted": 4,
+    "trashed": 0,
+    "skipped": 0,
+    "failed": 0,
+    "freed_bytes": 28672,
+    "trashed_bytes": 0
+  }
+}

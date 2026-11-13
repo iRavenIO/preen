@@ -1,0 +1,17 @@
+ID                                   GROUP           RISK        REMOVE  PATHS                                                                    OWNERS
+browser.arc-cache                    browser-caches  safe        delete  ~/Library/Caches/company.thebrowser.Browser                              company.thebrowser.Browser
+browser.brave-cache                  browser-caches  safe        delete  ~/Library/Caches/BraveSoftware/Brave-Browser                             com.brave.Browser
+browser.chrome-cache                 browser-caches  safe        delete  ~/Library/Caches/Google/Chrome                                           com.google.Chrome
+browser.edge-cache                   browser-caches  safe        delete  ~/Library/Caches/Microsoft Edge                                          com.microsoft.edgemac
+browser.firefox-cache                browser-caches  safe        delete  ~/Library/Caches/Firefox                                                 org.mozilla.firefox org.mozilla.firefoxdeveloperedition
+browser.opera-cache                  browser-caches  safe        delete  ~/Library/Caches/com.operasoftware.Opera                                 com.operasoftware.Opera
+browser.safari-cache                 browser-caches  safe        delete  ~/Library/Caches/com.apple.Safari                                        com.apple.Safari
+browser.vivaldi-cache                browser-caches  safe        delete  ~/Library/Caches/Vivaldi                                                 com.vivaldi.Vivaldi
+cleanup.crash-reports.crashreporter  crash-reports   safe        delete  ~/Library/Logs/CrashReporter/*                                           
+cleanup.crash-reports.diagnostic     crash-reports   safe        delete  ~/Library/Logs/DiagnosticReports/*                                       
+cleanup.installers                   installers      review      trash   ~/Downloads/*.dmg ~/Downloads/*.pkg ~/Downloads/*.iso ~/Downloads/*.xip  
+cleanup.ios-backups                  ios-backups     never-auto  trash   ~/Library/Application Support/MobileSync/Backup/*                        
+cleanup.mail-downloads               mail-downloads  review      trash   ~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads/*        com.apple.mail
+cleanup.trash                        trash           review      delete  ~/.Trash/*                                                               
+cleanup.user-caches                  user-caches     safe        delete  ~/Library/Caches/*                                                       
+cleanup.user-logs                    user-logs       safe        delete  ~/Library/Logs/*                                                         

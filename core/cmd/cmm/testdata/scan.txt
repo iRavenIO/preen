@@ -1,0 +1,19 @@
+Old installers and disk images: 1 item, 20.5 kB
+  [ ]    20.5 kB  last used DATE  review  $HOME/Downloads/old.dmg
+
+iOS device backups: 1 item, 16.4 kB
+  [ ]    16.4 kB  last used DATE  never-auto  $HOME/Library/Application Support/MobileSync/Backup/ABCD
+
+User caches: 3 items, 28.7 kB
+  [x]    20.5 kB  last used DATE  safe  $HOME/Library/Caches/plaincache
+  [x]     4.1 kB  last used DATE  safe  $HOME/Library/Caches/com.example.tool
+  [x]     4.1 kB  last used DATE  safe  $HOME/Library/Caches/partialcache  partial
+
+User logs: 2 items, 4.1 kB
+  [x]     4.1 kB  last used DATE  safe  $HOME/Library/Logs/app.log
+  [x]        0 B  last used DATE  safe  $HOME/Library/Logs/DiagnosticReports
+
+Notes
+  link         $HOME/Library/Logs/DiagnosticReports  (cleanup.crash-reports.diagnostic)
+
+Free space: 100.0 GB, 120.0 GB including purgeable

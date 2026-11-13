@@ -1,0 +1,144 @@
+{
+  "session": "ID",
+  "modules": [
+    "cleanup"
+  ],
+  "items": [
+    {
+      "id": "ID",
+      "path": "$HOME/Downloads/old.dmg",
+      "rule": "cleanup.installers",
+      "module": "cleanup",
+      "group": "installers",
+      "title": "Old installers and disk images",
+      "risk": "review",
+      "remove": "trash",
+      "preselected": false,
+      "size_on_disk": 20480,
+      "nominal_size": 20480,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [
+        "old.dmg"
+      ]
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Application Support/MobileSync/Backup/ABCD",
+      "rule": "cleanup.ios-backups",
+      "module": "cleanup",
+      "group": "ios-backups",
+      "title": "iOS device backups",
+      "risk": "never-auto",
+      "remove": "trash",
+      "preselected": false,
+      "size_on_disk": 16384,
+      "nominal_size": 16384,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": []
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Caches/plaincache",
+      "rule": "cleanup.user-caches",
+      "module": "cleanup",
+      "group": "user-caches",
+      "title": "User caches",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 20480,
+      "nominal_size": 20480,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": []
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Caches/com.example.tool",
+      "rule": "cleanup.user-caches",
+      "module": "cleanup",
+      "group": "user-caches",
+      "title": "User caches",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 4096,
+      "nominal_size": 4096,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [
+        "com.example.tool"
+      ]
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Caches/partialcache",
+      "rule": "cleanup.user-caches",
+      "module": "cleanup",
+      "group": "user-caches",
+      "title": "User caches",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 4096,
+      "nominal_size": 4096,
+      "last_used": "TIME",
+      "partial": true,
+      "is_link": false,
+      "owners": []
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Logs/app.log",
+      "rule": "cleanup.user-logs",
+      "module": "cleanup",
+      "group": "user-logs",
+      "title": "User logs",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 4096,
+      "nominal_size": 4096,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [
+        "app.log"
+      ]
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Logs/DiagnosticReports",
+      "rule": "cleanup.user-logs",
+      "module": "cleanup",
+      "group": "user-logs",
+      "title": "User logs",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 0,
+      "nominal_size": 15,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": true,
+      "owners": []
+    }
+  ],
+  "notes": [
+    {
+      "rule": "cleanup.crash-reports.diagnostic",
+      "path": "$HOME/Library/Logs/DiagnosticReports",
+      "reason": "link"
+    }
+  ],
+  "free_space": {
+    "raw_bytes": 100000000000,
+    "with_purgeable_bytes": 120000000000
+  }
+}
