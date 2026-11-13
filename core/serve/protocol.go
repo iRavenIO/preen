@@ -77,6 +77,10 @@ type itemBody struct {
 	NominalSize int64   `json:"nominal_size"`
 	LastUsed    *string `json:"last_used"`
 	Partial     bool    `json:"partial"`
+	// Blocked is "", "owner-running" or "owner-unknown". BlockedBy names the
+	// running app for owner-running.
+	Blocked   string `json:"blocked"`
+	BlockedBy string `json:"blocked_by"`
 }
 
 type itemEvent struct {
@@ -96,13 +100,25 @@ type freeBody struct {
 	WithPurgeable int64 `json:"with_purgeable"`
 }
 
+// groupBody is the summary of one group of the scanned modules.
+type groupBody struct {
+	ID           string   `json:"id"`
+	Rules        []string `json:"rules"`
+	Items        int      `json:"items"`
+	Size         int64    `json:"size"`
+	Selected     int      `json:"selected"`
+	SelectedSize int64    `json:"selected_size"`
+	State        string   `json:"state"` // ok, empty or no-access
+}
+
 type scanDoneEvent struct {
-	Type      string     `json:"type"`
-	RequestID string     `json:"request_id"`
-	Session   string     `json:"session"`
-	State     string     `json:"state"`
-	Notes     []noteBody `json:"notes"`
-	Free      freeBody   `json:"free"`
+	Type      string      `json:"type"`
+	RequestID string      `json:"request_id"`
+	Session   string      `json:"session"`
+	State     string      `json:"state"`
+	Notes     []noteBody  `json:"notes"`
+	Groups    []groupBody `json:"groups"`
+	Free      freeBody    `json:"free"`
 }
 
 type acceptedBody struct {

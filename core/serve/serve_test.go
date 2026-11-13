@@ -204,7 +204,9 @@ func TestScanStreamsItemsAndFinishes(t *testing.T) {
 		it := item(1)
 		it.LastUsed = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 		emit(it)
-		emit(item(2))
+		blocked := item(2)
+		blocked.Preselected, blocked.Blocked, blocked.BlockedBy = false, scanner.BlockedOwnerRunning, "Example Tool"
+		emit(blocked)
 		return nil, nil
 	}}
 	c := start(t, testServer(f))
@@ -230,6 +232,13 @@ func TestScanStreamsItemsAndFinishes(t *testing.T) {
 	if items[1]["item"].(map[string]any)["last_used"] != nil {
 		t.Errorf("unknown last_used is not null: %v", items[1])
 	}
+	if b["blocked"] != "" || b["blocked_by"] != "" {
+		t.Errorf("item 1 is blocked: %v", b)
+	}
+	b2 := items[1]["item"].(map[string]any)
+	if b2["blocked"] != "owner-running" || b2["blocked_by"] != "Example Tool" || b2["preselected"] != false {
+		t.Errorf("item 2 = %v", b2)
+	}
 	done := evs[len(evs)-1]
 	free := done["free"].(map[string]any)
 	if done.str("state") != "finished" || free["raw"] != float64(1000) || free["with_purgeable"] != float64(2000) {
@@ -237,6 +246,9 @@ func TestScanStreamsItemsAndFinishes(t *testing.T) {
 	}
 	if _, ok := done["notes"].([]any); !ok {
 		t.Errorf("notes is not an array: %v", done)
+	}
+	if _, ok := done["groups"].([]any); !ok {
+		t.Errorf("groups is not an array: %v", done)
 	}
 	c.finish()
 }

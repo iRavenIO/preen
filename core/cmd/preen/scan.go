@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -52,6 +53,19 @@ type jsonItem struct {
 	Partial     bool       `json:"partial"`
 	IsLink      bool       `json:"is_link"`
 	Owners      []string   `json:"owners"`
+	Blocked     string     `json:"blocked"`
+	BlockedBy   string     `json:"blocked_by"`
+}
+
+type jsonGroup struct {
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Rules        []string `json:"rules"`
+	Items        int      `json:"items"`
+	Size         int64    `json:"size"`
+	Selected     int      `json:"selected"`
+	SelectedSize int64    `json:"selected_size"`
+	State        string   `json:"state"`
 }
 
 type jsonNote struct {
@@ -66,11 +80,12 @@ type jsonFree struct {
 }
 
 type jsonScan struct {
-	Session   string     `json:"session"`
-	Modules   []string   `json:"modules"`
-	Items     []jsonItem `json:"items"`
-	Notes     []jsonNote `json:"notes"`
-	FreeSpace *jsonFree  `json:"free_space"`
+	Session   string      `json:"session"`
+	Modules   []string    `json:"modules"`
+	Items     []jsonItem  `json:"items"`
+	Groups    []jsonGroup `json:"groups"`
+	Notes     []jsonNote  `json:"notes"`
+	FreeSpace *jsonFree   `json:"free_space"`
 }
 
 func toJSONItem(it scanner.Item) jsonItem {
@@ -79,6 +94,7 @@ func toJSONItem(it scanner.Item) jsonItem {
 		Title: it.Title, Risk: string(it.Risk), Remove: string(it.Remove),
 		Preselected: it.Preselected, SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize,
 		Partial: it.Partial, IsLink: it.IsLink, Owners: append([]string{}, it.Owners...),
+		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
 	}
 	if !it.LastUsed.IsZero() {
 		t := it.LastUsed.UTC()
@@ -164,7 +180,11 @@ func newScanCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan [module...]",
 		Short: "Scan and print what could be cleaned",
-		Long:  "Scan the named modules (default: all) and print what was found. Nothing is removed.",
+		Long: "Scan the named modules (default: all) and print what was found. Nothing is removed.\n\n" +
+			"Every group is printed with its id and the ids of its rules, which preen clean takes\n" +
+			"with --group and --rule. [x] marks an item that a plain clean would take, [ ] one\n" +
+			"that needs to be asked for, and [-] one that cannot be cleaned now (partly unreadable,\n" +
+			"or its app is running).",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := a.engine()
 			if err != nil {
@@ -177,12 +197,18 @@ func newScanCmd(a *app) *cobra.Command {
 			free, ferr := a.free()
 			items := sortedItems(sess.Items())
 			notes := sortedNotes(sess.Notes())
+			groups := sess.Groups()
 
 			if asJSON {
 				out := jsonScan{Session: sess.ID(), Modules: sess.Modules(),
-					Items: []jsonItem{}, Notes: []jsonNote{}, FreeSpace: free}
+					Items: []jsonItem{}, Groups: []jsonGroup{}, Notes: []jsonNote{}, FreeSpace: free}
 				for _, it := range items {
 					out.Items = append(out.Items, toJSONItem(it))
+				}
+				for _, g := range groups {
+					out.Groups = append(out.Groups, jsonGroup{ID: g.ID, Title: groupTitle(g.ID),
+						Rules: g.Rules, Items: g.Items, Size: g.Size, Selected: g.Selected,
+						SelectedSize: g.SelectedSize, State: g.State})
 				}
 				for _, n := range notes {
 					out.Notes = append(out.Notes, jsonNote{n.RuleID, n.Path, n.Reason})
@@ -190,20 +216,17 @@ func newScanCmd(a *app) *cobra.Command {
 				return writeJSON(a.stdout, out)
 			}
 
-			a.printItems(items)
-			if len(notes) > 0 {
-				fmt.Fprintln(a.stdout, "Notes")
-				for _, n := range notes {
-					fmt.Fprintf(a.stdout, "  %-12s %s  (%s)\n", n.Reason, n.Path, n.RuleID)
-				}
-				fmt.Fprintln(a.stdout)
-			}
+			a.printGroups(groups, items)
+			a.printNotes(notes)
 			if ferr != nil {
 				fmt.Fprintf(a.stdout, "Free space: unknown (%v)\n", ferr)
-				return nil
+			} else {
+				fmt.Fprintf(a.stdout, "Free space: %s, %s including purgeable\n",
+					formatSize(free.Raw), formatSize(free.WithPurgeable))
 			}
-			fmt.Fprintf(a.stdout, "Free space: %s, %s including purgeable\n",
-				formatSize(free.Raw), formatSize(free.WithPurgeable))
+			if titles := unreadableTitles(groups); len(titles) > 0 {
+				a.printAccessHelp(titles)
+			}
 			return nil
 		},
 	}
@@ -211,24 +234,32 @@ func newScanCmd(a *app) *cobra.Command {
 	return cmd
 }
 
-// printItems prints the items group by group. items must be sorted by group.
-func (a *app) printItems(items []scanner.Item) {
-	if len(items) == 0 {
-		fmt.Fprintln(a.stdout, "Nothing found.")
-		fmt.Fprintln(a.stdout)
-		return
+// printGroups prints every group in the order given, each with its items.
+// The items must be sorted by group.
+func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
+	byGroup := map[string][]scanner.Item{}
+	for _, it := range items {
+		byGroup[it.Group] = append(byGroup[it.Group], it)
 	}
-	for i := 0; i < len(items); {
-		j, total := i, int64(0)
-		for j < len(items) && items[j].Group == items[i].Group {
-			total += items[j].SizeOnDisk
-			j++
+	for _, g := range groups {
+		head := fmt.Sprintf("%s [%s]: ", groupTitle(g.ID), g.ID)
+		switch g.State {
+		case scanner.GroupNoAccess:
+			head += "cannot be read (needs Full Disk Access)"
+		case scanner.GroupEmpty:
+			head += "nothing found"
+		default:
+			head += fmt.Sprintf("%s, %s (selected: %s, %s)", plural(g.Items, "item"), formatSize(g.Size),
+				plural(g.Selected, "item"), formatSize(g.SelectedSize))
 		}
-		fmt.Fprintf(a.stdout, "%s: %s, %s\n", groupTitle(items[i].Group),
-			plural(j-i, "item"), formatSize(total))
-		for _, it := range items[i:j] {
+		fmt.Fprintln(a.stdout, head)
+		fmt.Fprintf(a.stdout, "  rules: %s\n", strings.Join(g.Rules, ", "))
+		for _, it := range byGroup[g.ID] {
 			sel := "[ ]"
-			if it.Preselected {
+			switch {
+			case it.Partial || it.Blocked != "":
+				sel = "[-]"
+			case it.Preselected:
 				sel = "[x]"
 			}
 			line := fmt.Sprintf("  %s %10s  last used %-10s  %s  %s",
@@ -236,9 +267,52 @@ func (a *app) printItems(items []scanner.Item) {
 			if it.Partial {
 				line += "  partial"
 			}
+			switch it.Blocked {
+			case scanner.BlockedOwnerRunning:
+				line += "  quit " + it.BlockedBy + " to clean"
+			case scanner.BlockedOwnerUnknown:
+				line += "  cannot tell whether its app is running"
+			}
 			fmt.Fprintln(a.stdout, line)
 		}
 		fmt.Fprintln(a.stdout)
-		i = j
 	}
+}
+
+// printNotes prints the notes section, if there are notes.
+func (a *app) printNotes(notes []scanner.RuleNote) {
+	if len(notes) == 0 {
+		return
+	}
+	fmt.Fprintln(a.stdout, "Notes")
+	for _, n := range notes {
+		if n.Reason == scanner.ReasonOtherVolume {
+			fmt.Fprintf(a.stdout, "  Trash on %s is not covered in this version\n", n.Path)
+			continue
+		}
+		fmt.Fprintf(a.stdout, "  %-12s %s  (%s)\n", n.Reason, n.Path, n.RuleID)
+	}
+	fmt.Fprintln(a.stdout)
+}
+
+// unreadableTitles returns the titles of the groups that could not be read.
+func unreadableTitles(groups []scanner.GroupSummary) []string {
+	var out []string
+	for _, g := range groups {
+		if g.State == scanner.GroupNoAccess {
+			out = append(out, groupTitle(g.ID))
+		}
+	}
+	return out
+}
+
+// printAccessHelp says in plain words what could not be read and how to
+// allow it. The first line is left out when no folder is named.
+func (a *app) printAccessHelp(titles []string) {
+	fmt.Fprintln(a.stdout)
+	if len(titles) > 0 {
+		fmt.Fprintf(a.stdout, "Preen could not read: %s.\n", strings.Join(titles, ", "))
+	}
+	fmt.Fprintln(a.stdout, "It needs Full Disk Access: System Settings > Privacy & Security > Full Disk Access,")
+	fmt.Fprintln(a.stdout, "switch on the app you run preen from (your terminal), then quit and reopen it.")
 }

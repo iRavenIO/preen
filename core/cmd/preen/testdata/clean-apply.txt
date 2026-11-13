@@ -5,11 +5,11 @@ Applying: selected items are removed.
   deleted       -                        0 B  $HOME/Library/Logs/DiagnosticReports
   deleted       -                     4.1 kB  $HOME/Library/Logs/app.log
 
-Rejected
-  partial            $HOME/Library/Caches/partialcache  (part of the item could not be read)
-
 Deleted: 4 items, 28.7 kB freed
 Moved to the Trash: 0 items, 0 B freed when the Trash is emptied
 Skipped: 0
 Failed: 0
-Rejected: 1
+Rejected: 0
+Free space: 100.0 GB before, 100.0 GB after
+
+Not selected: 1 item, 4.1 kB, partial or with a running app. preen scan shows why.

@@ -272,15 +272,25 @@ func bundleID(dir string) string {
 type Set struct {
 	ids        map[string]string // lower-case bundle id -> id as found
 	exes       map[string]bool   // lower-case executable paths, plain and resolved
+	names      map[string]string // lower-case bundle id or executable path -> display name
 	unreadable int
 }
 
 // NewSet indexes a snapshot for Set.Running.
 func NewSet(snap Snap) Set {
-	s := Set{ids: map[string]string{}, exes: map[string]bool{}, unreadable: snap.Unreadable}
+	s := Set{ids: map[string]string{}, exes: map[string]bool{}, names: map[string]string{},
+		unreadable: snap.Unreadable}
+	setName := func(key, name string) {
+		key = strings.ToLower(key)
+		if _, ok := s.names[key]; !ok {
+			s.names[key] = name
+		}
+	}
 	for _, p := range snap.Procs {
+		name := displayName(p.Exe)
 		for _, id := range p.BundleIDs {
 			s.ids[strings.ToLower(id)] = id
+			setName(id, name)
 		}
 		for _, e := range []string{p.Exe, p.StartExe} {
 			if e == "" {
@@ -288,12 +298,50 @@ func NewSet(snap Snap) Set {
 			}
 			e = filepath.Clean(e)
 			s.exes[strings.ToLower(e)] = true
+			setName(e, name)
 			if r, err := filepath.EvalSymlinks(e); err == nil {
 				s.exes[strings.ToLower(r)] = true
+				setName(r, name)
 			}
 		}
 	}
 	return s
+}
+
+// displayName names a program for people: the outermost .app bundle on its
+// executable path without the suffix, else the executable's own name.
+func displayName(exe string) string {
+	if exe == "" {
+		return ""
+	}
+	parts := strings.Split(filepath.Clean(exe), "/")
+	for _, c := range parts[:len(parts)-1] {
+		if len(c) > len(".app") && strings.EqualFold(c[len(c)-len(".app"):], ".app") {
+			return c[:len(c)-len(".app")]
+		}
+	}
+	return filepath.Base(exe)
+}
+
+// Name returns a name to show for a running owner: the app it belongs to,
+// else the program's own name, else the owner string itself. It is for
+// display only and never decides anything.
+func (s Set) Name(owner string) string {
+	key := owner
+	if strings.HasPrefix(owner, "/") {
+		key = filepath.Clean(owner)
+	}
+	if n, ok := s.names[strings.ToLower(key)]; ok && n != "" {
+		return n
+	}
+	if strings.HasPrefix(owner, "/") {
+		if r, err := filepath.EvalSymlinks(key); err == nil {
+			if n, ok := s.names[strings.ToLower(r)]; ok && n != "" {
+				return n
+			}
+		}
+	}
+	return owner
 }
 
 // Running reports whether any owner runs in the snapshot, and which one.

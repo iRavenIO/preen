@@ -1,7 +1,7 @@
 # Preen: foundation design
 
 Date: 2026-11-11
-Status: design agreed section by section, not yet implemented
+Status: part 1 built. Sections 5 to 9 and 11 were widened on 2026-11-13 (section 17)
 Covers: part 1 (core engine and command line) and part 2 (app window and Cleanup module)
 
 ## 1. Goal
@@ -9,6 +9,10 @@ Covers: part 1 (core engine and command line) and part 2 (app window and Cleanup
 A Mac cleaner with the structure of CleanMyMac, built for a developer's machine. It keeps the familiar
 flow (a sidebar of modules, each one scan, results, review, clean) and adds what generic cleaners
 handle poorly: developer caches, virtual machines and containers, and local AI models.
+
+The purpose is to free storage, and later memory. Each module is meant to reach as far as the
+matching CleanMyMac module on the same Mac. A rule that makes Preen find or offer clearly less is a
+gap to close. Reach is widened by offering more items, never by weakening a check on an item.
 
 On the reference machine (16 GB RAM, data volume 92% full) only about 6 GB is ordinary regenerable
 cache. The large items are a 64 GB VM disk, about 26 GB of simulator runtimes, 11 GB of VM bundles
@@ -107,7 +111,9 @@ Fields:
 - `paths`, with `~` and limited globs.
 - `risk`: `safe`, `review` or `never-auto`.
 - `remove`: `delete` or `trash`.
-- `owners`: bundle ids or absolute executable paths. The item is skipped while any of them runs.
+- `owners`: bundle ids or absolute executable paths. While any of them runs the item stays listed,
+  is marked "quit <app> to clean" and is refused by the plan. Declaring owners never removes an
+  item from the list.
 - Optional detectors, such as a marker file that must exist next to a folder before it is accepted.
 
 Risk levels:
@@ -137,11 +143,17 @@ followed by a fallback delete.
 ## 6. Scan, plan, execute
 
 1. Scan. The engine streams found items. Each item has an id, path, rule id, group, risk,
-   whether it is preselected, size on disk, nominal size, last-used date and a `partial` flag.
-2. Plan. The front end sends a selection of item ids. The engine checks each item and returns a plan
+   whether it is preselected, size on disk, nominal size, last-used date, a `partial` flag and a
+   `blocked` reason with the name of what blocks it.
+2. Suggest. Every finding is listed with its size under its group. Nothing found is hidden. An item
+   is preselected only when it is `safe`, fully read and not blocked.
+3. Select. The person ticks and unticks items or whole groups. The window does it with checkboxes,
+   the command line with selectors (section 8). Both end as a list of item ids.
+4. Plan. The front end sends the selected item ids. The engine checks each item and returns a plan
    with an id, the accepted items and the rejected items with reasons.
-3. Execute. The front end sends "run plan X". There is no request that takes a path to remove.
-4. Log. Every action and its result is appended to the operations log.
+5. Execute. The front end sends "run plan X". There is no request that takes a path to remove.
+6. Report. What was removed, how much space came back, what was refused and why. Every action and
+   its result is also appended to the operations log.
 
 Lifecycle:
 
@@ -159,6 +171,17 @@ Lifecycle:
 
 Partial items. An item is `partial` if its rule's folder, or any entry inside the item, could not
 be read. Partial items are shown with their known size and are rejected at plan time.
+
+Blocked items. At the start of a scan the engine takes one list of the user's running processes.
+An item whose owner is in it is listed with `blocked: owner-running` and the app's name, so the
+front end can show "quit <app> to clean". If the process list could not be read in full and no
+owner was seen running, the item is `blocked: owner-unknown`. The mark is only for display: the
+plan and the executor ask again and decide (section 7).
+
+Groups. A scan also reports every group of the scanned modules, including those with nothing in
+them: item count, total size, preselected size, and a state. The state is `ok`, `empty`, or
+`no-access` when the group's folder could not be opened for lack of permission. A group that
+cannot be read is shown as such, with the way to grant access. It never just shows nothing.
 
 Sizes. Sizes are allocated size on disk, not logical size, so a sparse VM disk shows what it really
 occupies. They are estimates of what removal frees: files that share blocks with a copy elsewhere
@@ -191,10 +214,13 @@ Mail downloads (section 11) live in Mail's sandbox container, outside `~/Library
 
 Ignore lists. The plan rejects any item that equals, sits inside or contains an ignored path.
 
-Running owners. An item is skipped while one of its owners runs. Owners are matched by bundle id or
-absolute executable path, never by process name, against all processes of the current user. For a
-generic item named after a bundle id (such as `~/Library/Caches/<bundle id>`), that bundle id is the
-owner. The check runs at plan time and again immediately before each item.
+Running owners. An item is not removed while one of its owners runs. It stays in the results, marked
+"quit <app> to clean" (section 6), and the plan refuses it with that reason until the app is
+closed. Preen never quits an app itself. Owners are matched by bundle id or absolute executable
+path, never by process name, against all processes of the current user. For a generic item named
+after a bundle id (such as `~/Library/Caches/<bundle id>`), that bundle id is the owner. An item
+with no known owner is offered like any other; a missing owner is no reason to hide or refuse it.
+The check runs at plan time and again immediately before each item.
 
 Removal mechanics:
 
@@ -225,12 +251,17 @@ reported as failed with its place in the Trash, and can be put back.
 
 Confirmation:
 
-- The command line is a dry run unless `--apply` is passed. `--apply` alone removes only `safe` items.
-- A `review` item is removed only when named by item id, or by an exact path that matches one
-  scanned item. A path that is an ancestor of scanned items names nothing.
+- The command line is a dry run unless `--apply` is passed. `--apply` alone removes only the
+  preselected items, which are all `safe`.
+- A `review` item is removed only when the person selected it: a ticked checkbox in the window, or
+  on the command line its item id, an exact path that matches one scanned item, its rule id, its
+  group, or `--all`. A path that is an ancestor of scanned items names nothing. A selector that
+  names no rule or group of the catalogue stops the command before anything runs.
+- Selecting never weakens a check. A selected item that is partial, blocked, ignored or protected
+  is refused by the plan and shown with the reason.
 - A `never-auto` item additionally needs confirmation for that single item: an interactive yes on
   the command line, or `confirmed: true` for that item in the plan request. The engine rejects a
-  `never-auto` item without it.
+  `never-auto` item without it. No selector, `--all` included, confirms anything.
 - `review` and `never-auto` items go to the Trash so they can be restored. Only `safe` items are
   deleted directly, with the one exception of the Trash group (section 11).
 
@@ -241,13 +272,30 @@ builds have no setting, environment variable or request that changes where paths
 
 | Command | What it does |
 |---|---|
-| `preen scan [module]` | Scan and print findings; `--json` for scripts |
-| `preen clean [module]` | Dry run by default; `--apply` removes |
+| `preen scan [module]` | Scan and print every group and finding; `--json` for scripts |
+| `preen clean [module]` | Scan, select, plan, run. Dry run by default; `--apply` removes |
 | `preen rules` | List catalogue entries |
 | `preen ignore add/remove/list` | Manage ignore lists |
 | `preen log` | Show the operations log |
-| `preen doctor` | Report Full Disk Access status and versions |
+| `preen doctor` | Report versions, Full Disk Access, and whether each location that needs it can be read |
 | `preen serve` | Engine mode for the app |
+
+Selecting on the command line. `preen clean` starts from the preselected items, the way the window
+opens, then adds and removes:
+
+| Flag | Effect |
+|---|---|
+| (none) | everything safe: the preselected items |
+| `--all` | everything listed |
+| `--group <id>` | every item of that group |
+| `--rule <id>` | every item of that rule |
+| `--item <id or exact path>` | that one item |
+| `--none` | start from nothing instead of the preselected items |
+| `--except-group`, `--except-rule`, `--except-item` | untick; applied after all additions |
+
+All but `--all` and `--none` can be repeated. `preen scan` prints the id of each group and the rule
+ids in it, so they can be named. The result of `clean` lists what was removed, what was refused and
+why, the space freed, and with `--apply` the free space measured before and after.
 
 ## 9. App and engine protocol
 
@@ -260,8 +308,9 @@ One JSON object per line on the child process's stdin and stdout.
   says so, since the bundled engine should always match.
 - `scan` names one or more modules and starts one scan session. The engine may scan the named
   modules at the same time.
-- `item` carries the fields listed in section 6. The app shows preselection and grouping from these
-  fields and does not compute them.
+- `item` carries the fields listed in section 6. The app shows preselection, blocking and grouping
+  from these fields and does not compute them.
+- `scan_done` carries the notes and the group list of section 6.
 - `plan` carries item ids, and `confirmed: true` per `never-auto` item.
 - `execute` carries a plan id and `dry_run`. A dry run performs every check and reports what would
   happen without removing anything.
@@ -308,10 +357,36 @@ User-level only. No admin password.
 | Mail downloads | `review` |
 | iOS device backups | `never-auto` |
 
-Trash is `review`, never preselected, and is not touched by a plain `preen clean --apply`. Otherwise
-the next cleanup would permanently delete items this tool moved there to keep them restorable.
-Emptying it is the one case where a `review` entry deletes directly, since the Trash cannot be
-moved to the Trash.
+Every group is listed in the results, also when it is empty or cannot be read. Only the `safe`
+groups are preselected. Nothing found is hidden.
+
+User caches. Every entry directly inside `~/Library/Caches` is an item, whether or not anything is
+known about its owner. Entries with a known owner are offered too. While the owner runs the item
+is shown as "quit <app> to clean" and refused (section 7). Browser caches are the same folders
+under their own group with declared owners.
+
+Trash. Each entry of `~/.Trash` is an item with its real size. The group is `review`, never
+preselected, and is not touched by a plain `preen clean --apply`. Otherwise the next cleanup would
+permanently delete items this tool moved there to keep them restorable. Selecting the group, or
+`--all`, empties it. Emptying is the one case where a `review` entry deletes directly, since the
+Trash cannot be moved to the Trash. Only items seen by the scan are removed, so something moved
+to the Trash during the same run stays there.
+
+Reading the Trash needs Full Disk Access. Without it the group shows `no-access`, and the scan and
+`preen doctor` say in plain words that the Trash could not be read and how to grant access:
+System Settings, Privacy & Security, Full Disk Access, switch on the app that runs Preen (the
+terminal for the command line), then start that app again.
+
+Trash folders on other mounted volumes (`/Volumes/<name>/.Trashes/<uid>`) are not covered in this
+version. The engine works only inside the home folder, on the home folder's volume: patterns start
+at `~`, the protected-path lists are written for the home, and the scanner does not cross volumes.
+Opening that up is a change to the safety packages and gets its own step. Until then a scan that
+includes the Trash group adds a note naming each other mounted volume whose Trash was not looked at.
+
+User logs, crash and diagnostic reports, old installers, Mail downloads and iOS backups follow the
+same principle: all of it is listed, only the `safe` part is preselected. The installers group
+holds disk images and packages in Downloads that are older than 30 days. A newer one is not a
+finding of this group.
 
 Reading `~/Downloads` makes macOS show its own consent prompt for that folder when the app lacks
 Full Disk Access. The installers group is therefore scanned only after the user starts a scan, never
@@ -387,6 +462,10 @@ Answered by the step 0 experiments of part 1 (2026-11-13, macOS 26.5.2, Apple Si
   - `O_NOFOLLOW_ANY` refuses a path with a link in any component (`ELOOP`). It is used when a rule's
     folder is resolved and opened.
 
+- Trash without access. With no Full Disk Access, opening `~/.Trash` fails with `EPERM`
+  ("Operation not permitted"), and so do the Mail downloads and iOS backup folders (seen on the
+  reference Mac, 2026-11-13). The scanner reports that as `no-access`, apart from other read errors.
+
 Still to verify:
 
 - A child process started by the app inherits the app's Full Disk Access grant; the standalone
@@ -394,6 +473,33 @@ Still to verify:
 - The exact paths in every catalogue entry. Each is checked on a real machine before it ships
   (part 1, step 4).
 - Creation time through the bulk attribute call was not tested. The scanner does not rely on it.
+
+## 17. Decisions taken from CleanMyMac's behaviour
+
+Where the design was open, the question was settled by what CleanMyMac does, unless that would
+break a rule of section 7. Behaviour and structure only; no name, wording, artwork or code.
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| A cache belongs to an app that is running | Asks to quit the app (browsers, Electron and JetBrains apps), cleans, then reopens it. What it shows when the person declines is not documented | Never quits an app. The item stays listed, marked "quit <app> to clean", and the plan refuses it until the app is closed. Owner's decision, and the safer of the two | https://macpaw.com/support/cleanmymac/knowledgebase/safety-database |
+| A cache folder with no known owner | Offers user caches broadly as data that apps rebuild; all selected except Gradle | Every entry of `~/Library/Caches` is offered, `safe` and preselected, owner known or not | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk-cleanup-list |
+| A cache of a background agent that cannot be quit (such as `com.apple.Spotlight`) | Not documented | Treated like any running owner: listed, marked, refused. About 50 MB on the reference Mac. The running-owner rule wins over reach | none found |
+| How the Trash is listed | Individual files (version 5); one entry per bin in the older version | One item per entry of `~/.Trash` | https://macpaw.com/support/cleanmymac/knowledgebase/trash-bins |
+| Trash on external and other volumes | Included | Not covered in this version (section 11); the scan says so in a note per volume | https://macpaw.com/support/cleanmymac-x/knowledgebase/trash-bins |
+| Is the Trash selected by default | Yes | No. `review`, never preselected, because Preen moves `review` items there to keep them restorable. Selected with `--group trash` or `--all` | https://macpaw.com/support/cleanmymac/knowledgebase/trash-bins |
+| The Trash cannot be read without Full Disk Access | Sends the person to System Settings; no message inside the results is documented | The group shows `no-access`; scan and doctor say so and say how to grant it | https://macpaw.com/support/cleanmymac/knowledgebase/full-disk-access |
+| How selecting works | A whole group or single items, Select All, Deselect All, and a default selection. Cleaning from the summary takes the default selection | The same: `--group`, `--rule`, `--item`, `--all`, `--none`, the `--except` flags, and the preselected items by default | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk |
+| Items that are partial or blocked | Not documented | Listed, not preselected, refused by the plan with the reason | none found |
+| Disk images and installers in Downloads | "Unused Disk Images" in the older version, never selected by default, no documented age rule. Version 5 moved Downloads to a separate tool that selects nothing | `review`, never preselected, only those older than 30 days | https://macpaw.com/support/cleanmymac-x/knowledgebase/system-junk |
+| iOS device backups | All selected except the most recent | `never-auto`: listed, never preselected, each one confirmed on its own. The confirmation rule wins | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk-cleanup-list |
+| What the report shows | A log with amounts per kind and a way to review what remains | What was removed, what was refused and why, space freed, and free space before and after | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk |
+
+Reach compared with CleanMyMac's own list for this module (system-junk-cleanup-list, same site).
+Covered now: user cache files, user log files, iOS device backups, Trash. Arrive with the root
+helper in part 5: system cache files, system log files, document versions, deleted users. Arrive
+with part 3: Xcode junk. Left out for good by section 2: language files, universal binaries. Open
+gap: broken preferences and broken login items. Both are a few kilobytes, finding them means
+reading file contents, which the scanner does not do, and login items belong to part 6.
 
 ## Appendix: feature list for later parts
 

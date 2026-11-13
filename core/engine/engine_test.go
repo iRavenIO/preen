@@ -49,7 +49,10 @@ type fakes struct {
 	mu        sync.Mutex
 	running   map[string]bool
 	snapshots int // process snapshots taken for plans
-	planCalls int // owner questions answered for plans
+	scanSnaps int // process snapshots taken for scans
+	scanErr   error
+	names     map[string]string // display names of running owners
+	planCalls int               // owner questions answered for plans
 	execCalls int
 	snapErr   error
 }
@@ -67,18 +70,30 @@ func (f *fakes) seams() seams {
 	return seams{
 		trash: trash.Default(),
 		now:   func() time.Time { return time.Now() },
-		planOwners: func() (func([]string) (bool, string, error), error) {
+		scanOwners: func() (scanner.OwnerCheck, error) {
+			f.mu.Lock()
+			f.scanSnaps++
+			f.mu.Unlock()
+			if f.scanErr != nil {
+				return scanner.OwnerCheck{}, f.scanErr
+			}
+			return scanner.OwnerCheck{Running: f.ask, Name: func(o string) string { return f.names[o] }}, nil
+		},
+		planOwners: func() (scanner.OwnerCheck, error) {
 			f.mu.Lock()
 			f.snapshots++
 			f.mu.Unlock()
 			if f.snapErr != nil {
-				return nil, f.snapErr
+				return scanner.OwnerCheck{}, f.snapErr
 			}
-			return func(o []string) (bool, string, error) {
-				f.mu.Lock()
-				f.planCalls++
-				f.mu.Unlock()
-				return f.ask(o)
+			return scanner.OwnerCheck{
+				Running: func(o []string) (bool, string, error) {
+					f.mu.Lock()
+					f.planCalls++
+					f.mu.Unlock()
+					return f.ask(o)
+				},
+				Name: func(o string) string { return f.names[o] },
 			}, nil
 		},
 		execOwners: func(o []string) (bool, string, error) {
@@ -99,7 +114,7 @@ func newEngine(t *testing.T, f *fakes) *Engine {
 	return e
 }
 
-func newFakes() *fakes { return &fakes{running: map[string]bool{}} }
+func newFakes() *fakes { return &fakes{running: map[string]bool{}, names: map[string]string{}} }
 
 func byPath(items []scanner.Item) map[string]scanner.Item {
 	m := map[string]scanner.Item{}
@@ -272,6 +287,81 @@ func TestSnapshotFailureRejectsItemsWithOwners(t *testing.T) {
 	}
 	if len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonOwnerUnknown {
 		t.Errorf("rejected = %+v", p.Rejected)
+	}
+}
+
+func TestScanMarksBlockedItemsAndPlanSaysQuitTheApp(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Library/Caches/com.example.busy/f"), "busy")
+	put(t, filepath.Join(home, "Library/Caches/com.example.idle/f"), "idle")
+	put(t, filepath.Join(home, "Library/Caches/plain/f"), "plain")
+	f := newFakes()
+	f.running["com.example.busy"] = true
+	f.names["com.example.busy"] = "Busy App"
+	e := newEngine(t, f)
+	sess, p := makePlan(t, e)
+	if f.scanSnaps != 1 {
+		t.Errorf("%d process snapshots for one scan, want 1", f.scanSnaps)
+	}
+	items := byPath(sess.Items())
+	busy := items[filepath.Join(home, "Library/Caches/com.example.busy")]
+	if busy.Blocked != scanner.BlockedOwnerRunning || busy.BlockedBy != "Busy App" || busy.Preselected {
+		t.Errorf("busy = %+v", busy)
+	}
+	for _, n := range []string{"com.example.idle", "plain"} {
+		if it := items[filepath.Join(home, "Library/Caches", n)]; it.Blocked != "" || !it.Preselected {
+			t.Errorf("%s = %+v", n, it)
+		}
+	}
+	if len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonOwnerRunning ||
+		p.Rejected[0].Detail != "quit Busy App to clean (com.example.busy is running)" {
+		t.Errorf("rejected = %+v", p.Rejected)
+	}
+}
+
+func TestScanSnapshotFailureMarksItemsWithOwnersUnknown(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Library/Caches/com.example.tool/f"), "x")
+	put(t, filepath.Join(home, "Library/Logs/plainlog"), "x")
+	f := newFakes()
+	f.scanErr = errors.New("no processes")
+	e := newEngine(t, f)
+	sess, err := e.Scan(context.Background(), []string{"cleanup"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range sess.Items() {
+		want := ""
+		if len(it.Owners) > 0 {
+			want = scanner.BlockedOwnerUnknown
+		}
+		if it.Blocked != want || (want != "" && it.Preselected) {
+			t.Errorf("%s: %+v", it.Path, it)
+		}
+	}
+}
+
+func TestTestBuildNeverReadsTheRealProcessList(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Library/Caches/com.example.tool/f"), "x")
+	restore := SetRunningForTest(map[string]string{"com.example.tool": "Tool"})
+	defer restore()
+	e, err := New(Options{RecordsDir: filepath.Join(t.TempDir(), "r")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.Scan(context.Background(), []string{"cleanup"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := sess.Items()[0]
+	if it.Blocked != scanner.BlockedOwnerRunning || it.BlockedBy != "Tool" {
+		t.Errorf("item = %+v", it)
+	}
+	restore()
+	sess, _ = e.Scan(context.Background(), []string{"cleanup"}, nil)
+	if it := sess.Items()[0]; it.Blocked != "" {
+		t.Errorf("after restore: %+v", it)
 	}
 }
 

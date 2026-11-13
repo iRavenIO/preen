@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
@@ -99,6 +100,11 @@ type opts struct {
 	stdin    string
 	terminal bool
 	fda      string
+	// running says which owners run, with the app's name. Nothing runs by default.
+	running map[string]string
+	// location replaces the folder probe of doctor. By default the real probe
+	// looks at the fake home.
+	location func(path string) string
 }
 
 // runCmd runs preen with a fake home already set, free space and the Full Disk
@@ -111,6 +117,10 @@ func runCmd(t *testing.T, o opts, args ...string) result {
 	a.isTerminal = func(io.Reader) bool { return o.terminal }
 	a.freeSpace = func(string) (int64, int64, error) { return 100_000_000_000, 120_000_000_000, nil }
 	a.probeFDA = func() string { return o.fda }
+	if o.location != nil {
+		a.probeLocation = o.location
+	}
+	defer engine.SetRunningForTest(o.running)()
 	code := a.execute(args)
 	return result{code, out.String(), errb.String()}
 }

@@ -36,7 +36,8 @@ type Options struct {
 type seams struct {
 	trash      trash.Mover
 	now        func() time.Time
-	planOwners func() (func([]string) (bool, string, error), error)
+	scanOwners func() (scanner.OwnerCheck, error)
+	planOwners func() (scanner.OwnerCheck, error)
 	execOwners func([]string) (bool, string, error)
 }
 
@@ -51,12 +52,13 @@ type Engine struct {
 	now      func() time.Time
 
 	execOwners func([]string) (bool, string, error)
-	planOwners func() (func([]string) (bool, string, error), error)
+	planOwners func() (scanner.OwnerCheck, error)
 
 	// planMu serialises Plan calls, because each one has its own process
-	// snapshot, kept in snapOwners while Make runs.
+	// snapshot, kept in snapOwners and snapName while Make runs.
 	planMu     sync.Mutex
 	snapOwners func([]string) (bool, string, error)
+	snapName   func(string) string
 
 	mu       sync.Mutex
 	scanning map[string]int  // module -> scans in progress
@@ -68,7 +70,19 @@ type Engine struct {
 // dependencies. A catalogue that fails its checks is an error.
 func New(o Options) (*Engine, error) { return build(o, seams{}) }
 
+// realOwners takes one snapshot of the user's processes and answers owner
+// questions from it.
+func realOwners() (scanner.OwnerCheck, error) {
+	snap, err := procs.Snapshot()
+	if err != nil {
+		return scanner.OwnerCheck{}, err
+	}
+	set := procs.NewSet(snap)
+	return scanner.OwnerCheck{Running: set.Running, Name: set.Name}, nil
+}
+
 func build(o Options, s seams) (*Engine, error) {
+	hookSeams(&s)
 	cat, err := catalogue.Default()
 	if err != nil {
 		return nil, fmt.Errorf("engine: catalogue: %w", err)
@@ -88,24 +102,29 @@ func build(o Options, s seams) (*Engine, error) {
 		trash: s.trash, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners,
 		scanning: map[string]int{},
 	}
+	scanOwners := s.scanOwners
 	if e.trash == nil {
 		e.trash = trash.Default()
 	}
 	if e.now == nil {
 		e.now = time.Now
 	}
+	if scanOwners == nil {
+		scanOwners = realOwners
+	}
 	if e.planOwners == nil {
-		e.planOwners = plan.SnapshotOwners
+		e.planOwners = realOwners
 	}
 	if e.execOwners == nil {
 		// A fresh process snapshot on every call.
 		e.execOwners = procs.Running
 	}
-	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
 		Ignored:    store.AllIgnored,
 		Owners:     e.owners,
+		OwnerName:  e.ownerName,
 		NewChecker: paths.NewChecker,
 		Now:        e.now,
 	})
@@ -123,6 +142,14 @@ func (e *Engine) owners(o []string) (bool, string, error) {
 		return false, "", errors.New("engine: no process snapshot")
 	}
 	return e.snapOwners(o)
+}
+
+// ownerName is the display name the planner uses, from the same snapshot.
+func (e *Engine) ownerName(o string) string {
+	if e.snapName == nil {
+		return ""
+	}
+	return e.snapName(o)
 }
 
 // Catalogue returns the loaded catalogue.
@@ -176,14 +203,18 @@ func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.I
 func (e *Engine) Plan(req plan.Request) (*plan.Plan, error) {
 	e.planMu.Lock()
 	defer e.planMu.Unlock()
-	check, err := e.planOwners()
-	if err != nil {
+	oc, err := e.planOwners()
+	check := oc.Running
+	if err != nil || check == nil {
+		if err == nil {
+			err = errors.New("engine: no owner check")
+		}
 		// Without a snapshot no owner can be ruled out: every item that has
 		// owners is rejected as owner-unknown.
 		check = func([]string) (bool, string, error) { return false, "", err }
 	}
-	e.snapOwners = check
-	defer func() { e.snapOwners = nil }()
+	e.snapOwners, e.snapName = check, oc.Name
+	defer func() { e.snapOwners, e.snapName = nil, nil }()
 
 	p, err := e.planner.Make(req)
 	if err != nil {

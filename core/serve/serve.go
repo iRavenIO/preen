@@ -341,7 +341,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 		return
 	}
 
-	done := scanDoneEvent{Type: "scan_done", RequestID: id, State: "finished", Notes: []noteBody{}}
+	done := scanDoneEvent{Type: "scan_done", RequestID: id, State: "finished", Notes: []noteBody{}, Groups: []groupBody{}}
 	if cancelled {
 		done.State = "cancelled"
 	}
@@ -349,6 +349,10 @@ func (s *server) doScan(ctx context.Context, req request) {
 		done.Session = sess.ID()
 		for _, n := range sess.Notes() {
 			done.Notes = append(done.Notes, noteBody{Rule: n.RuleID, Path: n.Path, Reason: n.Reason})
+		}
+		for _, g := range sess.Groups() {
+			done.Groups = append(done.Groups, groupBody{ID: g.ID, Rules: g.Rules, Items: g.Items, Size: g.Size,
+				Selected: g.Selected, SelectedSize: g.SelectedSize, State: g.State})
 		}
 	}
 	if home, herr := s.home(); herr != nil {
@@ -366,6 +370,7 @@ func itemOf(it scanner.Item) itemBody {
 		ID: it.ID, Path: it.Path, Rule: it.RuleID, Module: it.Module, Group: it.Group, Title: it.Title,
 		Risk: string(it.Risk), Remove: string(it.Remove), Preselected: it.Preselected,
 		SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize, Partial: it.Partial,
+		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
 	}
 	if !it.LastUsed.IsZero() {
 		t := it.LastUsed.UTC().Format(time.RFC3339)

@@ -3,3 +3,6 @@ Go: VALUE
 macOS: VALUE
 Architecture: VALUE
 Full Disk Access: unknown
+Trash:              not present
+Mail downloads:     not present
+iOS device backups: readable

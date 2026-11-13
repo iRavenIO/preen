@@ -1,0 +1,6 @@
+# An item whose owner runs is listed with blocked and blocked_by, is not preselected,
+# and the plan refuses it with the name of the app.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["cleanup"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN"}

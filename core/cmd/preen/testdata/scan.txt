@@ -1,15 +1,31 @@
-Old installers and disk images: 1 item, 20.5 kB
+Browser caches [browser-caches]: nothing found
+  rules: browser.arc-cache, browser.brave-cache, browser.chrome-cache, browser.edge-cache, browser.firefox-cache, browser.opera-cache, browser.safari-cache, browser.vivaldi-cache
+
+Crash and diagnostic reports [crash-reports]: nothing found
+  rules: cleanup.crash-reports.crashreporter, cleanup.crash-reports.diagnostic
+
+Old installers and disk images [installers]: 1 item, 20.5 kB (selected: 0 items, 0 B)
+  rules: cleanup.installers
   [ ]    20.5 kB  last used DATE  review  $HOME/Downloads/old.dmg
 
-iOS device backups: 1 item, 16.4 kB
+iOS device backups [ios-backups]: 1 item, 16.4 kB (selected: 0 items, 0 B)
+  rules: cleanup.ios-backups
   [ ]    16.4 kB  last used DATE  never-auto  $HOME/Library/Application Support/MobileSync/Backup/ABCD
 
-User caches: 3 items, 28.7 kB
+Mail downloads [mail-downloads]: nothing found
+  rules: cleanup.mail-downloads
+
+Trash [trash]: nothing found
+  rules: cleanup.trash
+
+User caches [user-caches]: 3 items, 28.7 kB (selected: 2 items, 24.6 kB)
+  rules: cleanup.user-caches
   [x]    20.5 kB  last used DATE  safe  $HOME/Library/Caches/plaincache
   [x]     4.1 kB  last used DATE  safe  $HOME/Library/Caches/com.example.tool
-  [x]     4.1 kB  last used DATE  safe  $HOME/Library/Caches/partialcache  partial
+  [-]     4.1 kB  last used DATE  safe  $HOME/Library/Caches/partialcache  partial
 
-User logs: 2 items, 4.1 kB
+User logs [user-logs]: 2 items, 4.1 kB (selected: 2 items, 4.1 kB)
+  rules: cleanup.user-logs
   [x]     4.1 kB  last used DATE  safe  $HOME/Library/Logs/app.log
   [x]        0 B  last used DATE  safe  $HOME/Library/Logs/DiagnosticReports
 

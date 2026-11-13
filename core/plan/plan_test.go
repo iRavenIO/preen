@@ -26,6 +26,9 @@ var t0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 type spec struct {
 	name, risk, remove string
 	owners             []string
+	group              string // default "g"
+	running            bool   // its owners run, so the scan marks the item blocked
+	partial            bool   // part of the item cannot be read
 }
 
 func (s spec) yaml() string {
@@ -38,8 +41,11 @@ func (s spec) yaml() string {
 			s.remove = "trash"
 		}
 	}
-	y := fmt.Sprintf("- id: %s\n  module: cleanup\n  group: g\n  title: T %s\n  paths: [\"~/Library/Caches/%s\"]\n  risk: %s\n  remove: %s\n",
-		s.name, s.name, s.name, s.risk, s.remove)
+	if s.group == "" {
+		s.group = "g"
+	}
+	y := fmt.Sprintf("- id: %s\n  module: cleanup\n  group: %s\n  title: T %s\n  paths: [\"~/Library/Caches/%s\"]\n  risk: %s\n  remove: %s\n",
+		s.name, s.group, s.name, s.name, s.risk, s.remove)
 	if len(s.owners) > 0 {
 		y += "  owners: [" + `"` + strings.Join(s.owners, `", "`) + `"` + "]\n"
 	}
@@ -69,6 +75,7 @@ func newEnv(t *testing.T, specs ...spec) *env {
 	e.owner = func([]string) (bool, string, error) { return false, "", nil }
 
 	var y strings.Builder
+	runs := map[string]bool{}
 	for _, s := range specs {
 		y.WriteString(s.yaml())
 		dir := filepath.Join(home, "Library", "Caches", s.name)
@@ -78,12 +85,40 @@ func newEnv(t *testing.T, specs ...spec) *env {
 		if err := os.WriteFile(filepath.Join(dir, "f"), make([]byte, 100), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		for _, o := range s.owners {
+			if s.running {
+				runs[o] = true
+			}
+		}
+		if s.partial {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads everything")
+			}
+			locked := filepath.Join(dir, "locked")
+			if err := os.MkdirAll(locked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(locked, 0o755) })
+		}
 	}
 	cat, err := catalogue.Load(fstest.MapFS{"e.yaml": &fstest.MapFile{Data: []byte(y.String())}}, catalogue.DefaultOptions())
 	if err != nil {
 		t.Fatalf("catalogue: %v\n%s", err, y.String())
 	}
-	sc := &scanner.Scanner{Catalogue: cat, Now: func() time.Time { return t0 }}
+	sc := &scanner.Scanner{Catalogue: cat, Now: func() time.Time { return t0 },
+		Owners: func() (scanner.OwnerCheck, error) {
+			return scanner.OwnerCheck{Running: func(owners []string) (bool, string, error) {
+				for _, o := range owners {
+					if runs[o] {
+						return true, o, nil
+					}
+				}
+				return false, "", nil
+			}}, nil
+		}}
 	e.sess, err = sc.Scan(context.Background(), []string{"cleanup"}, nil)
 	if err != nil || e.sess.State() != scanner.Finished {
 		t.Fatalf("scan: %v %v", err, e.sess.State())
@@ -409,6 +444,29 @@ func TestOwnerRunning(t *testing.T) {
 	e.owner = func(o []string) (bool, string, error) { return true, o[0], nil }
 	r := wantRejected(t, e.mustMake([]string{"a"}), ReasonOwnerRunning)
 	if !strings.Contains(r.Detail, "com.example.App") {
+		t.Errorf("detail %q", r.Detail)
+	}
+}
+
+func TestOwnerRunningDetailUsesTheDisplayName(t *testing.T) {
+	e := newEnv(t, spec{name: "a", owners: []string{"com.example.App"}})
+	e.owner = func(o []string) (bool, string, error) { return true, o[0], nil }
+	e.deps.OwnerName = func(o string) string { return map[string]string{"com.example.App": "Example"}[o] }
+	var err error
+	if e.p, err = New(e.deps); err != nil {
+		t.Fatal(err)
+	}
+	r := wantRejected(t, e.mustMake([]string{"a"}), ReasonOwnerRunning)
+	if r.Detail != "quit Example to clean (com.example.App is running)" {
+		t.Errorf("detail %q", r.Detail)
+	}
+	// With no name known the old wording stays.
+	e.deps.OwnerName = func(string) string { return "" }
+	if e.p, err = New(e.deps); err != nil {
+		t.Fatal(err)
+	}
+	r = wantRejected(t, e.mustMake([]string{"a"}), ReasonOwnerRunning)
+	if r.Detail != "com.example.App is running" {
 		t.Errorf("detail %q", r.Detail)
 	}
 }

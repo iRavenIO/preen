@@ -291,3 +291,43 @@ func TestReplacedBundle(t *testing.T) {
 		t.Error("replaced bundle not matched by id")
 	}
 }
+
+func TestName(t *testing.T) {
+	s := NewSet(Snap{Procs: []Process{
+		{PID: 1, Exe: "/Applications/Firefox.app/Contents/MacOS/firefox", BundleIDs: []string{"org.mozilla.firefox"}},
+		{PID: 2, Exe: "/Applications/Big.app/Contents/Frameworks/Helper.app/Contents/MacOS/helper",
+			BundleIDs: []string{"com.example.helper", "com.example.big"}},
+		{PID: 3, Exe: "/usr/local/bin/plain-tool"},
+	}})
+	for _, tt := range []struct{ owner, want string }{
+		{"org.mozilla.firefox", "Firefox"},
+		{"ORG.Mozilla.Firefox", "Firefox"},
+		{"/Applications/Firefox.app/Contents/MacOS/firefox", "Firefox"},
+		{"com.example.helper", "Big"}, // the outermost .app wins
+		{"/usr/local/bin/plain-tool", "plain-tool"},
+		{"com.example.notrunning", "com.example.notrunning"},
+		{"/not/running", "/not/running"},
+	} {
+		if got := s.Name(tt.owner); got != tt.want {
+			t.Errorf("Name(%q) = %q, want %q", tt.owner, got, tt.want)
+		}
+	}
+	ok, who, err := s.Running([]string{"org.mozilla.firefox"})
+	if err != nil || !ok || who != "org.mozilla.firefox" {
+		t.Errorf("Running changed: %v %q %v", ok, who, err)
+	}
+}
+
+func TestDisplayName(t *testing.T) {
+	for exe, want := range map[string]string{
+		"/Applications/Firefox.app/Contents/MacOS/firefox": "Firefox",
+		"/Applications/X.APP/Contents/MacOS/x":             "X",
+		"/usr/bin/tool":                                    "tool",
+		"/a/.app/b":                                        "b", // ".app" alone is no bundle name
+		"":                                                 "",
+	} {
+		if got := displayName(exe); got != want {
+			t.Errorf("displayName(%q) = %q, want %q", exe, got, want)
+		}
+	}
+}

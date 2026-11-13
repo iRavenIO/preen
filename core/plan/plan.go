@@ -92,6 +92,9 @@ type Deps struct {
 	Owners     func(owners []string) (running bool, who string, err error)
 	NewChecker func() (*paths.Checker, error)
 	Now        func() time.Time
+	// OwnerName, when set, gives the name to show for a running owner. It
+	// only words the rejection and never decides anything.
+	OwnerName func(owner string) string
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -282,6 +285,11 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		case err != nil:
 			return rej(ReasonOwnerUnknown, "could not tell whether the owners run: %v", err)
 		case running:
+			if p.d.OwnerName != nil {
+				if name := p.d.OwnerName(who); name != "" {
+					return rej(ReasonOwnerRunning, "quit %s to clean (%s is running)", name, who)
+				}
+			}
 			return rej(ReasonOwnerRunning, "%s is running", who)
 		}
 	}

@@ -5,13 +5,12 @@ Dry run: nothing is removed. Add --apply to clean.
   would delete  -                        0 B  $HOME/Library/Logs/DiagnosticReports
   would delete  -                     4.1 kB  $HOME/Library/Logs/app.log
 
-Rejected
-  partial            $HOME/Library/Caches/partialcache  (part of the item could not be read)
-
 Would delete: 4 items, 28.7 kB freed
 Would move to the Trash: 0 items, 0 B freed when the Trash is emptied
 Skipped: 0
 Failed: 0
-Rejected: 1
+Rejected: 0
+
+Not selected: 1 item, 4.1 kB, partial or with a running app. preen scan shows why.
 
 Dry run: nothing was removed.

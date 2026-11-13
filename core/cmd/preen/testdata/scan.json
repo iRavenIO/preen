@@ -21,7 +21,9 @@
       "is_link": false,
       "owners": [
         "old.dmg"
-      ]
+      ],
+      "blocked": "",
+      "blocked_by": ""
     },
     {
       "id": "ID",
@@ -38,7 +40,9 @@
       "last_used": "TIME",
       "partial": false,
       "is_link": false,
-      "owners": []
+      "owners": [],
+      "blocked": "",
+      "blocked_by": ""
     },
     {
       "id": "ID",
@@ -55,7 +59,9 @@
       "last_used": "TIME",
       "partial": false,
       "is_link": false,
-      "owners": []
+      "owners": [],
+      "blocked": "",
+      "blocked_by": ""
     },
     {
       "id": "ID",
@@ -74,7 +80,9 @@
       "is_link": false,
       "owners": [
         "com.example.tool"
-      ]
+      ],
+      "blocked": "",
+      "blocked_by": ""
     },
     {
       "id": "ID",
@@ -85,13 +93,15 @@
       "title": "User caches",
       "risk": "safe",
       "remove": "delete",
-      "preselected": true,
+      "preselected": false,
       "size_on_disk": 4096,
       "nominal_size": 4096,
       "last_used": "TIME",
       "partial": true,
       "is_link": false,
-      "owners": []
+      "owners": [],
+      "blocked": "",
+      "blocked_by": ""
     },
     {
       "id": "ID",
@@ -110,7 +120,9 @@
       "is_link": false,
       "owners": [
         "app.log"
-      ]
+      ],
+      "blocked": "",
+      "blocked_by": ""
     },
     {
       "id": "ID",
@@ -127,7 +139,115 @@
       "last_used": "TIME",
       "partial": false,
       "is_link": true,
-      "owners": []
+      "owners": [],
+      "blocked": "",
+      "blocked_by": ""
+    }
+  ],
+  "groups": [
+    {
+      "id": "browser-caches",
+      "title": "Browser caches",
+      "rules": [
+        "browser.arc-cache",
+        "browser.brave-cache",
+        "browser.chrome-cache",
+        "browser.edge-cache",
+        "browser.firefox-cache",
+        "browser.opera-cache",
+        "browser.safari-cache",
+        "browser.vivaldi-cache"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "crash-reports",
+      "title": "Crash and diagnostic reports",
+      "rules": [
+        "cleanup.crash-reports.crashreporter",
+        "cleanup.crash-reports.diagnostic"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "installers",
+      "title": "Old installers and disk images",
+      "rules": [
+        "cleanup.installers"
+      ],
+      "items": 1,
+      "size": 20480,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "ok"
+    },
+    {
+      "id": "ios-backups",
+      "title": "iOS device backups",
+      "rules": [
+        "cleanup.ios-backups"
+      ],
+      "items": 1,
+      "size": 16384,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "ok"
+    },
+    {
+      "id": "mail-downloads",
+      "title": "Mail downloads",
+      "rules": [
+        "cleanup.mail-downloads"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "trash",
+      "title": "Trash",
+      "rules": [
+        "cleanup.trash"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "user-caches",
+      "title": "User caches",
+      "rules": [
+        "cleanup.user-caches"
+      ],
+      "items": 3,
+      "size": 28672,
+      "selected": 2,
+      "selected_size": 24576,
+      "state": "ok"
+    },
+    {
+      "id": "user-logs",
+      "title": "User logs",
+      "rules": [
+        "cleanup.user-logs"
+      ],
+      "items": 2,
+      "size": 4096,
+      "selected": 2,
+      "selected_size": 4096,
+      "state": "ok"
     }
   ],
   "notes": [

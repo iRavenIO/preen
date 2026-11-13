@@ -40,14 +40,7 @@
       "dry_run": true
     }
   ],
-  "rejections": [
-    {
-      "item": "ID",
-      "path": "$HOME/Library/Caches/partialcache",
-      "reason": "partial",
-      "detail": "part of the item could not be read"
-    }
-  ],
+  "rejections": [],
   "summary": {
     "deleted": 4,
     "trashed": 0,
@@ -55,5 +48,8 @@
     "failed": 0,
     "freed_bytes": 28672,
     "trashed_bytes": 0
-  }
+  },
+  "left_out": 1,
+  "left_out_bytes": 4096,
+  "no_access": []
 }

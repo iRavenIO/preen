@@ -36,6 +36,13 @@ const (
 	fdaUnknown = "unknown"
 )
 
+// Answers of the location probe.
+const (
+	locReadable    = "readable"
+	locNotReadable = "not readable"
+	locNotPresent  = "not present"
+)
+
 // app is what every command works with. Tests replace the fields they need.
 type app struct {
 	newEngine  func() (*engine.Engine, error)
@@ -46,6 +53,9 @@ type app struct {
 	isTerminal func(io.Reader) bool
 	// probeFDA reports fdaGranted, fdaDenied or fdaUnknown.
 	probeFDA func() string
+	// probeLocation reports locReadable, locNotReadable or locNotPresent for
+	// a folder, by opening it for listing.
+	probeLocation func(path string) string
 	// freeSpace returns the free space of the volume that holds path.
 	freeSpace func(path string) (raw, withPurgeable int64, err error)
 	ctx       context.Context
@@ -77,15 +87,16 @@ func usageErr(format string, args ...any) error {
 
 func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 	return &app{
-		newEngine:  func() (*engine.Engine, error) { return engine.New(engine.Options{}) },
-		stdin:      stdin,
-		stdout:     stdout,
-		stderr:     stderr,
-		version:    version,
-		isTerminal: stdinIsTerminal,
-		probeFDA:   probeFullDiskAccess,
-		freeSpace:  disk.Free,
-		ctx:        context.Background(),
+		newEngine:     func() (*engine.Engine, error) { return engine.New(engine.Options{}) },
+		stdin:         stdin,
+		stdout:        stdout,
+		stderr:        stderr,
+		version:       version,
+		isTerminal:    stdinIsTerminal,
+		probeFDA:      probeFullDiskAccess,
+		probeLocation: probeLocation,
+		freeSpace:     disk.Free,
+		ctx:           context.Background(),
 	}
 }
 
@@ -115,6 +126,23 @@ func probeFullDiskAccess() string {
 		return fdaDenied
 	}
 	return fdaUnknown
+}
+
+// probeLocation opens a folder for listing and closes it at once. It never
+// reads a file.
+func probeLocation(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return locNotPresent
+		}
+		return locNotReadable
+	}
+	defer f.Close()
+	if _, err := f.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+		return locNotReadable
+	}
+	return locReadable
 }
 
 func (a *app) engine() (*engine.Engine, error) {

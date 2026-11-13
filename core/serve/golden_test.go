@@ -107,7 +107,7 @@ func (g *golden) norm(v any) any {
 	case map[string]any:
 		for k, e := range x {
 			switch k {
-			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes":
+			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size":
 				if f, ok := e.(float64); ok && f > 0 {
 					x[k] = "$SIZE"
 					continue
@@ -328,6 +328,27 @@ func TestGoldenNeverAutoNeedsConfirmation(t *testing.T) {
 	}
 	if !exists(filepath.Join(home, ".Trash/device1/Manifest.db")) {
 		t.Error("the backup is not in the Trash")
+	}
+}
+
+func busyTree(home string) {
+	for _, rel := range []string{"Library/Caches/com.example.tool/f", "Library/Logs/a.log"} {
+		p := filepath.Join(home, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("data"), 0o644)
+	}
+}
+
+// An item whose app runs is listed, marked blocked, left out of the
+// preselected ones and refused by the plan.
+func TestGoldenBlockedItem(t *testing.T) {
+	defer engine.SetRunningForTest(map[string]string{"com.example.tool": "Example Tool"})()
+	home := runGolden(t, "blocked", busyTree)
+	if !exists(filepath.Join(home, "Library/Caches/com.example.tool/f")) {
+		t.Error("the item of a running app was removed")
+	}
+	if exists(filepath.Join(home, "Library/Logs/a.log")) {
+		t.Error("a.log was not removed")
 	}
 }
 

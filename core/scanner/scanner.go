@@ -25,10 +25,26 @@ import (
 // ErrUnknownModule is returned when a scan names a module with no entries.
 var ErrUnknownModule = errors.New("scanner: unknown module")
 
+// OwnerCheck answers questions about running apps from one process snapshot.
+type OwnerCheck struct {
+	// Running reports whether any owner runs, and which one. An error means
+	// it could not be told.
+	Running func(owners []string) (running bool, who string, err error)
+	// Name gives the name to show for a running owner. It may be nil.
+	Name func(owner string) string
+}
+
 // Scanner scans a catalogue. Now defaults to time.Now.
 type Scanner struct {
 	Catalogue *catalogue.Catalogue
 	Now       func() time.Time
+	// Owners is called once at the start of a scan and takes one process
+	// snapshot. With no Owners nothing is marked as blocked. When it fails,
+	// every item that has owners is marked owner-unknown.
+	Owners func() (OwnerCheck, error)
+	// Volumes lists the other mounted volumes, as /Volumes/<name>. The
+	// default looks at /Volumes and, in test builds, finds none.
+	Volumes func() []string
 }
 
 func (sc *Scanner) now() time.Time {
@@ -66,7 +82,7 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 
-	sess := newSession(mods)
+	sess := newSession(mods, entries)
 	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue,
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{}}
 	err := r.scan(entries)
@@ -93,6 +109,10 @@ type run struct {
 	plainHome    string
 	resolvedHome string
 
+	owners    OwnerCheck // set when ownersOn
+	ownersOn  bool
+	ownersErr error // the snapshot failed
+
 	seen  map[string]bool // lower-cased relative paths already offered
 	kept  [][]string      // lower-cased components of this entry's offered items
 	notes map[RuleNote]bool
@@ -112,6 +132,13 @@ func (r *run) scan(entries []catalogue.Entry) error {
 	if r.checker, err = paths.NewChecker(); err != nil {
 		return err
 	}
+	if r.sc.Owners != nil {
+		r.ownersOn = true
+		r.owners, r.ownersErr = r.sc.Owners()
+		if r.ownersErr == nil && r.owners.Running == nil {
+			r.ownersErr = errors.New("scanner: no owner check")
+		}
+	}
 	for _, e := range entries {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -120,7 +147,70 @@ func (r *run) scan(entries []catalogue.Entry) error {
 			return err
 		}
 	}
+	r.noteOtherVolumes(entries)
 	return nil
+}
+
+// noteOtherVolumes says, for each trash rule of the scan, which other
+// mounted volumes were not looked at.
+func (r *run) noteOtherVolumes(entries []catalogue.Entry) {
+	var vols []string
+	for _, e := range entries {
+		if e.Group != catalogue.GroupTrash {
+			continue
+		}
+		if vols == nil {
+			if r.sc.Volumes != nil {
+				vols = r.sc.Volumes()
+			} else {
+				vols = defaultVolumes()
+			}
+			if vols == nil {
+				vols = []string{}
+			}
+		}
+		for _, v := range vols {
+			n := RuleNote{RuleID: e.ID, Path: v, Reason: ReasonOtherVolume}
+			if !r.notes[n] {
+				r.notes[n] = true
+				r.sess.note(n)
+			}
+		}
+	}
+}
+
+// openReason is the note reason for a folder that could not be opened or
+// listed. Only a refusal by the system for lack of permission is no-access.
+func openReason(err error) string {
+	if errors.Is(err, unix.EPERM) {
+		return ReasonNoAccess
+	}
+	return ReasonUnreadable
+}
+
+// markBlocked sets the display mark of an item from the scan's process
+// snapshot. Items without owners are never blocked.
+func (r *run) markBlocked(it *Item) {
+	if !r.ownersOn || len(it.Owners) == 0 {
+		return
+	}
+	if r.ownersErr != nil {
+		it.Blocked = BlockedOwnerUnknown
+		return
+	}
+	running, who, err := r.owners.Running(it.Owners)
+	switch {
+	case err != nil:
+		it.Blocked = BlockedOwnerUnknown
+	case running:
+		it.Blocked = BlockedOwnerRunning
+		it.BlockedBy = who
+		if r.owners.Name != nil {
+			if n := r.owners.Name(who); n != "" {
+				it.BlockedBy = n
+			}
+		}
+	}
 }
 
 func (r *run) note(e catalogue.Entry, rel []string, reason string) {
@@ -178,7 +268,7 @@ func (r *run) scanPattern(e catalogue.Entry, p catalogue.Pattern) error {
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOTDIR):
 			// Nothing there: not worth a note.
 		default:
-			r.note(e, prefix, ReasonUnreadable)
+			r.note(e, prefix, openReason(err))
 		}
 		return nil
 	}
@@ -238,7 +328,7 @@ func (r *run) match(comp, name string) bool {
 func (r *run) walk(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel, rest []string) error {
 	names, err := dir.Names()
 	if err != nil {
-		r.note(e, rel, ReasonUnreadable)
+		r.note(e, rel, openReason(err))
 		return nil
 	}
 	for _, name := range names {
@@ -292,7 +382,7 @@ func (r *run) noteOpenError(e catalogue.Entry, rel []string, err error) {
 		r.note(e, rel, ReasonLink)
 	case errors.Is(err, fs.ErrNotExist):
 	default:
-		r.note(e, rel, ReasonUnreadable)
+		r.note(e, rel, openReason(err))
 	}
 }
 
@@ -347,7 +437,7 @@ func (r *run) offer(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string) e
 		defer sub.Close()
 		children, err := sub.Names()
 		if err != nil {
-			r.note(e, rel, ReasonUnreadable)
+			r.note(e, rel, openReason(err))
 			return nil
 		}
 		for _, c := range children {
@@ -446,13 +536,16 @@ func (r *run) item(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id
 	it := Item{
 		ID: newID(), Session: r.sess.id, Path: full,
 		RuleID: e.ID, Module: e.Module, Group: e.Group, Title: e.Title,
-		Risk: e.Risk, Remove: e.Remove, Preselected: e.Risk == catalogue.RiskSafe,
+		Risk: e.Risk, Remove: e.Remove,
 		SizeOnDisk: use.OnDisk, NominalSize: use.Nominal,
 		Partial:  use.Partial,
 		Owners:   owners(e, name),
 		Identity: id,
 		IsLink:   id.Type == unix.S_IFLNK,
 	}
+	r.markBlocked(&it)
+	// The Trash is never preselected, whatever risk its entry declares.
+	it.Preselected = e.Risk == catalogue.RiskSafe && e.Group != catalogue.GroupTrash && !it.Partial && it.Blocked == ""
 	switch id.Type {
 	case unix.S_IFDIR:
 		it.LastUsed = use.Newest

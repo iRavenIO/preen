@@ -49,22 +49,63 @@ type jsonClean struct {
 	Results    []jsonResult    `json:"results"`
 	Rejections []jsonRejection `json:"rejections"`
 	Summary    jsonSummary     `json:"summary"`
+	// The free space of the volume that holds the home folder, in bytes,
+	// measured around an --apply run. Both are left out in a dry run.
+	FreeBefore *int64 `json:"free_space_before,omitempty"`
+	FreeAfter  *int64 `json:"free_space_after,omitempty"`
+	// LeftOut counts the safe items that were not selected because they are
+	// partial or blocked, and NoAccess names the groups that could not be read.
+	LeftOut      int      `json:"left_out"`
+	LeftOutBytes int64    `json:"left_out_bytes"`
+	NoAccess     []string `json:"no_access"`
+}
+
+// leftOut counts the safe items outside ids that are partial or blocked.
+func leftOut(sess *scanner.Session, ids []string) (n int, bytes int64) {
+	picked := map[string]bool{}
+	for _, id := range ids {
+		picked[id] = true
+	}
+	for _, it := range sess.Items() {
+		if it.Risk != catalogue.RiskSafe || picked[it.ID] {
+			continue
+		}
+		if it.Partial || it.Blocked != "" {
+			n++
+			bytes += it.SizeOnDisk
+		}
+	}
+	return n, bytes
 }
 
 func newCleanCmd(a *app) *cobra.Command {
 	var (
-		apply, asJSON bool
-		items         []string
+		apply, asJSON, all, none bool
+		items, groups, rules     []string
+		exItems, exGroups        []string
+		exRules                  []string
 	)
 	cmd := &cobra.Command{
 		Use:   "clean [module...]",
 		Short: "Clean what a scan finds (a dry run unless --apply)",
 		Long: "Scan the named modules (default: all), select, plan and run.\n\n" +
-			"Without --apply every check is made and nothing is removed.\n" +
-			"All safe items are taken. A review or never-auto item is taken only\n" +
-			"when named by --item, with its exact path. A never-auto item is also\n" +
-			"confirmed one at a time, which needs --apply and a terminal.",
+			"Without --apply every check is made and nothing is removed.\n\n" +
+			"The selection starts from the items a scan marks [x], the safe ones that are fully\n" +
+			"readable and not in use. Then these add to it, and the --except flags take from it:\n" +
+			"  --all            every item listed\n" +
+			"  --none           start from nothing instead\n" +
+			"  --group <id>     every item of a group (ids as scan prints them)\n" +
+			"  --rule <id>      every item of a rule\n" +
+			"  --item <id|path> one item, by id or exact path\n" +
+			"  --except-group, --except-rule, --except-item take items out again\n" +
+			"All but --all and --none can be repeated. A partial item, one whose app is running,\n" +
+			"an ignored or a protected one is refused with its reason, however it was selected.\n" +
+			"A never-auto item is also confirmed one at a time, which needs --apply and a\n" +
+			"terminal; no flag confirms it. The Trash group is emptied only when selected.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if all && none {
+				return usageErr("--all and --none cannot be used together")
+			}
 			e, err := a.engine()
 			if err != nil {
 				return err
@@ -73,19 +114,33 @@ func newCleanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ids, unmatched := plan.Select(sess, plan.Selection{AllSafe: true, Named: items})
+			ids, unmatched := plan.Select(sess, plan.Selection{
+				None: none, All: all, Groups: groups, Rules: rules, Named: items,
+				ExceptGroups: exGroups, ExceptRules: exRules, ExceptNamed: exItems,
+			})
 			if len(unmatched) > 0 {
 				for _, u := range unmatched {
-					fmt.Fprintf(a.stderr, "preen: --item %q names no scanned item (use an item path exactly as scan prints it)\n", u)
+					fmt.Fprintf(a.stderr, "preen: %s\n", unmatchedText(u))
 				}
 				fmt.Fprintln(a.stderr, "preen: nothing was run")
 				return &exitCode{exitUsage, nil}
 			}
 
 			out := jsonClean{Session: sess.ID(), DryRun: !apply,
-				Results: []jsonResult{}, Rejections: []jsonRejection{}}
+				Results: []jsonResult{}, Rejections: []jsonRejection{}, NoAccess: []string{}}
+			out.LeftOut, out.LeftOutBytes = leftOut(sess, ids)
+			for _, g := range sess.Groups() {
+				if g.State == scanner.GroupNoAccess {
+					out.NoAccess = append(out.NoAccess, g.ID)
+				}
+			}
 			var sum executor.Summary
 			sum.DryRun = !apply
+			if apply {
+				if f, err := a.free(); err == nil {
+					out.FreeBefore = &f.Raw
+				}
+			}
 			var execErr error
 			if len(ids) > 0 {
 				confirmed := a.confirm(sess.Item, ids, apply)
@@ -106,6 +161,11 @@ func newCleanCmd(a *app) *cobra.Command {
 				})
 			} else if !asJSON {
 				a.cleanHeader(apply)
+			}
+			if apply {
+				if f, err := a.free(); err == nil {
+					out.FreeAfter = &f.Raw
+				}
 			}
 			out.Summary = jsonSummary{sum.Deleted, sum.Trashed, sum.Skipped, sum.Failed,
 				sum.FreedBytes, sum.TrashedBytes}
@@ -128,8 +188,30 @@ func newCleanCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&apply, "apply", false, "remove for real (default is a dry run)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
-	cmd.Flags().StringArrayVar(&items, "item", nil, "also take this item, by id or exact path (repeatable)")
+	f := cmd.Flags()
+	f.BoolVar(&all, "all", false, "take every item listed")
+	f.BoolVar(&none, "none", false, "start from nothing instead of the safe items")
+	f.StringArrayVar(&groups, "group", nil, "also take every item of this group (repeatable)")
+	f.StringArrayVar(&rules, "rule", nil, "also take every item of this rule (repeatable)")
+	f.StringArrayVar(&items, "item", nil, "also take this item, by id or exact path (repeatable)")
+	f.StringArrayVar(&exGroups, "except-group", nil, "leave out every item of this group (repeatable)")
+	f.StringArrayVar(&exRules, "except-rule", nil, "leave out every item of this rule (repeatable)")
+	f.StringArrayVar(&exItems, "except-item", nil, "leave out this item, by id or exact path (repeatable)")
 	return cmd
+}
+
+// unmatchedText words a selector that names nothing.
+func unmatchedText(u plan.Unmatched) string {
+	flag := "--" + u.Kind
+	if u.Except {
+		flag = "--except-" + u.Kind
+	}
+	switch u.Kind {
+	case "item":
+		return fmt.Sprintf("%s %q names no scanned item (use an item path exactly as scan prints it)", flag, u.Name)
+	default:
+		return fmt.Sprintf("%s %q names no %s of the scanned modules (scan prints the ids)", flag, u.Name, u.Kind)
+	}
 }
 
 // confirm asks, one item at a time, about the never-auto items among ids.
@@ -197,9 +279,13 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 			if path == "" {
 				path = r.Item
 			}
+			detail := r.Detail
+			if r.Reason == string(plan.ReasonOwnerRunning) && strings.HasPrefix(detail, "quit ") {
+				detail, _, _ = strings.Cut(detail, " (")
+			}
 			line := fmt.Sprintf("  %-18s %s", r.Reason, path)
-			if r.Detail != "" {
-				line += "  (" + r.Detail + ")"
+			if detail != "" {
+				line += "  (" + detail + ")"
 			}
 			fmt.Fprintln(w, line)
 		}
@@ -215,6 +301,20 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 	fmt.Fprintf(w, "Skipped: %d\n", s.Skipped)
 	fmt.Fprintf(w, "Failed: %d\n", s.Failed)
 	fmt.Fprintln(w, "Rejected: "+fmt.Sprint(len(o.Rejections)))
+	if o.FreeBefore != nil && o.FreeAfter != nil {
+		fmt.Fprintf(w, "Free space: %s before, %s after\n", formatSize(*o.FreeBefore), formatSize(*o.FreeAfter))
+	}
+	if o.LeftOut > 0 {
+		fmt.Fprintf(w, "\nNot selected: %s, %s, partial or with a running app. preen scan shows why.\n",
+			plural(o.LeftOut, "item"), formatSize(o.LeftOutBytes))
+	}
+	if len(o.NoAccess) > 0 {
+		titles := make([]string, len(o.NoAccess))
+		for i, id := range o.NoAccess {
+			titles[i] = groupTitle(id)
+		}
+		a.printAccessHelp(titles)
+	}
 	if !apply {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Dry run: nothing was removed.")
