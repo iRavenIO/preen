@@ -58,6 +58,11 @@ Finder to do the move with its extra permission prompt.
 - Tests: a table of allowed and refused paths, including paths that reach a protected folder through
   `..` or a symbolic link.
 - A test that fails if a release build can change the root by flag, environment variable or request.
+- The exact lists are the data in `core/paths/protected.go`. Beyond the design's examples they cover
+  browser profiles, cloud and credential folders, shell startup and history files, and any photo
+  library bundle. In this part a path outside the home folder is always refused.
+- Names are compared the way the Mac file system compares them (letter case, Unicode forms, and
+  spellings such as the sharp s), and existing paths are also compared by device and inode.
 
 ### 3. `catalogue`: rule entries and load-time checks
 

@@ -1,0 +1,329 @@
+package paths
+
+import (
+	"fmt"
+	"go/ast"
+	"go/build"
+	"go/build/constraint"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The tests in this file run without the cmmtest tag, so they see the
+// package as a release build does.
+
+// TestMain lets the test binary act as a child process that prints Home().
+func TestMain(m *testing.M) {
+	if os.Getenv("CMM_PATHS_TEST_CHILD") == "1" {
+		fmt.Print(Home())
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// TestHomeIgnoresEnvironment starts a child with the root-related variables
+// set from its first instruction, so nothing can have cached the real value.
+func TestHomeIgnoresEnvironment(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skip("no user database entry:", err)
+	}
+	fake := t.TempDir()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"CMM_PATHS_TEST_CHILD=1",
+		"HOME=" + fake, "CMM_ROOT=" + fake, "CMM_HOME=" + fake, "CMMTEST_ROOT=" + fake,
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), filepath.Clean(u.HomeDir); got != want {
+		t.Fatalf("child Home() = %q, want %q: the environment changed the home", got, want)
+	}
+}
+
+// TestOsusergoBuildIsRefused: with the osusergo tag the standard library
+// reads $HOME, so the package must not build.
+func TestOsusergoBuildIsRefused(t *testing.T) {
+	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
+	if _, err := os.Stat(goBin); err != nil {
+		t.Skip("no go tool:", err)
+	}
+	out, err := exec.Command(goBin, "build", "-tags", "osusergo", ".").CombinedOutput()
+	if err == nil {
+		t.Fatal("go build -tags osusergo succeeded")
+	}
+	if !strings.Contains(string(out), "osusergo") {
+		t.Fatalf("build failed for another reason:\n%s", out)
+	}
+}
+
+// importNames maps the local name of each import to its path. A dot import
+// is recorded under ".".
+func importNames(f *ast.File) map[string]string {
+	m := map[string]string{}
+	for _, imp := range f.Imports {
+		p, _ := strconv.Unquote(imp.Path.Value)
+		name := p[strings.LastIndex(p, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		m[name] = p
+	}
+	return m
+}
+
+var bannedCalls = map[string]bool{
+	"os.Getenv": true, "os.LookupEnv": true, "os.Environ": true, "os.ExpandEnv": true,
+	"os.Expand": true, "syscall.Getenv": true, "syscall.Environ": true,
+	"golang.org/x/sys/unix.Getenv": true, "golang.org/x/sys/unix.Environ": true,
+}
+
+// violations lists what a release file must not do. Imports are resolved
+// by path, so an alias does not hide a call.
+func violations(f *ast.File) []string {
+	var out []string
+	names := importNames(f)
+	for name, p := range names {
+		if p == "flag" {
+			out = append(out, "imports flag")
+		}
+		if name == "." && (p == "os" || p == "syscall" || p == "golang.org/x/sys/unix") {
+			out = append(out, "dot-imports "+p)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok {
+				if p, ok := names[id.Name]; ok && bannedCalls[p+"."+x.Sel.Name] {
+					out = append(out, "uses "+p+"."+x.Sel.Name)
+				}
+			}
+		case *ast.FuncDecl:
+			if x.Recv == nil && strings.HasSuffix(x.Name.Name, "ForTest") {
+				out = append(out, "declares "+x.Name.Name)
+			}
+		case *ast.ValueSpec:
+			for _, id := range x.Names {
+				if strings.HasSuffix(id.Name, "ForTest") {
+					out = append(out, "declares "+id.Name)
+				}
+			}
+		}
+		return true
+	})
+	// homePlain and homeResolved are set only in loadHome.
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name.Name == "loadHome" {
+			continue
+		}
+		ast.Inspect(fd, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				for _, l := range x.Lhs {
+					if id, ok := l.(*ast.Ident); ok && (id.Name == "homePlain" || id.Name == "homeResolved") {
+						out = append(out, fd.Name.Name+" assigns "+id.Name)
+					}
+				}
+			case *ast.IncDecStmt:
+				if id, ok := x.X.(*ast.Ident); ok && (id.Name == "homePlain" || id.Name == "homeResolved") {
+					out = append(out, fd.Name.Name+" changes "+id.Name)
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func TestViolationsDetectsEachRule(t *testing.T) {
+	cases := map[string]string{
+		"setter":         `package p; func SetRootForTest(d string) {}`,
+		"setter renamed": `package p; func MoveRootForTest(d string) {}`,
+		"setter var":     `package p; var SetRootForTest = func(d string) {}`,
+		"getenv":         `package p; import "os"; var _ = os.Getenv("X")`,
+		"lookup":         `package p; import "os"; var _, _ = os.LookupEnv("X")`,
+		"environ":        `package p; import "os"; var _ = os.Environ()`,
+		"aliased os":     `package p; import o "os"; var _ = o.Getenv("CMM_ROOT")`,
+		"syscall":        `package p; import sc "syscall"; var _, _ = sc.Getenv("X")`,
+		"unix":           `package p; import u "golang.org/x/sys/unix"; var _, _ = u.Getenv("X")`,
+		"dot import":     `package p; import . "os"; var _ = 1`,
+		"flag":           `package p; import f "flag"; var _ = f.Parse`,
+		"home assigned":  `package p; var homePlain string; func other() { homePlain = "x" }`,
+	}
+	for name, src := range cases {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(violations(f)) == 0 {
+			t.Errorf("%s: violation not detected", name)
+		}
+	}
+	for _, src := range []string{
+		`package p; func F() {}`,
+		`package p; var homePlain string; func loadHome() { homePlain = "x" }`,
+	} {
+		f, _ := parser.ParseFile(token.NewFileSet(), "ok.go", src, 0)
+		if v := violations(f); len(v) != 0 {
+			t.Errorf("clean source reported: %v", v)
+		}
+	}
+}
+
+// exported lists the exported top-level names of a file, methods as T.M.
+func exported(f *ast.File) []string {
+	var out []string
+	for _, d := range f.Decls {
+		switch x := d.(type) {
+		case *ast.FuncDecl:
+			if !x.Name.IsExported() {
+				continue
+			}
+			if x.Recv != nil && len(x.Recv.List) == 1 {
+				t := x.Recv.List[0].Type
+				if st, ok := t.(*ast.StarExpr); ok {
+					t = st.X
+				}
+				if id, ok := t.(*ast.Ident); ok {
+					out = append(out, id.Name+"."+x.Name.Name)
+					continue
+				}
+			}
+			out = append(out, x.Name.Name)
+		case *ast.GenDecl:
+			for _, s := range x.Specs {
+				switch sp := s.(type) {
+				case *ast.TypeSpec:
+					if sp.Name.IsExported() {
+						out = append(out, sp.Name.Name)
+					}
+				case *ast.ValueSpec:
+					for _, id := range sp.Names {
+						if id.IsExported() {
+							out = append(out, id.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// allowedExports is the whole exported API of a release build. A new
+// exported name fails the test until someone adds it here on purpose.
+var allowedExports = []string{
+	"Check", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
+	"Contains", "Equal", "Expand", "Home", "Inside", "NewChecker", "None",
+	"Protected", "ProtectedName", "Reason", "ReasonNone", "ReasonNotAbsolute",
+	"ReasonOutsideHome", "ReasonRootContains", "ReasonRootEqual",
+	"ReasonSubtreeContains", "ReasonSubtreeEqual", "ReasonSubtreeInside",
+	"ReasonUnresolvable", "Relate", "Relation", "Verdict",
+}
+
+// buildExpr returns the //go:build expression of a file, or nil.
+func buildExpr(t *testing.T, name string) constraint.Expr {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "package ") {
+			break
+		}
+		if constraint.IsGoBuild(line) {
+			e, err := constraint.Parse(line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return e
+		}
+	}
+	return nil
+}
+
+// TestReleaseBuildCannotChangeRoot checks the files of a release build: no
+// way to read the environment or set the root, a fixed exported API, and
+// only one file that depends on the cmmtest tag.
+func TestReleaseBuildCannotChangeRoot(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := build.Default
+	ctx.BuildTags = nil // no cmmtest
+	var api []string
+	released, tagged := 0, 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expr := buildExpr(t, name)
+		positive := expr != nil &&
+			expr.Eval(func(tag string) bool { return tag == "cmmtest" }) &&
+			!expr.Eval(func(string) bool { return false })
+		if positive {
+			tagged++
+			if name != "root_test_tag.go" {
+				t.Errorf("%s depends on cmmtest; only root_test_tag.go may", name)
+			}
+			if expr.String() != "cmmtest" {
+				t.Errorf("%s constraint is %q, want exactly cmmtest", name, expr)
+			}
+			continue
+		}
+		if name == "root_test_tag.go" {
+			t.Errorf("root_test_tag.go has constraint %v, want cmmtest", expr)
+		}
+		ok, err := ctx.MatchFile(".", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			// The only other excluded file is the osusergo refusal.
+			if expr == nil || expr.String() != "osusergo" {
+				t.Errorf("%s does not compile in a release build", name)
+			}
+			continue
+		}
+		released++
+		if v := violations(f); len(v) > 0 {
+			t.Errorf("%s is part of the release build and %s", name, strings.Join(v, ", "))
+		}
+		api = append(api, exported(f)...)
+	}
+	if released == 0 || tagged != 1 {
+		t.Fatalf("guard saw %d release files and %d cmmtest files", released, tagged)
+	}
+	sort.Strings(api)
+	want := append([]string(nil), allowedExports...)
+	sort.Strings(want)
+	if strings.Join(api, " ") != strings.Join(want, " ") {
+		t.Errorf("exported API changed:\n got  %v\n want %v", api, want)
+	}
+	// The setter must be in the tagged file, so the guard is not vacuous.
+	f, _ := parser.ParseFile(token.NewFileSet(), "root_test_tag.go", nil, 0)
+	if v := violations(f); len(v) == 0 {
+		t.Error("root_test_tag.go holds no setter to exclude")
+	}
+}
