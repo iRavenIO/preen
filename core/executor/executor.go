@@ -48,6 +48,7 @@ const (
 	ReasonChangedDuringTrash = "changed-during-trash"
 	ReasonLogFailed          = "log-failed"
 	ReasonOpenFailed         = "open-failed"
+	ReasonPanic              = "panic"
 	ReasonIgnored            = "ignored"
 	ReasonUnverified         = "unverified"
 	ReasonIncomplete         = "incomplete"
@@ -161,13 +162,15 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	var logErr error
 	for _, a := range p.Accepted {
 		var res Result
+		var panicked bool
+		var pv any
 		switch {
 		case logErr != nil:
 			res = r.skip(a.Item, ReasonLogFailed)
 		case ctx.Err() != nil:
 			res = r.skip(a.Item, ReasonCancelled)
 		default:
-			res = r.item(ctx, a)
+			res, panicked, pv = r.guarded(ctx, a)
 		}
 		sum.add(res)
 		if logErr == nil {
@@ -183,8 +186,23 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		if emit != nil {
 			emit(res)
 		}
+		if panicked {
+			// The result is logged and reported; the panic goes on.
+			panic(pv)
+		}
 	}
 	return sum, logErr
+}
+
+// guarded runs one item. A panic inside it becomes a failed result, so that
+// it can be logged, and is handed back to be raised again.
+func (r *run) guarded(ctx context.Context, a plan.Accepted) (res Result, panicked bool, pv any) {
+	defer func() {
+		if v := recover(); v != nil {
+			res, panicked, pv = r.fail(a.Item, ReasonPanic), true, v
+		}
+	}()
+	return r.item(ctx, a), false, nil
 }
 
 func (s *Summary) add(r Result) {
@@ -255,26 +273,9 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.skip(it, ReasonIgnored)
 	}
 
-	// Identity: still the object the scan saw, on the parent's device.
-	id, _, err := dir.Lstat(name)
-	if err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return r.skip(it, ReasonGone)
-		}
-		return r.fail(it, ReasonOpenFailed)
-	}
-	if !sameIdentity(id, it.Identity) {
-		return r.skip(it, ReasonChanged)
-	}
-	self, err := dir.Identity()
-	if err != nil {
-		return r.fail(it, ReasonOpenFailed)
-	}
-	if id.Dev != parentDevice(self) {
-		return r.skip(it, ReasonOtherDevice)
-	}
-
-	// Owners, asked now and not at plan time.
+	// Owners, asked now and not at plan time. The process snapshot is the
+	// slow step, so it comes before the identity check and nothing slow sits
+	// between that check and the removal.
 	if len(it.Owners) > 0 {
 		running, _, err := r.e.d.Owners(it.Owners)
 		switch {
@@ -299,6 +300,25 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.fail(it, ReasonPolicy)
 	}
 
+	// Identity: still the object the scan saw, on the parent's device.
+	id, _, err := dir.Lstat(name)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return r.skip(it, ReasonGone)
+		}
+		return r.fail(it, ReasonOpenFailed)
+	}
+	if !sameIdentity(id, it.Identity) {
+		return r.skip(it, ReasonChanged)
+	}
+	self, err := dir.Identity()
+	if err != nil {
+		return r.fail(it, ReasonOpenFailed)
+	}
+	if id.Dev != parentDevice(self) {
+		return r.skip(it, ReasonOtherDevice)
+	}
+
 	if r.dryRun {
 		st := Deleted
 		if a.Action == plan.ActionTrash {
@@ -315,7 +335,7 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	if a.Action == plan.ActionDelete {
 		return r.remove(ctx, dir, name, it)
 	}
-	return r.trash(resolved, it)
+	return r.trash(dir, parent, name, resolved, it)
 }
 
 func sameIdentity(a, b fsx.Identity) bool {
@@ -345,7 +365,40 @@ func (r *run) remove(ctx context.Context, dir *fsx.Dir, name string, it scanner.
 	return res
 }
 
-func (r *run) trash(resolved string, it scanner.Item) Result {
+// beforeTrashRecheck is called by tests only, right before a Trash move
+// looks at its parent folder again. It is nil in normal use.
+var beforeTrashRecheck func(path string)
+
+// lstatTrashed looks at the place a Trash move reported. Tests replace it.
+var lstatTrashed = unix.Lstat
+
+// trash moves the item to the Trash. The mover works by path, so right
+// before the move the parent is opened again, by a path with no link in any
+// component, and must be the folder already held; the item is then checked
+// again through the new handle. This narrows the window in which a swapped
+// parent could send the move to another folder's entry of the same name.
+func (r *run) trash(dir *fsx.Dir, parent, name, resolved string, it scanner.Item) Result {
+	if beforeTrashRecheck != nil {
+		beforeTrashRecheck(it.Path)
+	}
+	again, err := fsx.OpenRoot(parent)
+	if err != nil {
+		return r.skip(it, ReasonChanged)
+	}
+	defer again.Close()
+	held, err1 := dir.Identity()
+	fresh, err2 := again.Identity()
+	if err1 != nil || err2 != nil || held.Dev != fresh.Dev || held.Ino != fresh.Ino {
+		return r.skip(it, ReasonChanged)
+	}
+	id, _, err := again.Lstat(name)
+	switch {
+	case err != nil && errors.Is(err, unix.ENOENT):
+		return r.skip(it, ReasonGone)
+	case err != nil || !sameIdentity(id, it.Identity):
+		return r.skip(it, ReasonChanged)
+	}
+
 	to, err := r.e.d.Trash.Move(resolved)
 	if err != nil {
 		return r.fail(it, ReasonTrashFailed)
@@ -353,17 +406,20 @@ func (r *run) trash(resolved string, it scanner.Item) Result {
 	res := r.result(it, Trashed, "")
 	res.Bytes = it.SizeOnDisk
 	res.TrashedTo = to
-	// The mover works by path. Check that what it moved is what was scanned:
-	// the inode survives a move on one volume. If not, the object is in the
-	// Trash and can be put back. A location that cannot be looked at for
-	// want of permission is reported as moved but unverified.
+	// Check that what was moved is what was scanned: device, inode, type and
+	// creation time all survive a move on one volume. If not, the object is
+	// in the Trash and can be put back. A location that cannot be looked at
+	// for want of permission is reported as moved but unverified.
 	var st unix.Stat_t
-	switch err := unix.Lstat(to, &st); {
+	switch err := lstatTrashed(to, &st); {
 	case to == "":
 		res.State, res.Reason, res.Bytes = Failed, ReasonChangedDuringTrash, 0
 	case err == unix.EPERM || err == unix.EACCES:
 		res.Reason = ReasonUnverified
-	case err != nil, uint64(uint32(st.Dev)) != it.Identity.Dev || st.Ino != it.Identity.Ino:
+	case err != nil,
+		uint64(uint32(st.Dev)) != it.Identity.Dev, st.Ino != it.Identity.Ino,
+		uint32(st.Mode)&unix.S_IFMT != it.Identity.Type,
+		!time.Unix(int64(st.Btim.Sec), int64(st.Btim.Nsec)).Equal(it.Identity.Birth):
 		res.State, res.Reason, res.Bytes = Failed, ReasonChangedDuringTrash, 0
 	}
 	return res

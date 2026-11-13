@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // tree records every path below root with its type, size, mode, link target
@@ -513,3 +515,46 @@ func TestRemoveItemIgnoresCancelledContext(t *testing.T) {
 		t.Error("item still exists")
 	}
 }
+
+func TestRemoveItemEntryOnAnotherDeviceIsLeft(t *testing.T) {
+	root := realDir(t)
+	put(t, filepath.Join(root, "item", "ok.txt"), "ok")
+	put(t, filepath.Join(root, "item", "foreign", "inner.txt"), "inner")
+	put(t, filepath.Join(root, "item", "foreignfile"), "f")
+	d := openRoot(t, root)
+	want := idOf(t, d, "item")
+	prev := entryDevice
+	entryDevice = func(st *unix.Stat_t) uint64 {
+		d := prev(st)
+		// The two entries named foreign* count as mounted elsewhere.
+		if foreignIno[st.Ino] {
+			return d + 1
+		}
+		return d
+	}
+	t.Cleanup(func() { entryDevice = prev })
+	for _, n := range []string{"item/foreign", "item/foreignfile"} {
+		var st unix.Stat_t
+		if err := unix.Lstat(filepath.Join(root, n), &st); err != nil {
+			t.Fatal(err)
+		}
+		foreignIno[st.Ino] = true
+	}
+	t.Cleanup(func() { foreignIno = map[uint64]bool{} })
+
+	st, err := d.RemoveItem(bg, "item", want, nil)
+	if !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("err = %v, want ErrIncomplete", err)
+	}
+	if st.Left < 3 { // the two entries and the item
+		t.Errorf("stats = %+v", st)
+	}
+	if !exists(filepath.Join(root, "item", "foreign", "inner.txt")) || !exists(filepath.Join(root, "item", "foreignfile")) {
+		t.Error("an entry on another device was touched")
+	}
+	if exists(filepath.Join(root, "item", "ok.txt")) {
+		t.Error("the rest was not removed")
+	}
+}
+
+var foreignIno = map[uint64]bool{}

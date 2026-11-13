@@ -1,3 +1,16 @@
+// Removal through handles. Some windows remain that cannot be closed without
+// a delete-by-handle call, which the system does not offer:
+//
+//   - A file, link or other non-folder item that is replaced by a rename
+//     after its identity check is unlinked under that name, whatever it is
+//     by then.
+//   - A subfolder that is renamed out of the item during the walk is still
+//     emptied, through the handle that was already open on it.
+//   - The final removal of a folder takes away whatever empty folder has
+//     that name at that moment.
+//
+// Folders are opened and compared by handle, so a swap for a link or for
+// another folder is caught before anything below it is touched.
 package fsx
 
 import (
@@ -35,6 +48,10 @@ type RemoveStats struct {
 // name is the item) or "listed" (an entry was described but not yet opened,
 // dir is the folder that holds it). It is nil in normal use.
 var testHook func(stage string, dir *Dir, name string)
+
+// entryDevice says which device an entry is on. Tests replace it to stand in
+// for a mount point, which a test cannot make.
+var entryDevice = func(st *unix.Stat_t) uint64 { return uint64(uint32(st.Dev)) }
 
 func hook(stage string, fd int, name string) {
 	if testHook != nil {
@@ -197,7 +214,7 @@ func (w *remover) walk(fd, depth int) (empty bool) {
 			empty = false
 			continue
 		}
-		if uint64(uint32(st.Dev)) != w.dev {
+		if entryDevice(&st) != w.dev {
 			w.stats.Left++
 			w.note(name, errors.New("on another device"))
 			empty = false

@@ -155,14 +155,9 @@ func TestRefusesWithoutTestRoot(t *testing.T) {
 	if _, err := Default().Move(victim); err == nil {
 		t.Fatal("moved an item with no test root")
 	}
-	// A path that does not exist, in the folder the package falls back to
-	// when no root is set. It names nothing real, and the refusal must come
-	// from the missing root, not from the path.
-	home, err := paths.Expand("~")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Default().Move(filepath.Join(home, "cmm-no-such-item-for-test")); err == nil ||
+	// A path that names nothing: the refusal must come from the missing
+	// root, not from the path.
+	if _, err := Default().Move("/cmm-no-such-folder-for-test/item"); err == nil ||
 		!strings.Contains(err.Error(), "no test root") {
 		t.Fatalf("err = %v, want the no-test-root refusal", err)
 	}

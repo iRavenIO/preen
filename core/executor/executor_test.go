@@ -16,6 +16,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"gitlab.com/koushamad/cmm/core/catalogue"
 	"gitlab.com/koushamad/cmm/core/fsx"
 	"gitlab.com/koushamad/cmm/core/paths"
@@ -1067,4 +1069,172 @@ func TestTrashLocationReadableButOtherObjectIsFailed(t *testing.T) {
 		return filepath.Join(home, "other")
 	})
 	want(t, r, Failed, ReasonChangedDuringTrash)
+}
+
+// After every check has passed, the parent folder is swapped for a link to a
+// folder that has an entry of the same name. The move works by path and would
+// take that entry; the second look at the parent must stop it.
+func TestTrashParentSwappedForLinkBeforeTheMoveIsCaught(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Downloads/inst"), "scanned")
+	victim := filepath.Join(home, "victim")
+	put(t, filepath.Join(victim, "inst"), "victim entry")
+	put(t, filepath.Join(victim, "other"), "other")
+	it := scanAll(t, home)["Downloads/inst"]
+	before := snap(t, victim, true)
+
+	beforeTrashRecheck = func(string) {
+		os.Rename(filepath.Join(home, "Downloads"), filepath.Join(home, "moved"))
+		os.Symlink(victim, filepath.Join(home, "Downloads"))
+	}
+	t.Cleanup(func() { beforeTrashRecheck = nil })
+
+	h := newHarness(t)
+	h.mover = failingMover{t}
+	res, _, _ := h.run(accept(it), false)
+	want(t, only(t, res), Skipped, ReasonChanged)
+	if !reflect.DeepEqual(snap(t, victim, true), before) {
+		t.Error("the victim folder changed")
+	}
+	if !exists(filepath.Join(home, "moved/inst")) || exists(filepath.Join(home, ".Trash")) {
+		t.Error("the original item was moved or the Trash was used")
+	}
+}
+
+// The item itself is swapped after the checks but before the second look.
+func TestTrashItemSwappedBeforeTheMoveIsCaught(t *testing.T) {
+	home := fakeHome(t)
+	p := filepath.Join(home, "Downloads/inst")
+	put(t, p, "scanned")
+	it := scanAll(t, home)["Downloads/inst"]
+	beforeTrashRecheck = func(string) {
+		os.Remove(p)
+		put(t, p, "new file")
+	}
+	t.Cleanup(func() { beforeTrashRecheck = nil })
+	h := newHarness(t)
+	h.mover = failingMover{t}
+	res, _, _ := h.run(accept(it), false)
+	want(t, only(t, res), Skipped, ReasonChanged)
+	if b, _ := os.ReadFile(p); string(b) != "new file" {
+		t.Error("replacement touched")
+	}
+}
+
+// The scan saw one creation time; the object now has another. The inode, the
+// device and the type are the same, so only the creation time tells them apart.
+func TestTrashItemWithOtherCreationTimeIsRefused(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Downloads/inst"), "x")
+	it := scanAll(t, home)["Downloads/inst"]
+	it.Identity.Birth = it.Identity.Birth.Add(-time.Hour)
+	h := newHarness(t)
+	h.mover = failingMover{t}
+	res, _, _ := h.run(accept(it), false)
+	want(t, only(t, res), Skipped, ReasonChanged)
+	if !exists(filepath.Join(home, "Downloads/inst")) {
+		t.Error("item moved")
+	}
+}
+
+// The owner check comes before the identity check: a changed item whose
+// owner runs is reported as owner-running.
+func TestOwnersAreAskedBeforeTheIdentityCheck(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Library/Logs/l1/f"), "f")
+	it := scanAll(t, home)["Library/Logs/l1"]
+	it.Identity.Ino++
+	h := newHarness(t)
+	h.ownerRun["com.example.app"] = true
+	res, _, _ := h.run(accept(it), false)
+	want(t, only(t, res), Skipped, ReasonOwnerRunning)
+}
+
+// Each part of the after-Trash comparison on its own.
+func TestAfterTrashCheckComparesDeviceTypeAndCreationTime(t *testing.T) {
+	for name, tweak := range map[string]func(st *unix.Stat_t){
+		"device":        func(st *unix.Stat_t) { st.Dev++ },
+		"type":          func(st *unix.Stat_t) { st.Mode = st.Mode&^unix.S_IFMT | unix.S_IFDIR },
+		"creation time": func(st *unix.Stat_t) { st.Btim.Sec++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := fakeHome(t)
+			put(t, filepath.Join(home, "Downloads/inst"), "x")
+			it := scanAll(t, home)["Downloads/inst"]
+			lstatTrashed = func(p string, st *unix.Stat_t) error {
+				err := unix.Lstat(p, st)
+				tweak(st)
+				return err
+			}
+			t.Cleanup(func() { lstatTrashed = unix.Lstat })
+			res, _, _ := newHarness(t).run(accept(it), false)
+			want(t, only(t, res), Failed, ReasonChangedDuringTrash)
+		})
+	}
+}
+
+func TestAfterTrashCheckAcceptsTheRightObject(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Downloads/inst"), "x")
+	it := scanAll(t, home)["Downloads/inst"]
+	res, _, _ := newHarness(t).run(accept(it), false)
+	want(t, only(t, res), Trashed, "")
+}
+
+type panicMover struct{}
+
+func (panicMover) Move(p string) (string, error) {
+	if _, err := trash.Default().Move(p); err != nil {
+		return "", err
+	}
+	panic("mover blew up")
+}
+
+func TestPanicInsideAnItemIsLoggedThenRaisedAgain(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Downloads/inst"), "x")
+	put(t, filepath.Join(home, "Library/Caches/c1/f"), "c")
+	items := scanAll(t, home)
+	h := newHarness(t)
+	h.mover = panicMover{}
+	var got []Result
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		h.executor().Run(context.Background(), accept(items["Downloads/inst"], items["Library/Caches/c1"]), false,
+			func(r Result) { got = append(got, r) })
+	}()
+	if recovered != "mover blew up" {
+		t.Fatalf("recovered = %v, want the original panic value", recovered)
+	}
+	if len(h.logged) != 1 || h.logged[0].State != records.Failed || h.logged[0].Reason != ReasonPanic {
+		t.Fatalf("log = %+v", h.logged)
+	}
+	if len(got) != 1 || got[0].State != Failed || got[0].Reason != ReasonPanic {
+		t.Errorf("emitted = %+v", got)
+	}
+	if !exists(filepath.Join(home, "Library/Caches/c1/f")) {
+		t.Error("the run went on after the panic")
+	}
+}
+
+// The parent is swapped for another real folder that holds a hard link to
+// the very same file. The item looks identical through the new handle, so
+// only the comparison of the two parent handles tells them apart.
+func TestTrashParentSwappedForAnotherFolderIsCaught(t *testing.T) {
+	home := fakeHome(t)
+	put(t, filepath.Join(home, "Downloads/inst"), "scanned")
+	it := scanAll(t, home)["Downloads/inst"]
+	beforeTrashRecheck = func(string) {
+		os.Rename(filepath.Join(home, "Downloads"), filepath.Join(home, "moved"))
+		os.Mkdir(filepath.Join(home, "Downloads"), 0o755)
+		if err := os.Link(filepath.Join(home, "moved/inst"), filepath.Join(home, "Downloads/inst")); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { beforeTrashRecheck = nil })
+	h := newHarness(t)
+	h.mover = failingMover{t}
+	res, _, _ := h.run(accept(it), false)
+	want(t, only(t, res), Skipped, ReasonChanged)
 }

@@ -210,6 +210,19 @@ Removal mechanics:
   type and creation time. A mismatch rejects the item.
 - A failed move to the Trash ends the item as failed. It never falls back to delete.
 
+Windows that remain. macOS has no call that removes an open file by its handle, so three narrow
+races cannot be closed and are accepted:
+
+- A file or link item that is replaced by a rename after its identity check is removed under that
+  name.
+- A subfolder renamed out of an item while the item is being emptied is still emptied.
+- The last step removes whatever empty folder then has the item's name.
+
+The move to the Trash works by path. Right before it the parent folder is opened again with no
+link allowed in any component and the item is checked again; after it the moved object is compared
+with what the scan saw. A wrong object can still reach the Trash inside that window. It is then
+reported as failed with its place in the Trash, and can be put back.
+
 Confirmation:
 
 - The command line is a dry run unless `--apply` is passed. `--apply` alone removes only `safe` items.

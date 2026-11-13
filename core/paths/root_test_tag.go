@@ -20,8 +20,9 @@ func root() (plain, resolved string) {
 	if overridden {
 		return overridePlain, overrideRes
 	}
-	loadHome()
-	return homePlain, homeResolved
+	// A test build never falls back to the real home: with no test root set
+	// every path function fails closed.
+	return "", ""
 }
 
 // SetRootForTest points the package at a fake home folder. It exists only
