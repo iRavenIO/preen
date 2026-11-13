@@ -1,0 +1,167 @@
+package serve
+
+import "encoding/json"
+
+// ProtocolVersion is the version of the line protocol. The app sends its own
+// in hello; a difference ends the conversation.
+const ProtocolVersion = 1
+
+// maxLine is the longest request line that is read. A longer line is dropped.
+const maxLine = 1 << 20
+
+// Error codes sent in error events.
+const (
+	codeBadRequest       = "bad-request"
+	codeUnknownRequest   = "unknown-request"
+	codeHelloRequired    = "hello-required"
+	codeProtocolMismatch = "protocol-mismatch"
+	codeUnknownTarget    = "unknown-target"
+	codeUnknownModule    = "unknown-module"
+	codeBusy             = "busy"
+	codeScanFailed       = "scan-failed"
+	codeUnknownSession   = "unknown-session"
+	codeScanNotFinished  = "scan-not-finished"
+	codeScanExpired      = "scan-expired"
+	codeEmpty            = "empty"
+	codePlanFailed       = "plan-failed"
+	codeUnknownPlan      = "unknown-plan"
+	codePlanUsed         = "plan-used"
+	codePlanExpired      = "plan-expired"
+	codeRunFailed        = "run-failed"
+	codeIgnoreFailed     = "ignore-failed"
+)
+
+// request is every request type in one struct. Fields that a type does not
+// use stay zero, and unknown fields in the input are ignored.
+type request struct {
+	Type      string          `json:"type"`
+	RequestID string          `json:"request_id"`
+	Protocol  json.Number     `json:"protocol"`
+	Modules   []string        `json:"modules"`
+	Target    string          `json:"target"`
+	Session   string          `json:"session"`
+	Items     []string        `json:"items"`
+	Confirmed map[string]bool `json:"confirmed"`
+	Plan      string          `json:"plan"`
+	DryRun    bool            `json:"dry_run"`
+	Op        string          `json:"op"`
+	Module    string          `json:"module"`
+	Path      string          `json:"path"`
+}
+
+type helloEvent struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	Protocol  int    `json:"protocol"`
+	Version   string `json:"version"`
+}
+
+type progressEvent struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	Items     int    `json:"items"`
+	Bytes     int64  `json:"bytes"`
+}
+
+type itemBody struct {
+	ID          string  `json:"id"`
+	Path        string  `json:"path"`
+	Rule        string  `json:"rule"`
+	Module      string  `json:"module"`
+	Group       string  `json:"group"`
+	Title       string  `json:"title"`
+	Risk        string  `json:"risk"`
+	Remove      string  `json:"remove"`
+	Preselected bool    `json:"preselected"`
+	SizeOnDisk  int64   `json:"size_on_disk"`
+	NominalSize int64   `json:"nominal_size"`
+	LastUsed    *string `json:"last_used"`
+	Partial     bool    `json:"partial"`
+}
+
+type itemEvent struct {
+	Type      string   `json:"type"`
+	RequestID string   `json:"request_id"`
+	Item      itemBody `json:"item"`
+}
+
+type noteBody struct {
+	Rule   string `json:"rule"`
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+type freeBody struct {
+	Raw           int64 `json:"raw"`
+	WithPurgeable int64 `json:"with_purgeable"`
+}
+
+type scanDoneEvent struct {
+	Type      string     `json:"type"`
+	RequestID string     `json:"request_id"`
+	Session   string     `json:"session"`
+	State     string     `json:"state"`
+	Notes     []noteBody `json:"notes"`
+	Free      freeBody   `json:"free"`
+}
+
+type acceptedBody struct {
+	Item   string `json:"item"`
+	Action string `json:"action"`
+}
+
+type rejectedBody struct {
+	Item   string `json:"item"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
+}
+
+type planReadyEvent struct {
+	Type      string         `json:"type"`
+	RequestID string         `json:"request_id"`
+	Plan      string         `json:"plan"`
+	Accepted  []acceptedBody `json:"accepted"`
+	Rejected  []rejectedBody `json:"rejected"`
+}
+
+type resultEvent struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	Item      string `json:"item"`
+	Path      string `json:"path"`
+	State     string `json:"state"`
+	Reason    string `json:"reason"`
+	Bytes     int64  `json:"bytes"`
+	DryRun    bool   `json:"dry_run"`
+	TrashedTo string `json:"trashed_to"`
+}
+
+type summaryBody struct {
+	Deleted      int   `json:"deleted"`
+	Trashed      int   `json:"trashed"`
+	Skipped      int   `json:"skipped"`
+	Failed       int   `json:"failed"`
+	FreedBytes   int64 `json:"freed_bytes"`
+	TrashedBytes int64 `json:"trashed_bytes"`
+	DryRun       bool  `json:"dry_run"`
+}
+
+type runDoneEvent struct {
+	Type      string      `json:"type"`
+	RequestID string      `json:"request_id"`
+	Summary   summaryBody `json:"summary"`
+}
+
+type ignoreEvent struct {
+	Type      string   `json:"type"`
+	RequestID string   `json:"request_id"`
+	Module    string   `json:"module"`
+	Paths     []string `json:"paths"`
+}
+
+type errorEvent struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+}

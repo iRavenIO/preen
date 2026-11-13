@@ -1,0 +1,9 @@
+# A dry run uses its plan up, and so does a real one.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["cleanup"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":true}
+{"type":"execute","request_id":"5","plan":"$PLAN","dry_run":true}
+{"type":"plan","request_id":"6","session":"$SESSION","items":["$ITEM[0]"]}
+{"type":"execute","request_id":"7","plan":"$PLAN"}
+{"type":"execute","request_id":"8","plan":"$PLAN"}

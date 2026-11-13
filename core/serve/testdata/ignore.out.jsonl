@@ -1,0 +1,16 @@
+{"protocol":1,"request_id":"1","type":"hello","version":"test"}
+{"module":"cleanup","paths":[],"request_id":"2","type":"ignore"}
+{"module":"cleanup","paths":["$HOME/Library/Logs/a.log"],"request_id":"3","type":"ignore"}
+{"module":"cleanup","paths":["$HOME/Library/Logs/a.log"],"request_id":"4","type":"ignore"}
+{"module":"cleanup","paths":["$HOME/Library/Logs/a.log","$HOME/Library/Logs/zzz"],"request_id":"5","type":"ignore"}
+{"module":"cleanup","paths":["$HOME/Library/Logs/a.log","$HOME/Library/Logs/zzz"],"request_id":"6","type":"ignore"}
+{"code":"bad-request","message":"ignore path \"Library/Logs\" is not absolute","request_id":"7","type":"error"}
+{"item":{"group":"user-logs","id":"$ITEM[0]","last_used":"$DATE","module":"cleanup","nominal_size":9,"partial":false,"path":"$HOME/Library/Logs/a.log","preselected":true,"remove":"delete","risk":"safe","rule":"cleanup.user-logs","size_on_disk":"$SIZE","title":"User logs"},"request_id":"8","type":"item"}
+{"item":{"group":"user-logs","id":"$ITEM[1]","last_used":"$DATE","module":"cleanup","nominal_size":9,"partial":false,"path":"$HOME/Library/Logs/b.log","preselected":true,"remove":"delete","risk":"safe","rule":"cleanup.user-logs","size_on_disk":"$SIZE","title":"User logs"},"request_id":"8","type":"item"}
+{"free":{"raw":1000,"with_purgeable":2000},"notes":[],"request_id":"8","session":"$SESSION","state":"finished","type":"scan_done"}
+{"accepted":[{"action":"delete","item":"$ITEM[1]"}],"plan":"$PLAN","rejected":[{"detail":"the path is on the ignore list: $HOME/Library/Logs/a.log","item":"$ITEM[0]","reason":"ignored"}],"request_id":"9","type":"plan_ready"}
+{"bytes":"$SIZE","dry_run":false,"item":"$ITEM[1]","path":"$HOME/Library/Logs/b.log","reason":"","request_id":"10","state":"deleted","trashed_to":"","type":"result"}
+{"request_id":"10","summary":{"deleted":1,"dry_run":false,"failed":0,"freed_bytes":"$SIZE","skipped":0,"trashed":0,"trashed_bytes":0},"type":"run_done"}
+{"module":"cleanup","paths":["$HOME/Library/Logs/a.log"],"request_id":"11","type":"ignore"}
+{"module":"cleanup","paths":[],"request_id":"12","type":"ignore"}
+{"module":"cleanup","paths":[],"request_id":"13","type":"ignore"}

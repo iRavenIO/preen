@@ -1,0 +1,15 @@
+{"type":"scan","request_id":"1","modules":["cleanup"]}
+{"type":"hello","request_id":"2","protocol":1}
+{"type":"frobnicate","request_id":"3"}
+this is not json
+{"type":"scan"}
+[1,2]
+{"type":"scan","request_id":"4","modules":["nonexistent"]}
+{"type":"scan","request_id":"5","modules":[]}
+{"type":"cancel","request_id":"6","target":"nope"}
+{"type":"plan","request_id":"7","session":"missing","items":["x"]}
+{"type":"scan","request_id":"8","modules":["cleanup"]}
+{"type":"plan","request_id":"9","session":"$SESSION","items":[]}
+{"type":"execute","request_id":"10","plan":"missing"}
+{"type":"ignore","request_id":"11","op":"add","module":"cleanup","path":"relative"}
+{"type":"ignore","request_id":"12","op":"list"}

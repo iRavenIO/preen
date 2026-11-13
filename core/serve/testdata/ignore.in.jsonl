@@ -1,0 +1,13 @@
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"ignore","request_id":"2","op":"list","module":"cleanup"}
+{"type":"ignore","request_id":"3","op":"add","module":"cleanup","path":"$HOME/Library/Logs/a.log"}
+{"type":"ignore","request_id":"4","op":"add","module":"cleanup","path":"$HOME/Library/Logs/a.log"}
+{"type":"ignore","request_id":"5","op":"add","module":"cleanup","path":"$HOME/Library/Logs/zzz"}
+{"type":"ignore","request_id":"6","op":"list","module":"cleanup"}
+{"type":"ignore","request_id":"7","op":"add","module":"cleanup","path":"Library/Logs"}
+{"type":"scan","request_id":"8","modules":["cleanup"]}
+{"type":"plan","request_id":"9","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]"]}
+{"type":"execute","request_id":"10","plan":"$PLAN"}
+{"type":"ignore","request_id":"11","op":"remove","module":"cleanup","path":"$HOME/Library/Logs/zzz"}
+{"type":"ignore","request_id":"12","op":"remove","module":"cleanup","path":"$HOME/Library/Logs/a.log"}
+{"type":"ignore","request_id":"13","op":"list","module":"cleanup"}

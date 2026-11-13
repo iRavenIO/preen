@@ -1,0 +1,336 @@
+//go:build cmmtest
+
+package serve
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"gitlab.com/koushamad/cmm/core/engine"
+	"gitlab.com/koushamad/cmm/core/paths"
+)
+
+var update = flag.Bool("update", false, "rewrite the expected event streams in testdata")
+
+// The golden tests run recorded request streams against the real engine on a
+// fake home. A stream is testdata/<name>.in.jsonl, one request per line. Lines
+// starting with # and blank lines are skipped. These placeholders are
+// replaced before a request is sent:
+//
+//	$HOME       the fake home folder
+//	$SESSION    the session of the latest scan_done
+//	$PLAN       the plan of the latest plan_ready
+//	$ITEM[n]    the nth item of the latest scan, in path order
+//
+// Events are read after each request until its last event arrives. The same
+// placeholders replace ids and paths in the events before they are compared
+// with testdata/<name>.out.jsonl, and sizes and dates become $SIZE and $DATE.
+// Progress events are left out: how many there are depends on timing.
+// Run with -update to write the expected files.
+
+func fakeHome(t *testing.T) string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(paths.SetRootForTest(home))
+	return home
+}
+
+func put(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// lastEvent says which event ends the answer to a request of the given type.
+// An error event ends any answer.
+var lastEvent = map[string]string{
+	"hello": "hello", "scan": "scan_done", "plan": "plan_ready",
+	"execute": "run_done", "ignore": "ignore",
+}
+
+type golden struct {
+	t     *testing.T
+	c     *client
+	home  string
+	sess  string
+	plan  string
+	items []string // ids in path order
+	// rev maps ids back to placeholders.
+	rev map[string]string
+}
+
+func (g *golden) subst(line string) string {
+	r := strings.NewReplacer("$HOME", g.home, "$SESSION", g.sess, "$PLAN", g.plan)
+	line = r.Replace(line)
+	return regexp.MustCompile(`\$ITEM\[(\d+)\]`).ReplaceAllStringFunc(line, func(m string) string {
+		var n int
+		fmt.Sscanf(m, "$ITEM[%d]", &n)
+		if n >= len(g.items) {
+			g.t.Fatalf("%s: the scan has only %d items", m, len(g.items))
+		}
+		return g.items[n]
+	})
+}
+
+func (g *golden) norm(v any) any {
+	switch x := v.(type) {
+	case string:
+		if p, ok := g.rev[x]; ok {
+			return p
+		}
+		return strings.ReplaceAll(x, g.home, "$HOME")
+	case []any:
+		for i := range x {
+			x[i] = g.norm(x[i])
+		}
+		return x
+	case map[string]any:
+		for k, e := range x {
+			switch k {
+			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes":
+				if f, ok := e.(float64); ok && f > 0 {
+					x[k] = "$SIZE"
+					continue
+				}
+			case "last_used":
+				if e != nil {
+					x[k] = "$DATE"
+					continue
+				}
+			}
+			x[k] = g.norm(e)
+		}
+		return x
+	}
+	return v
+}
+
+// learn records the ids of a finished scan or plan so later requests and the
+// normaliser can use them.
+func (g *golden) learn(evs []event) {
+	type it struct{ path, id string }
+	var items []it
+	for _, e := range evs {
+		switch e.str("type") {
+		case "item":
+			b := e["item"].(map[string]any)
+			items = append(items, it{b["path"].(string), b["id"].(string)})
+		case "scan_done":
+			g.sess = e.str("session")
+			g.rev[g.sess] = "$SESSION"
+		case "plan_ready":
+			g.plan = e.str("plan")
+			g.rev[g.plan] = "$PLAN"
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].path < items[j].path })
+	g.items = nil
+	for i, x := range items {
+		g.items = append(g.items, x.id)
+		g.rev[x.id] = fmt.Sprintf("$ITEM[%d]", i)
+	}
+}
+
+// runGolden plays testdata/<name>.in.jsonl and compares the events.
+func runGolden(t *testing.T, name string, setup func(home string)) string {
+	t.Helper()
+	home := fakeHome(t)
+	if setup != nil {
+		setup(home)
+	}
+	eng, err := engine.New(engine.Options{RecordsDir: filepath.Join(t.TempDir(), "records")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(eng, "test", nil, nil)
+	s.free = func(string) (int64, int64, error) { return 1000, 2000, nil }
+	c := start(t, s)
+	g := &golden{t: t, c: c, home: home, rev: map[string]string{}}
+
+	f, err := os.Open(filepath.Join("testdata", name+".in.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var got []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = g.subst(line)
+		var req struct {
+			Type string `json:"type"`
+		}
+		json.Unmarshal([]byte(line), &req) // a line that does not parse is answered with an error
+		c.send(line)
+		var evs []event
+		for {
+			e := c.next()
+			evs = append(evs, e)
+			if e.str("type") == "error" || (lastEvent[req.Type] != "" && e.str("type") == lastEvent[req.Type]) {
+				break
+			}
+		}
+		g.learn(evs)
+		// Items come in the order the walk found them; sort them by path.
+		var slots []int
+		var its []event
+		for i, e := range evs {
+			if e.str("type") == "item" {
+				slots = append(slots, i)
+				its = append(its, e)
+			}
+		}
+		sort.SliceStable(its, func(i, j int) bool {
+			return its[i]["item"].(map[string]any)["path"].(string) < its[j]["item"].(map[string]any)["path"].(string)
+		})
+		for k, i := range slots {
+			evs[i] = its[k]
+		}
+		for _, e := range evs {
+			if e.str("type") == "progress" {
+				continue
+			}
+			b, err := json.Marshal(g.norm(map[string]any(e)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, string(b))
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing may be left over, apart from progress events of a scan.
+	for _, e := range c.rest() {
+		if e.str("type") != "progress" {
+			t.Errorf("event nobody asked for: %v", e)
+		}
+	}
+
+	outPath := filepath.Join("testdata", name+".out.jsonl")
+	text := strings.Join(got, "\n") + "\n"
+	if *update {
+		if err := os.WriteFile(outPath, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return home
+	}
+	want, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != string(want) {
+		wl, gl := strings.Split(string(want), "\n"), strings.Split(text, "\n")
+		for i := 0; i < len(wl) || i < len(gl); i++ {
+			var w, g string
+			if i < len(wl) {
+				w = wl[i]
+			}
+			if i < len(gl) {
+				g = gl[i]
+			}
+			if w != g {
+				t.Errorf("line %d differs\n got: %s\nwant: %s", i+1, g, w)
+			}
+		}
+	}
+	return home
+}
+
+func logsTree(home string) {
+	for _, n := range []string{"a.log", "b.log"} {
+		p := filepath.Join(home, "Library/Logs", n)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("log "+n), 0o644)
+	}
+	p := filepath.Join(home, "Documents/keep.txt")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("keep"), 0o644)
+}
+
+func TestGoldenDryRunRemovesNothing(t *testing.T) {
+	home := runGolden(t, "dryrun", logsTree)
+	for _, rel := range []string{"Library/Logs/a.log", "Library/Logs/b.log", "Documents/keep.txt"} {
+		if !exists(filepath.Join(home, rel)) {
+			t.Errorf("%s is gone after a dry run", rel)
+		}
+	}
+}
+
+func TestGoldenRealRun(t *testing.T) {
+	home := runGolden(t, "run", logsTree)
+	for _, rel := range []string{"Library/Logs/a.log", "Library/Logs/b.log"} {
+		if exists(filepath.Join(home, rel)) {
+			t.Errorf("%s remains after a real run", rel)
+		}
+	}
+	if !exists(filepath.Join(home, "Documents/keep.txt")) {
+		t.Error("an unplanned file was removed")
+	}
+}
+
+func TestGoldenPlanUsedOnce(t *testing.T) {
+	home := runGolden(t, "once", logsTree)
+	if exists(filepath.Join(home, "Library/Logs/a.log")) {
+		t.Error("the run did not remove a.log")
+	}
+}
+
+func TestGoldenIgnore(t *testing.T) {
+	home := runGolden(t, "ignore", logsTree)
+	if !exists(filepath.Join(home, "Library/Logs/a.log")) {
+		t.Error("an ignored item was removed")
+	}
+	if exists(filepath.Join(home, "Library/Logs/b.log")) {
+		t.Error("b.log was not removed")
+	}
+}
+
+func backupTree(home string) {
+	p := filepath.Join(home, "Library/Application Support/MobileSync/Backup/device1/Manifest.db")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("backup"), 0o644)
+}
+
+func TestGoldenNeverAutoNeedsConfirmation(t *testing.T) {
+	home := runGolden(t, "neverauto", backupTree)
+	if exists(filepath.Join(home, "Library/Application Support/MobileSync/Backup/device1")) {
+		t.Error("the confirmed backup was not moved")
+	}
+	if !exists(filepath.Join(home, ".Trash/device1/Manifest.db")) {
+		t.Error("the backup is not in the Trash")
+	}
+}
+
+func TestGoldenVersionMismatch(t *testing.T) { runGolden(t, "mismatch", logsTree) }
+
+func TestGoldenErrors(t *testing.T) { runGolden(t, "errors", logsTree) }

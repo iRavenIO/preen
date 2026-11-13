@@ -1,0 +1,17 @@
+{"code":"hello-required","message":"the first request must be hello","request_id":"1","type":"error"}
+{"protocol":1,"request_id":"2","type":"hello","version":"test"}
+{"code":"unknown-request","message":"unknown request type \"frobnicate\"","request_id":"3","type":"error"}
+{"code":"bad-request","message":"the line is not a JSON object","request_id":"","type":"error"}
+{"code":"bad-request","message":"the request has no request_id","request_id":"","type":"error"}
+{"code":"bad-request","message":"the line is not a JSON object","request_id":"","type":"error"}
+{"code":"unknown-module","message":"scanner: unknown module: \"nonexistent\"","request_id":"4","type":"error"}
+{"code":"unknown-module","message":"scanner: unknown module: no module named","request_id":"5","type":"error"}
+{"code":"unknown-target","message":"no running scan or run has request_id \"nope\"","request_id":"6","type":"error"}
+{"code":"unknown-session","message":"plan: unknown scan session","request_id":"7","type":"error"}
+{"item":{"group":"user-logs","id":"$ITEM[0]","last_used":"$DATE","module":"cleanup","nominal_size":9,"partial":false,"path":"$HOME/Library/Logs/a.log","preselected":true,"remove":"delete","risk":"safe","rule":"cleanup.user-logs","size_on_disk":"$SIZE","title":"User logs"},"request_id":"8","type":"item"}
+{"item":{"group":"user-logs","id":"$ITEM[1]","last_used":"$DATE","module":"cleanup","nominal_size":9,"partial":false,"path":"$HOME/Library/Logs/b.log","preselected":true,"remove":"delete","risk":"safe","rule":"cleanup.user-logs","size_on_disk":"$SIZE","title":"User logs"},"request_id":"8","type":"item"}
+{"free":{"raw":1000,"with_purgeable":2000},"notes":[],"request_id":"8","session":"$SESSION","state":"finished","type":"scan_done"}
+{"code":"empty","message":"plan: no items named","request_id":"9","type":"error"}
+{"code":"unknown-plan","message":"plan: unknown plan","request_id":"10","type":"error"}
+{"code":"bad-request","message":"ignore path \"relative\" is not absolute","request_id":"11","type":"error"}
+{"code":"bad-request","message":"ignore needs a module","request_id":"12","type":"error"}

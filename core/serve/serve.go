@@ -1,0 +1,487 @@
+// Package serve is the line protocol behind `cmm serve`: one JSON object per
+// line in and out, so that the app can drive the engine from another
+// process. It only calls the engine. It holds no safety rules of its own: no
+// path checks and no selection rules, and no request takes a path to remove.
+package serve
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"gitlab.com/koushamad/cmm/core/disk"
+	"gitlab.com/koushamad/cmm/core/engine"
+	"gitlab.com/koushamad/cmm/core/executor"
+	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/cmm/core/plan"
+	"gitlab.com/koushamad/cmm/core/records"
+	"gitlab.com/koushamad/cmm/core/scanner"
+)
+
+// Engine is the part of *engine.Engine that serve uses. Tests can stand in
+// a fake for it.
+type Engine interface {
+	Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error)
+	Plan(req plan.Request) (*plan.Plan, error)
+	Execute(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (executor.Summary, error)
+	Records() *records.Store
+}
+
+// progressEvery is the least time between two progress events of one scan.
+const progressEvery = 200 * time.Millisecond
+
+// Run reads requests from in until it ends and writes events to out. errw
+// gets diagnostics only. When in ends, running scans are cancelled at once
+// and a running plan finishes its current item, writes its log and reports
+// the rest as skipped. Run returns when everything has stopped. It returns
+// an error only if out could not be written.
+//
+// Run reads in on the calling goroutine and never starts a reader of its
+// own, so it leaves nothing behind. A cancelled ctx stops the running work
+// the same way, but Run itself returns only once in has delivered its next
+// line or its end.
+func Run(ctx context.Context, eng Engine, version string, in io.Reader, out io.Writer, errw io.Writer) error {
+	s := newServer(eng, version, out, errw)
+	return s.run(ctx, in)
+}
+
+// freeFunc reports free space on the volume that holds path.
+type freeFunc func(path string) (raw, withPurgeable int64, err error)
+
+type job struct {
+	kind   string // "scan" or "execute"
+	cancel context.CancelFunc
+}
+
+type server struct {
+	eng     Engine
+	version string
+	errw    io.Writer
+	free    freeFunc
+	home    func() (string, error)
+	now     func() time.Time
+
+	outMu  sync.Mutex
+	out    io.Writer
+	outErr error
+
+	ctx    context.Context
+	stop   context.CancelFunc
+	wg     sync.WaitGroup
+	mu     sync.Mutex
+	jobs   map[string]*job
+	errwMu sync.Mutex
+
+	// Used by the loop goroutine only.
+	helloDone bool
+	mismatch  string
+}
+
+func newServer(eng Engine, version string, out, errw io.Writer) *server {
+	if errw == nil {
+		errw = io.Discard
+	}
+	return &server{
+		eng: eng, version: version, out: out, errw: errw,
+		free: disk.Free,
+		home: func() (string, error) { return paths.Expand("~") },
+		now:  time.Now,
+		jobs: map[string]*job{},
+	}
+}
+
+func (s *server) run(ctx context.Context, in io.Reader) error {
+	s.ctx, s.stop = context.WithCancel(ctx)
+	defer s.stop()
+
+	rd := bufio.NewReaderSize(in, 64<<10)
+	for s.ctx.Err() == nil {
+		line, tooLong, err := readLine(rd)
+		switch {
+		case tooLong:
+			s.sendError("", codeBadRequest, "request line is longer than 1 MiB and was dropped")
+		case len(bytes.TrimSpace(line)) > 0:
+			s.handle(line)
+		}
+		if err != nil {
+			if err != io.EOF {
+				s.diag("read: %v", err)
+			}
+			break
+		}
+	}
+	// The input is gone: cancel every scan, let a run finish its current item.
+	s.stop()
+	s.wg.Wait()
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	return s.outErr
+}
+
+// readLine reads one line without its newline. A line longer than maxLine is
+// read to its end and dropped, and tooLong is set. At the end of input it
+// returns what is left with io.EOF.
+func readLine(rd *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, e := rd.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > maxLine+2 {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if e == bufio.ErrBufferFull {
+			continue
+		}
+		err = e
+		break
+	}
+	if tooLong {
+		return nil, true, err
+	}
+	line = bytes.TrimRight(line, "\r\n")
+	if len(line) > maxLine {
+		return nil, true, err
+	}
+	return line, false, err
+}
+
+func (s *server) diag(format string, args ...any) {
+	s.errwMu.Lock()
+	defer s.errwMu.Unlock()
+	fmt.Fprintf(s.errw, "cmm serve: "+format+"\n", args...)
+}
+
+// send writes one event as one line. After a failed write the other side is
+// gone, so everything is stopped and later events are dropped.
+func (s *server) send(ev any) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(ev); err != nil {
+		s.diag("encode event: %v", err)
+		return
+	}
+	s.outMu.Lock()
+	if s.outErr == nil {
+		if _, err := s.out.Write(buf.Bytes()); err != nil {
+			s.outErr = err
+			s.stop()
+		}
+	}
+	s.outMu.Unlock()
+}
+
+func (s *server) sendError(id, code, msg string) {
+	s.send(errorEvent{Type: "error", RequestID: id, Code: code, Message: msg})
+}
+
+// handle parses and answers one request line.
+func (s *server) handle(line []byte) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(line, &raw); err != nil || raw == nil {
+		s.sendError("", codeBadRequest, "the line is not a JSON object")
+		return
+	}
+	var id string
+	if r, ok := raw["request_id"]; ok {
+		_ = json.Unmarshal(r, &id)
+	}
+	if id == "" {
+		s.sendError("", codeBadRequest, "the request has no request_id")
+		return
+	}
+	var req request
+	if err := json.Unmarshal(line, &req); err != nil {
+		s.sendError(id, codeBadRequest, "the request has a field of the wrong type: "+err.Error())
+		return
+	}
+
+	if s.mismatch != "" {
+		s.sendError(id, codeProtocolMismatch, s.mismatch)
+		return
+	}
+	if req.Type == "hello" {
+		s.hello(req)
+		return
+	}
+	if !s.helloDone {
+		s.sendError(id, codeHelloRequired, "the first request must be hello")
+		return
+	}
+	switch req.Type {
+	case "scan":
+		s.scan(req)
+	case "cancel":
+		s.cancel(req)
+	case "plan":
+		s.plan(req)
+	case "execute":
+		s.execute(req)
+	case "ignore":
+		s.ignore(req)
+	default:
+		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
+	}
+}
+
+func (s *server) hello(req request) {
+	got, err := strconv.Atoi(req.Protocol.String())
+	if err != nil || got != ProtocolVersion {
+		want := req.Protocol.String()
+		if want == "" {
+			want = "none"
+		}
+		s.mismatch = fmt.Sprintf("the app speaks protocol %s, this engine speaks protocol %d; every request is refused", want, ProtocolVersion)
+		s.sendError(req.RequestID, codeProtocolMismatch, s.mismatch)
+		return
+	}
+	s.helloDone = true
+	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version})
+}
+
+// start registers a job under id and returns its context. It reports false,
+// and sends an error, if the id is already in use by a running job.
+func (s *server) start(id, kind string) (context.Context, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.jobs[id]; busy {
+		s.sendError(id, codeBadRequest, "request_id is already in use by a running "+s.jobs[id].kind)
+		return nil, false
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.jobs[id] = &job{kind: kind, cancel: cancel}
+	s.wg.Add(1)
+	return ctx, true
+}
+
+// finish unregisters a job. It runs before the job's last event, so a client
+// that has seen that event can reuse the id and gets unknown-target if it
+// cancels.
+func (s *server) finish(id string) {
+	s.mu.Lock()
+	if j := s.jobs[id]; j != nil {
+		j.cancel()
+		delete(s.jobs, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) cancel(req request) {
+	s.mu.Lock()
+	j := s.jobs[req.Target]
+	s.mu.Unlock()
+	if req.Target == "" || j == nil {
+		s.sendError(req.RequestID, codeUnknownTarget, fmt.Sprintf("no running scan or run has request_id %q", req.Target))
+		return
+	}
+	j.cancel()
+}
+
+func (s *server) scan(req request) {
+	ctx, ok := s.start(req.RequestID, "scan")
+	if !ok {
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		s.doScan(ctx, req)
+	}()
+}
+
+func (s *server) doScan(ctx context.Context, req request) {
+	id := req.RequestID
+	var (
+		mu       sync.Mutex
+		items    int
+		bytesSum int64
+		lastProg time.Time
+	)
+	emit := func(it scanner.Item) {
+		s.send(itemEvent{Type: "item", RequestID: id, Item: itemOf(it)})
+		mu.Lock()
+		items++
+		bytesSum += it.SizeOnDisk
+		n, b := items, bytesSum
+		due := lastProg.IsZero() || s.now().Sub(lastProg) >= progressEvery
+		if due {
+			lastProg = s.now()
+		}
+		mu.Unlock()
+		if due {
+			s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b})
+		}
+	}
+	sess, err := s.eng.Scan(ctx, req.Modules, emit)
+	cancelled := sess != nil && sess.State() == scanner.Cancelled
+	if sess == nil && err != nil && ctx.Err() != nil {
+		cancelled = true
+	}
+	s.finish(id)
+	switch {
+	case cancelled:
+	case errors.Is(err, scanner.ErrUnknownModule):
+		s.sendError(id, codeUnknownModule, err.Error())
+		return
+	case errors.Is(err, engine.ErrBusy):
+		s.sendError(id, codeBusy, err.Error())
+		return
+	case err != nil:
+		s.sendError(id, codeScanFailed, err.Error())
+		return
+	}
+
+	done := scanDoneEvent{Type: "scan_done", RequestID: id, State: "finished", Notes: []noteBody{}}
+	if cancelled {
+		done.State = "cancelled"
+	}
+	if sess != nil {
+		done.Session = sess.ID()
+		for _, n := range sess.Notes() {
+			done.Notes = append(done.Notes, noteBody{Rule: n.RuleID, Path: n.Path, Reason: n.Reason})
+		}
+	}
+	if home, herr := s.home(); herr != nil {
+		s.diag("free space: %v", herr)
+	} else if raw, withP, ferr := s.free(home); ferr != nil {
+		s.diag("free space: %v", ferr)
+	} else {
+		done.Free = freeBody{Raw: raw, WithPurgeable: withP}
+	}
+	s.send(done)
+}
+
+func itemOf(it scanner.Item) itemBody {
+	b := itemBody{
+		ID: it.ID, Path: it.Path, Rule: it.RuleID, Module: it.Module, Group: it.Group, Title: it.Title,
+		Risk: string(it.Risk), Remove: string(it.Remove), Preselected: it.Preselected,
+		SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize, Partial: it.Partial,
+	}
+	if !it.LastUsed.IsZero() {
+		t := it.LastUsed.UTC().Format(time.RFC3339)
+		b.LastUsed = &t
+	}
+	return b
+}
+
+func (s *server) plan(req request) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		id := req.RequestID
+		p, err := s.eng.Plan(plan.Request{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed})
+		switch {
+		case errors.Is(err, plan.ErrUnknownSession):
+			s.sendError(id, codeUnknownSession, err.Error())
+		case errors.Is(err, plan.ErrScanNotFinished):
+			s.sendError(id, codeScanNotFinished, err.Error())
+		case errors.Is(err, plan.ErrScanExpired):
+			s.sendError(id, codeScanExpired, err.Error())
+		case errors.Is(err, plan.ErrEmpty):
+			s.sendError(id, codeEmpty, err.Error())
+		case err != nil:
+			s.sendError(id, codePlanFailed, err.Error())
+		default:
+			ev := planReadyEvent{Type: "plan_ready", RequestID: id, Plan: p.ID, Accepted: []acceptedBody{}, Rejected: []rejectedBody{}}
+			for _, a := range p.Accepted {
+				ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action)})
+			}
+			for _, r := range p.Rejected {
+				ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
+			}
+			s.send(ev)
+		}
+	}()
+}
+
+func (s *server) execute(req request) {
+	ctx, ok := s.start(req.RequestID, "execute")
+	if !ok {
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		id := req.RequestID
+		results := 0
+		sum, err := s.eng.Execute(ctx, req.Plan, req.DryRun, func(r executor.Result) {
+			results++
+			s.send(resultEvent{
+				Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
+				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo,
+			})
+		})
+		s.finish(id)
+		switch {
+		case errors.Is(err, plan.ErrUnknownPlan):
+			s.sendError(id, codeUnknownPlan, err.Error())
+			return
+		case errors.Is(err, plan.ErrPlanUsed):
+			s.sendError(id, codePlanUsed, err.Error())
+			return
+		case errors.Is(err, plan.ErrPlanExpired):
+			s.sendError(id, codePlanExpired, err.Error())
+			return
+		case errors.Is(err, engine.ErrBusy):
+			s.sendError(id, codeBusy, err.Error())
+			return
+		case err != nil:
+			s.sendError(id, codeRunFailed, err.Error())
+			if results == 0 {
+				return
+			}
+			// Some items were reported, so the app also gets the totals.
+		}
+		s.send(runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
+			Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
+			FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: sum.DryRun,
+		}})
+	}()
+}
+
+func (s *server) ignore(req request) {
+	id := req.RequestID
+	if req.Module == "" {
+		s.sendError(id, codeBadRequest, "ignore needs a module")
+		return
+	}
+	st := s.eng.Records()
+	var err error
+	switch req.Op {
+	case "add", "remove":
+		if !filepath.IsAbs(req.Path) {
+			s.sendError(id, codeBadRequest, fmt.Sprintf("ignore path %q is not absolute", req.Path))
+			return
+		}
+		if req.Op == "add" {
+			_, err = st.AddIgnore(req.Module, req.Path)
+		} else {
+			_, err = st.RemoveIgnore(req.Module, req.Path)
+		}
+	case "list":
+	default:
+		s.sendError(id, codeBadRequest, fmt.Sprintf("ignore op %q is not add, remove or list", req.Op))
+		return
+	}
+	var list []string
+	if err == nil {
+		list, err = st.Ignored(req.Module)
+	}
+	if err != nil {
+		s.sendError(id, codeIgnoreFailed, strings.TrimPrefix(err.Error(), "records: "))
+		return
+	}
+	if list == nil {
+		list = []string{}
+	}
+	s.send(ignoreEvent{Type: "ignore", RequestID: id, Module: req.Module, Paths: list})
+}

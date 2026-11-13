@@ -1,0 +1,5 @@
+{"type":"hello","request_id":"1","protocol":2}
+{"type":"hello","request_id":"2","protocol":1}
+{"type":"scan","request_id":"3","modules":["cleanup"]}
+{"type":"ignore","request_id":"4","op":"list","module":"cleanup"}
+{"type":"nonsense","request_id":"5"}

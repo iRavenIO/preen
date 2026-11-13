@@ -1,0 +1,7 @@
+# A never-auto item is refused without a confirmation, and moved to the Trash with one.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["cleanup"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]"]}
+{"type":"plan","request_id":"4","session":"$SESSION","items":["$ITEM[0]"],"confirmed":{"$ITEM[0]":false}}
+{"type":"plan","request_id":"5","session":"$SESSION","items":["$ITEM[0]"],"confirmed":{"$ITEM[0]":true}}
+{"type":"execute","request_id":"6","plan":"$PLAN"}
