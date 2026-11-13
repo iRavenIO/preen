@@ -1,0 +1,326 @@
+// Package plan turns a selection of scanned items into a plan: the items the
+// engine is willing to remove and the items it refused, with reasons. It is
+// a safety package: every doubt rejects the item, and a rejected item only
+// means that less is cleaned. Nothing here touches the disk except to ask
+// the path checker about the items.
+package plan
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"gitlab.com/koushamad/cmm/core/catalogue"
+	"gitlab.com/koushamad/cmm/core/paths"
+	"gitlab.com/koushamad/cmm/core/procs"
+	"gitlab.com/koushamad/cmm/core/scanner"
+)
+
+// ScanTTL is how long after a scan ended a plan may still be made from it.
+const ScanTTL = 15 * time.Minute
+
+// Whole-request refusals. No plan is made.
+var (
+	ErrUnknownSession  = errors.New("plan: unknown scan session")
+	ErrScanNotFinished = errors.New("plan: a plan can be made only from a finished scan")
+	ErrScanExpired     = errors.New("plan: the scan is too old to make a plan from")
+	ErrEmpty           = errors.New("plan: no items named")
+	ErrUnknownPlan     = errors.New("plan: unknown plan")
+	ErrPlanUsed        = errors.New("plan: this plan was already taken")
+)
+
+// Action is how an accepted item will be removed.
+type Action string
+
+const (
+	ActionDelete Action = "delete"
+	ActionTrash  Action = "trash"
+)
+
+// Reason is the code for why an item was rejected.
+type Reason string
+
+const (
+	ReasonUnknownItem       Reason = "unknown-item"
+	ReasonPartial           Reason = "partial"
+	ReasonPolicy            Reason = "policy"
+	ReasonProtected         Reason = "protected"
+	ReasonIgnored           Reason = "ignored"
+	ReasonOwnerRunning      Reason = "owner-running"
+	ReasonOwnerUnknown      Reason = "owner-unknown"
+	ReasonNeedsConfirmation Reason = "needs-confirmation"
+)
+
+// Accepted is an item the plan will remove, and how.
+type Accepted struct {
+	Item   scanner.Item
+	Action Action
+}
+
+// Rejected is an item the plan refused. Path is empty for an unknown id.
+type Rejected struct {
+	ItemID string
+	Path   string
+	Reason Reason
+	Detail string
+}
+
+// Plan is the engine's answer to a selection.
+type Plan struct {
+	ID, Session string
+	Created     time.Time
+	Accepted    []Accepted
+	Rejected    []Rejected
+}
+
+// Request names the items to plan. Confirmed holds the per-item
+// confirmation for never-auto items.
+type Request struct {
+	Session   string
+	Items     []string
+	Confirmed map[string]bool
+}
+
+// Deps are what a Planner needs. Every field is required.
+type Deps struct {
+	Sessions   *scanner.Registry
+	Ignored    func(module string) ([]string, error)
+	Owners     func(owners []string) (running bool, who string, err error)
+	NewChecker func() (*paths.Checker, error)
+	Now        func() time.Time
+}
+
+// SnapshotOwners takes one process snapshot and returns an owner check over
+// it, so that all items of one plan see the same process list.
+func SnapshotOwners() (func(owners []string) (bool, string, error), error) {
+	snap, err := procs.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	return procs.NewSet(snap).Running, nil
+}
+
+// source is the part of a scan session that Make reads. It is a seam for
+// tests that need an item the scanner would never offer.
+type source interface {
+	State() scanner.State
+	EndedAt() time.Time
+	Item(id string) (scanner.Item, bool)
+}
+
+// Planner makes plans and hands each out once. It is safe for concurrent use.
+type Planner struct {
+	d       Deps
+	session func(id string) (source, bool)
+
+	mu    sync.Mutex
+	plans map[string]*stored
+}
+
+type stored struct {
+	plan  *Plan
+	taken bool
+}
+
+// New returns a Planner. A missing dependency is an error.
+func New(d Deps) (*Planner, error) {
+	switch {
+	case d.Sessions == nil:
+		return nil, errors.New("plan: no session registry")
+	case d.Ignored == nil:
+		return nil, errors.New("plan: no ignore list reader")
+	case d.Owners == nil:
+		return nil, errors.New("plan: no owner check")
+	case d.NewChecker == nil:
+		return nil, errors.New("plan: no path checker constructor")
+	case d.Now == nil:
+		return nil, errors.New("plan: no clock")
+	}
+	p := &Planner{d: d, plans: map[string]*stored{}}
+	p.session = func(id string) (source, bool) {
+		s, ok := d.Sessions.Get(id)
+		if !ok || s == nil {
+			return nil, false
+		}
+		return s, true
+	}
+	return p, nil
+}
+
+func newID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// Make checks the requested items and stores the resulting plan.
+func (p *Planner) Make(req Request) (*Plan, error) {
+	if len(req.Items) == 0 {
+		return nil, ErrEmpty
+	}
+	sess, ok := p.session(req.Session)
+	if !ok {
+		return nil, ErrUnknownSession
+	}
+	if st := sess.State(); st != scanner.Finished {
+		return nil, fmt.Errorf("%w (scan is %s)", ErrScanNotFinished, st)
+	}
+	now := p.d.Now()
+	if age := now.Sub(sess.EndedAt()); age > ScanTTL {
+		return nil, fmt.Errorf("%w (ended %s ago, limit %s)", ErrScanExpired, age.Round(time.Second), ScanTTL)
+	}
+
+	// Look each id up once, in request order.
+	type found struct {
+		id   string
+		item scanner.Item
+		ok   bool
+	}
+	var list []found
+	seen := map[string]bool{}
+	modules := map[string]bool{}
+	for _, id := range req.Items {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		it, ok := sess.Item(id)
+		list = append(list, found{id, it, ok})
+		if ok {
+			modules[it.Module] = true
+		}
+	}
+
+	// Anything that cannot be read stops the whole plan.
+	checker, err := p.d.NewChecker()
+	if err != nil {
+		return nil, fmt.Errorf("plan: path checker: %w", err)
+	}
+	if checker == nil {
+		return nil, errors.New("plan: path checker: none returned")
+	}
+	ignored := map[string][]string{}
+	for m := range modules {
+		l, err := p.d.Ignored(m)
+		if err != nil {
+			return nil, fmt.Errorf("plan: ignore list of %q: %w", m, err)
+		}
+		ignored[m] = l
+	}
+
+	id, err := newID()
+	if err != nil {
+		return nil, fmt.Errorf("plan: id: %w", err)
+	}
+	pl := &Plan{ID: id, Session: req.Session, Created: now}
+	for _, f := range list {
+		if !f.ok {
+			pl.Rejected = append(pl.Rejected, Rejected{ItemID: f.id, Reason: ReasonUnknownItem,
+				Detail: "no such item in this scan"})
+			continue
+		}
+		act, rej := p.check(f.item, checker, ignored[f.item.Module], req.Confirmed[f.id])
+		if rej != nil {
+			pl.Rejected = append(pl.Rejected, *rej)
+			continue
+		}
+		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act})
+	}
+
+	p.mu.Lock()
+	p.plans[pl.ID] = &stored{plan: clonePlan(pl)}
+	p.mu.Unlock()
+	return pl, nil
+}
+
+// check runs the per-item checks in order. The first failure wins.
+func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, confirmed bool) (Action, *Rejected) {
+	rej := func(r Reason, format string, args ...any) (Action, *Rejected) {
+		return "", &Rejected{ItemID: it.ID, Path: it.Path, Reason: r, Detail: fmt.Sprintf(format, args...)}
+	}
+
+	if it.Partial {
+		return rej(ReasonPartial, "part of the item could not be read")
+	}
+
+	var act Action
+	switch it.Remove {
+	case catalogue.RemoveDelete:
+		act = ActionDelete
+	case catalogue.RemoveTrash:
+		act = ActionTrash
+	default:
+		return rej(ReasonPolicy, "unknown remove method %q", it.Remove)
+	}
+	switch {
+	case act == ActionDelete && it.Risk != catalogue.RiskSafe && it.Group != catalogue.GroupTrash:
+		return rej(ReasonPolicy, "delete is not allowed for risk %q in group %q", it.Risk, it.Group)
+	case it.Risk == catalogue.RiskNeverAuto && act != ActionTrash:
+		return rej(ReasonPolicy, "a never-auto item must go to the Trash")
+	case it.Risk != catalogue.RiskSafe && it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto:
+		return rej(ReasonPolicy, "unknown risk %q", it.Risk)
+	}
+
+	if v := c.Check(it.Path); !v.Allowed {
+		return rej(ReasonProtected, "%s (%s)", v.Reason, v.Protected)
+	}
+
+	for _, ig := range ignored {
+		switch paths.Relate(it.Path, ig) {
+		case paths.Equal:
+			return rej(ReasonIgnored, "the path is on the ignore list: %s", ig)
+		case paths.Inside:
+			return rej(ReasonIgnored, "the item is inside the ignored path %s", ig)
+		case paths.Contains:
+			return rej(ReasonIgnored, "the item contains the ignored path %s", ig)
+		}
+	}
+
+	// An item with no owners has nothing to ask about.
+	if len(it.Owners) > 0 {
+		running, who, err := p.d.Owners(it.Owners)
+		switch {
+		case err != nil:
+			return rej(ReasonOwnerUnknown, "could not tell whether the owners run: %v", err)
+		case running:
+			return rej(ReasonOwnerRunning, "%s is running", who)
+		}
+	}
+
+	if it.Risk == catalogue.RiskNeverAuto && !confirmed {
+		return rej(ReasonNeedsConfirmation, "this item needs to be confirmed on its own")
+	}
+	return act, nil
+}
+
+// Take hands a plan out for execution. The first call gets the plan, every
+// later call gets ErrPlanUsed, so a plan runs at most once.
+func (p *Planner) Take(planID string) (*Plan, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.plans[planID]
+	if !ok {
+		return nil, ErrUnknownPlan
+	}
+	if s.taken {
+		return nil, ErrPlanUsed
+	}
+	s.taken = true
+	return clonePlan(s.plan), nil
+}
+
+func clonePlan(p *Plan) *Plan {
+	c := *p
+	c.Accepted = make([]Accepted, len(p.Accepted))
+	for i, a := range p.Accepted {
+		a.Item.Owners = append([]string(nil), a.Item.Owners...)
+		c.Accepted[i] = a
+	}
+	c.Rejected = append([]Rejected(nil), p.Rejected...)
+	return &c
+}
