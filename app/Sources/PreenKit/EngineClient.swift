@@ -1,0 +1,359 @@
+import Foundation
+
+/// How the engine process ended.
+public struct EngineExit: Sendable, Equatable {
+    public var status: Int32
+    /// True when the process was ended by a signal.
+    public var bySignal: Bool
+    /// True when the client asked for the stop (stop() was called).
+    public var requested: Bool
+    public init(status: Int32, bySignal: Bool = false, requested: Bool = false) {
+        self.status = status; self.bySignal = bySignal; self.requested = requested
+    }
+}
+
+public enum EngineError: Error, Sendable, Equatable {
+    case launchFailed(String)
+    case notStarted
+    case alreadyStarted
+    /// A call other than hello() was made before hello() succeeded.
+    case helloRequired
+    case protocolMismatch(app: Int, engine: Int?)
+    /// The engine answered a request with an error event.
+    case engine(code: String, message: String)
+    case engineExited(EngineExit)
+    case writeFailed(String)
+    /// A line of a known shape that could not be decoded.
+    case badEvent(String)
+}
+
+/// One request in flight: its id (for cancel) and its events.
+public struct EngineCall: Sendable {
+    public let id: String
+    public let events: AsyncThrowingStream<EngineEvent, Error>
+}
+
+/// Talks to one `preen serve` process. The only process this client ever
+/// starts is the engine, from the URL it is given.
+public actor EngineClient {
+    public static let logCapacity = 500
+
+    /// Reported once, when the engine process ends for any reason.
+    public nonisolated let exits: AsyncStream<EngineExit>
+    /// Every stderr line of the engine as it arrives.
+    public nonisolated let logLines: AsyncStream<String>
+
+    private let executable: URL
+    private let grace: Duration
+    private let exitContinuation: AsyncStream<EngineExit>.Continuation
+    private let logContinuation: AsyncStream<String>.Continuation
+
+    private var process: Process?
+    private var stdin: FileHandle?
+    private var monitor: Task<Void, Never>?
+    private var killer: Task<Void, Never>?
+    private var streams: [String: AsyncThrowingStream<EngineEvent, Error>.Continuation] = [:]
+    private var counter = 0
+    private var helloInfo: HelloEvent?
+    private var helloPending = false
+    private var stopRequested = false
+    private var exited: EngineExit?
+    private var exitWaiters: [CheckedContinuation<Void, Never>] = []
+    private var ring: [String] = []
+
+    /// - Parameters:
+    ///   - executable: the engine binary. In the app this is `PreenKit.engineURL()`.
+    ///   - grace: how long stop() waits after closing stdin before it terminates the engine.
+    public init(executable: URL, grace: Duration = .seconds(10)) {
+        self.executable = executable
+        self.grace = grace
+        (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self, bufferingPolicy: .bufferingNewest(1))
+        (logLines, logContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(200))
+    }
+
+    /// The environment the engine gets: nothing but these keys.
+    public static func minimalEnvironment(from env: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var out = ["PATH": "/usr/bin:/bin", "LANG": "C"]
+        for key in ["HOME", "USER", "LOGNAME", "TMPDIR"] {
+            if let v = env[key] { out[key] = v }
+        }
+        return out
+    }
+
+    // MARK: Public calls
+
+    /// The last stderr lines of the engine, oldest first.
+    public func recentLog() -> [String] { ring }
+
+    public var exitStatus: EngineExit? { exited }
+
+    /// Starts the engine if needed, sends hello and checks the protocol.
+    /// Nothing else is allowed before this succeeds. A mismatch stops the engine.
+    public func hello() async throws -> HelloEvent {
+        if let info = helloInfo { return info }
+        if helloPending { throw EngineError.alreadyStarted }
+        helloPending = true
+        defer { helloPending = false }
+        if process == nil { try start() }
+        let call = try open(.hello(protocolVersion: appProtocolVersion))
+        do {
+            for try await ev in call.events {
+                switch ev {
+                case .hello(let h):
+                    guard h.protocolVersion == appProtocolVersion else {
+                        throw EngineError.protocolMismatch(app: appProtocolVersion, engine: h.protocolVersion)
+                    }
+                    helloInfo = h
+                    return h
+                case .error(let e):
+                    if e.code == "protocol-mismatch" {
+                        throw EngineError.protocolMismatch(app: appProtocolVersion, engine: nil)
+                    }
+                    throw EngineError.engine(code: e.code, message: e.message)
+                default:
+                    continue
+                }
+            }
+        } catch let e as EngineError {
+            if case .protocolMismatch = e { await stop() }
+            throw e
+        }
+        throw EngineError.engine(code: "no-hello", message: "the engine ended the request without a hello")
+    }
+
+    public func scan(modules: [String]) throws -> EngineCall {
+        try requireHello()
+        return try open(.scan(modules: modules))
+    }
+
+    public func plan(session: String, items: [String], confirmed: [String: Bool] = [:]) throws -> EngineCall {
+        try requireHello()
+        return try open(.plan(session: session, items: items, confirmed: confirmed))
+    }
+
+    public func execute(plan: String, dryRun: Bool) throws -> EngineCall {
+        try requireHello()
+        return try open(.execute(plan: plan, dryRun: dryRun))
+    }
+
+    public func ignore(_ op: IgnoreOp, module: String, path: String? = nil) throws -> EngineCall {
+        try requireHello()
+        return try open(.ignore(op: op, module: module, path: path))
+    }
+
+    public func status() throws -> EngineCall {
+        try requireHello()
+        return try open(.status)
+    }
+
+    /// Asks the engine to cancel a running scan or run. The target's own
+    /// stream ends with its normal terminal event.
+    public func cancel(_ requestID: String) throws {
+        try requireHello()
+        counter += 1
+        try write(try EngineRequest.cancel(target: requestID).encoded(id: "c\(counter)"))
+    }
+
+    /// Closes stdin so the engine finishes its work and exits, and waits for
+    /// it. After the grace period the engine is terminated.
+    public func stop() async {
+        guard process != nil, exited == nil else { return }
+        stopRequested = true
+        closeStdin()
+        if killer == nil {
+            let grace = self.grace
+            killer = Task { [weak self] in
+                try? await Task.sleep(for: grace)
+                if Task.isCancelled { return }
+                await self?.terminateNow()
+            }
+        }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            if exited != nil { c.resume() } else { exitWaiters.append(c) }
+        }
+    }
+
+    // MARK: Start and exit
+
+    /// Starts the engine process. hello() does this by itself.
+    public func start() throws {
+        guard process == nil else { throw EngineError.alreadyStarted }
+        // Writing to an engine that has gone must fail with an error, not a signal.
+        signal(SIGPIPE, SIG_IGN)
+
+        let p = Process()
+        p.executableURL = executable
+        p.arguments = ["serve"]
+        p.environment = Self.minimalEnvironment()
+        let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
+        p.standardInput = inPipe
+        p.standardOutput = outPipe
+        p.standardError = errPipe
+        let (endStream, endCont) = AsyncStream.makeStream(of: EngineExit.self, bufferingPolicy: .bufferingNewest(1))
+        p.terminationHandler = { proc in
+            endCont.yield(EngineExit(status: proc.terminationStatus,
+                                     bySignal: proc.terminationReason == .uncaughtSignal))
+            endCont.finish()
+        }
+        do { try p.run() } catch {
+            throw EngineError.launchFailed("\(executable.path): \(error.localizedDescription)")
+        }
+        process = p
+        stdin = inPipe.fileHandleForWriting
+
+        let outHandle = outPipe.fileHandleForReading
+        let errHandle = errPipe.fileHandleForReading
+        let errTask = Task { [weak self] in
+            for await line in Self.lines(of: errHandle) { await self?.appendLog(line) }
+        }
+        monitor = Task { [weak self] in
+            for await line in Self.lines(of: outHandle) { await self?.receive(line) }
+            await errTask.value
+            var end: EngineExit?
+            for await e in endStream { end = e; break }
+            await self?.engineEnded(end ?? EngineExit(status: -1))
+        }
+    }
+
+    /// Splits what a pipe delivers into lines as soon as they are complete.
+    private static func lines(of handle: FileHandle) -> AsyncStream<String> {
+        let (stream, cont) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .unbounded)
+        let splitter = LineSplitter()
+        handle.readabilityHandler = { fh in
+            let data = fh.availableData
+            if data.isEmpty {
+                fh.readabilityHandler = nil
+                if let rest = splitter.finish() { cont.yield(rest) }
+                cont.finish()
+                return
+            }
+            for line in splitter.feed(data) { cont.yield(line) }
+        }
+        return stream
+    }
+
+    private func engineEnded(_ end: EngineExit) {
+        guard exited == nil else { return }
+        var e = end
+        e.requested = stopRequested
+        exited = e
+        killer?.cancel()
+        closeStdin()
+        let open = streams
+        streams = [:]
+        for (_, c) in open { c.finish(throwing: EngineError.engineExited(e)) }
+        exitContinuation.yield(e)
+        exitContinuation.finish()
+        logContinuation.finish()
+        let waiters = exitWaiters
+        exitWaiters = []
+        for w in waiters { w.resume() }
+    }
+
+    private func terminateNow() {
+        if exited == nil, let p = process, p.isRunning { p.terminate() }
+    }
+
+    private func closeStdin() {
+        if let h = stdin { try? h.close(); stdin = nil }
+    }
+
+    // MARK: Requests and events
+
+    private func requireHello() throws {
+        if let e = exited { throw EngineError.engineExited(e) }
+        guard helloInfo != nil else { throw EngineError.helloRequired }
+    }
+
+    private func open(_ req: EngineRequest) throws -> EngineCall {
+        if let e = exited { throw EngineError.engineExited(e) }
+        guard process != nil else { throw EngineError.notStarted }
+        counter += 1
+        let id = "\(counter)"
+        let (stream, cont) = AsyncThrowingStream<EngineEvent, Error>.makeStream()
+        streams[id] = cont
+        cont.onTermination = { [weak self] _ in
+            Task { await self?.forget(id) }
+        }
+        do {
+            try write(try req.encoded(id: id))
+        } catch {
+            streams[id] = nil
+            cont.finish()
+            throw error
+        }
+        return EngineCall(id: id, events: stream)
+    }
+
+    private func forget(_ id: String) { streams[id] = nil }
+
+    private func write(_ line: Data) throws {
+        guard let h = stdin else {
+            if let e = exited { throw EngineError.engineExited(e) }
+            throw EngineError.writeFailed("stdin is closed")
+        }
+        do { try h.write(contentsOf: line + Data([0x0A])) } catch {
+            throw EngineError.writeFailed(error.localizedDescription)
+        }
+    }
+
+    private func receive(_ line: String) {
+        guard let data = line.data(using: .utf8), !data.isEmpty else { return }
+        let event: EngineEvent
+        do { event = try EngineEvent.decode(line: data) } catch {
+            struct Env: Decodable { var request_id: String? }
+            let id = (try? JSONDecoder().decode(Env.self, from: data))?.request_id ?? ""
+            appendLog("undecodable engine line: \(error.localizedDescription)")
+            if let c = streams.removeValue(forKey: id) {
+                c.finish(throwing: EngineError.badEvent(error.localizedDescription))
+            }
+            return
+        }
+        let id = event.requestID
+        guard let c = streams[id] else {
+            if case .error(let e) = event {
+                appendLog("engine error without a request: \(e.code): \(e.message)")
+            } else {
+                appendLog("event for unknown request \"\(id)\" dropped")
+            }
+            return
+        }
+        c.yield(event)
+        if event.isTerminal {
+            streams[id] = nil
+            c.finish()
+        }
+    }
+
+    private func appendLog(_ line: String) {
+        ring.append(line)
+        if ring.count > Self.logCapacity { ring.removeFirst(ring.count - Self.logCapacity) }
+        logContinuation.yield(line)
+    }
+}
+
+
+/// Collects bytes and hands out complete lines. Used from one handler at a time.
+private final class LineSplitter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = Data()
+
+    func feed(_ data: Data) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        buffer.append(data)
+        var out: [String] = []
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            var line = buffer[buffer.startIndex..<nl]
+            if line.last == 0x0D { line = line.dropLast() }
+            out.append(String(decoding: line, as: UTF8.self))
+            buffer = Data(buffer[buffer.index(after: nl)...])
+        }
+        return out
+    }
+
+    func finish() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        defer { buffer = Data() }
+        return buffer.isEmpty ? nil : String(decoding: buffer, as: UTF8.self)
+    }
+}
