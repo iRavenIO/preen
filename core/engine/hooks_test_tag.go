@@ -18,6 +18,7 @@ var (
 	hookFree     func() (int64, error) // nil: free space is not measured
 	hookExes     []string              // executables declared as running, absolute paths
 	hookNotReady bool                  // a module that is not ready may be scanned
+	hookAppKnown func(id string) (bool, error)
 )
 
 // SetAllowNotReadyForTest lets Engine.Scan accept a module that is described
@@ -93,6 +94,34 @@ func SetRunningExesForTest(exes []string) (restore func()) {
 		hookExes = prev
 		hookMu.Unlock()
 	}
+}
+
+// SetAppKnownForTest replaces the answer to "is an app with this bundle id
+// installed", which the plan and the executor ask for a leftover. The default in
+// a test build is that no app is known, and Launch Services is never asked. It
+// exists only in test builds. The returned function puts the previous setting
+// back.
+func SetAppKnownForTest(f func(id string) (bool, error)) (restore func()) {
+	hookMu.Lock()
+	prev := hookAppKnown
+	hookAppKnown = f
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookAppKnown = prev
+		hookMu.Unlock()
+	}
+}
+
+// appKnown answers from the test setting; with none set, no app is known.
+func appKnown(id string) (bool, error) {
+	hookMu.Lock()
+	f := hookAppKnown
+	hookMu.Unlock()
+	if f == nil {
+		return false, nil
+	}
+	return f(id)
 }
 
 // runningInside answers whether a process runs from an executable inside dir

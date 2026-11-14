@@ -61,6 +61,16 @@ const (
 	ReasonOwnerUnknown      Reason = "owner-unknown"
 	ReasonNeedsConfirmation Reason = "needs-confirmation"
 
+	// Reasons of items of the applications module.
+	//
+	// ReasonShared: the part is claimed by several apps and not every one of
+	// their bundles is in the plan. ReasonAppInstalled: a leftover whose app
+	// is installed now. ReasonAppUnknown: Launch Services could not be asked
+	// about a leftover's app, or the engine has no way to ask.
+	ReasonShared       Reason = "shared"
+	ReasonAppInstalled Reason = "app-installed"
+	ReasonAppUnknown   Reason = "app-unknown"
+
 	// Reasons of command items.
 	ReasonLocateMismatch  Reason = "locate-mismatch"
 	ReasonOwnerNotRunning Reason = "owner-not-running"
@@ -117,6 +127,14 @@ type Deps struct {
 	// is. Nil means owner.Resolve and owner.Locate; tests replace them.
 	Resolve func(catalogue.Tool) (owner.Binary, error)
 	Locate  func(context.Context, catalogue.Tool) ([]string, error)
+	// RunningInside says whether a process of the user runs from an
+	// executable inside dir, and what it is called. AppKnown asks Launch
+	// Services whether an app with the bundle id is installed. Both are used
+	// only for items of the applications module and are optional for every
+	// other module; an application item is refused when its seam is missing or
+	// fails, never passed.
+	RunningInside func(dir string) (who string, running bool, err error)
+	AppKnown      func(id string) (known bool, err error)
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -255,6 +273,8 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		}
 		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act})
 	}
+	dropShared(pl)
+	bundlesLast(pl)
 
 	p.mu.Lock()
 	p.plans[pl.ID] = &stored{plan: clonePlan(pl)}
@@ -292,6 +312,13 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		return rej(ReasonPolicy, "a never-auto item must go to the Trash or be removed by its tool")
 	case it.Risk != catalogue.RiskSafe && it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto:
 		return rej(ReasonPolicy, "unknown risk %q", it.Risk)
+	}
+
+	// An item of the applications module only ever goes to the Trash.
+	if IsAppItem(it) {
+		if why := appPolicy(it, act); why != "" {
+			return rej(ReasonPolicy, "%s", why)
+		}
 	}
 
 	var ent catalogue.Entry
@@ -378,6 +405,14 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		}
 	}
 
+	// Parts of apps and leftovers: what runs from inside the item, and for a
+	// leftover whether its app has been installed since the scan.
+	if IsAppItem(it) {
+		if r, detail := p.appChecks(it); r != "" {
+			return rej(r, "%s", detail)
+		}
+	}
+
 	if act == ActionCommand {
 		if r, detail := p.commandChecks(it, ent, tool, st); r != "" {
 			return rej(r, "%s", detail)
@@ -436,6 +471,7 @@ func clonePlan(p *Plan) *Plan {
 	c.Accepted = make([]Accepted, len(p.Accepted))
 	for i, a := range p.Accepted {
 		a.Item.Owners = append([]string(nil), a.Item.Owners...)
+		a.Item.AppKeys = append([]string(nil), a.Item.AppKeys...)
 		if a.Item.Command != nil {
 			a.Item.Command = append([]string{}, a.Item.Command...)
 		}

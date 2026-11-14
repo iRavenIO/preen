@@ -54,6 +54,12 @@ const (
 	ReasonUnverified         = "unverified"
 	ReasonIncomplete         = "incomplete"
 	ReasonRemoveFailed       = "remove-failed"
+	// ReasonAppInstalled and ReasonAppUnknown end a leftover whose app is
+	// installed now, or whose app Launch Services could not be asked about.
+	// ReasonAppIncomplete ends a bundle when a part of its app did not go.
+	ReasonAppInstalled  = "app-installed"
+	ReasonAppUnknown    = "app-unknown"
+	ReasonAppIncomplete = "app-incomplete"
 )
 
 // Result is the outcome of one item. Bytes is the space freed for a deleted
@@ -107,6 +113,13 @@ type Deps struct {
 	Locate  func(context.Context, catalogue.Tool) ([]string, error)
 	Env     func(catalogue.Tool) ([]string, error)
 	Start   func(ctx context.Context, b owner.Binary, args, env []string, timeout time.Duration, limit int) (owner.Output, error)
+
+	// RunningInside and AppKnown are the seams of the applications module, as
+	// in plan.Deps. RunningInside must take a fresh process snapshot on every
+	// call. Both are optional for other modules; an application item is
+	// skipped when its seam is missing or fails.
+	RunningInside func(dir string) (who string, running bool, err error)
+	AppKnown      func(id string) (known bool, err error)
 }
 
 // Executor runs plans. It holds no state between runs.
@@ -147,6 +160,9 @@ type run struct {
 	checker *paths.Checker
 	ignored []string
 	dryRun  bool
+	// incomplete holds the app keys of apps with a part that did not go, so
+	// that their bundle is left in place.
+	incomplete map[string]bool
 }
 
 // Run executes the accepted items of p in order. A cancelled ctx stops the
@@ -182,7 +198,7 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun}
 
 	var logErr error
-	for _, a := range p.Accepted {
+	for _, a := range partsFirst(p.Accepted) {
 		var res Result
 		var panicked bool
 		var pv any
@@ -195,6 +211,7 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 			res, panicked, pv = r.guarded(ctx, a)
 		}
 		sum.add(res)
+		r.noteApp(a.Item, res)
 		if logErr == nil {
 			rec := records.Record{
 				Time: e.d.Now(), Session: a.Item.Session, Plan: p.ID, Item: res.ItemID,
@@ -215,6 +232,25 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		}
 	}
 	return sum, logErr
+}
+
+// partsFirst returns the accepted items with every bundle after every other
+// item, each in its own order. The plan already orders them so; this makes the
+// bundle rule hold for a plan that was built or changed by other means. A list
+// with no bundle is returned as it is.
+func partsFirst(in []plan.Accepted) []plan.Accepted {
+	var first, last []plan.Accepted
+	for _, a := range in {
+		if plan.IsBundle(a.Item) {
+			last = append(last, a)
+		} else {
+			first = append(first, a)
+		}
+	}
+	if len(last) == 0 {
+		return in
+	}
+	return append(first, last...)
 }
 
 // guarded runs one item. A panic inside it becomes a failed result, so that
@@ -253,6 +289,21 @@ func (r *run) fail(it scanner.Item, reason string) Result { return r.result(it, 
 // item runs the checks and the removal for one accepted item.
 func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	it := a.Item
+	// An item of the applications module only ever goes to the Trash, and a
+	// bundle goes only when every part of its app that was in the plan went.
+	if plan.IsAppItem(it) {
+		if it.Remove != catalogue.RemoveTrash || a.Action != plan.ActionTrash {
+			return r.fail(it, ReasonPolicy)
+		}
+		if plan.IsBundle(it) {
+			switch {
+			case it.AppKey == "":
+				return r.fail(it, ReasonPolicy)
+			case r.incomplete[it.AppKey]:
+				return r.skip(it, ReasonAppIncomplete)
+			}
+		}
+	}
 	if a.Action == plan.ActionCommand {
 		return r.command(ctx, a)
 	}
@@ -350,6 +401,15 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.skip(it, ReasonOtherDevice)
 	}
 
+	// Parts of apps and leftovers: asked again, and fresh, right before the
+	// move. Nothing slow comes after this but the Trash move, which opens the
+	// parent and checks the identity once more.
+	if plan.IsAppItem(it) {
+		if reason := r.appRecheck(it, resolved); reason != "" {
+			return r.skip(it, reason)
+		}
+	}
+
 	if r.dryRun {
 		st := Deleted
 		if a.Action == plan.ActionTrash {
@@ -367,6 +427,70 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.remove(ctx, dir, name, it)
 	}
 	return r.trash(dir, parent, name, resolved, it)
+}
+
+// appRecheck asks again what the plan asked: does anything run from inside the
+// item, and for a leftover is its app installed now. It returns the reason to
+// skip, or "". A missing seam, an error and an incomplete process list all
+// skip. The path is asked in both of its forms, with the home as the scan wrote
+// it and with its links resolved, because a process lists the real path.
+func (r *run) appRecheck(it scanner.Item, resolved string) string {
+	if r.e.d.RunningInside == nil {
+		return ReasonOwnerUnknown
+	}
+	forms := []string{resolved}
+	if it.Path != resolved {
+		forms = append(forms, it.Path)
+	}
+	for _, f := range forms {
+		_, running, err := r.e.d.RunningInside(f)
+		switch {
+		case running:
+			return ReasonOwnerRunning
+		case err != nil:
+			return ReasonOwnerUnknown
+		}
+	}
+	if !plan.IsLeftover(it) {
+		return ""
+	}
+	if r.e.d.AppKnown == nil || it.App == "" {
+		return ReasonAppUnknown
+	}
+	known, err := r.e.d.AppKnown(it.App)
+	switch {
+	case err != nil:
+		return ReasonAppUnknown
+	case known:
+		return ReasonAppInstalled
+	}
+	return ""
+}
+
+// noteApp records that an app has a part that did not go. A part counts as done
+// when it was moved to the Trash and verified, or was already gone, or is on an
+// ignore list (the person's own choice). Anything else, a part that could not be
+// verified included, keeps the bundle of its app in place.
+func (r *run) noteApp(it scanner.Item, res Result) {
+	if !plan.IsAppItem(it) {
+		return
+	}
+	done := res.State == Trashed && res.Reason == "" ||
+		res.State == Skipped && (res.Reason == ReasonGone || res.Reason == ReasonIgnored)
+	if done {
+		return
+	}
+	if r.incomplete == nil {
+		r.incomplete = map[string]bool{}
+	}
+	if it.AppKey != "" {
+		r.incomplete[it.AppKey] = true
+	}
+	for _, k := range it.AppKeys {
+		if k != "" {
+			r.incomplete[k] = true
+		}
+	}
 }
 
 func sameIdentity(a, b fsx.Identity) bool {

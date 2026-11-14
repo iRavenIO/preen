@@ -2,7 +2,10 @@
 
 package engine
 
-import "gitlab.com/koushamad/preen/core/procs"
+import (
+	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/procs"
+)
 
 // hookSeams does nothing in a release build: the real process list is always
 // used.
@@ -17,3 +20,7 @@ func runningInside(dir string) (who string, running bool, err error) {
 // allowNotReady is false in a release build: a module that is not ready is
 // refused, with no setting that changes it.
 func allowNotReady() bool { return false }
+
+// appKnown asks Launch Services whether an app with the bundle id is
+// installed anywhere on this Mac.
+func appKnown(id string) (known bool, err error) { return apps.KnownToLaunchServices(id) }
