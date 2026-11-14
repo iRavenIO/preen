@@ -517,6 +517,18 @@ break a rule of section 7. Behaviour and structure only; no name, wording, artwo
 | iOS device backups | All selected except the most recent | `never-auto`: listed, never preselected, each one confirmed on its own. The confirmation rule wins | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk-cleanup-list |
 | What the report shows | A log with amounts per kind and a way to review what remains | What was removed, what was refused and why, space freed, and free space before and after | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk |
 
+Part 3 (design [2026-11-14-part3-developer-vms-models.md](2026-11-14-part3-developer-vms-models.md)):
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| Which Xcode data is offered, and what is selected | Derived data, module caches, device support, device logs, archives, simulators; all selected except module caches and archives (X also leaves out device support and the documentation cache) | The same kinds plus previews and simulator runtimes; the same selection, except device support keeps the newest per platform unselected and the documentation cache is not selected | https://macpaw.com/support/cleanmymac/knowledgebase/system-junk-cleanup-list |
+| Developer tool caches | Its 2026 command line cleans Homebrew, npm, Yarn, pnpm, pip, Cargo, Go, CocoaPods, VS Code, JetBrains, Maven, Gradle, uv, Bun and others; the app offers them among user caches, Gradle not selected | The same tools. Those under `~/Library/Caches` stay in Cleanup; the others are in Developer. Gradle is not selected | https://macpaw.com/news/cleanmymac-cli |
+| Project build folders | Found by project, those older than 7 days preselected | The same 7-day rule, with a marker file required, and only in folders the person names | https://macpaw.com/how-to/mac-disk-space-developer-cleanup-guide |
+| Delete files or run the tool's command | Not documented | The tool's command where a delete would break its index or is not the user's to do (Ollama, simulators, Go module cache); never a delete after a failed command | none found |
+| Virtual machines | No view of their own; a VM disk shows as a large file, nothing selected | A module of its own, every VM `never-auto`, moved to the Trash as one bundle | https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old |
+| Local AI models | Ollama and LM Studio models in "AI clutter", reached through review; defaults not documented | Ollama, LM Studio, Hugging Face and other model apps; every model `never-auto`; Ollama through `ollama rm` | https://macpaw.com/support/cleanmymac/knowledgebase/ai-clutter |
+| Caches and logs of AI apps | "AI junk files" | Already offered by Cleanup's user caches and logs; the tools' own settings folders are never offered | https://macpaw.com/support/cleanmymac/knowledgebase/ai-clutter |
+
 Reach compared with CleanMyMac's own list for this module (system-junk-cleanup-list, same site).
 Covered now: user cache files, user log files, iOS device backups, Trash. Arrive with the root
 helper in part 5: system cache files, system log files, document versions, deleted users. Arrive
