@@ -312,4 +312,81 @@ struct ScreenTests {
         #expect(app.accessScreen == .firstLaunch(unreadable: ["Trash", "Mail downloads"]))
         try await snapshot("14-first-launch", window(app))
     }
+
+    // MARK: Developer, Virtual Machines and AI Models
+
+    /// The window on one of the three newer modules, with the four-module sidebar.
+    private func moduleWindow(_ id: String, _ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
+        e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
+        let app = AppModel(client: e, now: { clock.date })
+        await app.start()
+        app.selectedModuleID = id
+        return (app, app.selectedModule!)
+    }
+
+    private func scannedModule(_ id: String, _ steps: [ScreenEngine.Step], clock: TestClock = TestClock()) async -> (ScreenEngine, AppModel, ModuleModel) {
+        let e = ScreenEngine()
+        e.script("scan", steps)
+        let (app, m) = await moduleWindow(id, e, clock: clock)
+        await m.scan()
+        return (e, app, m)
+    }
+
+    @Test func developerStart() async throws {
+        let e = ScreenEngine()
+        e.script("roots", [.event(.roots(RootsEvent(requestID: "x", module: "developer", paths: Recorded.searchFolders)))])
+        let (app, m) = await moduleWindow("developer", e)
+        await m.loadSearchFolders()
+        #expect(m.searchFolders == Recorded.searchFolders)
+        try await snapshot("15-developer-start", window(app))
+    }
+
+    @Test func developerResults() async throws {
+        let (_, app, m) = await scannedModule("developer",
+            Recorded.scan(Recorded.developerItems, Recorded.developerGroups, notes: Recorded.developerNotes))
+        #expect(m.state == .results)
+        let rows = Dictionary(uniqueKeysWithValues: m.groupRows.map { ($0.id, $0) })
+        #expect(rows["package-caches"]?.notes == ["go was not found, so nothing of it is listed"])
+        #expect(rows["project-build-folders"]?.notes.count == 1)
+        try await snapshot("16-developer-results", window(app))
+    }
+
+    @Test func reviewSimulators() async throws {
+        let (_, app, m) = await scannedModule("developer", Recorded.scan(Recorded.simulatorItems, Recorded.simulatorGroups))
+        m.openReview(group: "simulators")
+        try await snapshot("17-review-simulators", window(app))
+    }
+
+    @Test func reviewModels() async throws {
+        let (_, app, m) = await scannedModule("ai-models", Recorded.scan(Recorded.modelItems, Recorded.modelGroups))
+        m.openReview(group: "ollama")
+        try await snapshot("18-review-models", window(app))
+    }
+
+    @Test func confirmCommand() async throws {
+        let clock = TestClock()
+        let (_, app, m) = await scannedModule("ai-models", Recorded.scan(Recorded.modelItems, Recorded.modelGroups), clock: clock)
+        m.dryRun = false
+        m.toggle(try #require(m.items.first { $0.id == "o1" }))
+        await m.clean()
+        #expect(m.currentConfirmation?.commandLine == "ollama rm llama3:8b")
+        clock.advance(1)
+        #expect(m.canAnswerYes)
+        try await snapshot("19-confirm-command", window(app))
+    }
+
+    @Test func vmsResults() async throws {
+        let (_, app, m) = await scannedModule("virtual-machines", Recorded.scan(Recorded.vmItems, Recorded.vmGroups))
+        #expect(m.state == .results)
+        #expect(m.selectedCount == 0)
+        try await snapshot("20-vms-results", window(app))
+    }
+
+    @Test func partThreeRendersAreRepeatable() async throws {
+        let (_, app, m) = await scannedModule("developer", Recorded.scan(Recorded.simulatorItems, Recorded.simulatorGroups))
+        m.openReview(group: "simulators")
+        let a = try await render("a", window(app)), b = try await render("b", window(app))
+        let same = a == b
+        #expect(same)
+    }
 }

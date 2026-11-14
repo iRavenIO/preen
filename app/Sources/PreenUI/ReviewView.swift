@@ -10,13 +10,13 @@ enum ReviewSort: String, CaseIterable, Identifiable {
 enum ReviewList {
     static func arrange(_ items: [ItemBody], query: String, sort: ReviewSort) -> [ItemBody] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shown = q.isEmpty ? items : items.filter { $0.path.localizedCaseInsensitiveContains(q) }
+        let shown = q.isEmpty ? items : items.filter { $0.path.localizedCaseInsensitiveContains(q) || $0.label.localizedCaseInsensitiveContains(q) }
         switch sort {
         case .size:
             return shown.sorted { ($0.sizeOnDisk, $1.path) > ($1.sizeOnDisk, $0.path) }
         case .name:
             return shown.sorted {
-                let c = Format.name($0.path).localizedStandardCompare(Format.name($1.path))
+                let c = $0.displayName.localizedStandardCompare($1.displayName)
                 return c == .orderedSame ? $0.path < $1.path : c == .orderedAscending
             }
         case .date:
@@ -144,6 +144,28 @@ struct ReviewView: View {
     }
 }
 
+/// Words for the extra lines of an item row. Pure, so they are tested.
+enum ItemText {
+    /// "Removed by running: xcrun ..." for an item removed by its tool's command.
+    static func commandNote(_ item: ItemBody) -> String? {
+        item.commandLine.map { CommandText.removedBy(tool: item.tool, line: $0) }
+    }
+
+    /// For a command item whose listing was incomplete.
+    static func partialNote(_ item: ItemBody) -> String? {
+        item.partial && item.isCommandItem ? "The size may be incomplete" : nil
+    }
+
+    /// For an item that must be confirmed, the size on disk and the nominal
+    /// size when they differ, as a sparse disk does.
+    static func sizeNote(_ item: ItemBody) -> String? {
+        guard item.risk == "never-auto", item.nominalSize > 0, item.nominalSize != item.sizeOnDisk else { return nil }
+        return "\(Format.size(item.sizeOnDisk)) on disk, \(Format.size(item.nominalSize)) nominal"
+    }
+
+    static let fromTool = "Size reported by the tool"
+}
+
 struct ItemRow: View {
     @Environment(\.renderNow) private var renderNow
     @Environment(\.staticRender) private var staticRender
@@ -157,13 +179,24 @@ struct ItemRow: View {
                 TickBox(state: model.isSelected(item) ? .on : .off, enabled: can)
             }
             .buttonStyle(.plain).disabled(!can)
-            .accessibilityLabel(Format.name(item.path))
+            .accessibilityLabel(item.displayName)
             .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
             VStack(alignment: .leading, spacing: 2) {
-                Text(Format.name(item.path)).font(.system(size: 14, weight: .medium, design: .rounded))
+                Text(item.displayName).font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
                 Text(item.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
                     .lineLimit(1).truncationMode(.middle)
+                if let c = ItemText.commandNote(item) {
+                    // Written out in full, wrapped if need be: the person reads the exact command.
+                    Text(c).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if let p = ItemText.partialNote(item) {
+                    Text(p).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                }
+                if let n = ItemText.sizeNote(item) {
+                    Text(n).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                }
                 if let reason {
                     Text(reason).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.warn)
                 }
@@ -172,6 +205,9 @@ struct ItemRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(Format.size(item.sizeOnDisk)).font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text).monospacedDigit()
+                if item.sizeFromTool {
+                    Text(ItemText.fromTool).font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                }
                 Text(Format.relative(item.lastUsed, now: renderNow ?? Date())).font(.system(size: 11)).foregroundStyle(Palette.secondary)
             }
             if staticRender {
@@ -183,7 +219,7 @@ struct ItemRow: View {
                     Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More actions for \(Format.name(item.path))")
+                .accessibilityLabel("More actions for \(item.displayName)")
             }
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)

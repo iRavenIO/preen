@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PreenKit
 
@@ -44,9 +45,24 @@ struct ModuleView: View {
 struct StartView: View {
     let model: ModuleModel
     var body: some View {
-        VStack(spacing: Gap.l) {
+        if model.hasSearchFolders {
+            // Room for the folder list: a smaller picture, and the whole
+            // screen scrolls when the window is short.
+            Scroller { content(compact: true) }
+                .task { await model.loadSearchFolders() }
+        } else {
+            content(compact: false)
+        }
+    }
+
+    private func content(compact: Bool) -> some View {
+        VStack(spacing: compact ? Gap.m : Gap.l) {
             Spacer(minLength: 0)
-            Illustration()
+            if compact {
+                Illustration().scaleEffect(0.6).frame(width: 144, height: 120)
+            } else {
+                Illustration()
+            }
             VStack(spacing: Gap.s) {
                 Text(model.title).font(.system(size: 36, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text)
@@ -55,6 +71,7 @@ struct StartView: View {
                         .multilineTextAlignment(.center).frame(maxWidth: 460)
                 }
             }
+            if compact { SearchFoldersPanel(model: model) }
             Button { Task { await model.scan() } } label: {
                 Text("Scan").font(.system(size: 24, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text)
@@ -75,8 +92,66 @@ struct StartView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(Gap.xl)
+        .padding(compact ? Gap.l : Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The folders searched for project build folders, with Add Folder and a
+/// Remove control for each. The panel only reads the path the person picks;
+/// the engine decides whether it is acceptable, and nothing in the folder is
+/// touched.
+struct SearchFoldersPanel: View {
+    let model: ModuleModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack {
+                Text("Folders to search").font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Palette.text)
+                Spacer()
+                Button("Add Folder") { choose() }.buttonStyle(ChipButtonStyle())
+                    .accessibilityLabel("Add Folder")
+            }
+            if model.searchFolders.isEmpty {
+                Text("Build folders are found only in folders added here.")
+                    .font(.system(size: 13, design: .rounded)).foregroundStyle(Palette.secondary)
+            } else {
+                ForEach(model.searchFolders, id: \.self) { path in
+                    HStack(spacing: Gap.s) {
+                        Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                        Text(path).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: Gap.s)
+                        Button("Remove") { Task { await model.removeSearchFolder(path) } }
+                            .buttonStyle(ChipButtonStyle())
+                            .accessibilityLabel("Remove \(path) from the folders to search")
+                    }
+                }
+            }
+            if let m = model.searchFolderMessage {
+                Text(m).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Gap.m)
+        .frame(maxWidth: 520, alignment: .leading)
+        .tile()
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Asks which folder to add, one at a time, and sends its path to the engine.
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.resolvesAliases = false
+        panel.prompt = "Add"
+        panel.message = "Choose a folder to search for build folders."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await model.addSearchFolder(url) }
     }
 }
 
@@ -147,6 +222,31 @@ struct RunningView: View {
     }
 }
 
+/// The words on the confirmation card. A command item is decided by its
+/// remove method alone, never by whether a command list came with it.
+enum ConfirmationText {
+    static func title(dryRun: Bool, remove: String, toTrash: Bool) -> String {
+        if dryRun { return "Include this item in the dry run?" }
+        if remove == "command" { return "Remove this item with its tool?" }
+        return toTrash ? "Move this item to the Trash?" : "Delete this item?"
+    }
+
+    static func detail(dryRun: Bool, remove: String, toTrash: Bool, hasCommand: Bool) -> String {
+        if remove == "command" {
+            let which = hasCommand ? "this command" : "the command of its tool"
+            return dryRun
+                ? "Nothing will be removed. A real clean would run \(which), only if you say yes."
+                : "It will be removed by running \(which), not moved to the Trash. It cannot be put back."
+        }
+        if dryRun {
+            return toTrash ? "Nothing will be moved. A real clean would move it to the Trash, only if you say yes."
+                           : "Nothing will be removed. A real clean would delete it, only if you say yes."
+        }
+        return toTrash ? "It will be moved to the Trash. You can put it back from there."
+                       : "It will be deleted and cannot be put back."
+    }
+}
+
 /// The question about one never-auto item. A modal card over the window.
 struct ConfirmationOverlay: View {
     let model: ModuleModel
@@ -160,17 +260,12 @@ struct ConfirmationOverlay: View {
     }
 
     private var title: String {
-        if model.dryRun { return "Include this item in the dry run?" }
-        return toTrash ? "Move this item to the Trash?" : "Delete this item?"
+        ConfirmationText.title(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash)
     }
 
     private var detail: String {
-        if model.dryRun {
-            return toTrash ? "Nothing will be moved. A real clean would move it to the Trash, only if you say yes."
-                           : "Nothing will be removed. A real clean would delete it, only if you say yes."
-        }
-        return toTrash ? "It will be moved to the Trash. You can put it back from there."
-                       : "It will be deleted and cannot be put back."
+        ConfirmationText.detail(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash,
+                                hasCommand: confirmation.commandLine != nil)
     }
 
     var body: some View {
@@ -180,10 +275,16 @@ struct ConfirmationOverlay: View {
                 Text(title)
                     .font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
                 VStack(alignment: .leading, spacing: Gap.xs) {
-                    Text(confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title)
+                    Text(!confirmation.label.isEmpty ? confirmation.label
+                         : confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title)
                         .font(.system(size: 16, weight: .medium, design: .rounded)).foregroundStyle(Palette.text)
                     Text(confirmation.path).font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(Palette.secondary).textSelection(.enabled)
+                    if let c = confirmation.commandLine {
+                        Text(confirmation.tool.isEmpty ? "Runs \(CommandText.unnamedTool): " + c : "Runs: " + c).font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Palette.text).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text(Format.size(confirmation.size)).font(.system(size: 14, design: .rounded))
                         .foregroundStyle(Palette.text)
                 }

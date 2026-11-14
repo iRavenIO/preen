@@ -356,7 +356,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 		lastProg time.Time
 	)
 	emit := func(it scanner.Item) {
-		s.send(itemEvent{Type: "item", RequestID: id, Item: itemOf(it)})
+		s.send(itemEvent{Type: "item", RequestID: id, Item: s.itemOf(it)})
 		mu.Lock()
 		items++
 		bytesSum += it.SizeOnDisk
@@ -413,7 +413,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 	s.send(done)
 }
 
-func itemOf(it scanner.Item) itemBody {
+func (s *server) itemOf(it scanner.Item) itemBody {
 	b := itemBody{
 		ID: it.ID, Path: it.Path, Rule: it.RuleID, Module: it.Module, Group: it.Group, Title: it.Title,
 		Risk: string(it.Risk), Remove: string(it.Remove), Preselected: it.Preselected,
@@ -423,6 +423,11 @@ func itemOf(it scanner.Item) itemBody {
 	}
 	if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
 		b.Command = append([]string{}, it.Command...)
+	}
+	if it.Remove == catalogue.RemoveCommand {
+		if en, ok := s.eng.Catalogue().Entry(it.RuleID); ok {
+			b.Tool = en.Tool
+		}
 	}
 	if !it.LastUsed.IsZero() {
 		t := it.LastUsed.UTC().Format(time.RFC3339)

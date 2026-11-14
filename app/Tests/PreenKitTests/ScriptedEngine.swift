@@ -17,6 +17,7 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     private let lock = NSLock()
     private var _requests: [EngineRequest] = []
     private var scripts: [String: [Step]] = [:]
+    private var queues: [String: [[Step]]] = [:]
     private var held: AsyncThrowingStream<EngineEvent, Error>.Continuation?
     private var open: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = []
     private var exited: EngineExit?
@@ -39,6 +40,9 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     var requests: [EngineRequest] { lock.withLock { _requests } }
 
     func script(_ type: String, _ steps: [Step]) { lock.withLock { scripts[type] = steps } }
+    /// Answers for the next requests of one kind, one script each, in order.
+    /// When the queue is used up the plain script answers.
+    func scriptEach(_ type: String, _ answers: [[Step]]) { lock.withLock { queues[type] = answers } }
     func failOpen(_ e: EngineError?) { lock.withLock { openError = e } }
     /// Makes opening one kind of request throw, as EngineClient does when it
     /// cannot send it. The request is still recorded as attempted.
@@ -70,6 +74,11 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
             _requests.append(req)
             if let e = openErrors[req.type] { throw e }
             counter += 1
+            if var q = queues[req.type], !q.isEmpty {
+                let next = q.removeFirst()
+                queues[req.type] = q
+                return next
+            }
             return scripts[req.type] ?? []
         }
         let (stream, cont) = AsyncThrowingStream<EngineEvent, Error>.makeStream()
@@ -93,6 +102,9 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func execute(plan: String, dryRun: Bool) async throws -> EngineCall { try open(.execute(plan: plan, dryRun: dryRun)) }
     func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall {
         try open(.ignore(op: op, module: module, path: path))
+    }
+    func roots(_ op: RootsOp, module: String, path: String?) async throws -> EngineCall {
+        try open(.roots(op: op, module: module, path: path))
     }
     func status() async throws -> EngineCall { try open(.status) }
     func cancel(_ requestID: String) async throws {

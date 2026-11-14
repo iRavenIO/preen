@@ -58,6 +58,12 @@ public final class ModuleModel {
     public internal(set) var logPath: String?
     /// Item ids answered yes. Only these go into the plan's confirmed map.
     public private(set) var confirmed: [String: Bool] = [:]
+    /// The folders searched for project build folders. Empty for a module
+    /// that has no such group, and until `loadSearchFolders()` has answered.
+    public private(set) var searchFolders: [String] = []
+    /// What the engine said about the last change to the folders, or why one
+    /// could not be made. Nil when there is nothing to say.
+    public private(set) var searchFolderMessage: String?
 
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let now: @Sendable () -> Date
@@ -100,7 +106,9 @@ public final class ModuleModel {
     // MARK: Selection
 
     public func canSelect(_ item: ItemBody) -> Bool {
-        !item.partial && item.blocked.isEmpty
+        // A partial command item is allowed: partial there means its size may
+        // be incomplete, and the tool removes the whole thing.
+        (!item.partial || item.isCommandItem) && item.blocked.isEmpty && !item.toolRefuses && !item.commandUnknown
     }
 
     /// Why an item cannot be ticked, in our own words. Nil when it can.
@@ -111,7 +119,9 @@ public final class ModuleModel {
         case "owner-unknown":
             return "Cannot tell whether its app is running"
         case "":
-            return item.partial ? "Part of this could not be read" : nil
+            if item.commandUnknown { return "The command to remove this is unknown" }
+            if item.partial && !item.isCommandItem { return "Part of this could not be read" }
+            return item.toolRefuses ? "The tool says it cannot remove this" : nil
         default:
             return "Cannot be cleaned right now"
         }
@@ -168,9 +178,26 @@ public final class ModuleModel {
             }
             return GroupRow(id: g.id, title: groupTitle(g), size: g.size, itemCount: g.items,
                             selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
-                            state: state, tick: tick(forGroup: g.id))
+                            state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g))
         }
     }
+
+    /// The scan notes of a group worth a line on its tile, in plain words and
+    /// without repeats. A note belongs to a group by its rule: one of the
+    /// group's rules, or the group's own id (the no-folders note).
+    private func tileNotes(for g: GroupBody) -> [String] {
+        var out: [String] = []
+        for n in notes where n.rule == g.id || g.rules.contains(n.rule) {
+            if let text = NoteText.tile(n), !out.contains(text) { out.append(text) }
+        }
+        return out
+    }
+
+    /// The notes that say something could not be read.
+    public var unreadNotes: [NoteBody] { notes.filter(NoteText.isUnread) }
+
+    /// The notes that are information: no failure, and no tile line.
+    public var infoNotes: [NoteBody] { notes.filter { !NoteText.isUnread($0) && !NoteText.isTileNote($0) } }
 
     private func groupTitle(_ g: GroupBody) -> String {
         if let t = g.title, !t.isEmpty { return t }
@@ -345,7 +372,8 @@ public final class ModuleModel {
         if isScanExpired { state = .needsNewScan; return }
         confirmed = [:]
         pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" }.map {
-            Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk)
+            Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
+                         label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool)
         }
         confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
         if pendingConfirmations.isEmpty { await runPlan() }
@@ -450,7 +478,8 @@ public final class ModuleModel {
                     }
                     let path = r.path.isEmpty ? (byID[r.item]?.path ?? "") : r.path
                     runOutcomes.append(ItemOutcome(itemID: r.item, path: path, state: r.state, reason: r.reason,
-                                                   bytes: r.bytes, trashedTo: r.trashedTo))
+                                                   bytes: r.bytes, trashedTo: r.trashedTo, detail: r.detail,
+                                                   label: byID[r.item]?.label ?? ""))
                     state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
                 case .runDone(let d):
                     let s = d.summary
@@ -503,6 +532,76 @@ public final class ModuleModel {
 
     private static func text(_ e: ErrorEvent) -> String {
         e.message.isEmpty ? "The engine reported an error." : e.message
+    }
+
+    // MARK: Search folders
+
+    /// True for a module that looks for project build folders in folders the
+    /// person names.
+    public var hasSearchFolders: Bool { helloGroups.contains { $0.id == "project-build-folders" } }
+
+    /// Asks the engine for the search folders. A refusal or a failure becomes
+    /// a message; it never fails the module.
+    public func loadSearchFolders() async {
+        guard hasSearchFolders else { return }
+        if let paths = await rootsRequest(.list, path: nil) { searchFolders = paths }
+    }
+
+    /// Adds a folder the person chose. The engine decides whether it is
+    /// acceptable; its refusal is shown as a message. Nothing happens while a
+    /// scan or a run is going.
+    public func addSearchFolder(_ url: URL) async {
+        await changeSearchFolders(.add, path: url.standardizedFileURL.path)
+    }
+
+    /// Takes a folder off the list. The folder itself is not touched.
+    public func removeSearchFolder(_ path: String) async {
+        await changeSearchFolders(.remove, path: path)
+    }
+
+    private func changeSearchFolders(_ op: RootsOp, path: String) async {
+        guard hasSearchFolders else { return }
+        switch state {
+        case .scanning, .running:
+            searchFolderMessage = "Wait until the scan or the clean is finished to change the folders."
+            return
+        default: break
+        }
+        guard let changed = await rootsRequest(op, path: path) else { return }
+        searchFolders = changed
+        // The list as the engine keeps it is what the screen shows.
+        if let fresh = await rootsRequest(.list, path: nil) { searchFolders = fresh }
+    }
+
+    /// Sends one roots request and returns the folders it ends with, or nil
+    /// after setting the message.
+    private func rootsRequest(_ op: RootsOp, path: String?) async -> [String]? {
+        do {
+            let call = try await client.roots(op, module: id, path: path)
+            var paths: [String]?
+            for try await ev in call.events {
+                switch ev {
+                case .roots(let r): paths = r.paths
+                case .error(let e):
+                    searchFolderMessage = Self.text(e)
+                    return nil
+                default: break
+                }
+            }
+            guard let paths else {
+                searchFolderMessage = "The engine ended the request without an answer."
+                return nil
+            }
+            searchFolderMessage = nil
+            return paths
+        } catch {
+            switch error as? EngineError {
+            case .engineExited(let e)?: searchFolderMessage = Self.exitMessage(e)
+            case .engine(_, let m)?: searchFolderMessage = m.isEmpty ? "The engine reported an error." : m
+            default: searchFolderMessage = "The engine could not be reached."
+            }
+            return nil
+        }
     }
 
     // MARK: Ignore
