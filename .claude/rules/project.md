@@ -1,0 +1,46 @@
+# Preen
+
+A Mac cleaner with the structure of CleanMyMac. Repo `~/Sites/Gitlab/koushamad/Preen`, GitLab `koushamad/preen`,
+command `preen`. Goal: compete with CleanMyMac in nearly all features. First: freeing memory, uninstalling an
+app, and resetting an app (remove its data, keep the app).
+
+## Product rules
+- Cleanup follows the CleanMyMac flow: scan, list with sizes, select, clean, report. Finding clearly less than
+  CleanMyMac is a gap to close.
+- Wider reach never means a weaker check: protected paths, no-follow removal, identity re-check, partial
+  removal refused, plans expire and run once, dry run by default. A failed move to Trash never becomes a delete.
+- Never hide a finding. Every `~/Library/Caches` folder is selectable. A running owner shows "quit <app> to
+  clean" and is refused in the plan. Trash is `review`, never preselected.
+- The app may ask for what it needs, including an administrator password and a root helper. Do not cut a
+  feature because it needs root.
+- On a design question, find what CleanMyMac does and do the same. Copy behaviour only, never name, logo,
+  icons, wording or code. Record the decision in the design document (section 17). A Preen safety rule wins.
+
+## Needs Kousha's explicit yes
+Keep working on other steps while you wait for the answer:
+- any real removal on the real home (`preen clean --apply`, emptying the real Trash, the Trash bridge hand test);
+- `sudo`;
+- moving the repo folder.
+
+Dry runs are always allowed. No test touches the real home.
+
+## Working model
+- Standing go-ahead: go step after step through parts 2 to 7 without stopping, except at the stops above.
+- Order: design document, then catalogue, code and tests as one step with one commit on `main`, pushed. Commit
+  and push a step before the next one on the same files.
+- The lead manages. Sonnet subagents build. Opus subagents review anything that removes or changes things on
+  the Mac or talks to the engine; fix their findings before the commit.
+- One owner per file. Work on the same package runs one after another.
+- A brief names the step, the design lines, the files it may and may not touch, the commands that prove it is
+  done, and what it must not do (real home, removal, sudo, commit, push).
+- A reply must list: files changed, commands run with their output tail, what was not run, doubts, and changes
+  outside the brief. Send back a reply without these.
+- Never trust the report. Read the diff in full for paths, plan, executor, fsx, trash, serve and the engine
+  client. Run `gofmt`, `make vet`, `make test` (with and without the tag, and with `-race`), `swift build` and
+  `swift test`.
+- Send wrong work back with the findings. After two failed rounds on one point, give it to Opus or do it
+  yourself.
+- Keep a ledger in the scratchpad: one line per subagent. Leave no test runs or builds running.
+- Report after each step: what was built, by which model, what was run and the result, what was not tested,
+  what was sent back. After each part, add screenshots.
+- When context runs low, write a handover file in the scratchpad and give its full path.
