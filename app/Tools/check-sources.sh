@@ -1,55 +1,87 @@
-#!/bin/sh
+#!/bin/bash
 # Fails when the app's sources could remove, move, rename or write a file, or
 # start a program. All removal belongs to the engine. Spaces around
 # punctuation are taken out before matching, so `write (to:` is caught like
-# `write(to:`, and names are matched as whole words.
+# `write(to:`, names are matched where they start a word, and each file is
+# also checked with its lines joined, so a call split over lines is caught.
+# A comment that happens to contain a banned word fails too: that errs on the
+# safe side, reword the comment.
 set -eu
 src=${1:-app/Sources}
 fail=0
 say() { echo "check-sources: $1" >&2; fail=1; }
 
+[ -d "$src" ] || { echo "check-sources: no folder $src" >&2; exit 1; }
+
 # Only Swift is allowed: C, Objective-C or assembly would escape this check.
 other=$(find "$src" -type f ! -name '*.swift' ! -name '.DS_Store' | sort)
 [ -z "$other" ] || say "files that are not Swift: $other"
 
-# Calls that change files, run programs, or reach code by name.
-banned='(^|[^[:alnum:]_])(removeItem|trashItem|moveItem|replaceItem|copyItem|linkItem|createFile|createDirectory|createSymbolicLink|setAttributes|changeFileAttributes|setResourceValue|write\(to:|write\(toFile:|FileHandle\(forWriting|FileHandle\(forUpdating|fopen|creat\(|truncate\(|ftruncate|mkdir|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|unlink|rmdir|rename|exchangedata|copyfile|clonefile|chmod|chown|chflags|setxattr|removexattr|utimes|futimes|NSFileCoordinator|NSFileVersion|duplicate\(|openApplication|recycle|NSTask|NSUserUnixTask|NSUserAppleScriptTask|NSUserScriptTask|posix_spawn|popen|(^|[^.[:alnum:]_])system\(|execl|execv|execve|fork\(|vfork|NSAppleScript|OSAScript|dlopen|dlsym|NSSelectorFromString|Selector\(\(|@_silgen_name|@_cdecl|/bin/|/usr/bin/|/usr/sbin/)'
+# Calls that change files, run programs, or reach code by name. The C module
+# may not be named outright (`Darwin.remove`).
+banned='(^|[^[:alnum:]_])(removeItem|trashItem|moveItem|replaceItem|copyItem|linkItem|createFile|createDirectory|createSymbolicLink|setAttributes|changeFileAttributes|setResourceValue|setUbiquitous|evictUbiquitous|write\(to:|write\(toFile:|FileHandle\(forWriting|FileHandle\(forUpdating|fopen|freopen|fdopen|creat\(|truncate\(|ftruncate|mkdir|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|unlink|rmdir|rename|exchangedata|removefile|copyfile|clonefile|symlink|chmod|chown|chflags|setxattr|removexattr|utimes|futimes|openat|NSFileCoordinator|NSFileVersion|duplicate\(|openApplication|recycle|NSTask|NSUserUnixTask|NSUserAppleScriptTask|NSUserScriptTask|posix_spawn|popen|execl|execv|execve|fork\(|vfork|NSAppleScript|OSAScript|NSAppleEventDescriptor|AESend|LSOpen|dlopen|dlsym|NSClassFromString|NSSelectorFromString|Selector\(\(|sel_registerName|sel_getUid|objc_|\.load\(\)|@_silgen_name|@_cdecl|/bin/|/usr/bin/|/usr/sbin/|Darwin\.|Glibc\.)|(^|[^.[:alnum:]_])system\('
+
+# C calls that share a name with common Swift methods. Written without a dot
+# they are the C call, unless the file declares its own method of that name,
+# which Swift then calls instead.
+cnames='remove link open'
+
 
 # Closes up spaces next to punctuation, keeping the spaces between words.
-tight() { sed -E 's/[[:space:]]*([][(){}:.,=<>?!&|])[[:space:]]*/\1/g' "$1"; }
+tight() { sed -E 's/[[:space:]]*([][(){}:.,=<>?!&|])[[:space:]]*/\1/g'; }
 
-for f in $(find "$src" -type f -name '*.swift' | sort); do
-	stripped=$(tight "$f" | grep -nE "$banned" || true)
-	[ -z "$stripped" ] || say "calls that belong to the engine only in $f:
-$stripped"
+count=0
+while IFS= read -r -d '' f; do
+	count=$((count + 1))
+	lines=$(tight < "$f") || { say "could not read $f"; continue; }
+	joined=$(tr '\n' ' ' < "$f" | tight) || { say "could not read $f"; continue; }
+
+	hits=$(printf '%s\n' "$lines" | grep -nE "$banned" || true)
+	if [ -n "$hits" ]; then
+		say "calls that belong to the engine only in $f:
+$hits"
+	elif printf '%s' "$joined" | grep -qE "$banned"; then
+		say "a call that belongs to the engine only, split over lines, in $f"
+	fi
+	for name in $cnames; do
+		printf '%s\n' "$lines" | grep -qE "func $name\(" && continue
+		c=$(printf '%s\n' "$lines" | grep -nE "(^|[^.[:alnum:]_])$name\(" || true)
+		[ -z "$c" ] || say "a C call $name() in $f:
+$c"
+	done
 
 	# The engine is the one program the app starts, from the engine client.
-	procs=$(tight "$f" | grep -nE '(^|[^[:alnum:]_])Process([^[:alnum:]_]|$)' || true)
+	procs=$(printf '%s\n' "$lines" | grep -nE '(^|[^[:alnum:]_])Process([^[:alnum:]_]|$)' || true)
 	case "$f" in
 	*/PreenKit/EngineClient.swift)
 		n=$(printf '%s\n' "$procs" | grep -c 'Process()' || true)
-		other=$(printf '%s\n' "$procs" | grep -v 'Process()' | grep -v 'Process\.TerminationReason' | grep -v ':Process?$' | grep -v '^$' || true)
+		rest=$(printf '%s\n' "$procs" | grep -v 'Process()' | grep -v 'Process\.TerminationReason' | grep -v ':Process?$' | grep -v '^$' || true)
 		[ "$n" -eq 1 ] || say "expected exactly one Process() in $f, found $n"
-		[ -z "$other" ] || say "other uses of Process in $f:
-$other" ;;
+		[ -z "$rest" ] || say "other uses of Process in $f:
+$rest" ;;
 	*) [ -z "$procs" ] || say "Process used outside the engine client in $f:
 $procs" ;;
 	esac
 
-	# NSWorkspace only for the two known calls: revealing the log, and
-	# opening the Full Disk Access page of System Settings.
-	ws=$(tight "$f" | grep -n 'NSWorkspace' || true)
+	# NSWorkspace only for the two known calls: revealing the operations
+	# log, and opening the Full Disk Access page of System Settings.
+	ws=$(printf '%s\n' "$lines" | grep -n 'NSWorkspace' || true)
 	case "$f" in
-	*/PreenUI/DoneView.swift) bad=$(printf '%s\n' "$ws" | grep -v 'NSWorkspace.shared.activateFileViewerSelecting(\[PreenKit.operationsLogURL' | grep -v '^$' || true) ;;
-	*/PreenUI/FirstLaunchView.swift) bad=$(printf '%s\n' "$ws" | grep -v 'NSWorkspace.shared.open(url)' | grep -v '^$' || true) ;;
+	*/PreenUI/DoneView.swift)
+		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.activateFileViewerSelecting\(\[PreenKit\.operationsLogURL\(' | grep -v '^$' || true) ;;
+	*/PreenUI/FirstLaunchView.swift)
+		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*if let url=URL\(string:settingsURL\)\{NSWorkspace\.shared\.open\(url\)\}$' | grep -v '^$' || true) ;;
 	*) bad=$ws ;;
 	esac
 	[ -z "$bad" ] || say "NSWorkspace used for something other than the two known calls in $f:
 $bad"
-done
+done < <(find "$src" -type f -name '*.swift' -print0 | sort -z)
 
-if [ ! -f "$src/PreenKit/EngineClient.swift" ]; then
-	say "no engine client at $src/PreenKit/EngineClient.swift"
+[ "$count" -gt 0 ] || say "no Swift files under $src"
+[ -f "$src/PreenKit/EngineClient.swift" ] || say "no engine client at $src/PreenKit/EngineClient.swift"
+if [ -f "$src/PreenUI/FirstLaunchView.swift" ]; then
+	grep -qE 'settingsURL[[:space:]]*=[[:space:]]*"x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_AllFiles"' "$src/PreenUI/FirstLaunchView.swift" ||
+		say "settingsURL in FirstLaunchView.swift is not the Full Disk Access page"
 fi
 
 [ "$fail" -eq 0 ] || exit 1
