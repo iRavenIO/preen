@@ -64,7 +64,19 @@ type Scanner struct {
 	// holds it is shown blocked. With no EngineExe, or when it fails, that rule
 	// is not shown; the plan asks again and decides.
 	EngineExe func() (string, error)
+	// Stage, when set, is called as a module moves from one stage of its scan to
+	// the next: for the applications module, when the app index build starts,
+	// when matching starts and when measuring starts. It is called on the
+	// goroutine that scans. ScanStaged takes a hook for one scan instead.
+	Stage func(module, stage string)
 }
+
+// Stages of the applications module's scan, as passed to the stage hook.
+const (
+	StageAppIndex  = "app-index"
+	StageMatching  = "matching"
+	StageMeasuring = "measuring"
+)
 
 // ListFunc runs the named list of a tool and returns its records.
 type ListFunc func(ctx context.Context, t catalogue.Tool, name string) ([]owner.Record, error)
@@ -88,6 +100,15 @@ func (sc *Scanner) now() time.Time {
 // or failed; the error is then ctx.Err() or the cause. An unknown module is
 // an error before anything is walked, and no session is returned.
 func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) (*Session, error) {
+	return sc.ScanStaged(ctx, modules, emit, nil)
+}
+
+// ScanStaged is Scan with a hook for this scan that is called as the stages
+// of a module begin. With a nil hook the Stage field of the scanner is used.
+func (sc *Scanner) ScanStaged(ctx context.Context, modules []string, emit func(Item), stage func(module, stage string)) (*Session, error) {
+	if stage == nil {
+		stage = sc.Stage
+	}
 	if sc.Catalogue == nil {
 		return nil, errors.New("scanner: no catalogue")
 	}
@@ -121,7 +142,7 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 		sess.addGroup(GroupInstalledApps, RulePart, apps.RuleBundle)
 		sess.addGroup(GroupLeftovers, RuleLeftover)
 	}
-	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue, scanned: scanned,
+	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, stage: stage, cat: sc.Catalogue, scanned: scanned,
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},
 		modelDigests: map[string][]string{}}
 	err := r.scan(entries)
@@ -142,6 +163,7 @@ type run struct {
 	ctx     context.Context
 	sess    *Session
 	emit    func(Item)
+	stage   func(module, stage string)
 	cat     *catalogue.Catalogue
 	checker *paths.Checker
 	// scanned holds the modules this scan covers.
@@ -165,6 +187,13 @@ type run struct {
 	lists        map[listKey]*listResult // one run of each list per scan
 	wg           sync.WaitGroup          // the list runs
 	modelDigests map[string][]string     // item path -> blob digests of an Ollama model
+}
+
+// at tells the stage hook that a module has reached a stage.
+func (r *run) at(module, stage string) {
+	if r.stage != nil {
+		r.stage(module, stage)
+	}
 }
 
 func (r *run) scan(entries []catalogue.Entry) error {

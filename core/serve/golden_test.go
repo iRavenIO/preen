@@ -77,6 +77,8 @@ type golden struct {
 	items []string // ids in path order
 	// rev maps ids back to placeholders.
 	rev map[string]string
+	// appKeys numbers the app keys in the order the normaliser meets them.
+	appKeys map[string]string
 }
 
 func (g *golden) subst(line string) string {
@@ -98,7 +100,7 @@ func (g *golden) norm(v any) any {
 		if p, ok := g.rev[x]; ok {
 			return p
 		}
-		return strings.ReplaceAll(x, g.home, "$HOME")
+		return g.path(x)
 	case []any:
 		for i := range x {
 			x[i] = g.norm(x[i])
@@ -117,12 +119,48 @@ func (g *golden) norm(v any) any {
 					x[k] = "$DATE"
 					continue
 				}
+			case "app_key":
+				if key, ok := e.(string); ok {
+					x[k] = g.appKey(key)
+					continue
+				}
+			case "app_keys":
+				if keys, ok := e.([]any); ok {
+					for i, key := range keys {
+						if ks, ok := key.(string); ok {
+							keys[i] = g.appKey(ks)
+						}
+					}
+					continue
+				}
 			}
 			x[k] = g.norm(e)
 		}
 		return x
 	}
 	return v
+}
+
+// path writes the fake home as $HOME and the fake system root as $SYS.
+func (g *golden) path(s string) string {
+	s = strings.ReplaceAll(s, g.home, "$HOME")
+	if goldenSystemRoot != "" {
+		s = strings.ReplaceAll(s, goldenSystemRoot, "$SYS")
+	}
+	return s
+}
+
+// appKey gives an app key a stable name: $APP[n], numbered by first meeting.
+func (g *golden) appKey(key string) string {
+	if g.appKeys == nil {
+		g.appKeys = map[string]string{}
+	}
+	if n, ok := g.appKeys[key]; ok {
+		return n
+	}
+	n := fmt.Sprintf("$APP[%d]", len(g.appKeys))
+	g.appKeys[key] = n
+	return n
 }
 
 // learn records the ids of a finished scan or plan so later requests and the
@@ -146,7 +184,7 @@ func (g *golden) learn(evs []event) {
 	if len(items) == 0 {
 		return
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].path < items[j].path })
+	sort.Slice(items, func(i, j int) bool { return g.path(items[i].path) < g.path(items[j].path) })
 	g.items = nil
 	for i, x := range items {
 		g.items = append(g.items, x.id)
@@ -213,7 +251,7 @@ func runGolden(t *testing.T, name string, setup func(home string)) string {
 			}
 		}
 		sort.SliceStable(its, func(i, j int) bool {
-			return its[i]["item"].(map[string]any)["path"].(string) < its[j]["item"].(map[string]any)["path"].(string)
+			return g.path(its[i]["item"].(map[string]any)["path"].(string)) < g.path(its[j]["item"].(map[string]any)["path"].(string))
 		})
 		for k, i := range slots {
 			evs[i] = its[k]

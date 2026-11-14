@@ -78,6 +78,20 @@ type Item struct {
 	AppDefault bool
 }
 
+// IndexApp is one app of the app index of a scan, whether or not the scan
+// offered its bundle as an item. A selector that names an app is judged over
+// all of them, so that an app that is not offered still counts as a second fit.
+type IndexApp struct {
+	// Key is the app key the bundle item carries, when Offered.
+	Key string
+	// FileName is the bundle's file name without .app; BundleName and
+	// DisplayName are the names the property list gives, empty when it has none.
+	FileName, BundleName, DisplayName, ID, Path string
+	Offered                                     bool
+	// Why says in a few words why the bundle is not offered, empty when it is.
+	Why string
+}
+
 // Blocked values.
 const (
 	BlockedOwnerRunning = "owner-running"
@@ -239,6 +253,7 @@ type Session struct {
 	byID   map[string]int
 	notes  []RuleNote
 	groups []groupDef
+	index  []IndexApp
 }
 
 // groupDef is a group of the scanned modules and the ids of its rules.
@@ -327,6 +342,21 @@ func (s *Session) Items() []Item {
 		out[i] = it.clone()
 	}
 	return out
+}
+
+// IndexApps returns every app of the app index of this scan, offered or not. It
+// is empty when the applications module was not scanned or its index could not
+// be built.
+func (s *Session) IndexApps() []IndexApp {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]IndexApp(nil), s.index...)
+}
+
+func (s *Session) setIndex(list []IndexApp) {
+	s.mu.Lock()
+	s.index = list
+	s.mu.Unlock()
 }
 
 // Notes returns the notes recorded so far.

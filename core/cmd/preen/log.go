@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -49,6 +50,14 @@ func newLogCmd(a *app) *cobra.Command {
 					printRun(a.stdout, *en.Run)
 					continue
 				}
+				if en.Quit != nil {
+					printQuit(a.stdout, *en.Quit)
+					continue
+				}
+				if en.Free != nil {
+					printFree(a.stdout, *en.Free)
+					continue
+				}
 				r := en.Record
 				dry := ""
 				if r.DryRun {
@@ -79,4 +88,72 @@ func printRun(w io.Writer, r records.Run) {
 		line += fmt.Sprintf("  free space %s -> %s", formatSize(*r.FreeBefore), formatSize(*r.FreeAfter))
 	}
 	fmt.Fprintln(w, line)
+}
+
+// printQuit shows the line of one request to quit an app: what was asked, of
+// which app, and what came of it.
+func printQuit(w io.Writer, q records.QuitRecord) {
+	who := q.Name
+	if q.BundleID != "" {
+		who += " (" + q.BundleID + ")"
+	}
+	verb := "quit"
+	if q.Force {
+		verb = "force quit"
+	}
+	var what string
+	switch q.State {
+	case records.QuitAsked:
+		what = "asked " + who + " to " + verb
+	case records.QuitDone:
+		what = who + " ended after the request to " + verb
+	case records.QuitStillRunning:
+		what = who + " is still running after the request to " + verb
+	case records.QuitGone:
+		what = who + " was no longer running"
+	case records.QuitRefused:
+		what = "the request to " + verb + " " + who + " was refused"
+	case records.QuitFailed:
+		what = "the request to " + verb + " " + who + " failed"
+	default:
+		what = string(q.State) + " " + who
+	}
+	fmt.Fprintln(w, logLine(q.Time, "quit", what, q.Reason, q.Detail))
+}
+
+// printFree shows the line of one emptying of the file cache. The log keeps the
+// outcome and the exit status of the command, not the memory figures.
+func printFree(w io.Writer, f records.FreeRecord) {
+	var what string
+	switch f.State {
+	case records.FreeAsked:
+		what = "asked to empty the file cache"
+	case records.FreeDone:
+		what = "emptied the file cache"
+	case records.FreeRefused:
+		what = "emptying the file cache was refused"
+	case records.FreeFailed:
+		what = "emptying the file cache failed"
+		if f.Exit > 0 {
+			what += fmt.Sprintf(" (exit status %d)", f.Exit)
+		}
+	default:
+		what = string(f.State) + " emptying the file cache"
+	}
+	fmt.Fprintln(w, logLine(f.Time, "free", what, f.Reason, f.Detail))
+}
+
+// logLine is the time, the kind of line, what happened, and the reason and
+// detail when there are any.
+func logLine(t time.Time, kind, what, reason, detail string) string {
+	line := fmt.Sprintf("%s  %-5s %s", t.Local().Format("2006-01-02 15:04:05"), kind, what)
+	switch {
+	case reason != "" && detail != "":
+		line += ": " + reason + " (" + detail + ")"
+	case reason != "":
+		line += ": " + reason
+	case detail != "":
+		line += ": " + detail
+	}
+	return line
 }

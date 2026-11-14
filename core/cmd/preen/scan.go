@@ -15,6 +15,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -54,6 +55,17 @@ type jsonItem struct {
 	Label        string   `json:"label"`
 	SizeFromTool bool     `json:"size_from_tool"`
 	ToolRefuses  bool     `json:"tool_refuses"`
+
+	// The fields below are the applications module's and are left out of every
+	// other item. They mean what they mean in the protocol's item.
+	AppKey     string   `json:"app_key,omitempty"`
+	AppKeys    []string `json:"app_keys,omitempty"`
+	App        string   `json:"app,omitempty"`
+	AppName    string   `json:"app_name,omitempty"`
+	Part       string   `json:"part,omitempty"`
+	Match      string   `json:"match,omitempty"`
+	Holds      string   `json:"holds,omitempty"`
+	AppDefault bool     `json:"app_default,omitempty"`
 }
 
 type jsonGroup struct {
@@ -97,6 +109,11 @@ func toJSONItem(it scanner.Item) jsonItem {
 		Partial: it.Partial, IsLink: it.IsLink, Owners: append([]string{}, it.Owners...),
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
+		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
+		Holds: it.Holds, AppDefault: it.AppDefault,
+	}
+	if len(it.AppKeys) > 0 {
+		j.AppKeys = append([]string{}, it.AppKeys...)
 	}
 	if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
 		j.Command = append([]string{}, it.Command...)
@@ -186,7 +203,7 @@ func pickModules(e *engine.Engine, named []string) []string {
 
 // scanModules scans the named modules and returns the finished session.
 func (a *app) scanModules(ctx context.Context, e *engine.Engine, modules []string) (*scanner.Session, error) {
-	sess, err := e.Scan(ctx, pickModules(e, modules), nil)
+	sess, err := e.ScanStaged(ctx, pickModules(e, modules), nil, a.stageHook())
 	if err != nil {
 		if errors.Is(err, scanner.ErrUnknownModule) {
 			return nil, usageErr("%v", err)
@@ -194,6 +211,27 @@ func (a *app) scanModules(ctx context.Context, e *engine.Engine, modules []strin
 		return nil, fmt.Errorf("scan: %w", err)
 	}
 	return sess, nil
+}
+
+// stageText words the stages of a module's scan for the person.
+var stageText = map[string]string{
+	scanner.StageAppIndex:  "Reading the installed apps...",
+	scanner.StageMatching:  "Matching their files...",
+	scanner.StageMeasuring: "Measuring what was found...",
+}
+
+// stageHook returns the hook that tells the person which stage a slow scan has
+// reached. It prints to stderr, and only when stderr is a terminal, so that a
+// pipe or a log never gets it. It returns nil when there is nothing to print to.
+func (a *app) stageHook() func(module, stage string) {
+	if a.isTerminalOut == nil || !a.isTerminalOut(a.stderr) {
+		return nil
+	}
+	return func(_, stage string) {
+		if t, ok := stageText[stage]; ok {
+			fmt.Fprintln(a.stderr, t)
+		}
+	}
 }
 
 func (a *app) free() (*jsonFree, error) {
@@ -297,6 +335,11 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 		}
 		fmt.Fprintln(a.stdout, head)
 		fmt.Fprintf(a.stdout, "  rules: %s\n", strings.Join(g.Rules, ", "))
+		if g.ID == scanner.GroupInstalledApps && g.State != scanner.GroupNoAccess {
+			a.printInstalledApps(byGroup[g.ID])
+			fmt.Fprintln(a.stdout)
+			continue
+		}
 		for _, it := range byGroup[g.ID] {
 			sel := "[ ]"
 			switch {
@@ -319,11 +362,20 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 			if it.ToolRefuses {
 				line += "  the tool will not remove it"
 			}
-			switch it.Blocked {
-			case scanner.BlockedOwnerRunning:
-				line += "  quit " + it.BlockedBy + " to clean"
-			case scanner.BlockedOwnerUnknown:
-				line += "  cannot tell whether its app is running"
+			if plan.IsAppItem(it) {
+				if it.App != "" {
+					line += "  app: " + it.App
+				}
+				if w := appWords(it); len(w) > 0 {
+					line += "  " + strings.Join(w, "; ")
+				}
+			} else {
+				switch it.Blocked {
+				case scanner.BlockedOwnerRunning:
+					line += "  quit " + it.BlockedBy + " to clean"
+				case scanner.BlockedOwnerUnknown:
+					line += "  cannot tell whether its app is running"
+				}
 			}
 			if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
 				line += "  runs: " + a.commandText(it.RuleID, it.Command)
@@ -396,6 +448,9 @@ func (a *app) noteText(n scanner.RuleNote) (string, bool) {
 			return rest
 		}
 		return n.Path + ": " + rest
+	}
+	if text, ok := appNoteText(n); ok {
+		return text, true
 	}
 	switch n.Reason {
 	case scanner.ReasonToolMissing:

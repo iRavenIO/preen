@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 
@@ -52,6 +53,8 @@ const (
 	// maxUnreadableNotes is how many unreadable containers of one location get a
 	// note each. More than this get one note for the location.
 	maxUnreadableNotes = 5
+	// maxNamedBundles is how many refused bundles the note of the refusals names.
+	maxNamedBundles = 3
 )
 
 // isAppsModule reports whether m is the applications module and the catalogue
@@ -133,7 +136,7 @@ func (f *appFields) finish(it *Item) {
 	if !f.isBundle() {
 		return
 	}
-	it.AppDefault = it.Blocked == "" && !it.Partial
+	it.AppDefault = it.Blocked == "" && !it.Partial && it.Risk == catalogue.RiskReview
 	it.LastUsed = f.lastOpened
 }
 
@@ -202,6 +205,7 @@ func (r *run) scanApps() error {
 		r.addNote(RuleNote{RuleID: RuleLeftover, Reason: ReasonIndexIncomplete, Detail: "no app index is available"})
 		return nil
 	}
+	r.at(appsModule, StageAppIndex)
 	ix, err := r.sc.Apps(r.ctx)
 	if err != nil {
 		if cerr := r.ctx.Err(); cerr != nil {
@@ -214,6 +218,7 @@ func (r *run) scanApps() error {
 	r.kept = nil
 
 	// List each location one level deep.
+	r.at(appsModule, StageMatching)
 	var locs []*appLocation
 	defer func() {
 		for _, l := range locs {
@@ -315,6 +320,7 @@ func (r *run) scanApps() error {
 			Detail: fmt.Sprintf("installed apps without a bundle id: %d; their data cannot be told from a leftover by id", n)})
 	}
 
+	r.at(appsModule, StageMeasuring)
 	for _, p := range res.Parts {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -406,6 +412,11 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		}
 	}()
 	refused := map[string]int{}
+	var refusedNames []string
+	refuse := func(why, name string) {
+		refused[why]++
+		refusedNames = append(refusedNames, name)
+	}
 	exe := ""
 	if r.sc.EngineExe != nil {
 		if x, err := r.sc.EngineExe(); err == nil {
@@ -430,7 +441,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 				}
 			}
 			if err != nil {
-				refused["the folder cannot be opened"]++
+				refuse("the folder cannot be opened", name)
 				handles[parent] = nil
 				continue
 			}
@@ -440,16 +451,16 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 			handles[parent], dir = d, d
 		}
 		if dir == nil {
-			refused["the folder cannot be opened"]++
+			refuse("the folder cannot be opened", name)
 			continue
 		}
 		id, st, err := dir.Lstat(name)
 		if err != nil || id.Type != unix.S_IFDIR {
-			refused["the bundle is gone or is not a folder"]++
+			refuse("the bundle is gone or is not a folder", name)
 			continue
 		}
 		if id.Dev != a.Identity.Dev || id.Ino != a.Identity.Ino {
-			refused["the bundle changed since the index"]++
+			refuse("the bundle changed since the index", name)
 			continue
 		}
 		otherDev := a.Dev != a.RootDev || id.Dev != devs[parent]
@@ -471,7 +482,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		// The path check decides in itemPathAllowed. It is asked here as well so
 		// that the refusals can be counted in one note.
 		if v := paths.CheckBundle(full); !v.Allowed && !(v.Reason == paths.ReasonOtherDevice && reason == BlockedOtherDevice) {
-			refused[string(v.Reason)]++
+			refuse(string(v.Reason), name)
 			continue
 		}
 		// The device of the folder is the one the item is allowed on: a bundle
@@ -480,6 +491,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 			return err
 		}
 	}
+	r.recordIndex(list, refused)
 	if len(refused) > 0 {
 		var parts []string
 		total := 0
@@ -492,8 +504,20 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 			parts = append(parts, fmt.Sprintf("%s (%d)", k, refused[k]))
 			total += refused[k]
 		}
-		r.addNote(RuleNote{RuleID: apps.RuleBundle, Reason: ReasonBundleRefused,
-			Detail: shorten(fmt.Sprintf("%d bundles not offered: %s", total, strings.Join(parts, "; ")))})
+		detail := fmt.Sprintf("%d bundles not offered: %s", total, strings.Join(parts, "; "))
+		// Name the first three, so that the person can tell which ones.
+		shown := refusedNames
+		if len(shown) > maxNamedBundles {
+			shown = shown[:maxNamedBundles]
+		}
+		for i, n := range shown {
+			shown[i] = plainName(n)
+		}
+		detail += "; " + strings.Join(shown, ", ")
+		if more := len(refusedNames) - len(shown); more > 0 {
+			detail += fmt.Sprintf(" and %d more", more)
+		}
+		r.addNote(RuleNote{RuleID: apps.RuleBundle, Reason: ReasonBundleRefused, Detail: shorten(detail)})
 	}
 	return nil
 }
@@ -572,6 +596,10 @@ func (r *run) noteHeldBack(byLoc map[string]*appLocation, held []apps.Held) {
 			if names := who[k]; len(names) > 0 {
 				if len(names) > 5 {
 					names = names[:5]
+				}
+				names = append([]string(nil), names...)
+				for i := range names {
+					names[i] = plainName(names[i])
 				}
 				detail += " (" + strings.Join(names, ", ") + ")"
 			}
@@ -855,4 +883,51 @@ func (r *run) offerLeftover(l *appLocation, lo apps.Leftover) (held bool, err er
 		return false, err
 	}
 	return ext.heldBack, nil
+}
+
+// plainName makes a file name safe to show: a control character becomes a
+// question mark, and a long name is cut.
+func plainName(n string) string {
+	n = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return '?'
+		}
+		return r
+	}, n)
+	if rs := []rune(n); len(rs) > 60 {
+		n = string(rs[:60]) + "..."
+	}
+	return n
+}
+
+// recordIndex keeps every app of the index in the session, with whether its
+// bundle was offered as an item.
+func (r *run) recordIndex(list []apps.App, refused map[string]int) {
+	offered := map[string]bool{}
+	for _, it := range r.sess.Items() {
+		if it.Part == catalogue.PartBundle && it.AppKey != "" {
+			offered[it.AppKey] = true
+		}
+	}
+	out := make([]IndexApp, 0, len(list))
+	for pos, a := range list {
+		ia := IndexApp{Key: appKey(r.sess.id, pos), FileName: filepath.Base(a.Path), BundleName: a.BundleName,
+			DisplayName: a.DisplayName, ID: a.BundleID, Path: a.Path}
+		ia.FileName = strings.TrimSuffix(ia.FileName, ".app")
+		ia.Offered = offered[ia.Key]
+		if !ia.Offered {
+			switch {
+			case a.System:
+				ia.Why = "an Apple system app"
+			case a.FromLink:
+				ia.Why = "reached through a link"
+			case !a.Offerable:
+				ia.Why = "not in a place where apps are offered"
+			default:
+				ia.Why = "the bundle could not be checked safely"
+			}
+		}
+		out = append(out, ia)
+	}
+	r.sess.setIndex(out)
 }

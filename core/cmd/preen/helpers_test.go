@@ -105,6 +105,8 @@ type opts struct {
 	// location replaces the folder probe of doctor. By default the real probe
 	// looks at the fake home.
 	location func(path string) string
+	// stderrTerminal makes the app think stderr is a terminal.
+	stderrTerminal bool
 }
 
 // runCmd runs preen with a fake home already set, free space and the Full Disk
@@ -117,6 +119,9 @@ func runCmd(t *testing.T, o opts, args ...string) result {
 	a.isTerminal = func(io.Reader) bool { return o.terminal }
 	a.freeSpace = func(string) (int64, int64, error) { return 100_000_000_000, 120_000_000_000, nil }
 	a.probeFDA = func() string { return o.fda }
+	if o.stderrTerminal {
+		a.isTerminalOut = func(io.Writer) bool { return true }
+	}
 	if o.location != nil {
 		a.probeLocation = o.location
 	}

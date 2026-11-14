@@ -52,6 +52,9 @@ type app struct {
 	stderr     io.Writer
 	version    string
 	isTerminal func(io.Reader) bool
+	// isTerminalOut reports whether a writer is a terminal. The stages of a slow
+	// scan are printed to stderr only when it is.
+	isTerminalOut func(io.Writer) bool
 	// probeFDA reports fdaGranted, fdaDenied or fdaUnknown.
 	probeFDA func() string
 	// probeLocation reports locReadable, locNotReadable or locNotPresent for
@@ -99,6 +102,7 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 		stderr:        stderr,
 		version:       version,
 		isTerminal:    stdinIsTerminal,
+		isTerminalOut: writerIsTerminal,
 		probeFDA:      access.ProbeFDA,
 		probeLocation: access.ProbeLocation,
 		freeSpace:     disk.Free,
@@ -108,6 +112,15 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 
 func stdinIsTerminal(r io.Reader) bool {
 	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TIOCGETA)
+	return err == nil
+}
+
+func writerIsTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
 	if !ok {
 		return false
 	}

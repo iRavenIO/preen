@@ -25,6 +25,13 @@ const selPlist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><di
 // process list.
 func selApps(t *testing.T) (*scanner.Session, map[string]scanner.Item) {
 	t.Helper()
+	return selAppsWith(t, nil)
+}
+
+// selAppsWith is selApps with more files made before the scan: extra gets the
+// app root, the home and a writer.
+func selAppsWith(t *testing.T, extra func(root, home string, write func(path, content string))) (*scanner.Session, map[string]scanner.Item) {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +77,9 @@ func selApps(t *testing.T) (*scanner.Session, map[string]scanner.Item) {
 				t.Fatal(err)
 			}
 		}
+	}
+	if extra != nil {
+		extra(root, home, write)
 	}
 	cat, err := catalogue.Default()
 	if err != nil {

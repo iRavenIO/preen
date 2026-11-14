@@ -1,0 +1,600 @@
+//go:build preentest
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
+)
+
+func plistFor(id, name string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>` +
+		`<key>CFBundleIdentifier</key><string>` + id + `</string><key>CFBundleName</key><string>` + name + `</string></dict></plist>`
+}
+
+func putText(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// appsEnv is a fake home and a fake system root with one installed app, parts of
+// it and an old leftover. Nothing here asks the real Launch Services, Spotlight
+// or process list, and the real /Applications is never looked at.
+type appsEnv struct {
+	home, sys, root string
+}
+
+func appsHome(t *testing.T) *appsEnv {
+	t.Helper()
+	home := fakeHome(t)
+	sys, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(paths.SetSystemRootForTest(sys))
+	t.Cleanup(apps.SetLaunchServicesForTest(nil))
+	t.Cleanup(apps.SetLastOpenedForTest(func(string) (time.Time, bool) {
+		return time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC), true
+	}))
+	t.Cleanup(apps.SetRunningIDsForTest(nil))
+	t.Cleanup(apps.SetWritableForTest(nil))
+	t.Cleanup(engine.SetAllowNotReadyForTest(true))
+	rs, err := apps.Roots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs {
+		if err := os.MkdirAll(r.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := apps.AppRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	putText(t, filepath.Join(root, "Acme Foo.app", "Contents", "Info.plist"), plistFor("com.acme.foo", "Acme Foo"))
+	putText(t, filepath.Join(home, "Library/Caches/com.acme.foo/c"), "cache")
+	putText(t, filepath.Join(home, "Library/Application Support/com.acme.foo/x"), "data")
+	putText(t, filepath.Join(home, "Library/Application Support/Acme Foo/n"), "by name")
+	putText(t, filepath.Join(home, "Library/Application Support/com.gone.old.app/x"), "data")
+	putText(t, filepath.Join(home, "Library/Application Scripts/com.gone.old.app/x"), "data")
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	for _, p := range []string{
+		filepath.Join(home, "Library/Application Scripts/com.gone.old.app/x"),
+		filepath.Join(home, "Library/Application Scripts/com.gone.old.app"),
+		filepath.Join(home, "Library/Application Support/com.gone.old.app/x"),
+		filepath.Join(home, "Library/Application Support/com.gone.old.app"),
+	} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &appsEnv{home: home, sys: sys, root: root}
+}
+
+// norm writes the fake home and the fake system root as placeholders.
+func (e *appsEnv) norm(s string) string {
+	return normalise(strings.ReplaceAll(s, e.sys, "$SYS"), e.home)
+}
+
+func TestScanApplicationsText(t *testing.T) {
+	e := appsHome(t)
+	r := runCmd(t, opts{}, "scan", "applications")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.err)
+	}
+	golden(t, "scan-applications.txt", e.norm(r.stdout))
+	if !strings.Contains(r.stdout, "Acme Foo (com.acme.foo)") || !strings.Contains(r.stdout, "last opened") {
+		t.Errorf("the app line is missing:\n%s", r.stdout)
+	}
+}
+
+// Point 4: a bundle that cannot be moved shows its reason in words, under its app.
+func TestScanApplicationsShowsABlockedBundleInWords(t *testing.T) {
+	e := appsHome(t)
+	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	r := runCmd(t, opts{}, "scan", "applications")
+	out := e.norm(r.stdout)
+	if !strings.Contains(out, appReasonText(plan.RuleBundle, "needs-admin")) {
+		t.Errorf("no words for needs-admin:\n%s", out)
+	}
+}
+
+func TestScanApplicationsJSONCarriesTheAppFields(t *testing.T) {
+	appsHome(t)
+	r := runCmd(t, opts{}, "scan", "applications", "--json")
+	var out struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || len(out.Items) == 0 {
+		t.Fatalf("%v, %d items", err, len(out.Items))
+	}
+	var bundle, name, left map[string]any
+	for _, it := range out.Items {
+		switch {
+		case it["part"] == "bundle":
+			bundle = it
+		case it["match"] == "name":
+			name = it
+		case it["group"] == "leftovers" && it["part"] == "support":
+			left = it
+		}
+	}
+	if bundle == nil || bundle["app_key"] == "" || bundle["app"] != "com.acme.foo" || bundle["app_name"] != "Acme Foo" ||
+		bundle["app_default"] != true || bundle["match"] != "bundle" {
+		t.Errorf("bundle: %v", bundle)
+	}
+	if name == nil || name["app_default"] != nil {
+		t.Errorf("name part: %v", name)
+	}
+	if left == nil || left["app_key"] != nil || left["app_default"] != nil || left["app"] != "com.gone.old.app" {
+		t.Errorf("leftover: %v", left)
+	}
+}
+
+// Point 4 and 1 together: a scan of another module prints no app field.
+func TestOtherModulesJSONHasNoAppFields(t *testing.T) {
+	buildHome(t)
+	r := runCmd(t, opts{}, "scan", "--json")
+	for _, k := range []string{"app_key", "app_keys", "\"app\"", "app_name", "app_default", "\"holds\"", "\"part\"", "\"match\""} {
+		if strings.Contains(r.stdout, k) {
+			t.Errorf("a cleanup scan carries %s", k)
+		}
+	}
+}
+
+// Point 2: --app takes the bundle and the default parts, --reset the parts only.
+func TestCleanAppAndResetSelect(t *testing.T) {
+	e := appsHome(t)
+	before := snapshot(t, e.home)
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "acme foo")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.err)
+	}
+	golden(t, "clean-app-dry.txt", e.norm(r.stdout))
+	if strings.Count(r.stdout, "would trash") != 3 || !strings.Contains(r.stdout, "Acme Foo.app") {
+		t.Errorf("--app should trash the bundle and two parts:\n%s", r.stdout)
+	}
+	r = runCmd(t, opts{}, "clean", "applications", "--reset", "com.acme.foo")
+	if r.code != 0 || strings.Count(r.stdout, "would trash") != 2 || strings.Contains(r.stdout, "Acme Foo.app") || strings.Contains(r.stdout, "\nApps\n") {
+		t.Errorf("--reset: exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+	if !same(before, snapshot(t, e.home)) {
+		t.Error("a dry run changed the home")
+	}
+}
+
+// Point 3: nothing of the module is taken by the whole-module selectors, and the
+// message says what to use.
+func TestCleanRefusesWholeModuleSelectors(t *testing.T) {
+	e := appsHome(t)
+	before := snapshot(t, e.home)
+	for _, args := range [][]string{
+		{"clean", "applications", "--all"},
+		{"clean", "applications", "--group", "installed-apps"},
+		{"clean", "applications", "--rule", "apps.bundle"},
+		{"clean", "applications", "--rule", "apps.part"},
+		{"clean", "applications", "--all", "--apply"},
+	} {
+		r := runCmd(t, opts{}, args...)
+		if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "--app") ||
+			!strings.Contains(r.err, "selects nothing of the applications module") || !strings.Contains(r.err, "nothing was run") {
+			t.Errorf("%v: exit %d stdout %q stderr %q", args, r.code, r.stdout, r.err)
+		}
+	}
+	if !same(before, snapshot(t, e.home)) {
+		t.Error("a refused selector changed the home")
+	}
+	// A group that does not exist is still a typing mistake, not a refusal.
+	r := runCmd(t, opts{}, "clean", "applications", "--group", "nosuch")
+	if r.code != exitUsage || strings.Contains(r.err, "selects nothing of the applications module") || !strings.Contains(r.err, "names no group") {
+		t.Errorf("unknown group: %d %q", r.code, r.err)
+	}
+}
+
+// Point 3: --group leftovers selects the review leftovers, --item still names one.
+func TestCleanLeftoversAndItem(t *testing.T) {
+	e := appsHome(t)
+	r := runCmd(t, opts{}, "clean", "applications", "--group", "leftovers")
+	if r.code != 0 || strings.Count(r.stdout, "would trash") != 2 || strings.Contains(r.stdout, "com.acme.foo") {
+		t.Errorf("leftovers: exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+	one := filepath.Join(e.home, "Library/Application Support/com.gone.old.app")
+	r = runCmd(t, opts{}, "clean", "applications", "--item", one)
+	if r.code != 0 || strings.Count(r.stdout, "would trash") != 1 {
+		t.Errorf("--item: exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+}
+
+// Point 2: a name that fits two bundles selects nothing and lists them with
+// their paths; the path of one names it.
+func TestCleanAppAmbiguousListsCandidates(t *testing.T) {
+	e := appsHome(t)
+	other := filepath.Join(e.root, "Suite", "Acme Foo.app")
+	putText(t, filepath.Join(other, "Contents", "Info.plist"), plistFor("com.acme.foo", "Acme Foo"))
+	before := snapshot(t, e.home)
+	for _, arg := range []string{"Acme Foo", "com.acme.foo"} {
+		r := runCmd(t, opts{}, "clean", "applications", "--app", arg)
+		if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "fits 2 apps") ||
+			!strings.Contains(r.err, filepath.Join(e.root, "Acme Foo.app")) || !strings.Contains(r.err, other) {
+			t.Errorf("--app %q: exit %d stdout %q stderr %q", arg, r.code, r.stdout, r.err)
+		}
+	}
+	r := runCmd(t, opts{}, "clean", "applications", "--reset", other)
+	if r.code != 0 {
+		t.Errorf("by path: exit %d %s", r.code, r.err)
+	}
+	r = runCmd(t, opts{}, "clean", "applications", "--app", "Acme")
+	if r.code != exitUsage || !strings.Contains(r.err, "names no installed app") {
+		t.Errorf("a part of a name: exit %d %q", r.code, r.err)
+	}
+	if !same(before, snapshot(t, e.home)) {
+		t.Error("a refused selector changed the home")
+	}
+}
+
+// Point 5: the clean result names, for an app whose bundle is accepted, the parts
+// that stay behind: those requested and refused, and the count and size of the rest.
+func TestCleanNamesWhatStaysBehind(t *testing.T) {
+	e := appsHome(t)
+	locked := filepath.Join(e.home, "Library/Caches/com.acme.foo/locked")
+	putText(t, filepath.Join(locked, "y"), "y")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	caches := filepath.Join(e.home, "Library/Caches/com.acme.foo")
+
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--item", caches)
+	out := e.norm(r.stdout)
+	golden(t, "clean-app-stays.txt", out)
+	if !strings.Contains(out, "these parts stay behind") || !strings.Contains(out, "$HOME/Library/Caches/com.acme.foo  (partial)") ||
+		!strings.Contains(out, "1 other part not selected") {
+		t.Errorf("the parts that stay are not named:\n%s", out)
+	}
+	var j struct {
+		Apps []struct {
+			Name        string `json:"name"`
+			NotSelected int    `json:"not_selected"`
+			Refused     []struct{ Path, Reason string }
+		} `json:"apps"`
+	}
+	r = runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--item", caches, "--json")
+	if err := json.Unmarshal([]byte(r.stdout), &j); err != nil || len(j.Apps) != 1 || j.Apps[0].NotSelected != 1 ||
+		len(j.Apps[0].Refused) != 1 || j.Apps[0].Refused[0].Reason != "partial" {
+		t.Errorf("json: %v %+v", err, j)
+	}
+}
+
+// A run that leaves nothing behind says so.
+func TestCleanSaysWhenNothingStaysBehind(t *testing.T) {
+	e := appsHome(t)
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--item", filepath.Join(e.home, "Library/Application Support/Acme Foo"))
+	if !strings.Contains(r.stdout, "nothing else Preen found for it stays behind") {
+		t.Errorf("no statement that nothing stays:\n%s", r.stdout)
+	}
+}
+
+// Point 5 and F2: an app that runs cannot be uninstalled (the bundle is shown
+// blocked), and --reset refuses its parts.
+func TestCleanRunningAppStopsTheBundle(t *testing.T) {
+	e := appsHome(t)
+	run := opts{running: map[string]string{"com.acme.foo": "Acme Foo"}}
+	r := runCmd(t, run, "clean", "applications", "--app", "Acme Foo")
+	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "owner-running") || !strings.Contains(r.err, "use --reset") {
+		t.Errorf("--app of a running app: exit %d %q %q", r.code, r.stdout, r.err)
+	}
+	r = runCmd(t, run, "clean", "applications", "--reset", "Acme Foo")
+	out := e.norm(r.stdout)
+	if strings.Count(out, "owner-running") < 2 || strings.Contains(out, "would trash") {
+		t.Errorf("a running app's data was planned:\n%s", out)
+	}
+}
+
+// Point 5 and F4: every reason of the module has a plain sentence for the rule
+// it can happen to, with no dash that marks a machine; the words about an app
+// bundle are not printed for a part or a leftover.
+func TestAppReasonTexts(t *testing.T) {
+	for _, r := range []string{"needs-admin", "system-extension", "no-id", "apple", "protected", "other-device",
+		"bundle-unknown", "changed", "shared", "app-incomplete", "app-installed", "app-unknown"} {
+		s := appReasonText(plan.RuleBundle, r)
+		if s == "" || !strings.HasSuffix(s, ".") || strings.ContainsAny(s, "\u2013\u2014") || strings.Contains(s, "  ") {
+			t.Errorf("%s: %q", r, s)
+		}
+	}
+	for _, r := range []string{"other-device", "changed", "protected", "shared", "app-installed", "app-unknown", "app-incomplete"} {
+		for _, rule := range []string{"apps.part", "apps.leftover"} {
+			s := appReasonText(rule, r)
+			if s == "" || !strings.HasSuffix(s, ".") || strings.ContainsAny(s, "\u2013\u2014") {
+				t.Errorf("%s %s: %q", rule, r, s)
+			}
+		}
+	}
+	for _, r := range []string{"other-device", "changed", "protected"} {
+		part := appReasonText("apps.part", r)
+		if part == appReasonText(plan.RuleBundle, r) || strings.Contains(part, "Finder") || strings.Contains(part, "app ") {
+			t.Errorf("%s: the part says %q", r, part)
+		}
+	}
+	for _, r := range []string{"needs-admin", "system-extension", "no-id", "apple", "bundle-unknown"} {
+		if appReasonText("apps.part", r) != "" {
+			t.Errorf("a part got the bundle words for %s", r)
+		}
+	}
+	if appReasonText(plan.RuleBundle, "partial") != "" || appReasonText("apps.part", "link") != "" {
+		t.Error("a reason of another module got a sentence")
+	}
+}
+
+// Point 5: the notes of the module are words; a note of another module that has
+// the same reason name keeps its short form.
+func TestAppNoteTexts(t *testing.T) {
+	cases := map[string]string{
+		"bundle-refused": "3 bundles not offered: bundle-shape (3); A.app, B.app, C.app",
+		"no-id-app":      "2 held back: the id looks like the data of an installed app that has no bundle id (X)",
+		"no-evidence":    "1 held back: no container, scripts or saved-state entry shows that the id belonged to an app",
+		"unreadable":     "the container's metadata file could not be read: permission denied",
+		"no-id":          "installed apps without a bundle id: 2; their data cannot be told from a leftover by id",
+	}
+	for reason, detail := range cases {
+		n := scannerNote("apps.leftover", "/h/Library/Application Support", reason, detail)
+		text, ok := appNoteText(n)
+		if !ok || !strings.Contains(text, detail) || strings.ContainsAny(text, "–—") {
+			t.Errorf("%s: %q %v", reason, text, ok)
+		}
+		if _, ok := appNoteText(scannerNote("cleanup.user-logs", "/h", reason, detail)); ok {
+			t.Errorf("%s: a note of another module got app words", reason)
+		}
+	}
+}
+
+// Point 6: the stage lines go to stderr only when it is a terminal.
+func TestScanStagesGoToAStderrTerminalOnly(t *testing.T) {
+	appsHome(t)
+	r := runCmd(t, opts{stderrTerminal: true}, "scan", "applications")
+	i, j, k := strings.Index(r.err, "Reading the installed apps"), strings.Index(r.err, "Matching their files"), strings.Index(r.err, "Measuring what was found")
+	if i < 0 || j < i || k < j {
+		t.Errorf("stages on a terminal: %q", r.err)
+	}
+	if strings.Contains(r.stdout, "Reading the installed apps") {
+		t.Error("a stage line went to stdout")
+	}
+	r = runCmd(t, opts{}, "scan", "applications")
+	if r.err != "" {
+		t.Errorf("stages on a pipe: %q", r.err)
+	}
+	r = runCmd(t, opts{stderrTerminal: true}, "scan", "cleanup")
+	if r.err != "" {
+		t.Errorf("a cleanup scan printed stages: %q", r.err)
+	}
+}
+
+// Point 7: the quit and free lines of the memory actions read as lines.
+func TestLogPrintsQuitAndFreeLines(t *testing.T) {
+	home := fakeHome(t)
+	st, err := records.Open(filepath.Join(home, "Library/Application Support/preen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 14, 9, 30, 0, 0, time.Local)
+	for _, q := range []records.QuitRecord{
+		{Time: at, Name: "Acme Foo", BundleID: "com.acme.foo", PID: 42, State: records.QuitAsked},
+		{Time: at, Name: "Acme Foo", BundleID: "com.acme.foo", PID: 42, State: records.QuitDone},
+		{Time: at, Name: "Acme Bar", BundleID: "com.acme.bar", Force: true, State: records.QuitStillRunning},
+		{Time: at, Name: "Acme Baz", State: records.QuitRefused, Reason: "protected", Detail: "a system app"},
+	} {
+		if err := st.AppendQuit(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []records.FreeRecord{
+		{Time: at, State: records.FreeAsked, Exit: -1},
+		{Time: at, State: records.FreeDone, Exit: 0},
+		{Time: at, State: records.FreeFailed, Reason: "exit-status", Detail: "the command ended with status 1", Exit: 1},
+	} {
+		if err := st.AppendFree(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := runCmd(t, opts{}, "log")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.err)
+	}
+	golden(t, "log-memory.txt", normalise(r.stdout, home))
+	for _, l := range strings.Split(strings.TrimSpace(r.stdout), "\n") {
+		if strings.Contains(l, "  -  ") || strings.Contains(l, "     0 B  ") {
+			t.Errorf("a memory line printed as an item line: %q", l)
+		}
+	}
+	if !strings.Contains(r.stdout, "force quit") {
+		t.Errorf("force is not said:\n%s", r.stdout)
+	}
+}
+
+func scannerNote(rule, path, reason, detail string) scanner.RuleNote {
+	return scanner.RuleNote{RuleID: rule, Path: path, Reason: reason, Detail: detail}
+}
+
+// F2a: --app means uninstall; a bundle the scan shows blocked selects nothing of
+// the app, and --reset still takes its data.
+func TestCleanAppRefusesABlockedBundle(t *testing.T) {
+	e := appsHome(t)
+	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	before := snapshot(t, e.home)
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
+	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "Acme Foo cannot be uninstalled") ||
+		!strings.Contains(r.err, "needs-admin") || !strings.Contains(r.err, "use --reset to remove only its data") ||
+		!strings.Contains(r.err, "nothing was run") {
+		t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+	}
+	r = runCmd(t, opts{}, "clean", "applications", "--reset", "Acme Foo")
+	if r.code != 0 || strings.Count(r.stdout, "would trash") != 2 {
+		t.Errorf("--reset: exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+	if !same(before, snapshot(t, e.home)) {
+		t.Error("a refusal changed the home")
+	}
+}
+
+// F2b: a bundle that is fine at scan time and refused at plan time must not turn
+// the run into a reset. A dry run says so; a real run stops before it runs.
+func TestCleanAppStaysInstalledWhenThePlanRefusesTheBundle(t *testing.T) {
+	e := appsHome(t)
+	calls := 0
+	t.Cleanup(apps.SetWritableForTest(func(dir string) bool {
+		if dir == e.root {
+			calls++
+			return calls == 1
+		}
+		return true
+	}))
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
+	if r.code != 0 || !strings.Contains(r.stdout, "Acme Foo would stay installed (needs-admin") ||
+		!strings.Contains(r.stdout, "only its data would go to the Trash") {
+		t.Fatalf("dry run: exit %d (writable asked %d times)\n%s%s", r.code, calls, r.stdout, r.err)
+	}
+	calls = 0
+	before := snapshot(t, e.home)
+	r = runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--apply")
+	if r.code != exitUsage || !strings.Contains(r.err, "Acme Foo stays installed (needs-admin") || !strings.Contains(r.err, "nothing was run") {
+		t.Errorf("apply: exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+	}
+	if !same(before, snapshot(t, e.home)) {
+		t.Error("a stopped run changed the home")
+	}
+}
+
+// F3: ambiguity counts the whole index: a second app that is not offered still
+// makes the name ambiguous, and an app that is not offered is not selected.
+func TestCleanAppAmbiguityCountsAppsThatAreNotOffered(t *testing.T) {
+	e := appsHome(t)
+	bad := filepath.Join(e.root, "Bad\x01Name.app")
+	putText(t, filepath.Join(bad, "Contents", "Info.plist"), plistFor("com.acme.other", "Acme Foo"))
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
+	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "fits 2 apps") || !strings.Contains(r.err, "(not offered:") ||
+		!strings.Contains(r.err, "Bad?Name.app") {
+		t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+	}
+	r = runCmd(t, opts{}, "clean", "applications", "--app", "com.acme.other")
+	if r.code != exitUsage || !strings.Contains(r.err, "does not offer") || !strings.Contains(r.err, "nothing is selected") {
+		t.Errorf("one fit that is not offered: exit %d %q", r.code, r.err)
+	}
+}
+
+// F5: an app whose items are all never-auto says so.
+func TestCleanAppOfAProtectedKindSaysWhy(t *testing.T) {
+	e := appsHome(t)
+	putText(t, filepath.Join(e.root, "Vault.app", "Contents", "Info.plist"), plistFor("com.1password.1password", "Vault"))
+	putText(t, filepath.Join(e.home, "Library/Application Support/com.1password.1password/x"), "d")
+	for _, flag := range []string{"--app", "--reset"} {
+		r := runCmd(t, opts{}, "clean", "applications", flag, "Vault")
+		if r.code != 0 || !strings.Contains(r.stdout, "Nothing selected.") || !strings.Contains(r.stdout, "Vault is a protected kind of app") ||
+			!strings.Contains(r.stdout, "--item") {
+			t.Errorf("%s: exit %d\n%s%s", flag, r.code, r.stdout, r.err)
+		}
+	}
+}
+
+// F6: the same app named by --app and --reset is a usage error.
+func TestCleanAppAndResetOfTheSameAppIsAnError(t *testing.T) {
+	e := appsHome(t)
+	before := snapshot(t, e.home)
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--reset", "com.acme.foo")
+	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "both --app and --reset") {
+		t.Errorf("exit %d %q %q", r.code, r.stdout, r.err)
+	}
+	if !same(before, snapshot(t, e.home)) {
+		t.Error("changed the home")
+	}
+}
+
+// F7: the help text of --reset says what it takes.
+func TestResetHelpSaysDefaultParts(t *testing.T) {
+	r := runCmd(t, opts{}, "clean", "--help")
+	if !strings.Contains(r.stdout, "its default data parts") || strings.Contains(r.stdout, "the app's data only") {
+		t.Errorf("help:\n%s", r.stdout)
+	}
+}
+
+// F1: after a real run the Apps lines come from the results. A bundle that was
+// skipped is "not uninstalled" with its reason, and the parts that went to the
+// Trash are named as being there.
+func TestAppsLinesAreBuiltFromTheResults(t *testing.T) {
+	lbs := []leftBehind{{Name: "Acme Foo", ID: "com.acme.foo", BundleID: "b", Outcome: "would-move",
+		Parts: []leftPart{{"p1", "/h/p1", "support", ""}, {"p2", "/h/p2", "caches", ""}}}}
+	results := []jsonResult{
+		{Item: "p1", State: "trashed"},
+		{Item: "p2", State: "failed", Reason: "trash-failed"},
+		{Item: "b", State: "skipped", Reason: "app-incomplete"},
+	}
+	settle(lbs, results)
+	lb := lbs[0]
+	if lb.Outcome != "not-uninstalled" || lb.Reason != "app-incomplete" || lb.InTrash != 1 ||
+		len(lb.Refused) != 1 || lb.Refused[0].Reason != "trash-failed" {
+		t.Fatalf("%+v", lb)
+	}
+	var buf strings.Builder
+	a := &app{stdout: &buf}
+	a.printStaysBehind([]jsonAppLeft{{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash,
+		Refused: []jsonLeftPart{{lb.Refused[0].Item, lb.Refused[0].Path, lb.Refused[0].Part, lb.Refused[0].Reason}}}}, nil, true)
+	out := buf.String()
+	if !strings.Contains(out, "Acme Foo was not uninstalled (app-incomplete); its files are in the Trash") ||
+		!strings.Contains(out, "these parts stay behind") || strings.Contains(out, "moved to the Trash") {
+		t.Errorf("text:\n%s", out)
+	}
+
+	ok := []leftBehind{{Name: "A", BundleID: "b", Parts: []leftPart{{"p1", "/h/p1", "support", ""}}}}
+	settle(ok, []jsonResult{{Item: "p1", State: "trashed"}, {Item: "b", State: "trashed"}})
+	if ok[0].Outcome != "moved" || ok[0].InTrash != 1 || len(ok[0].Refused) != 0 {
+		t.Errorf("%+v", ok[0])
+	}
+	buf.Reset()
+	a.printStaysBehind([]jsonAppLeft{{Name: "A", Outcome: "moved", InTrash: 1, Refused: []jsonLeftPart{}}}, nil, true)
+	if !strings.Contains(buf.String(), "A moved to the Trash; nothing else Preen found for it stays behind") {
+		t.Errorf("text:\n%s", buf.String())
+	}
+
+	// A bundle with no result at all (the run stopped) is not uninstalled.
+	gone := []leftBehind{{Name: "A", BundleID: "b"}}
+	settle(gone, nil)
+	if gone[0].Outcome != "not-uninstalled" || gone[0].Reason != "not-run" {
+		t.Errorf("%+v", gone[0])
+	}
+}
+
+// F9: names read from disk are shown without control, bidi or zero-width characters.
+func TestVisibleReplacesInvisibleCharacters(t *testing.T) {
+	in := "a\x01b\u0085c\u202ed\u2066e\u200bf\ufeffg\u2029h"
+	got := visible(in)
+	for _, r := range got {
+		if r != '?' && r > 0x7f {
+			t.Errorf("%q kept %U", got, r)
+		}
+	}
+	if got != "a?b?c?d?e?f?g?h" {
+		t.Errorf("visible = %q", got)
+	}
+	if visible("Café 日本") != "Café 日本" {
+		t.Error("ordinary text was changed")
+	}
+	n, _ := appNoteText(scannerNote("apps.leftover", "/h/x\u202e", "no-id-app", "2 held back (A\u202eB)"))
+	if strings.ContainsRune(n, '\u202e') {
+		t.Errorf("note: %q", n)
+	}
+}

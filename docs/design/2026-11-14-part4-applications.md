@@ -73,7 +73,11 @@ What ticking an app ticks ("the default items" of an app): its bundle, and its `
 part, never a container whose `Data/Documents` is not empty (`holds: documents`). Those are shown
 under the app and ticked one by one.
 
-Reset is the same selection without the bundle. It is a selection, not a new action.
+A part that could not be read in full is not a default item either: the plan would refuse it.
+
+Reset is the same selection without the bundle. It is a selection, not a new action. An
+uninstall never turns into a reset by itself: when the bundle of an app picked for uninstall is
+blocked or refused, nothing of that app is removed and the person is pointed to reset.
 
 Whole-module selectors do not exist here. `--all` and `--group installed-apps` select nothing in
 this module and stop the command with the usage exit code and a pointer to `--app`. The window has
