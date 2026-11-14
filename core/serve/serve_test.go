@@ -791,8 +791,13 @@ func TestHelloListsModulesFromTheCatalogue(t *testing.T) {
 	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
 	e := c.next()
 	mods, _ := e["modules"].([]any)
-	if len(mods) != 1 {
-		t.Fatalf("modules = %v", e["modules"])
+	// All four modules, in catalogue order.
+	var ids []string
+	for _, x := range mods {
+		ids = append(ids, x.(map[string]any)["id"].(string))
+	}
+	if want := []string{"cleanup", "developer", "virtual-machines", "ai-models"}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("modules = %v, want %v", ids, want)
 	}
 	m := mods[0].(map[string]any)
 	if m["id"] != "cleanup" || m["title"] != "Cleanup" || m["summary"] == "" {

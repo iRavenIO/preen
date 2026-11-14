@@ -396,7 +396,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 	if sess != nil {
 		done.Session = sess.ID()
 		for _, n := range sess.Notes() {
-			done.Notes = append(done.Notes, noteBody{Rule: n.RuleID, Path: n.Path, Reason: n.Reason})
+			done.Notes = append(done.Notes, noteBody{Rule: n.RuleID, Path: n.Path, Reason: n.Reason, Detail: n.Detail, Bytes: n.Bytes})
 		}
 		for _, g := range sess.Groups() {
 			done.Groups = append(done.Groups, groupBody{ID: g.ID, Title: s.eng.Catalogue().GroupTitle(g.ID), Rules: g.Rules, Items: g.Items, Size: g.Size,
@@ -419,6 +419,10 @@ func itemOf(it scanner.Item) itemBody {
 		Risk: string(it.Risk), Remove: string(it.Remove), Preselected: it.Preselected,
 		SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize, Partial: it.Partial,
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
+		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
+	}
+	if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
+		b.Command = append([]string{}, it.Command...)
 	}
 	if !it.LastUsed.IsZero() {
 		t := it.LastUsed.UTC().Format(time.RFC3339)
@@ -484,7 +488,7 @@ func (s *server) execute(req request) {
 			results++
 			s.send(resultEvent{
 				Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
-				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo,
+				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo, Detail: r.Detail,
 			})
 		})
 		sum := out.Summary

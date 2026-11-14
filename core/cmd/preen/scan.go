@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -44,6 +47,13 @@ type jsonItem struct {
 	Owners      []string   `json:"owners"`
 	Blocked     string     `json:"blocked"`
 	BlockedBy   string     `json:"blocked_by"`
+	// Command is the argument list of the owner command, only for command
+	// items. Label names the listed thing, SizeFromTool says the sizes are
+	// the tool's, ToolRefuses that the tool will not remove the item.
+	Command      []string `json:"command,omitempty"`
+	Label        string   `json:"label"`
+	SizeFromTool bool     `json:"size_from_tool"`
+	ToolRefuses  bool     `json:"tool_refuses"`
 }
 
 type jsonGroup struct {
@@ -61,6 +71,8 @@ type jsonNote struct {
 	Rule   string `json:"rule"`
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	Detail string `json:"detail,omitempty"`
+	Bytes  int64  `json:"bytes,omitempty"`
 }
 
 type jsonFree struct {
@@ -84,6 +96,10 @@ func toJSONItem(it scanner.Item) jsonItem {
 		Preselected: it.Preselected, SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize,
 		Partial: it.Partial, IsLink: it.IsLink, Owners: append([]string{}, it.Owners...),
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
+		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
+	}
+	if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
+		j.Command = append([]string{}, it.Command...)
 	}
 	if !it.LastUsed.IsZero() {
 		t := it.LastUsed.UTC()
@@ -122,31 +138,55 @@ func sortedNotes(notes []scanner.RuleNote) []scanner.RuleNote {
 	return out
 }
 
-// moduleNames returns the names of the ready modules of the catalogue that
-// have entries, sorted.
+// defaultModules is what a scan or a clean looks at when no module is named.
+// It is Cleanup only: the Developer, Virtual Machines and AI Models modules
+// list things that are slow to get back or cannot be, so they are scanned only
+// when the person names them, or names "all".
+var defaultModules = []string{"cleanup"}
+
+// allModules is the word that stands for every ready module.
+const allModules = "all"
+
+// moduleNames returns the ids of the ready modules of the catalogue, in
+// catalogue order.
 func moduleNames(e *engine.Engine) []string {
-	seen := map[string]bool{}
 	var out []string
-	for _, en := range e.Catalogue().Entries() {
-		if !e.Catalogue().ModuleReady(en.Module) {
-			continue
-		}
-		if !seen[en.Module] {
-			seen[en.Module] = true
-			out = append(out, en.Module)
-		}
+	for _, m := range e.Catalogue().Modules() {
+		out = append(out, m.ID)
 	}
-	sort.Strings(out)
 	return out
 }
 
-// scanModules scans the named modules, or all of them, and returns the
-// finished session.
-func (a *app) scanModules(ctx context.Context, e *engine.Engine, modules []string) (*scanner.Session, error) {
-	if len(modules) == 0 {
-		modules = moduleNames(e)
+// pickModules turns the modules named on the command line, as arguments or
+// as --module values, into the list to scan. None named gives Cleanup only;
+// "all" gives every ready module. A module named twice is scanned once.
+func pickModules(e *engine.Engine, named []string) []string {
+	if len(named) == 0 {
+		return append([]string(nil), defaultModules...)
 	}
-	sess, err := e.Scan(ctx, modules, nil)
+	seen := map[string]bool{}
+	var out []string
+	add := func(m string) {
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	for _, m := range named {
+		if m == allModules {
+			for _, x := range moduleNames(e) {
+				add(x)
+			}
+			continue
+		}
+		add(m)
+	}
+	return out
+}
+
+// scanModules scans the named modules and returns the finished session.
+func (a *app) scanModules(ctx context.Context, e *engine.Engine, modules []string) (*scanner.Session, error) {
+	sess, err := e.Scan(ctx, pickModules(e, modules), nil)
 	if err != nil {
 		if errors.Is(err, scanner.ErrUnknownModule) {
 			return nil, usageErr("%v", err)
@@ -170,10 +210,11 @@ func (a *app) free() (*jsonFree, error) {
 
 func newScanCmd(a *app) *cobra.Command {
 	var asJSON bool
+	var modules []string
 	cmd := &cobra.Command{
 		Use:   "scan [module...]",
 		Short: "Scan and print what could be cleaned",
-		Long: "Scan the named modules (default: all) and print what was found. Nothing is removed.\n\n" +
+		Long: "Scan the named modules and print what was found. Nothing is removed.\n\n" + moduleHelp +
 			"Every group is printed with its id and the ids of its rules, which preen clean takes\n" +
 			"with --group and --rule. [x] marks an item that a plain clean would take, [ ] one\n" +
 			"that needs to be asked for, and [-] one that cannot be cleaned now (partly unreadable,\n" +
@@ -183,7 +224,7 @@ func newScanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sess, err := a.scanModules(cmd.Context(), e, args)
+			sess, err := a.scanModules(cmd.Context(), e, append(modules, args...))
 			if err != nil {
 				return err
 			}
@@ -204,7 +245,7 @@ func newScanCmd(a *app) *cobra.Command {
 						SelectedSize: g.SelectedSize, State: g.State})
 				}
 				for _, n := range notes {
-					out.Notes = append(out.Notes, jsonNote{n.RuleID, n.Path, n.Reason})
+					out.Notes = append(out.Notes, jsonNote{n.RuleID, n.Path, n.Reason, n.Detail, n.Bytes})
 				}
 				return writeJSON(a.stdout, out)
 			}
@@ -224,8 +265,17 @@ func newScanCmd(a *app) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
+	cmd.Flags().StringArrayVar(&modules, "module", nil, moduleFlagHelp)
 	return cmd
 }
+
+// moduleHelp and moduleFlagHelp say how the modules are picked, for scan and
+// clean alike.
+const (
+	moduleHelp = "Modules: cleanup, developer, virtual-machines and ai-models. With none named only cleanup\n" +
+		"is scanned. Name others as arguments or with --module (repeatable), or name all for every module.\n\n"
+	moduleFlagHelp = "a module to scan: cleanup, developer, virtual-machines, ai-models, or all (repeatable)"
+)
 
 // printGroups prints every group in the order given, each with its items.
 // The items must be sorted by group.
@@ -257,8 +307,17 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 			}
 			line := fmt.Sprintf("  %s %10s  last used %-10s  %s  %s",
 				sel, formatSize(it.SizeOnDisk), formatDate(it.LastUsed), it.Risk, it.Path)
+			if it.Label != "" {
+				line += "  name: " + it.Label
+			}
+			if it.SizeFromTool {
+				line += "  size from the tool"
+			}
 			if it.Partial {
 				line += "  partial"
+			}
+			if it.ToolRefuses {
+				line += "  the tool will not remove it"
 			}
 			switch it.Blocked {
 			case scanner.BlockedOwnerRunning:
@@ -266,10 +325,46 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 			case scanner.BlockedOwnerUnknown:
 				line += "  cannot tell whether its app is running"
 			}
+			if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
+				line += "  runs: " + a.commandText(it.RuleID, it.Command)
+			}
 			fmt.Fprintln(a.stdout, line)
 		}
 		fmt.Fprintln(a.stdout)
 	}
+}
+
+// commandText words an owner command for the person: the tool's name and its
+// arguments, an argument with a space in quotes. It is for reading only; the
+// engine runs the argument list, never this text.
+func (a *app) commandText(rule string, args []string) string {
+	return joinCommand(a.toolOf(rule), args)
+}
+
+// joinCommand writes a program name and its arguments as one line.
+func joinCommand(tool string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	if tool != "" && tool != "." {
+		parts = append(parts, tool)
+	}
+	for _, x := range args {
+		if x == "" || strings.ContainsAny(x, " \t\"'") {
+			x = strconv.Quote(x)
+		}
+		parts = append(parts, x)
+	}
+	return strings.Join(parts, " ")
+}
+
+// toolOf returns the id of the tool of a command entry, or "".
+func (a *app) toolOf(rule string) string {
+	if a.cat == nil {
+		return ""
+	}
+	if en, ok := a.cat.Entry(rule); ok {
+		return en.Tool
+	}
+	return ""
 }
 
 // printNotes prints the notes section, if there are notes.
@@ -283,9 +378,66 @@ func (a *app) printNotes(notes []scanner.RuleNote) {
 			fmt.Fprintf(a.stdout, "  Trash on %s is not covered in this version\n", n.Path)
 			continue
 		}
+		if text, ok := a.noteText(n); ok {
+			fmt.Fprintf(a.stdout, "  %s  (%s)\n", text, n.RuleID)
+			continue
+		}
 		fmt.Fprintf(a.stdout, "  %-12s %s  (%s)\n", n.Reason, n.Path, n.RuleID)
 	}
 	fmt.Fprintln(a.stdout)
+}
+
+// noteText says a note in plain words. It returns false for the reasons of
+// the Cleanup module, which keep their short form.
+func (a *app) noteText(n scanner.RuleNote) (string, bool) {
+	// said puts the path before a remark; a note without a path is the remark.
+	said := func(rest string) string {
+		if n.Path == "" {
+			return rest
+		}
+		return n.Path + ": " + rest
+	}
+	switch n.Reason {
+	case scanner.ReasonToolMissing:
+		tool := a.toolOf(n.RuleID)
+		if tool == "" {
+			tool = filepath.Base(n.Path)
+		}
+		return tool + " was not found, so nothing of it is listed", true
+	case scanner.ReasonToolFailed:
+		tool := a.toolOf(n.RuleID)
+		if tool == "" {
+			tool = "the tool"
+		}
+		return tool + " failed, so nothing of it is listed: " + n.Detail, true
+	case scanner.ReasonNoRoots:
+		return "no folders to search yet: preen roots add <folder>", true
+	case scanner.ReasonSharedBlobs:
+		return n.Detail + " (" + formatSize(n.Bytes) + " on disk, counted once)", true
+	case scanner.ReasonStoredTwice:
+		return said("stored twice: " + n.Detail), true
+	case scanner.ReasonSizeFromTool:
+		return said("size as the tool reports it (" + formatSize(n.Bytes) + ")"), true
+	case scanner.ReasonDuplicate:
+		return said("already listed, so it is not offered a second time"), true
+	case scanner.ReasonDepthLimit:
+		return said("the search stopped at its depth limit: " + n.Detail), true
+	case scanner.ReasonWalkCap:
+		return said("the search stopped early: " + n.Detail), true
+	case scanner.ReasonCheckIncomplete:
+		return said(n.Detail), true
+	case scanner.ReasonUnexpectedPath:
+		return said("not where this kind of item lives: " + n.Detail), true
+	case scanner.ReasonBadValue:
+		return said("refused: " + n.Detail), true
+	case scanner.ReasonNotFound:
+		return said("not found on disk, so it is not listed"), true
+	case scanner.ReasonUnsupportedList:
+		return "the list " + n.Detail + " is not supported, so nothing of it is listed", true
+	case scanner.ReasonToolRefuses:
+		return said("the tool will not remove it: " + n.Detail), true
+	}
+	return "", false
 }
 
 // unreadableTitles returns the titles of the groups that could not be read.
