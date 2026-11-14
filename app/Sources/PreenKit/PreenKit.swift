@@ -9,9 +9,11 @@ public enum PreenKit {
             .appendingPathComponent("Contents/Helpers/preen")
     }
 
-    /// Where the engine keeps its operations log. The engine does not report
-    /// the path, so this mirrors its default records folder.
-    public static func operationsLogURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/preen/operations.jsonl")
+    /// The engine's operations log: the path it reported, or, when it sent
+    /// none (an older engine), its default records folder.
+    public static func operationsLogURL(reported: String? = nil,
+                                        home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        if let reported, !reported.isEmpty { return URL(fileURLWithPath: reported) }
+        return home.appendingPathComponent("Library/Application Support/preen/operations.jsonl")
     }
 }

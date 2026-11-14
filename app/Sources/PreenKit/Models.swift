@@ -46,13 +46,16 @@ public struct HelloEvent: Codable, Sendable, Equatable {
     public var version: String
     /// Not sent by older engines.
     public var modules: [HelloModule]?
+    /// The engine's operations log. Empty from older engines or when it keeps none.
+    public var logPath: String
 
     enum CodingKeys: String, CodingKey {
-        case requestID = "request_id", protocolVersion = "protocol", version, modules
+        case requestID = "request_id", protocolVersion = "protocol", version, modules, logPath = "log_path"
     }
-    public init(requestID: String, protocolVersion: Int, version: String, modules: [HelloModule]? = nil) {
+    public init(requestID: String, protocolVersion: Int, version: String, modules: [HelloModule]? = nil,
+                logPath: String = "") {
         self.requestID = requestID; self.protocolVersion = protocolVersion
-        self.version = version; self.modules = modules
+        self.version = version; self.modules = modules; self.logPath = logPath
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,6 +63,7 @@ public struct HelloEvent: Codable, Sendable, Equatable {
         protocolVersion = try c.value(.protocolVersion, 0)
         version = try c.value(.version, "")
         modules = try c.decodeIfPresent([HelloModule].self, forKey: .modules)
+        logPath = try c.value(.logPath, "")
     }
 }
 
@@ -416,13 +420,15 @@ public struct StatusEvent: Codable, Sendable, Equatable {
     /// "granted", "denied" or "unknown".
     public var fullDiskAccess: String
     public var locations: [StatusLocation]
+    /// The engine's operations log. Empty from older engines or when it keeps none.
+    public var logPath: String
     enum CodingKeys: String, CodingKey {
-        case requestID = "request_id", version, fullDiskAccess = "full_disk_access", locations
+        case requestID = "request_id", version, fullDiskAccess = "full_disk_access", locations, logPath = "log_path"
     }
     public init(requestID: String, version: String = "", fullDiskAccess: String = "unknown",
-                locations: [StatusLocation] = []) {
+                locations: [StatusLocation] = [], logPath: String = "") {
         self.requestID = requestID; self.version = version
-        self.fullDiskAccess = fullDiskAccess; self.locations = locations
+        self.fullDiskAccess = fullDiskAccess; self.locations = locations; self.logPath = logPath
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -430,6 +436,7 @@ public struct StatusEvent: Codable, Sendable, Equatable {
         version = try c.value(.version, "")
         fullDiskAccess = try c.value(.fullDiskAccess, "unknown")
         locations = try c.value(.locations, [])
+        logPath = try c.value(.logPath, "")
     }
 }
 

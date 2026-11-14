@@ -12,10 +12,30 @@ enum Shared {
 /// Stops the engine before the app quits, then lets the quit go on.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A real run keeps the app open when its window is closed; the Dock icon brings the window back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        Shared.model.closingLastWindowQuits
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // A real run needs the person's word. A dry run or a scan does not.
+        // A second quit while the first finishes changes nothing: the first reply stays the only one.
+        let decision = Shared.model.quitDecision
+        if decision == .alreadyQuitting { return .terminateCancel }
+        let stop = decision == .askToStop
+        if stop {
+            let alert = NSAlert()
+            alert.messageText = "Stop after the current item and quit?"
+            alert.informativeText = "A clean is running. Preen finishes the item it is on, stops, and then quits. Items already removed stay removed."
+            alert.addButton(withTitle: "Stop and Quit")
+            alert.addButton(withTitle: "Keep Running")
+            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+        }
+        Shared.model.beginQuit()
         Task { @MainActor in
+            if stop { await Shared.model.stopForQuit() }
             await Shared.model.shutdown()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

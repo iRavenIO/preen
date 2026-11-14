@@ -164,20 +164,34 @@ struct ScreenTests {
     }
 
     @Test func confirm() async throws {
-        let (_, app, m) = await scanned()
+        let clock = TestClock()
+        let (_, app, m) = await scanned(clock: clock)
         let big = try #require(m.items.first { $0.risk == "never-auto" })
         m.toggle(big)
         await m.clean()
         #expect(m.currentConfirmation != nil)
+        clock.advance(1)
+        #expect(m.canAnswerYes)
         try await snapshot("06-confirm", window(app))
     }
 
-    @Test func confirmReal() async throws {
+    @Test func confirmNotArmed() async throws {
         let (_, app, m) = await scanned()
+        m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
+        await m.clean()
+        #expect(m.currentConfirmation != nil)
+        #expect(!m.canAnswerYes)
+        try await snapshot("06c-confirm-not-armed", window(app))
+    }
+
+    @Test func confirmReal() async throws {
+        let clock = TestClock()
+        let (_, app, m) = await scanned(clock: clock)
         m.dryRun = false
         m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
         await m.clean()
         #expect(m.currentConfirmation != nil)
+        clock.advance(1)
         try await snapshot("06b-confirm-real", window(app))
     }
 
@@ -248,6 +262,22 @@ struct ScreenTests {
         guard case .failed(_, let tail) = m.state else { Issue.record("not failed: \(m.state)"); return }
         #expect(tail.count == 3)
         try await snapshot("10-failed", window(app))
+    }
+
+    @Test func interruptedDryRun() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.scanSteps())
+        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1",
+            accepted: ["a1", "a2", "a3"].map { AcceptedBody(item: $0, action: "delete") })))])
+        e.script("execute", [Recorded.result("a1", "deleted", mb: 1_840, dry: true),
+                             Recorded.result("a2", "trashed", mb: 620, dry: true)])
+        e.log = ["preen: serve started", "preen: dry run of 3 items"]
+        let (app, m) = await ready(e)
+        await m.scan()
+        await m.clean()
+        guard case .interrupted(_, _, let outcomes, let dry) = m.state else { Issue.record("not interrupted: \(m.state)"); return }
+        #expect(dry && outcomes.count == 2)
+        try await snapshot("10b-interrupted-dry-run", window(app))
     }
 
     @Test func needsNewScan() async throws {

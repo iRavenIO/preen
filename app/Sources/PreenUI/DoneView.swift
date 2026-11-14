@@ -27,7 +27,7 @@ struct DoneView: View {
             }
             Divider().overlay(Palette.tileStroke)
             HStack {
-                Button("Show Log in Finder") { LogReveal.show() }.buttonStyle(ChipButtonStyle())
+                Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
                 Spacer()
                 Button("Done") { model.startOver() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
             }
@@ -148,7 +148,7 @@ struct Counter: View {
 
 /// Shows the operations log in Finder. The only file-system action in the app.
 enum LogReveal {
-    @MainActor static func show() {
-        NSWorkspace.shared.activateFileViewerSelecting([PreenKit.operationsLogURL()])
+    @MainActor static func show(path: String?) {
+        NSWorkspace.shared.activateFileViewerSelecting([PreenKit.operationsLogURL(reported: path)])
     }
 }
