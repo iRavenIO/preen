@@ -1,0 +1,325 @@
+//go:build preentest
+
+package engine
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
+)
+
+// tree describes every path below root: kind, size and mode, and the content of
+// files, so that any change on disk shows.
+func tree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		s := fi.Mode().String()
+		if fi.Mode().IsRegular() {
+			b, _ := os.ReadFile(p)
+			s += " " + string(b) + " " + fi.ModTime().String()
+		}
+		out[rel] = s
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sameTree(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	if len(before) != len(after) {
+		t.Fatalf("the disk changed: %d entries before, %d after", len(before), len(after))
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Fatalf("the disk changed at %s", k)
+		}
+	}
+}
+
+// appRunEngine is an engine with no process seams of its own, so that the test
+// hooks decide what runs and what is known: nothing, unless a test says so.
+func appRunEngine(t *testing.T) *Engine {
+	t.Helper()
+	e, err := build(Options{RecordsDir: filepath.Join(t.TempDir(), "records")}, seams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+type appRun struct {
+	t    *testing.T
+	e    *Engine
+	home string
+	sess *scanner.Session
+	// def are the ids of the default parts of the app, by path relative to home.
+	def map[string]string
+	// name is the id of the part that matches by name only.
+	name string
+	left map[string]string // leftover ids by path relative to home
+}
+
+// newAppRun makes the fake home of appsHome plus more parts of the one app, scans
+// the module and finds the ids.
+func newAppRun(t *testing.T) *appRun {
+	t.Helper()
+	home := appsHome(t)
+	put(t, filepath.Join(home, "Library/Caches/com.acme.foo/c"), "cache")
+	put(t, filepath.Join(home, "Library/Saved Application State/com.acme.foo.savedState/s"), "state")
+	put(t, filepath.Join(home, "Library/Application Support/Acme Foo/n"), "by name")
+	t.Cleanup(SetAllowNotReadyForTest(true))
+	e := appRunEngine(t)
+	sess, err := e.Scan(context.Background(), []string{"applications"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &appRun{t: t, e: e, home: home, sess: sess, def: map[string]string{}, left: map[string]string{}}
+	for _, it := range sess.Items() {
+		rel, _ := filepath.Rel(home, it.Path)
+		switch {
+		case it.RuleID == scanner.RuleLeftover:
+			r.left[rel] = it.ID
+		case it.AppDefault:
+			r.def[rel] = it.ID
+		case it.Match == "name":
+			r.name = it.ID
+		}
+	}
+	if len(r.def) != 3 || r.name == "" || len(r.left) != 2 {
+		t.Fatalf("fixture: default parts %v, name part %q, leftovers %v", r.def, r.name, r.left)
+	}
+	return r
+}
+
+func (r *appRun) ids() []string {
+	var out []string
+	for _, id := range r.def {
+		out = append(out, id)
+	}
+	return out
+}
+
+func (r *appRun) plan(ids ...string) *plan.Plan {
+	r.t.Helper()
+	p, err := r.e.Plan(plan.Request{Session: r.sess.ID(), Items: ids})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return p
+}
+
+func (r *appRun) run(p *plan.Plan, dry bool) ([]executor.Result, executor.Summary) {
+	r.t.Helper()
+	var res []executor.Result
+	sum, err := r.e.Execute(context.Background(), p.ID, dry, func(x executor.Result) { res = append(res, x) })
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return res, sum
+}
+
+func (r *appRun) logLines() []records.Record {
+	r.t.Helper()
+	var out []records.Record
+	if err := r.e.Records().ReadLog(func(l records.Record) error { out = append(out, l); return nil }); err != nil {
+		r.t.Fatal(err)
+	}
+	return out
+}
+
+// E: scan the module, select one app's default parts by id, plan, dry run
+// (nothing changes), then a real run into the fake Trash.
+func TestEngineUninstallsOneAppsPartsEndToEnd(t *testing.T) {
+	r := newAppRun(t)
+	before := tree(t, r.home)
+
+	p := r.plan(r.ids()...)
+	if len(p.Rejected) != 0 || len(p.Accepted) != 3 {
+		t.Fatalf("accepted %d rejected %+v", len(p.Accepted), p.Rejected)
+	}
+	for _, a := range p.Accepted {
+		if a.Action != plan.ActionTrash || a.Item.AppKey == "" || a.Item.Part == "" {
+			t.Errorf("accepted %+v", a)
+		}
+	}
+
+	// Dry run: every part would go, and nothing changes on disk.
+	res, sum := r.run(p, true)
+	if len(res) != 3 || !sum.DryRun || sum.Trashed != 3 {
+		t.Fatalf("dry run: %+v %+v", res, sum)
+	}
+	sameTree(t, before, tree(t, r.home))
+
+	// A real run moves them into the fake Trash.
+	p2 := r.plan(r.ids()...)
+	res, sum = r.run(p2, false)
+	if sum.Trashed != 3 || sum.Failed != 0 || sum.Skipped != 0 {
+		t.Fatalf("real run: %+v %+v", res, sum)
+	}
+	trash := filepath.Join(r.home, ".Trash")
+	for rel := range r.def {
+		if exists(filepath.Join(r.home, rel)) {
+			t.Errorf("%s was not moved", rel)
+		}
+	}
+	for _, x := range res {
+		if x.State != executor.Trashed || x.Reason != "" || !strings.HasPrefix(x.TrashedTo, trash+"/") || !exists(x.TrashedTo) {
+			t.Errorf("result %+v", x)
+		}
+	}
+	// What was not selected stays: the part that matches by name, and both leftovers.
+	for _, rel := range []string{"Library/Application Support/Acme Foo/n", "Library/Application Support/com.gone.old.app/x",
+		"Library/Application Scripts/com.gone.old.app/x"} {
+		if !exists(filepath.Join(r.home, rel)) {
+			t.Errorf("%s was removed", rel)
+		}
+	}
+	// The log has the dry and the real lines, in order, and the run line.
+	lines := r.logLines()
+	if len(lines) != 6 {
+		t.Fatalf("log has %d lines", len(lines))
+	}
+	for i, l := range lines {
+		if l.Rule != scanner.RulePart || l.Session != r.sess.ID() || l.DryRun != (i < 3) || string(l.State) != "trashed" {
+			t.Errorf("line %d: %+v", i, l)
+		}
+	}
+}
+
+// E: a leftover is moved too, when its app is not installed, and never when
+// Launch Services knows the id: at plan time and at the run.
+func TestEngineLeftoverIsCheckedAgainWithLaunchServices(t *testing.T) {
+	r := newAppRun(t)
+	one := r.left["Library/Application Support/com.gone.old.app"]
+
+	// Known when the plan is made: refused as app-installed.
+	restore := SetAppKnownForTest(func(id string) (bool, error) { return id == "com.gone.old.app", nil })
+	p := r.plan(one)
+	if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonAppInstalled {
+		t.Fatalf("%+v", p)
+	}
+	restore()
+
+	// Not known at plan time, installed before the run: skipped, still there.
+	p = r.plan(one)
+	if len(p.Accepted) != 1 {
+		t.Fatalf("%+v", p.Rejected)
+	}
+	defer SetAppKnownForTest(func(id string) (bool, error) { return true, nil })()
+	before := tree(t, r.home)
+	res, sum := r.run(p, false)
+	if len(res) != 1 || res[0].State != executor.Skipped || res[0].Reason != executor.ReasonAppInstalled || sum.Skipped != 1 {
+		t.Fatalf("%+v %+v", res, sum)
+	}
+	sameTree(t, before, tree(t, r.home))
+}
+
+// E: Launch Services that cannot be asked stops a leftover at both places.
+func TestEngineLeftoverFailsClosedWhenLaunchServicesFails(t *testing.T) {
+	r := newAppRun(t)
+	one := r.left["Library/Application Support/com.gone.old.app"]
+	defer SetAppKnownForTest(func(string) (bool, error) { return false, context.DeadlineExceeded })()
+	p := r.plan(one)
+	if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonAppUnknown {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// E: a leftover with its app gone goes to the Trash, and nothing else of the
+// leftovers does.
+func TestEngineMovesALeftoverWhenItsAppIsGone(t *testing.T) {
+	r := newAppRun(t)
+	one := r.left["Library/Application Support/com.gone.old.app"]
+	res, sum := r.run(r.plan(one), false)
+	if sum.Trashed != 1 || len(res) != 1 || res[0].State != executor.Trashed {
+		t.Fatalf("%+v %+v", res, sum)
+	}
+	if exists(filepath.Join(r.home, "Library/Application Support/com.gone.old.app")) {
+		t.Error("the leftover was not moved")
+	}
+	if !exists(filepath.Join(r.home, "Library/Application Scripts/com.gone.old.app/x")) {
+		t.Error("the other leftover was removed")
+	}
+}
+
+// E: an app that runs keeps its parts. By bundle id it is refused for every
+// part; by an executable inside one part, for that part.
+func TestEngineRunningAppKeepsItsParts(t *testing.T) {
+	t.Run("by bundle id", func(t *testing.T) {
+		r := newAppRun(t)
+		defer SetRunningForTest(map[string]string{"com.acme.foo": "Acme Foo"})()
+		before := tree(t, r.home)
+		p := r.plan(r.ids()...)
+		if len(p.Accepted) != 0 || len(p.Rejected) != 3 {
+			t.Fatalf("%+v", p)
+		}
+		for _, x := range p.Rejected {
+			if x.Reason != plan.ReasonOwnerRunning || !strings.Contains(x.Detail, "Acme Foo") {
+				t.Errorf("%+v", x)
+			}
+		}
+		sameTree(t, before, tree(t, r.home))
+	})
+	t.Run("by an executable inside one part", func(t *testing.T) {
+		r := newAppRun(t)
+		support := filepath.Join(r.home, "Library/Application Support/com.acme.foo")
+		defer SetRunningExesForTest([]string{filepath.Join(support, "Updater.app/Contents/MacOS/updater")})()
+		p := r.plan(r.ids()...)
+		if len(p.Accepted) != 2 || len(p.Rejected) != 1 {
+			t.Fatalf("%+v", p)
+		}
+		if x := p.Rejected[0]; x.Path != support || x.Reason != plan.ReasonOwnerRunning || !strings.Contains(x.Detail, "updater") {
+			t.Errorf("%+v", x)
+		}
+	})
+	t.Run("starts between plan and run", func(t *testing.T) {
+		r := newAppRun(t)
+		p := r.plan(r.ids()...)
+		if len(p.Accepted) != 3 {
+			t.Fatalf("%+v", p.Rejected)
+		}
+		support := filepath.Join(r.home, "Library/Application Support/com.acme.foo")
+		defer SetRunningExesForTest([]string{filepath.Join(support, "Updater")})()
+		res, sum := r.run(p, false)
+		var stayed int
+		for _, x := range res {
+			switch x.Path {
+			case support:
+				if x.State != executor.Skipped || x.Reason != executor.ReasonOwnerRunning {
+					t.Errorf("%+v", x)
+				}
+				stayed++
+			default:
+				if x.State != executor.Trashed {
+					t.Errorf("%+v", x)
+				}
+			}
+		}
+		if stayed != 1 || sum.Skipped != 1 || sum.Trashed != 2 {
+			t.Errorf("%+v", sum)
+		}
+		if !exists(support) {
+			t.Error("the part of a running app was moved")
+		}
+	})
+}

@@ -162,6 +162,10 @@ func build(o Options, s seams) (*Engine, error) {
 		Tool:       cat.Tool,
 		Resolve:    s.resolve,
 		Locate:     s.locate,
+		// Both ask the real system in a release build, and the test hooks in a
+		// test build. They are asked fresh on every call.
+		RunningInside: runningInside,
+		AppKnown:      appKnown,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
@@ -356,6 +360,9 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 		Locate:     e.seams.locate,
 		Env:        e.seams.env,
 		Start:      e.seams.start,
+		// A fresh process snapshot on every call, and Launch Services asked again.
+		RunningInside: runningInside,
+		AppKnown:      appKnown,
 	})
 	if err != nil {
 		return Outcome{}, err
