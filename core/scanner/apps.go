@@ -17,6 +17,7 @@ import (
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // The applications module has no catalogue entries: its items come from the
@@ -58,6 +59,39 @@ func (sc *Scanner) isAppsModule(m string) bool {
 		}
 	}
 	return false
+}
+
+// isPreferencesLocation reports whether a row of the app-locations table is the
+// preferences row: the one protected folder the module may open, and only as
+// the part preferences.
+func isPreferencesLocation(loc catalogue.AppLocation) bool {
+	return loc.Part == catalogue.PartPreferences && loc.Location == catalogue.PreferencesLocation
+}
+
+// preferencesFolderAllowed is the folder test for the preferences location,
+// and for nothing else: the resolved folder that was opened must be exactly the
+// resolved home plus Library/Preferences. The general rule folder check refuses
+// this folder, because it is subtree protected; nothing else may call this.
+func (r *run) preferencesFolderAllowed(path string) bool {
+	return path == filepath.Join(r.resolvedHome, "Library", "Preferences")
+}
+
+// itemPathAllowed is the protected-path check of one item. It is the general
+// check for every item, with one branch: an item of the applications module
+// that is a preference file. That branch is taken only when all of these hold:
+// the item comes from the app source (ext carries the app fields, which no
+// other source sets), its rule is one of the two applications rules, its part
+// is preferences, and its place is exactly Library/Preferences/<one name>. It
+// then asks paths.CheckPreference, the one check made for that shape, in place
+// of the general check, which refuses the folder. An item of any other module,
+// rule, part or place can never take the branch.
+func (r *run) itemPathAllowed(e catalogue.Entry, ext *listedExt, rel []string, full string) bool {
+	if ext != nil && ext.app != nil && ext.app.part == catalogue.PartPreferences &&
+		e.Module == appsModule && (e.ID == RulePart || e.ID == RuleLeftover) &&
+		len(rel) == 3 && rel[0] == "Library" && rel[1] == "Preferences" {
+		return paths.CheckPreference(full).Allowed
+	}
+	return r.checker.Check(full).Allowed
 }
 
 // appFields are the fields of an item that only the applications module sets.
@@ -157,7 +191,14 @@ func (r *run) scanApps() error {
 			rules = both
 		}
 		rel := strings.Split(strings.TrimPrefix(loc.Location, "~/"), "/")
-		dir, dev, ok := r.openFolderFor(rules, rel, false)
+		var dir *fsx.Dir
+		var dev uint64
+		var ok bool
+		if isPreferencesLocation(loc) {
+			dir, dev, ok = r.openFolderWith(rules, rel, false, r.preferencesFolderAllowed)
+		} else {
+			dir, dev, ok = r.openFolderFor(rules, rel, false)
+		}
 		if !ok {
 			continue
 		}
@@ -520,8 +561,8 @@ func (r *run) offerPart(l *appLocation, p apps.Part, list []apps.App, carried ma
 		return nil
 	}
 	id, st, ok := lstatAs(l, p.Name)
-	if !ok {
-		return nil // gone or changed since the listing
+	if !ok || (p.Part == catalogue.PartPreferences && id.Type != unix.S_IFREG) {
+		return nil // gone or changed since the listing; a preference is a regular file
 	}
 	f := &appFields{part: p.Part, match: p.Match, shared: p.Shared || len(p.Apps) > 1}
 	var owners []string
@@ -602,7 +643,7 @@ func (r *run) offerLeftover(l *appLocation, lo apps.Leftover) (held bool, err er
 		return false, nil
 	}
 	id, st, ok := lstatAs(l, lo.Name)
-	if !ok {
+	if !ok || (lo.Part == catalogue.PartPreferences && id.Type != unix.S_IFREG) {
 		return false, nil
 	}
 	holds, never := r.holdsOf(rel, l, lo.Name, false)

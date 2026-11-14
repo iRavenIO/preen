@@ -683,6 +683,7 @@ func TestAppsScanChangesNothing(t *testing.T) {
 	f.data("Library/Application Support/com.gone.recent.app")
 	f.container("com.gone.box.app", "com.gone.box.app")
 	mkfile(t, filepath.Join(f.home, "Library/LaunchAgents/com.acme.foo.plist"), 10)
+	f.pref("com.acme.foo.plist")
 	sysRoot := filepath.Dir(f.root)
 	beforeHome, beforeSys := snapshot(t, f.home), snapshot(t, sysRoot)
 	s := f.scan("cleanup", "applications")
