@@ -605,8 +605,7 @@ func TestRunLineOmitsWhatCannotBeMeasured(t *testing.T) {
 	}
 }
 
-// The scanner gets its tool lists through the engine's seam. A module that is
-// not ready is refused by Engine.Scan, so the scanner is asked directly.
+// The scanner gets its tool lists through the engine's seam.
 func TestListSeamReachesTheScanner(t *testing.T) {
 	fakeHome(t)
 	f := newFakes()
@@ -634,8 +633,13 @@ func TestListSeamReachesTheScanner(t *testing.T) {
 	if !failed {
 		t.Errorf("no tool-failed note: %+v", sess.Notes())
 	}
-	if _, err := e.Scan(context.Background(), []string{"ai-models"}, nil); err == nil {
-		t.Error("Engine.Scan offers a module that is not ready")
+	// The module is ready, so the engine scans it too. (The ready flag itself
+	// is covered by the catalogue tests with a test catalogue.)
+	if _, err := e.Scan(context.Background(), []string{"ai-models"}, nil); err != nil {
+		t.Errorf("Engine.Scan refuses a ready module: %v", err)
+	}
+	if _, err := e.Scan(context.Background(), []string{"nosuchmodule"}, nil); err == nil {
+		t.Error("Engine.Scan accepts an unknown module")
 	}
 
 	// With no seam the real list is used: nothing is replaced.

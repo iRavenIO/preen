@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/access"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/engine"
 )
@@ -60,7 +61,10 @@ type app struct {
 	freeSpace func(path string) (raw, withPurgeable int64, err error)
 	// titles gives a group its display name. It is set once an engine exists.
 	titles func(id string) string
-	ctx    context.Context
+	// cat is the catalogue of the engine, set with titles. The scan text asks
+	// it which tool an entry's command belongs to.
+	cat *catalogue.Catalogue
+	ctx context.Context
 }
 
 // commands holds the constructors of the sub commands. Each command file
@@ -117,6 +121,7 @@ func (a *app) engine() (*engine.Engine, error) {
 		return nil, fmt.Errorf("cannot start the engine: %w", err)
 	}
 	a.titles = e.Catalogue().GroupTitle
+	a.cat = e.Catalogue()
 	return e, nil
 }
 

@@ -1,0 +1,269 @@
+{
+  "session": "ID",
+  "modules": [
+    "developer"
+  ],
+  "items": [
+    {
+      "id": "ID",
+      "path": "$HOME/.npm/_cacache",
+      "rule": "developer.packages.npm",
+      "module": "developer",
+      "group": "package-caches",
+      "title": "npm cache",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 24576,
+      "nominal_size": 24576,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Code/webapp/node_modules",
+      "rule": "developer.build.node-modules",
+      "module": "developer",
+      "group": "project-build-folders",
+      "title": "webapp build folder",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": false,
+      "size_on_disk": 32768,
+      "nominal_size": 32768,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "webapp",
+      "size_from_tool": false,
+      "tool_refuses": false
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Developer/CoreSimulator/Devices/A1B2C3D4-0000-4000-8000-000000000001",
+      "rule": "developer.simulators.available",
+      "module": "developer",
+      "group": "simulators",
+      "title": "Simulators",
+      "risk": "review",
+      "remove": "command",
+      "preselected": false,
+      "size_on_disk": 20480,
+      "nominal_size": 20480,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "command": [
+        "--no-cache",
+        "simctl",
+        "delete",
+        "A1B2C3D4-0000-4000-8000-000000000001"
+      ],
+      "label": "iPhone 17",
+      "size_from_tool": false,
+      "tool_refuses": false
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Developer/CoreSimulator/Devices/A1B2C3D4-0000-4000-8000-000000000002",
+      "rule": "developer.simulators.unavailable",
+      "module": "developer",
+      "group": "simulators",
+      "title": "Unavailable simulators",
+      "risk": "safe",
+      "remove": "command",
+      "preselected": true,
+      "size_on_disk": 12288,
+      "nominal_size": 12288,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "command": [
+        "--no-cache",
+        "simctl",
+        "delete",
+        "A1B2C3D4-0000-4000-8000-000000000002"
+      ],
+      "label": "Old iPhone",
+      "size_from_tool": false,
+      "tool_refuses": false
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Developer/Xcode/DerivedData/App-abc",
+      "rule": "developer.xcode.derived-data",
+      "module": "developer",
+      "group": "xcode",
+      "title": "Derived data per project",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 16384,
+      "nominal_size": 16384,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Developer/Xcode/iOS DeviceSupport/17.5",
+      "rule": "developer.xcode.device-support",
+      "module": "developer",
+      "group": "xcode",
+      "title": "Device support",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": true,
+      "size_on_disk": 8192,
+      "nominal_size": 8192,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [
+        "17.5"
+      ],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Library/Developer/Xcode/iOS DeviceSupport/18.2",
+      "rule": "developer.xcode.device-support",
+      "module": "developer",
+      "group": "xcode",
+      "title": "Device support",
+      "risk": "safe",
+      "remove": "delete",
+      "preselected": false,
+      "size_on_disk": 8192,
+      "nominal_size": 8192,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [
+        "18.2"
+      ],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
+    }
+  ],
+  "groups": [
+    {
+      "id": "project-build-folders",
+      "title": "Project build folders",
+      "rules": [
+        "developer.build.cargo-target",
+        "developer.build.derived-data",
+        "developer.build.gradle",
+        "developer.build.node-modules",
+        "developer.build.python-venv",
+        "developer.build.swift-build",
+        "developer.build.web-caches"
+      ],
+      "items": 1,
+      "size": 32768,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "ok"
+    },
+    {
+      "id": "editor-caches",
+      "title": "Editor caches",
+      "rules": [
+        "developer.editors.playwright",
+        "developer.editors.vscode"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "package-caches",
+      "title": "Package caches",
+      "rules": [
+        "developer.packages.bun",
+        "developer.packages.cargo",
+        "developer.packages.cocoapods",
+        "developer.packages.go-modules",
+        "developer.packages.gradle",
+        "developer.packages.maven",
+        "developer.packages.npm",
+        "developer.packages.pnpm",
+        "developer.packages.uv"
+      ],
+      "items": 1,
+      "size": 24576,
+      "selected": 1,
+      "selected_size": 24576,
+      "state": "ok"
+    },
+    {
+      "id": "simulators",
+      "title": "Simulators",
+      "rules": [
+        "developer.simulators.available",
+        "developer.simulators.caches",
+        "developer.simulators.runtimes",
+        "developer.simulators.unavailable"
+      ],
+      "items": 2,
+      "size": 32768,
+      "selected": 1,
+      "selected_size": 12288,
+      "state": "ok"
+    },
+    {
+      "id": "xcode",
+      "title": "Xcode",
+      "rules": [
+        "developer.xcode.archives",
+        "developer.xcode.derived-data",
+        "developer.xcode.device-logs",
+        "developer.xcode.device-support",
+        "developer.xcode.documentation-cache",
+        "developer.xcode.module-cache",
+        "developer.xcode.previews"
+      ],
+      "items": 3,
+      "size": 32768,
+      "selected": 2,
+      "selected_size": 24576,
+      "state": "ok"
+    }
+  ],
+  "notes": [],
+  "free_space": {
+    "raw_bytes": 100000000000,
+    "with_purgeable_bytes": 120000000000
+  }
+}

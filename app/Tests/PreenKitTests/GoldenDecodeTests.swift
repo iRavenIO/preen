@@ -123,3 +123,29 @@ private func fill(_ line: String) -> String {
     guard case .scanDone(let s) = try EngineEvent.decode(line: Data(scan.utf8)) else { return }
     #expect(s.free == FreeBody(raw: 1, withPurgeable: 2))
 }
+
+@Test func partThreeFieldsDecodeAndAreOptional() throws {
+    let item = #"{"type":"item","request_id":"2","item":{"id":"a","remove":"command","command":["--no-cache","simctl","delete","U"],"label":"Old iPhone","size_from_tool":true,"tool_refuses":true}}"#
+    guard case .item(let i) = try EngineEvent.decode(line: Data(item.utf8)) else { Issue.record("not item"); return }
+    #expect(i.item.command == ["--no-cache", "simctl", "delete", "U"] && i.item.label == "Old iPhone")
+    #expect(i.item.sizeFromTool && i.item.toolRefuses)
+
+    let old = #"{"type":"item","request_id":"2","item":{"id":"a","remove":"trash"}}"#
+    guard case .item(let o) = try EngineEvent.decode(line: Data(old.utf8)) else { Issue.record("not item"); return }
+    #expect(o.item.command == nil && o.item.label == "" && !o.item.sizeFromTool && !o.item.toolRefuses)
+
+    let scan = #"{"type":"scan_done","request_id":"2","session":"s","state":"finished","notes":[{"rule":"r","path":"p","reason":"tool-failed","detail":"exit 1","bytes":7},{"rule":"r","reason":"link"}]}"#
+    guard case .scanDone(let s) = try EngineEvent.decode(line: Data(scan.utf8)) else { Issue.record("not scan_done"); return }
+    #expect(s.notes[0].detail == "exit 1" && s.notes[0].bytes == 7 && s.notes[1].detail == "" && s.notes[1].bytes == 0)
+
+    let result = #"{"type":"result","request_id":"4","item":"a","state":"failed","reason":"command-failed","detail":"exit status 1; the item is still there"}"#
+    guard case .result(let r) = try EngineEvent.decode(line: Data(result.utf8)) else { Issue.record("not result"); return }
+    #expect(r.detail == "exit status 1; the item is still there")
+
+    let roots = #"{"type":"roots","request_id":"5","module":"developer","paths":["/Users/t/Code"],"future":1}"#
+    let ev = try EngineEvent.decode(line: Data(roots.utf8))
+    guard case .roots(let rr) = ev else { Issue.record("not roots"); return }
+    #expect(rr.module == "developer" && rr.paths == ["/Users/t/Code"] && ev.isTerminal && ev.requestID == "5")
+    guard case .roots(let bare) = try EngineEvent.decode(line: Data(#"{"type":"roots"}"#.utf8)) else { return }
+    #expect(bare.paths.isEmpty && bare.module == "")
+}

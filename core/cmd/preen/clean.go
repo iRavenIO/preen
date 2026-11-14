@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -24,6 +25,14 @@ type jsonResult struct {
 	Bytes     int64  `json:"bytes"`
 	DryRun    bool   `json:"dry_run"`
 	TrashedTo string `json:"trashed_to,omitempty"`
+	// Detail says more about a command item's outcome, when the executor set
+	// it, such as "exit status 1; the item is still there".
+	Detail string `json:"detail,omitempty"`
+	// Command is the argument list that ran, or in a dry run would run, for a
+	// command item.
+	Command []string `json:"command,omitempty"`
+	// tool is the name of the program of Command, for the text report only.
+	tool string
 }
 
 type jsonRejection struct {
@@ -84,11 +93,12 @@ func newCleanCmd(a *app) *cobra.Command {
 		items, groups, rules     []string
 		exItems, exGroups        []string
 		exRules                  []string
+		modules                  []string
 	)
 	cmd := &cobra.Command{
 		Use:   "clean [module...]",
 		Short: "Clean what a scan finds (a dry run unless --apply)",
-		Long: "Scan the named modules (default: all), select, plan and run.\n\n" +
+		Long: "Scan the named modules, select, plan and run.\n\n" + moduleHelp +
 			"Without --apply every check is made and nothing is removed.\n\n" +
 			"The selection starts from the items a scan marks [x], the safe ones that are fully\n" +
 			"readable and not in use. Then these add to it, and the --except flags take from it:\n" +
@@ -110,7 +120,7 @@ func newCleanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sess, err := a.scanModules(cmd.Context(), e, args)
+			sess, err := a.scanModules(cmd.Context(), e, append(modules, args...))
 			if err != nil {
 				return err
 			}
@@ -157,7 +167,8 @@ func newCleanCmd(a *app) *cobra.Command {
 				}
 				sum, execErr = e.Execute(cmd.Context(), p.ID, !apply, func(r executor.Result) {
 					out.Results = append(out.Results, jsonResult{r.ItemID, r.Path, r.RuleID,
-						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo})
+						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, r.Detail,
+						r.Args, filepath.Base(r.Binary)})
 				})
 			} else if !asJSON {
 				a.cleanHeader(apply)
@@ -189,6 +200,7 @@ func newCleanCmd(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&apply, "apply", false, "remove for real (default is a dry run)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
 	f := cmd.Flags()
+	f.StringArrayVar(&modules, "module", nil, moduleFlagHelp)
 	f.BoolVar(&all, "all", false, "take every item listed")
 	f.BoolVar(&none, "none", false, "start from nothing instead of the safe items")
 	f.StringArrayVar(&groups, "group", nil, "also take every item of this group (repeatable)")
@@ -228,10 +240,14 @@ func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, ap
 		if !ok || it.Risk != catalogue.RiskNeverAuto {
 			continue
 		}
+		// An item that the plan refuses whatever is answered is not asked about.
+		if it.Blocked != "" || it.ToolRefuses {
+			continue
+		}
 		if in == nil {
 			in = bufio.NewReader(a.stdin)
 		}
-		fmt.Fprintf(a.stderr, "Move %q (%s) to the Trash? [y/N] ", it.Path, formatSize(it.SizeOnDisk))
+		fmt.Fprint(a.stderr, a.confirmPrompt(it))
 		line, _ := in.ReadString('\n')
 		switch strings.ToLower(strings.TrimSpace(line)) {
 		case "y", "yes":
@@ -239,6 +255,21 @@ func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, ap
 		}
 	}
 	return out
+}
+
+// confirmPrompt is the question for one never-auto item. Each virtual machine,
+// each model and each backup is asked about on its own, in words that say what
+// will happen to it: it goes to the Trash, or its owner's command runs.
+func (a *app) confirmPrompt(it scanner.Item) string {
+	if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
+		name := it.Path
+		if it.Label != "" {
+			name = it.Label
+		}
+		return fmt.Sprintf("Remove %q (%s) by running %q? [y/N] ", name, formatSize(it.SizeOnDisk),
+			a.commandText(it.RuleID, it.Command))
+	}
+	return fmt.Sprintf("Move %q (%s) to the Trash? [y/N] ", it.Path, formatSize(it.SizeOnDisk))
 }
 
 func (a *app) cleanHeader(apply bool) {
@@ -270,6 +301,16 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 			reason = "-"
 		}
 		fmt.Fprintf(w, "  %-13s %-17s %10s  %s\n", state, reason, formatSize(r.Bytes), r.Path)
+		if len(r.Command) > 0 {
+			verb := "ran"
+			if r.DryRun {
+				verb = "would run"
+			}
+			fmt.Fprintf(w, "      %s: %s\n", verb, joinCommand(r.tool, r.Command))
+		}
+		if r.Detail != "" {
+			fmt.Fprintf(w, "      %s: %s\n", reason, r.Detail)
+		}
 	}
 	if len(o.Rejections) > 0 {
 		fmt.Fprintln(w)

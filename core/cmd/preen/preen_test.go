@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -43,11 +45,50 @@ func TestScanOneModule(t *testing.T) {
 	if r.code != 2 || !strings.Contains(r.err, "unknown module") {
 		t.Errorf("unknown module: exit %d, stderr %q", r.code, r.err)
 	}
-	// The part 3 modules load but are not offered yet.
-	for _, m := range []string{"developer", "virtual-machines", "ai-models"} {
-		r = runCmd(t, opts{}, "scan", m)
-		if r.code != 2 || !strings.Contains(r.err, "not ready") {
-			t.Errorf("%s: exit %d, stderr %q", m, r.code, r.err)
+	// The part 3 modules are scanned when they are named, by argument or by
+	// --module, and "all" names every one.
+	for _, args := range [][]string{
+		{"scan", "developer"}, {"scan", "--module", "virtual-machines"},
+		{"scan", "--module", "ai-models", "--module", "developer"}, {"scan", "all"}, {"scan", "--module", "all"},
+	} {
+		if r := runCmd(t, opts{}, args...); r.code != 0 {
+			t.Errorf("%v: exit %d, stderr %q", args, r.code, r.err)
+		}
+	}
+	if r := runCmd(t, opts{}, "scan", "--module", "nosuchmodule"); r.code != 2 || !strings.Contains(r.err, "unknown module") {
+		t.Errorf("unknown --module: exit %d, stderr %q", r.code, r.err)
+	}
+}
+
+// With no module named, scan (and clean, which picks modules the same way)
+// looks at Cleanup only.
+func TestScanDefaultIsCleanupOnly(t *testing.T) {
+	buildHome(t)
+	var v struct {
+		Modules []string `json:"modules"`
+	}
+	out := runCmd(t, opts{}, "scan", "--json").stdout
+	if err := json.Unmarshal([]byte(out), &v); err != nil || !reflect.DeepEqual(v.Modules, []string{"cleanup"}) {
+		t.Errorf("scan: modules %v (%v)", v.Modules, err)
+	}
+	for _, tt := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--module", "developer"}, []string{"developer"}},
+		{[]string{"developer", "--module", "ai-models", "developer"}, []string{"ai-models", "developer"}},
+		{[]string{"all"}, []string{"cleanup", "developer", "virtual-machines", "ai-models"}},
+	} {
+		out := runCmd(t, opts{}, append([]string{"scan", "--json"}, tt.args...)...).stdout
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatal(err)
+		}
+		got := append([]string(nil), v.Modules...)
+		sort.Strings(got)
+		want := append([]string(nil), tt.want...)
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%v: modules %v, want %v", tt.args, v.Modules, tt.want)
 		}
 	}
 }

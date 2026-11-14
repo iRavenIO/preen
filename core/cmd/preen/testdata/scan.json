@@ -23,7 +23,10 @@
         "old.dmg"
       ],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     },
     {
       "id": "ID",
@@ -42,7 +45,10 @@
       "is_link": false,
       "owners": [],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     },
     {
       "id": "ID",
@@ -61,7 +67,10 @@
       "is_link": false,
       "owners": [],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     },
     {
       "id": "ID",
@@ -82,7 +91,10 @@
         "com.example.tool"
       ],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     },
     {
       "id": "ID",
@@ -101,7 +113,10 @@
       "is_link": false,
       "owners": [],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     },
     {
       "id": "ID",
@@ -122,7 +137,10 @@
         "app.log"
       ],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     },
     {
       "id": "ID",
@@ -141,7 +159,10 @@
       "is_link": true,
       "owners": [],
       "blocked": "",
-      "blocked_by": ""
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false
     }
   ],
   "groups": [

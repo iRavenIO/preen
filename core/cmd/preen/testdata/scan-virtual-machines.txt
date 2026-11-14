@@ -1,0 +1,17 @@
+Android [android]: nothing found
+  rules: vm.android.avd
+
+Docker [docker]: 1 item, 49.2 kB (selected: 0 items, 0 B)
+  rules: vm.docker.desktop-disk, vm.docker.orbstack
+  [ ]    49.2 kB  last used DATE  never-auto  $HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw
+
+Linux VMs [linux-vms]: 1 item, 32.8 kB (selected: 0 items, 0 B)
+  rules: vm.linux.colima, vm.linux.lima, vm.linux.podman
+  [ ]    32.8 kB  last used DATE  never-auto  $HOME/.lima/default
+
+Mac and other VMs [other-vms]: 2 items, 61.4 kB (selected: 0 items, 0 B)
+  rules: vm.other.parallels, vm.other.tart, vm.other.utm, vm.other.virtualbox, vm.other.vmware
+  [ ]    36.9 kB  last used DATE  never-auto  $HOME/Library/Containers/com.utmapp.UTM/Data/Documents/Debian.utm
+  [ ]    24.6 kB  last used DATE  never-auto  $HOME/.tart/vms/ventura
+
+Free space: 100.0 GB, 120.0 GB including purgeable

@@ -114,6 +114,15 @@ type itemBody struct {
 	// running app for owner-running.
 	Blocked   string `json:"blocked"`
 	BlockedBy string `json:"blocked_by"`
+	// Command is the argument list of the owner command that removes the
+	// item, only for items whose remove is "command". Label names the listed
+	// thing the item stands for (a simulator, a runtime, a model, a project).
+	// SizeFromTool says the sizes are what the tool reported. ToolRefuses
+	// says the tool will not remove the item.
+	Command      []string `json:"command,omitempty"`
+	Label        string   `json:"label"`
+	SizeFromTool bool     `json:"size_from_tool"`
+	ToolRefuses  bool     `json:"tool_refuses"`
 }
 
 type itemEvent struct {
@@ -126,6 +135,10 @@ type noteBody struct {
 	Rule   string `json:"rule"`
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	// Detail is a short plain-text remark and Bytes a size, for the reasons
+	// that have one. Both are left out otherwise.
+	Detail string `json:"detail,omitempty"`
+	Bytes  int64  `json:"bytes,omitempty"`
 }
 
 type freeBody struct {
@@ -190,6 +203,9 @@ type resultEvent struct {
 	Bytes     int64  `json:"bytes"`
 	DryRun    bool   `json:"dry_run"`
 	TrashedTo string `json:"trashed_to"`
+	// Detail is a plain word on why a command item failed, when the executor
+	// set one.
+	Detail string `json:"detail,omitempty"`
 }
 
 type summaryBody struct {

@@ -102,20 +102,31 @@ public struct ItemBody: Codable, Sendable, Equatable {
     /// "", "owner-running" or "owner-unknown".
     public var blocked: String
     public var blockedBy: String
+    /// The argument list of the owner command, only for items removed by command.
+    public var command: [String]?
+    /// The name of the listed thing the item stands for (a simulator, a model).
+    public var label: String
+    /// True when the sizes are what the owner's tool reported.
+    public var sizeFromTool: Bool
+    /// True when the tool says it will not remove the item.
+    public var toolRefuses: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
         case partial, blocked, blockedBy = "blocked_by"
+        case command, label, sizeFromTool = "size_from_tool", toolRefuses = "tool_refuses"
     }
     public init(id: String, path: String = "", rule: String = "", module: String = "", group: String = "",
                 title: String = "", risk: String = "", remove: String = "", preselected: Bool = false,
                 sizeOnDisk: Int64 = 0, nominalSize: Int64 = 0, lastUsed: String? = nil,
-                partial: Bool = false, blocked: String = "", blockedBy: String = "") {
+                partial: Bool = false, blocked: String = "", blockedBy: String = "",
+                command: [String]? = nil, label: String = "", sizeFromTool: Bool = false, toolRefuses: Bool = false) {
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
         self.partial = partial; self.blocked = blocked; self.blockedBy = blockedBy
+        self.command = command; self.label = label; self.sizeFromTool = sizeFromTool; self.toolRefuses = toolRefuses
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -134,6 +145,10 @@ public struct ItemBody: Codable, Sendable, Equatable {
         partial = try c.value(.partial, false)
         blocked = try c.value(.blocked, "")
         blockedBy = try c.value(.blockedBy, "")
+        command = try c.decodeIfPresent([String].self, forKey: .command)
+        label = try c.value(.label, "")
+        sizeFromTool = try c.value(.sizeFromTool, false)
+        toolRefuses = try c.value(.toolRefuses, false)
     }
 }
 
@@ -148,15 +163,21 @@ public struct NoteBody: Codable, Sendable, Equatable {
     public var rule: String
     public var path: String
     public var reason: String
-    public init(rule: String = "", path: String = "", reason: String = "") {
-        self.rule = rule; self.path = path; self.reason = reason
+    /// A short plain-text remark, for the reasons that have one.
+    public var detail: String
+    /// A size, for the reasons that have one.
+    public var bytes: Int64
+    public init(rule: String = "", path: String = "", reason: String = "", detail: String = "", bytes: Int64 = 0) {
+        self.rule = rule; self.path = path; self.reason = reason; self.detail = detail; self.bytes = bytes
     }
-    enum CodingKeys: String, CodingKey { case rule, path, reason }
+    enum CodingKeys: String, CodingKey { case rule, path, reason, detail, bytes }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         rule = try c.value(.rule, "")
         path = try c.value(.path, "")
         reason = try c.value(.reason, "")
+        detail = try c.value(.detail, "")
+        bytes = try c.value(.bytes, 0)
     }
 }
 
@@ -288,15 +309,18 @@ public struct ResultEvent: Codable, Sendable, Equatable {
     public var bytes: Int64
     public var dryRun: Bool
     public var trashedTo: String
+    /// Why a command item failed, in plain words, when the engine says.
+    public var detail: String
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", item, path, state, reason, bytes
-        case dryRun = "dry_run", trashedTo = "trashed_to"
+        case dryRun = "dry_run", trashedTo = "trashed_to", detail
     }
     public init(requestID: String, item: String, path: String = "", state: String = "", reason: String = "",
-                bytes: Int64 = 0, dryRun: Bool = false, trashedTo: String = "") {
+                bytes: Int64 = 0, dryRun: Bool = false, trashedTo: String = "", detail: String = "") {
         self.requestID = requestID; self.item = item; self.path = path; self.state = state
         self.reason = reason; self.bytes = bytes; self.dryRun = dryRun; self.trashedTo = trashedTo
+        self.detail = detail
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -308,6 +332,7 @@ public struct ResultEvent: Codable, Sendable, Equatable {
         bytes = try c.value(.bytes, 0)
         dryRun = try c.value(.dryRun, false)
         trashedTo = try c.value(.trashedTo, "")
+        detail = try c.value(.detail, "")
     }
 }
 
@@ -397,6 +422,23 @@ public struct IgnoreEvent: Codable, Sendable, Equatable {
     }
 }
 
+/// The answer to a roots request: the folders searched for a module.
+public struct RootsEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var module: String
+    public var paths: [String]
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", module, paths }
+    public init(requestID: String, module: String, paths: [String] = []) {
+        self.requestID = requestID; self.module = module; self.paths = paths
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        module = try c.value(.module, "")
+        paths = try c.value(.paths, [])
+    }
+}
+
 public struct StatusLocation: Codable, Sendable, Equatable {
     public var id: String
     public var title: String
@@ -467,6 +509,7 @@ public enum EngineEvent: Sendable, Equatable {
     case result(ResultEvent)
     case runDone(RunDoneEvent)
     case ignore(IgnoreEvent)
+    case roots(RootsEvent)
     case status(StatusEvent)
     case error(ErrorEvent)
     /// A type this app does not know yet (a later additive engine).
@@ -482,6 +525,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .result(let e): e.requestID
         case .runDone(let e): e.requestID
         case .ignore(let e): e.requestID
+        case .roots(let e): e.requestID
         case .status(let e): e.requestID
         case .error(let e): e.requestID
         case .unknown(_, let id): id
@@ -491,7 +535,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// True for the event that ends a request's stream.
     public var isTerminal: Bool {
         switch self {
-        case .hello, .scanDone, .planReady, .runDone, .ignore, .status, .error: true
+        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .error: true
         case .progress, .item, .result, .unknown: false
         }
     }
@@ -509,6 +553,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "result": return .result(try decoder.decode(ResultEvent.self, from: line))
         case "run_done": return .runDone(try decoder.decode(RunDoneEvent.self, from: line))
         case "ignore": return .ignore(try decoder.decode(IgnoreEvent.self, from: line))
+        case "roots": return .roots(try decoder.decode(RootsEvent.self, from: line))
         case "status": return .status(try decoder.decode(StatusEvent.self, from: line))
         case "error": return .error(try decoder.decode(ErrorEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")

@@ -1,0 +1,20 @@
+Other apps [other-ai-apps]: nothing found
+  rules: ai.apps.diffusionbee, ai.apps.draw-things, ai.apps.gpt4all, ai.apps.jan, ai.apps.whisper
+
+Hugging Face [hugging-face]: 1 item, 16.4 kB (selected: 0 items, 0 B)
+  rules: ai.huggingface.repositories
+  [ ]    16.4 kB  last used DATE  never-auto  $HOME/.cache/huggingface/hub/models--org--tiny
+
+LM Studio [lm-studio]: 1 item, 41.0 kB (selected: 0 items, 0 B)
+  rules: ai.lmstudio.models
+  [ ]    41.0 kB  last used DATE  never-auto  $HOME/.lmstudio/models/publisher
+
+Ollama [ollama]: 2 items, 41.0 kB (selected: 0 items, 0 B)
+  rules: ai.ollama.models
+  [ ]    28.7 kB  last used DATE  never-auto  $HOME/.ollama/models/manifests/registry.ollama.ai/library/alpha/latest  name: alpha:latest  runs: ollama rm alpha:latest
+  [ ]    12.3 kB  last used DATE  never-auto  $HOME/.ollama/models/manifests/registry.ollama.ai/library/beta/latest  name: beta:latest  runs: ollama rm beta:latest
+
+Notes
+  2 blobs are used by more than one model and counted in no model's size (24.6 kB on disk, counted once)  (ai.ollama.models)
+
+Free space: 100.0 GB, 120.0 GB including purgeable

@@ -130,8 +130,8 @@ func TestDefaultBuiltinPartThreeModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"developer", "virtual-machines", "ai-models"} {
-		if c.ModuleReady(id) || len(c.Module(id)) == 0 {
-			t.Errorf("%s: not ready is expected and entries must load (%d)", id, len(c.Module(id)))
+		if !c.ModuleReady(id) || len(c.Module(id)) == 0 {
+			t.Errorf("%s: ready is expected and entries must load (%d)", id, len(c.Module(id)))
 		}
 	}
 }
