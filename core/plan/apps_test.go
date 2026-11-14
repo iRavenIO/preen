@@ -576,3 +576,64 @@ func TestAppItemPredicates(t *testing.T) {
 		}
 	}
 }
+
+// Run order: single-app items and items of other modules first, then the parts
+// that several apps share, then the bundles; each group in its request order.
+func TestRunOrderIsSingleThenSharedThenBundles(t *testing.T) {
+	a := newAppEnv(t)
+	a.part("p1", "k1", "com.acme.one")
+	a.part("p2", "k2", "com.acme.two")
+	a.leftover("l1", "com.gone.app")
+	a.shared("s1", "com.acme.s1", "k1", "k2")
+	a.shared("s2", "com.acme.s2", "k1", "k2")
+	a.bundle("b1", "k1", "com.acme.one")
+	a.bundle("b2", "k2", "com.acme.two")
+	aid := a.id("a")
+
+	pl := a.plan(nil, "b1", "s2", "p1", "b2", "s1", aid, "l1", "p2")
+	want := []string{"p1", aid, "l1", "p2", "s2", "s1", "b1", "b2"}
+	if len(pl.Rejected) != 0 || !reflect.DeepEqual(acceptedIDs(pl), want) {
+		t.Errorf("order %v (rejected %+v), want %v", acceptedIDs(pl), pl.Rejected, want)
+	}
+	got, err := a.p.Take(pl.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(acceptedIDs(got), want) {
+		t.Errorf("taken order %v, want %v", acceptedIDs(got), want)
+	}
+	// RunOrder alone, on a list built by hand in another order.
+	var hand []Accepted
+	for _, id := range []string{"b2", "s1", "l1", "b1", "p1"} {
+		hand = append(hand, Accepted{Item: a.items[id], Action: ActionTrash})
+	}
+	if got := acceptedIDs(&Plan{Accepted: RunOrder(hand)}); !reflect.DeepEqual(got, []string{"l1", "p1", "s1", "b2", "b1"}) {
+		t.Errorf("RunOrder: %v", got)
+	}
+}
+
+// Nothing in the module is risk safe, and a part (not a leftover) must carry a
+// key. A leftover has none and is fine.
+func TestAppPolicyRefusesSafeAndKeylessParts(t *testing.T) {
+	a := newAppEnv(t)
+	s := a.part("safe1", "k1", "com.acme.foo")
+	s.Risk = catalogue.RiskSafe
+	a.put(s)
+	sl := a.leftover("safe2", "com.gone.app")
+	sl.Risk = catalogue.RiskSafe
+	a.put(sl)
+	sb := a.bundle("safe3", "k1", "com.acme.foo")
+	sb.Risk = catalogue.RiskSafe
+	a.put(sb)
+	a.part("nokey", "", "com.acme.foo")
+	a.leftover("ok", "com.gone.ok")
+	pl := a.plan(nil, "safe1", "safe2", "safe3", "nokey", "ok")
+	for _, id := range []string{"safe1", "safe2", "safe3", "nokey"} {
+		if r := rejection(t, pl, id); r.Reason != ReasonPolicy {
+			t.Errorf("%s: %+v, want policy", id, r)
+		}
+	}
+	if !reflect.DeepEqual(acceptedIDs(pl), []string{"ok"}) {
+		t.Errorf("accepted %v", acceptedIDs(pl))
+	}
+}

@@ -670,3 +670,91 @@ func TestAppItemAsksBothFormsOfAPathWhenTheHomeIsALink(t *testing.T) {
 		t.Errorf("asked %v, want the resolved and the plain form", asked)
 	}
 }
+
+// A shared part goes only when no app that claims it has a part that did not
+// go. The scenario: S is shared by A and B, a part of B has something running
+// inside it. S stays, and so do both bundles.
+func TestSharedPartStaysWhenAnotherPartOfOneOfItsAppsDidNotGo(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		f := newAppFix(t)
+		pa := f.part("pa", "ka", "com.acme.a")
+		pb := f.part("pb", "kb", "com.acme.b")
+		s := f.shared("s", "com.acme.shared", "ka", "kb")
+		ba := f.bundle("A", "ka", "com.acme.a")
+		bb := f.bundle("B", "kb", "com.acme.b")
+		f.inside = func(dir string) (string, bool, error) { return "x", dir == pb.Path, nil }
+		// The plan is given in the worst order: shared part first, bundles before parts.
+		res, _ := f.run(dry, s, bb, ba, pb, pa)
+		// Single-app parts in plan order, then the shared part, then the bundles.
+		if got := strings.Join(ids(res), ","); got != "pb,pa,s,B,A" {
+			t.Fatalf("order %s", got)
+		}
+		m := byID(res)
+		want(t, m["pb"], Skipped, ReasonOwnerRunning)
+		want(t, m["pa"], Trashed, "")
+		want(t, m["s"], Skipped, ReasonAppIncomplete)
+		want(t, m["A"], Skipped, ReasonAppIncomplete)
+		want(t, m["B"], Skipped, ReasonAppIncomplete)
+		if !exists(s.Path) || !exists(ba.Path) || !exists(bb.Path) || !exists(pb.Path) {
+			t.Errorf("dry=%v: something that had to stay was moved", dry)
+		}
+		if exists(pa.Path) == !dry {
+			t.Errorf("dry=%v: part of A: exists=%v", dry, exists(pa.Path))
+		}
+	}
+}
+
+// When every single-app part went, the shared part goes after them and before
+// the bundles.
+func TestSharedPartGoesAfterSingleAppPartsAndBeforeBundles(t *testing.T) {
+	f := newAppFix(t)
+	pa := f.part("pa", "ka", "com.acme.a")
+	pb := f.part("pb", "kb", "com.acme.b")
+	s := f.shared("s", "com.acme.shared", "ka", "kb")
+	ba := f.bundle("A", "ka", "com.acme.a")
+	bb := f.bundle("B", "kb", "com.acme.b")
+	res, _ := f.run(false, ba, s, bb, pb, pa)
+	if got := strings.Join(ids(res), ","); got != "pb,pa,s,A,B" {
+		t.Fatalf("order %s", got)
+	}
+	for _, r := range res {
+		want(t, r, Trashed, "")
+	}
+}
+
+// A shared part with a key already marked, from a leftover-free sibling that
+// was skipped for another reason, is held back too: gone and ignored do not mark.
+func TestSharedPartIgnoresPartsThatWereGoneOrIgnored(t *testing.T) {
+	f := newAppFix(t)
+	gone := f.part("gone", "ka", "com.acme.a")
+	ign := f.part("ign", "kb", "com.acme.b")
+	s := f.shared("s", "com.acme.shared", "ka", "kb")
+	if err := os.RemoveAll(gone.Path); err != nil {
+		t.Fatal(err)
+	}
+	f.h.ignored = []string{ign.Path}
+	res, _ := f.run(false, gone, ign, s)
+	want(t, byID(res)["s"], Trashed, "")
+}
+
+// C3: risk safe is never accepted for an item of the module, whatever the plan says.
+func TestAppItemOfRiskSafeFailsOnPolicy(t *testing.T) {
+	f := newAppFix(t)
+	p := f.part("one", "k1", "com.acme.foo")
+	p.Risk = catalogue.RiskSafe
+	l := f.leftover("two", "com.gone.app")
+	l.Risk = catalogue.RiskSafe
+	b := f.bundle("Foo", "k1", "com.acme.foo")
+	b.Risk = catalogue.RiskSafe
+	before := snap(t, f.home, true)
+	pl := &plan.Plan{ID: "p", Accepted: []plan.Accepted{
+		{Item: p, Action: plan.ActionTrash}, {Item: l, Action: plan.ActionTrash}, {Item: b, Action: plan.ActionTrash}}}
+	res, _, err := f.h.run(pl, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		want(t, r, Failed, ReasonPolicy)
+	}
+	assertSame(t, before, snap(t, f.home, true))
+}
