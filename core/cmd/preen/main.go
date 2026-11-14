@@ -144,9 +144,10 @@ func (a *app) engine() (*engine.Engine, error) {
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "preen",
-		Short:         "A cleaner for developer machines",
-		Long:          "A cleaner for developer machines.\n\nMemory: preen memory shows the figures and the biggest consumers, preen memory quit NAME asks\none app to quit, sudo preen memory free empties the file cache. " + memoryFormulas,
+		Use:   "preen",
+		Short: "A cleaner for developer machines",
+		Long: "A cleaner for developer machines.\n\nMemory: preen memory shows the figures and the biggest consumers, preen memory quit NAME asks\none app to quit, sudo preen memory free empties the file cache. " + memoryFormulas +
+			"\n\nAdministrator work: sudo preen root free, remove-system-file and stop-daemon, each also with --dry-run.",
 		Version:       a.version,
 		SilenceUsage:  true,
 		SilenceErrors: true,

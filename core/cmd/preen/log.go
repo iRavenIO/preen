@@ -58,6 +58,10 @@ func newLogCmd(a *app) *cobra.Command {
 					printFree(a.stdout, *en.Free)
 					continue
 				}
+				if en.Root != nil {
+					printRoot(a.stdout, *en.Root)
+					continue
+				}
 				r := en.Record
 				dry := ""
 				if r.DryRun {
@@ -143,6 +147,39 @@ func printFree(w io.Writer, f records.FreeRecord) {
 	}
 	what += freeFigures(f)
 	fmt.Fprintln(w, logLine(f.Time, "free", what, f.Reason, f.Detail))
+}
+
+// printRoot shows the line of one action of the root engine: what was asked,
+// of what, and what came of it.
+func printRoot(w io.Writer, r records.RootRecord) {
+	what := r.Action
+	switch {
+	case r.Label != "":
+		what += " " + r.Label
+	case r.Path != "":
+		what += " " + r.Path
+	case r.BundleID != "":
+		what += " " + r.BundleID
+	}
+	switch r.State {
+	case records.RootAsked:
+		what = "asked " + what
+	case records.RootDone:
+		what = "did " + what
+		if r.TrashedTo != "" {
+			what += " (now " + r.TrashedTo + ")"
+		}
+	case records.RootRefused:
+		what = "refused " + what
+	case records.RootFailed:
+		what = "failed " + what
+		if r.TrashedTo != "" {
+			what += " (item is " + r.TrashedTo + ")"
+		}
+	default:
+		what = string(r.State) + " " + what
+	}
+	fmt.Fprintln(w, logLine(r.Time, "root", what, r.Reason, r.Detail))
 }
 
 // logLine is the time, the kind of line, what happened, and the reason and

@@ -140,11 +140,65 @@ var bundleSuffixes = []string{".app", ".appex", ".xpc", ".framework"}
 
 // Snapshot lists the processes of the current user.
 func Snapshot() (Snap, error) {
+	return snapshotOf([]uint{uint(os.Getuid())})
+}
+
+// SnapshotFor lists the processes of the given users, for an engine that runs
+// as root and must also see what the person it acts for runs. The list needs
+// at least one user. A process of those users that cannot be inspected is
+// counted in Unreadable, as for Snapshot.
+func SnapshotFor(uids []uint32) (Snap, error) {
+	if len(uids) == 0 {
+		return Snap{}, errors.New("procs: no user to list the processes of")
+	}
+	set := make([]uint, 0, len(uids))
+	for _, u := range uids {
+		set = append(set, uint(u))
+	}
+	return snapshotOf(set)
+}
+
+// SnapshotAll lists the processes of every user, for an engine that runs as
+// root: a file under /Library belongs to the whole Mac, so a program that
+// another logged-in user or a service user runs counts too. A process whose
+// user cannot be read, for a reason other than having exited, is counted in
+// Unreadable, as is one whose executable cannot be read.
+func SnapshotAll() (Snap, error) {
+	return snapshotWith(nil, true)
+}
+
+func snapshotOf(uids []uint) (Snap, error) {
+	wanted := func(u uint) bool {
+		for _, w := range uids {
+			if w == u {
+				return true
+			}
+		}
+		return false
+	}
+	return snapshotWith(wanted, false)
+}
+
+// readUID reads the real user of a process and whether it is a zombie. errno
+// is 0 when it was read. A variable so that a test can make it fail.
+var readUID = func(pid int) (uid uint, zombie bool, errno syscall.Errno) {
+	var u C.uint
+	var z C.int
+	if e := C.preen_uid(C.int(pid), &u, &z); e != 0 {
+		return 0, false, syscall.Errno(e)
+	}
+	return uint(u), z != 0, 0
+}
+
+// snapshotWith lists the processes whose user wanted accepts, or of every
+// user when wanted is nil. With countUID set, a process whose user cannot be
+// read for a reason other than having exited is counted in Unreadable;
+// without it, such a process is passed over.
+func snapshotWith(wanted func(uint) bool, countUID bool) (Snap, error) {
 	pids, got, err := listPIDs()
 	if err != nil {
 		return Snap{}, err
 	}
-	uid := uint(os.Getuid())
 	cache := map[string]string{}
 	var out Snap
 	for _, p := range pids[:got] {
@@ -152,10 +206,19 @@ func Snapshot() (Snap, error) {
 		if pid <= 0 {
 			continue
 		}
-		var u C.uint
-		var zombie C.int
-		if C.preen_uid(C.int(pid), &u, &zombie) != 0 || uint(u) != uid {
+		u, isZombie, uerr := readUID(pid)
+		if uerr != 0 {
+			if countUID && uerr != syscall.ESRCH {
+				out.Unreadable++
+			}
 			continue
+		}
+		if wanted != nil && !wanted(u) {
+			continue
+		}
+		var zombie C.int
+		if isZombie {
+			zombie = 1
 		}
 		buf := make([]byte, pathMax)
 		var e C.int

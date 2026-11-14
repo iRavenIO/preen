@@ -1,0 +1,336 @@
+// Package root is the engine's mode for work that needs an administrator. It
+// does something only when the engine runs as root, and only one of a fixed
+// list of typed actions: free (empty the file cache), remove-system-file
+// (move one file or folder an app left under /Library to the person's Trash)
+// and stop-daemon (stop one launch daemon). No action takes a command or a
+// free path, every argument is checked from scratch, and nothing is ever
+// deleted: an item is only renamed into the person's Trash.
+//
+// The engine acts for one named person: the user that sudo ran it for, named
+// by SUDO_UID. Every action writes an "asked" line to the operations log
+// before it acts and an outcome line after; if the first cannot be written,
+// nothing is done.
+package root
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+
+	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/records"
+)
+
+// The actions.
+const (
+	ActionFree             = "free"
+	ActionRemoveSystemFile = "remove-system-file"
+	ActionStopDaemon       = "stop-daemon"
+)
+
+// States of a Result. StateWould comes only from a dry run and is never
+// logged; the others are the states of the log.
+const (
+	StateDone    = "done"
+	StateRefused = "refused"
+	StateFailed  = "failed"
+	StateWould   = "would"
+)
+
+// Reasons of a refusal or a failure.
+const (
+	ReasonNeedsRoot       = "needs-root"   // the engine is not root
+	ReasonNoPerson        = "no-person"    // SUDO_UID does not name a usable person
+	ReasonLogFailed       = "log-failed"   // the asked line could not be written
+	ReasonBadID           = "bad-id"       // not shaped like a bundle id
+	ReasonFewParts        = "id-parts"     // fewer than three parts
+	ReasonApple           = "apple"        // an Apple id
+	ReasonGeneric         = "generic"      // an id many apps share
+	ReasonSystemID        = "system-id"    // an id of a command line tool or a system service
+	ReasonInstalled       = "installed"    // an app carries the id, or Launch Services knows it
+	ReasonIndexUnsure     = "index-unsure" // the list of installed apps is not complete
+	ReasonBadPath         = "bad-path"     // not an absolute, clean path
+	ReasonWrongFolder     = "wrong-folder" // not in one of the four folders
+	ReasonNotDirect       = "not-direct"   // deeper than one entry of the folder
+	ReasonWrongName       = "wrong-name"   // not named by the id in an allowed form
+	ReasonLink            = "link"         // a link in the way, or as the entry
+	ReasonKind            = "not-file-or-folder"
+	ReasonGone            = "gone"                  // there is no such entry
+	ReasonChanged         = "changed"               // the entry is not the one that was checked
+	ReasonPlist           = "plist"                 // the plist cannot be read or parsed
+	ReasonLabel           = "label"                 // the label is not the file name
+	ReasonLoadedUnknown   = "load-unknown"          // cannot tell whether the daemon is loaded
+	ReasonStopFailed      = "stop-failed"           // launchctl did not stop the daemon
+	ReasonOtherVolume     = "other-volume"          // not a plain rename on one volume
+	ReasonNoTrash         = "no-trash"              // the person's Trash cannot be used
+	ReasonMoveFailed      = "move-failed"           // the rename failed
+	ReasonNotGiven        = "not-given"             // moved, but not handed over to the person
+	ReasonLoadedElsewhere = "loaded-from-elsewhere" // the service is loaded from another plist
+	ReasonProgramPresent  = "program-present"       // the program of a plist is still there
+	ReasonHelperInUse     = "helper-in-use"         // a daemon plist names the helper
+	ReasonHelperRunning   = "helper-running"        // a running program is the helper, or cannot be told apart
+	ReasonTooRecent       = "too-recent"            // changed in the last 30 days, or not measurable
+	ReasonCancelled       = "cancelled"             // the caller stopped waiting
+	ReasonRunError        = "run-error"             // launchctl could not be run
+	ReasonSystemRoot      = "system-root"           // the system folders cannot be named
+)
+
+// ErrLog is wrapped by the error of an action when a line of the operations
+// log could not be written.
+var ErrLog = errors.New("root: the operations log could not be written")
+
+// Logger takes the lines of the root engine. *records.Store is one.
+type Logger interface {
+	memory.FreeLogger
+	AppendRoot(records.RootRecord) error
+}
+
+// Person is the user the engine acts for.
+type Person struct {
+	UID uint32
+	GID uint32
+	// Home is the logical home folder, "/Users/<name>".
+	Home string
+	// phys is Home below the system root: the same in a release build, a
+	// folder of the fake system root in a test build.
+	phys string
+}
+
+// The person must be an ordinary account: a user id of at least this, and a
+// home folder directly under /Users.
+const (
+	minPersonUID = 501
+	usersFolder  = "/Users"
+)
+
+// Options are the same for every action.
+type Options struct {
+	// DryRun makes every check and reports what would happen. It changes
+	// nothing, writes no line and needs no root.
+	DryRun bool
+}
+
+// Result is what became of one action.
+type Result struct {
+	Action   string
+	State    string
+	Reason   string
+	Detail   string
+	BundleID string
+	Path     string
+	Label    string
+	// TrashedTo is where a moved item is in the person's Trash.
+	TrashedTo string
+	// Left is how many entries of a moved item stayed owned by someone other
+	// than the person when it was given to them.
+	Left int
+	// GiveStopped is set when giving a moved item to the person stopped at
+	// the bound of the walk, so that more than Left stayed as it was.
+	GiveStopped bool
+	// Steps says in words what a dry run would do, in order.
+	Steps []string
+	// Stopped is set when the daemon was stopped in this action.
+	Stopped bool
+	// Free is the result of emptying the file cache, for the free action.
+	Free *memory.FreeResult
+	// Person is the user id the action was for, 0 when it was not known.
+	Person uint32
+}
+
+// OpenLog opens the engine's own operations log: the one in the home of the
+// user the engine runs as, which under sudo is root's.
+func OpenLog() (*records.Store, error) {
+	dir, err := paths.Expand("~/Library/Application Support/preen")
+	if err != nil {
+		return nil, fmt.Errorf("root: records folder: %w", err)
+	}
+	return records.Open(dir)
+}
+
+// IsRoot reports whether the engine runs as root.
+func IsRoot() bool { return effectiveUID() == 0 }
+
+// resolvePerson names the person the engine acts for. As root it is the user
+// that SUDO_UID names. Without root, which only a dry run may be, it is the
+// user that started the engine. The person must be a real user other than
+// root, with a home folder that is an absolute, clean path to an existing
+// folder.
+func resolvePerson() (Person, string) {
+	var uid uint32
+	if IsRoot() {
+		raw, ok := sudoUID()
+		if !ok || raw == "" {
+			return Person{}, "sudo did not say who it acts for (SUDO_UID is not set)"
+		}
+		for _, c := range raw {
+			if c < '0' || c > '9' {
+				return Person{}, "SUDO_UID is not a number"
+			}
+		}
+		n, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return Person{}, "SUDO_UID is not a user id"
+		}
+		uid = uint32(n)
+	} else {
+		uid = realUID()
+	}
+	if uid < minPersonUID {
+		return Person{}, fmt.Sprintf("user %d is not an ordinary account (the user id is below %d)", uid, minPersonUID)
+	}
+	p, err := lookupPerson(uid)
+	if err != nil {
+		return Person{}, fmt.Sprintf("user %d cannot be looked up: %v", uid, err)
+	}
+	if p.UID != uid {
+		return Person{}, "the user database answered for another user"
+	}
+	if !filepath.IsAbs(p.Home) || filepath.Clean(p.Home) != p.Home ||
+		filepath.Dir(p.Home) != usersFolder || filepath.Base(p.Home) == "." || filepath.Base(p.Home) == "/" {
+		return Person{}, fmt.Sprintf("the home folder of user %d is not directly under %s", uid, usersFolder)
+	}
+	phys, err := paths.SystemPath(p.Home)
+	if err != nil {
+		return Person{}, fmt.Sprintf("the home folder of user %d cannot be placed: %v", uid, err)
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(phys, &st); err != nil {
+		return Person{}, fmt.Sprintf("the home folder of user %d cannot be looked at: %v", uid, err)
+	}
+	switch {
+	case kindOf(&st) != unix.S_IFDIR:
+		return Person{}, fmt.Sprintf("the home folder of user %d is not a folder (or is a link)", uid)
+	case st.Uid != uid:
+		return Person{}, fmt.Sprintf("the home folder of user %d is not owned by that user", uid)
+	}
+	p.phys = phys
+	return p, ""
+}
+
+// run is one action in progress.
+type run struct {
+	log Logger
+	rec records.RootRecord
+	res Result
+}
+
+func newRun(log Logger, action, id, path, label string) *run {
+	return &run{
+		log: log,
+		rec: records.RootRecord{Action: action, BundleID: id, Path: path, Label: label},
+		res: Result{Action: action, BundleID: id, Path: path, Label: label},
+	}
+}
+
+func (r *run) line(state records.RootState) error {
+	rec := r.rec
+	rec.State = state
+	rec.Person = r.res.Person
+	rec.Reason, rec.Detail, rec.TrashedTo = r.res.Reason, r.res.Detail, r.res.TrashedTo
+	return r.log.AppendRoot(rec)
+}
+
+// end writes the outcome line for the state in the result and returns the
+// result. A line that cannot be written is noted in the result and wrapped in
+// ErrLog.
+func (r *run) end(state, reason, detail string) (Result, error) {
+	r.res.State, r.res.Reason, r.res.Detail = state, reason, detail
+	if err := r.line(records.RootState(state)); err != nil {
+		note := "the operations log could not be written: " + err.Error()
+		if r.res.Detail != "" {
+			r.res.Detail += "; " + note
+		} else {
+			r.res.Detail = note
+		}
+		return r.res, fmt.Errorf("%w: %v", ErrLog, err)
+	}
+	return r.res, nil
+}
+
+func (r *run) refuse(reason, detail string) (Result, error) {
+	return r.end(StateRefused, reason, detail)
+}
+
+func (r *run) fail(reason, detail string) (Result, error) {
+	return r.end(StateFailed, reason, detail)
+}
+
+// gate is the check every action makes before it does anything but look: the
+// engine is root, and it knows the person. It returns false when it ended the
+// action with a refusal.
+func (r *run) gate() (Person, bool, error) {
+	if !IsRoot() {
+		_, err := r.refuse(ReasonNeedsRoot, "this needs the engine to run as root: use sudo")
+		return Person{}, false, err
+	}
+	p, why := resolvePerson()
+	if why != "" {
+		_, err := r.refuse(ReasonNoPerson, why)
+		return Person{}, false, err
+	}
+	r.res.Person = p.UID
+	return p, true, nil
+}
+
+// asked writes the line that comes before the action. When it cannot be
+// written nothing is done, and the action ends as failed.
+func (r *run) asked() (ok bool, err error) {
+	if e := r.line(records.RootAsked); e != nil {
+		r.res.State, r.res.Reason = StateFailed, ReasonLogFailed
+		r.res.Detail = "the operations log could not be written, so nothing was done: " + e.Error()
+		return false, fmt.Errorf("%w: %v", ErrLog, e)
+	}
+	return true, nil
+}
+
+// Free empties the file cache, as memory.Free does, but only through the
+// gate of this package: the engine must be root and know the person. The
+// two logs agree: this package's asked and outcome lines surround the lines
+// that memory.Free writes itself.
+func Free(ctx context.Context, log Logger, o Options) (Result, error) {
+	if log == nil && !o.DryRun {
+		return Result{}, errors.New("root: no log to write to")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	r := newRun(log, ActionFree, "", "", "")
+	if o.DryRun {
+		r.res.State = StateWould
+		r.res.Steps = []string{"empty the system's file cache with /usr/sbin/purge (needs root)"}
+		return r.res, nil
+	}
+	if _, ok, err := r.gate(); !ok {
+		return r.res, err
+	}
+	if ok, err := r.asked(); !ok {
+		return r.res, err
+	}
+	fr, ferr := memory.Free(ctx, log)
+	r.res.Free = &fr
+	var res Result
+	var err error
+	switch {
+	case ferr != nil && !errors.Is(ferr, memory.ErrLog):
+		res, err = r.fail(ReasonRunError, ferr.Error())
+	case fr.State == memory.StateDone:
+		res, err = r.end(StateDone, "", "")
+	case fr.State == memory.StateRefused:
+		res, err = r.end(StateRefused, fr.Reason, fr.Detail)
+	default:
+		reason := fr.Reason
+		if reason == "" {
+			reason = ReasonRunError
+		}
+		res, err = r.end(StateFailed, reason, fr.Detail)
+	}
+	if err == nil && ferr != nil {
+		err = ferr
+	}
+	return res, err
+}

@@ -424,13 +424,58 @@ type FreeRecord struct {
 	CachedAfter  *uint64   `json:"cached_after,omitempty"`
 }
 
+// kindRoot marks the line of one action of the root engine.
+const kindRoot = "root"
+
+// RootState is the outcome of one action of the root engine.
+type RootState string
+
+const (
+	// RootAsked is written before the action is done, so that an engine that
+	// dies while it works still leaves a trace. The outcome follows as a
+	// second line.
+	RootAsked   RootState = "asked"
+	RootDone    RootState = "done"
+	RootRefused RootState = "refused"
+	RootFailed  RootState = "failed"
+)
+
+func (s RootState) valid() bool {
+	switch s {
+	case RootAsked, RootDone, RootRefused, RootFailed:
+		return true
+	}
+	return false
+}
+
+// RootRecord is the line written for one action of the root engine: which
+// action, for which person (a user id), and what came of it. BundleID, Path
+// and Label name what the action was asked to do; they are left out when the
+// action has none. TrashedTo is the place in the person's Trash that a moved
+// item went to; Path is the place it came from.
+type RootRecord struct {
+	Time      time.Time `json:"time"`
+	Kind      string    `json:"kind"`
+	Action    string    `json:"action"`
+	State     RootState `json:"state"`
+	Person    uint32    `json:"person"`
+	BundleID  string    `json:"bundle_id,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Label     string    `json:"label,omitempty"`
+	TrashedTo string    `json:"trashed_to,omitempty"`
+	Reason    string    `json:"reason"`
+	Detail    string    `json:"detail"`
+}
+
 // Entry is one line of the log: an item record, a run line when Run is set,
-// a quit line when Quit is set, or a free line when Free is set.
+// a quit line when Quit is set, a free line when Free is set, or a root line
+// when Root is set.
 type Entry struct {
 	Record Record
 	Run    *Run
 	Quit   *QuitRecord
 	Free   *FreeRecord
+	Root   *RootRecord
 }
 
 // MarshalJSON writes the line the way it is stored.
@@ -443,6 +488,9 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	}
 	if e.Free != nil {
 		return json.Marshal(e.Free)
+	}
+	if e.Root != nil {
+		return json.Marshal(e.Root)
 	}
 	return json.Marshal(e.Record)
 }
@@ -502,6 +550,23 @@ func (s *Store) AppendFree(f FreeRecord) error {
 	return s.appendLine(f)
 }
 
+// AppendRoot adds the line of one action of the root engine. A zero Time is
+// set to now. An unknown state or an empty action is refused and nothing is
+// written.
+func (s *Store) AppendRoot(r RootRecord) error {
+	if !r.State.valid() {
+		return fmt.Errorf("records: unknown root state %q", r.State)
+	}
+	if r.Action == "" {
+		return errors.New("records: root line without an action")
+	}
+	r.Kind = kindRoot
+	if r.Time.IsZero() {
+		r.Time = time.Now().UTC()
+	}
+	return s.appendLine(r)
+}
+
 func (s *Store) appendLine(v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
@@ -530,18 +595,18 @@ func (s *Store) appendLine(v any) error {
 }
 
 // ReadLog calls fn for each item record, oldest first, and passes over run,
-// quit and free lines. A line that cannot be read stops the walk with ErrDamaged and the
+// quit, free and root lines. A line that cannot be read stops the walk with ErrDamaged and the
 // line number. An error from fn stops it and is returned as is.
 func (s *Store) ReadLog(fn func(Record) error) error {
 	return s.ReadEntries(func(e Entry) error {
-		if e.Run != nil || e.Quit != nil || e.Free != nil {
+		if e.Run != nil || e.Quit != nil || e.Free != nil || e.Root != nil {
 			return nil
 		}
 		return fn(e.Record)
 	})
 }
 
-// ReadEntries is ReadLog with the run, quit and free lines included.
+// ReadEntries is ReadLog with the run, quit, free and root lines included.
 func (s *Store) ReadEntries(fn func(Entry) error) error {
 	f, err := os.Open(filepath.Join(s.dir, logName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -594,6 +659,17 @@ func (s *Store) ReadEntries(fn func(Entry) error) error {
 				}
 				if !e.Free.State.valid() {
 					return s.damaged(logName, "line %d: unknown free state %q", n, e.Free.State)
+				}
+			case kindRoot:
+				e.Root = new(RootRecord)
+				if jerr := json.Unmarshal(line, e.Root); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+				if !e.Root.State.valid() {
+					return s.damaged(logName, "line %d: unknown root state %q", n, e.Root.State)
+				}
+				if e.Root.Action == "" {
+					return s.damaged(logName, "line %d: root line without an action", n)
 				}
 			default:
 				return s.damaged(logName, "line %d: unknown kind %q", n, probe.Kind)

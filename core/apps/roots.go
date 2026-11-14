@@ -41,7 +41,18 @@ func Roots() ([]Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("apps: %w", err)
 	}
-	home, err := filepath.EvalSymlinks(plain)
+	return RootsFor(plain)
+}
+
+// RootsFor is Roots for the home folder of a named person: an engine that
+// runs as root reads the apps of the person it acts for, not of root. The
+// home must be an absolute, clean path; the system roots are the same as for
+// Roots.
+func RootsFor(plainHome string) ([]Root, error) {
+	if !filepath.IsAbs(plainHome) || filepath.Clean(plainHome) != plainHome {
+		return nil, fmt.Errorf("apps: home folder %q is not a clean absolute path", plainHome)
+	}
+	home, err := filepath.EvalSymlinks(plainHome)
 	if err != nil {
 		return nil, fmt.Errorf("apps: home folder: %w", err)
 	}

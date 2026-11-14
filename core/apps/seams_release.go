@@ -97,6 +97,41 @@ func runningIDs() (ids []string, complete bool, err error) {
 	return ids, snap.Unreadable == 0, nil
 }
 
+// runningIDsFor is runningIDs for the programs of the given users.
+func runningIDsFor(uids []uint32) (ids []string, complete bool, err error) {
+	snap, err := procs.SnapshotFor(uids)
+	if err != nil {
+		return nil, false, err
+	}
+	ids, complete = snapIDs(snap)
+	return ids, complete, nil
+}
+
+// runningIDsAll is runningIDs for the programs of every user.
+func runningIDsAll() (ids []string, complete bool, err error) {
+	snap, err := procs.SnapshotAll()
+	if err != nil {
+		return nil, false, err
+	}
+	ids, complete = snapIDs(snap)
+	return ids, complete, nil
+}
+
+// snapIDs lists each bundle id of a snapshot once, and says whether every
+// process of it could be inspected.
+func snapIDs(snap procs.Snap) (ids []string, complete bool) {
+	seen := map[string]bool{}
+	for _, p := range snap.Procs {
+		for _, id := range p.BundleIDs {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, snap.Unreadable == 0
+}
+
 // currentUID is the user id that "owned by the user" is measured against.
 func currentUID() uint32 { return uint32(os.Getuid()) }
 
