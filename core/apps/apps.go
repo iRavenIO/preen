@@ -402,6 +402,25 @@ func (ix *Index) HasPrefixOwner(id string) (ownerID string, ok bool) {
 	return "", false
 }
 
+// IsPrefixOfInstalled reports whether id is a leading part, ending at a dot, of
+// an id the index holds (a bundle id, a nested id or the id of a running
+// program), ignoring case: com.foo.bar is a prefix of com.foo.bar.helper and
+// not of com.foo.barbaz, and an id is not a prefix of itself. Launch Services
+// cannot answer this direction: it resolves an id to an app and cannot list
+// the ids that start with another, so only the ids the index holds count.
+func (ix *Index) IsPrefixOfInstalled(id string) bool {
+	if id == "" {
+		return false
+	}
+	p := strings.ToLower(id) + "."
+	for k := range ix.owned {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // Complete reports whether the index can be trusted: every root and bundle was
 // read to the end, the running programs were listed, and Launch Services gave
 // a definite answer to everything it was asked, so far. A leftover search must
