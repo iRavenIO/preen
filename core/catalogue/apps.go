@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -39,11 +40,10 @@ const (
 
 // Forms of a name inside a location.
 const (
-	FormID                = "id"                  // <id>
-	FormName              = "name"                // <name>
-	FormIDSuffix          = "id-suffix"           // <id><suffix>
-	FormIDDotPlistPrefix  = "id-dot-plist-prefix" // <id>.<more>.plist
-	FormContainerMetadata = "container-metadata"  // a folder whose metadata names the id
+	FormID                = "id"                 // <id>
+	FormName              = "name"               // <name>
+	FormIDSuffix          = "id-suffix"          // <id><suffix>
+	FormContainerMetadata = "container-metadata" // a folder whose metadata names the id
 )
 
 var (
@@ -52,7 +52,7 @@ var (
 		PartSavedState: true, PartLogs: true, PartWebData: true, PartLaunchAgent: true,
 	}
 	appForms = map[string]bool{
-		FormID: true, FormName: true, FormIDSuffix: true, FormIDDotPlistPrefix: true, FormContainerMetadata: true,
+		FormID: true, FormName: true, FormIDSuffix: true, FormContainerMetadata: true,
 	}
 	// A bundle id has at least two parts of letters, digits, dash and
 	// underscore, separated by dots. Case is kept as written.
@@ -87,6 +87,8 @@ type appData struct {
 	protByID  map[string]string // lower case id -> kind
 	neverIDs  map[string]bool   // lower case exact ids
 	neverPre  []string          // lower case prefixes, each ending in a dot
+	genericID map[string]bool   // lower case exact ids
+	genericPr []string          // lower case prefixes, each ending in a dot
 }
 
 type rawAppLocations struct {
@@ -106,10 +108,14 @@ type rawProtectedApps struct {
 		ID   string `yaml:"id"`
 		Kind string `yaml:"kind"`
 	} `yaml:"protected"`
-	NeverLeftover *struct {
-		IDs      []string `yaml:"ids"`
-		Prefixes []string `yaml:"prefixes"`
-	} `yaml:"never_leftover"`
+	NeverLeftover *rawIDList `yaml:"never_leftover"`
+	Generic       *rawIDList `yaml:"generic"`
+}
+
+// rawIDList is a list of exact bundle ids and of id prefixes.
+type rawIDList struct {
+	IDs      []string `yaml:"ids"`
+	Prefixes []string `yaml:"prefixes"`
 }
 
 // decodeStrict reads one YAML document with unknown keys refused.
@@ -216,7 +222,6 @@ func loadProtectedApps(fsys fs.FS, d *appData) error {
 		return fmt.Errorf("%w: %s: %s", ErrApps, protectedAppsFile, fmt.Sprintf(format, args...))
 	}
 	d.protByID = map[string]string{}
-	d.neverIDs = map[string]bool{}
 	for _, p := range raw.Protected {
 		key := strings.ToLower(p.ID)
 		switch {
@@ -231,35 +236,48 @@ func loadProtectedApps(fsys fs.FS, d *appData) error {
 		d.protByID[key] = p.Kind
 		d.protected = append(d.protected, ProtectedApp{ID: p.ID, Kind: p.Kind})
 	}
-	if raw.NeverLeftover == nil {
-		return nil
+	var err error
+	if d.neverIDs, d.neverPre, err = loadIDList(raw.NeverLeftover, "never_leftover", bad); err != nil {
+		return err
 	}
-	for _, id := range raw.NeverLeftover.IDs {
+	d.genericID, d.genericPr, err = loadIDList(raw.Generic, "generic", bad)
+	return err
+}
+
+// loadIDList checks one list of exact ids and prefixes and returns them in
+// lower case. A missing list, or one without ids or prefixes, is empty.
+func loadIDList(raw *rawIDList, name string, bad func(string, ...any) error) (map[string]bool, []string, error) {
+	ids := map[string]bool{}
+	if raw == nil {
+		return ids, nil, nil
+	}
+	for _, id := range raw.IDs {
 		key := strings.ToLower(id)
 		if !bundleIDRE.MatchString(id) {
-			return bad("never_leftover id %q does not have the shape of a bundle id", id)
+			return nil, nil, bad("%s id %q does not have the shape of a bundle id", name, id)
 		}
-		if d.neverIDs[key] {
-			return bad("never_leftover id %q is listed twice", id)
+		if ids[key] {
+			return nil, nil, bad("%s id %q is listed twice", name, id)
 		}
-		d.neverIDs[key] = true
+		ids[key] = true
 	}
+	var pres []string
 	seenPre := map[string]bool{}
-	for _, p := range raw.NeverLeftover.Prefixes {
+	for _, p := range raw.Prefixes {
 		key := strings.ToLower(p)
 		if !strings.HasSuffix(p, ".") {
-			return bad("never_leftover prefix %q must end with a dot", p)
+			return nil, nil, bad("%s prefix %q must end with a dot", name, p)
 		}
 		if !idPrefixRE.MatchString(strings.TrimSuffix(p, ".")) {
-			return bad("never_leftover prefix %q does not have the shape of a bundle id prefix", p)
+			return nil, nil, bad("%s prefix %q does not have the shape of a bundle id prefix", name, p)
 		}
 		if seenPre[key] {
-			return bad("never_leftover prefix %q is listed twice", p)
+			return nil, nil, bad("%s prefix %q is listed twice", name, p)
 		}
 		seenPre[key] = true
-		d.neverPre = append(d.neverPre, key)
+		pres = append(pres, key)
 	}
-	return nil
+	return ids, pres, nil
 }
 
 // AppLocations returns copies of the rows of the app-locations table, in file
@@ -289,14 +307,62 @@ func (c *Catalogue) ProtectedApp(id string) (kind string, ok bool) {
 // exact id of the list, or one that starts with a listed prefix. Ids are
 // compared ignoring case.
 func (c *Catalogue) NeverLeftover(id string) bool {
+	return inIDList(id, c.apps.neverIDs, c.apps.neverPre)
+}
+
+// GenericID reports whether an id is one that many apps ship unchanged, such
+// as a framework default or an example id, so it must never be trusted as an
+// exact match for one app. Ids are compared ignoring case.
+func (c *Catalogue) GenericID(id string) bool {
+	return inIDList(id, c.apps.genericID, c.apps.genericPr)
+}
+
+func inIDList(id string, ids map[string]bool, prefixes []string) bool {
 	key := strings.ToLower(id)
-	if c.apps.neverIDs[key] {
+	if ids[key] {
 		return true
 	}
-	for _, p := range c.apps.neverPre {
+	for _, p := range prefixes {
 		if strings.HasPrefix(key, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// HoldsNeverAuto returns the titles, sorted and without repeats, of every
+// never-auto entry of any module that has a path pattern which can match a
+// path strictly inside the folder rel. rel is written ~/a/b with components
+// below the home. A pattern can reach inside when it is deeper than rel and
+// its leading components can match the components of rel, a wildcard
+// counting as a possible match. Excludes are not looked at, so the answer errs
+// toward saying a folder holds something. A rel that is not a clean path gets
+// every title of an entry with a path pattern. Entries without path patterns
+// are ignored.
+func (c *Catalogue) HoldsNeverAuto(rel string) []string {
+	var comps []string
+	if rel != "~" {
+		rest, ok := strings.CutPrefix(rel, "~/")
+		comps = strings.Split(rest, "/")
+		if !ok || path.Clean(rest) != rest || rest == "" {
+			comps = nil // not a clean path: assume the whole home
+		}
+	}
+	folder := Pattern{comps: comps}
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range c.entries {
+		if e.Risk != RiskNeverAuto || seen[e.Title] {
+			continue
+		}
+		for _, p := range e.Paths {
+			if len(p.comps) > len(comps) && prefixIntersects(p, folder, len(comps)) {
+				seen[e.Title] = true
+				out = append(out, e.Title)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }

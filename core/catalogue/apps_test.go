@@ -40,8 +40,8 @@ const goodLocations = `locations:
     leftovers: true
   - location: ~/Library/LaunchAgents
     part: launch-agent
-    forms: [{form: id-suffix, suffix: .plist}, {form: id-dot-plist-prefix}]
-    leftovers: true
+    forms: [{form: id-suffix, suffix: .plist}]
+    leftovers: false
 `
 
 const goodProtected = `protected:
@@ -50,6 +50,9 @@ const goodProtected = `protected:
 never_leftover:
   ids: [org.example.Tool]
   prefixes: [com.apple., homebrew.mxcl.]
+generic:
+  ids: [com.github.Electron]
+  prefixes: [com.example.]
 `
 
 // refuseMail is a CheckParent that refuses what the real rules refuse for the
@@ -90,7 +93,7 @@ func TestAppTablesLoad(t *testing.T) {
 	if !reflect.DeepEqual(locs[2], want) {
 		t.Errorf("got %+v, want %+v", locs[2], want)
 	}
-	if locs[1].Leftovers || !reflect.DeepEqual(locs[3].Forms, []AppForm{{Kind: FormIDSuffix, Suffix: ".plist"}, {Kind: FormIDDotPlistPrefix}}) {
+	if locs[1].Leftovers || locs[3].Leftovers || !reflect.DeepEqual(locs[3].Forms, []AppForm{{Kind: FormIDSuffix, Suffix: ".plist"}}) {
 		t.Errorf("rows %+v / %+v", locs[1], locs[3])
 	}
 	// The copies share nothing with the catalogue.
@@ -133,6 +136,32 @@ func TestProtectedAndNeverLeftover(t *testing.T) {
 	}
 }
 
+func TestGenericID(t *testing.T) {
+	c, err := loadApp(appDesc, goodLocations, goodProtected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{
+		"com.github.Electron":       true,
+		"COM.GITHUB.ELECTRON":       true,
+		"com.example.myapp":         true,
+		"Com.Example.Other":         true,
+		"com.github.Electron.extra": false, // an exact id is not a prefix
+		"com.exampleco.app":         false, // a prefix ends at a dot
+		"com.apple.Safari":          false,
+	} {
+		if got := c.GenericID(id); got != want {
+			t.Errorf("GenericID(%q) = %v, want %v", id, got, want)
+		}
+	}
+	// A list with only prefixes, or no ids key at all, loads.
+	for _, body := range []string{"generic:\n  prefixes: [com.example.]\n", "generic:\n  ids: []\n", "generic: {}\n"} {
+		if _, err := loadApp(appDesc, goodLocations, body); err != nil {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
+
 func TestAppFilesAreOptional(t *testing.T) {
 	// Without the files, the tables are empty and a described module that no
 	// entry uses is still refused.
@@ -140,7 +169,7 @@ func TestAppFilesAreOptional(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.AppLocations()) != 0 || len(c.ProtectedApps()) != 0 || c.NeverLeftover("com.apple.x") {
+	if len(c.AppLocations()) != 0 || len(c.ProtectedApps()) != 0 || c.NeverLeftover("com.apple.x") || c.GenericID("com.example.x") {
 		t.Error("a catalogue without the files has app data")
 	}
 	// Only one of the two files.
@@ -193,7 +222,7 @@ func TestBadAppLocationFiles(t *testing.T) {
 }
 
 func TestBadProtectedAppFiles(t *testing.T) {
-	for _, f := range badFixtures(t, "bad-protected-apps", 11) {
+	for _, f := range badFixtures(t, "bad-protected-apps", 17) {
 		name := strings.TrimSuffix(filepath.Base(f), ".yaml")
 		t.Run(name, func(t *testing.T) {
 			want := ErrApps
@@ -217,5 +246,54 @@ func TestAppFilesAreNotEntryFiles(t *testing.T) {
 	names, err := yamlNames(fs.FS(m))
 	if err != nil || len(names) != 0 {
 		t.Fatalf("yamlNames = %v, %v", names, err)
+	}
+}
+
+func TestHoldsNeverAutoWildcards(t *testing.T) {
+	mk := func(id, title, risk string, paths ...string) string {
+		e := entry(id, paths...)
+		e = strings.Replace(e, "title: T", "title: "+title, 1)
+		return strings.Replace(e, "risk: safe\n  remove: delete", "risk: "+risk+"\n  remove: trash", 1)
+	}
+	text := mk("a.one", "Literal", "never-auto", "~/Library/Containers/com.a/Data/Big.raw") +
+		mk("a.two", "Wild", "never-auto", "~/Library/Containers/*/Data/Models/*") +
+		mk("a.three", "Wild tail", "never-auto", "~/Library/App*/Thing/*") +
+		mk("a.four", "Deep", "never-auto", "~/.cache/m/*/x", "~/other/place/here") +
+		mk("a.five", "Review only", "review", "~/Library/Containers/com.a/Data/Other") +
+		mk("a.dup", "Wild", "never-auto", "~/Library/Containers/*/Data/Scratch/*")
+	c := mustLoad(t, text)
+	for rel, want := range map[string][]string{
+		"~/Library/Containers/com.a":                  {"Literal", "Wild"},
+		"~/Library/Containers/com.b":                  {"Wild"},
+		"~/Library/Containers":                        {"Literal", "Wild"},
+		"~/Library/Containers/com.a/Data":             {"Literal", "Wild"},
+		"~/Library/Containers/com.a/Data/Models":      {"Wild"},
+		"~/Library/Containers/com.a/Data/Models/m1":   nil, // the pattern's own depth
+		"~/Library/Containers/com.a/Data/Models/m1/x": nil, // the pattern's own depth
+		"~/Library/Containers/com.a/Data/Big.raw":     nil, // the item itself
+		"~/Library/Application Support/Thing":         {"Wild tail"},
+		"~/Library/Application Support/Other":         nil,
+		"~/Library/Applications":                      {"Wild tail"},
+		"~/.cache/m":                                  {"Deep"},
+		"~/.cache/m/model1":                           {"Deep"},
+		"~/other":                                     {"Deep"},
+		"~/other/place/here":                          nil,
+		"~/Documents":                                 nil,
+		"~/Library/Containers/COM.A":                  {"Literal", "Wild"}, // case is ignored
+	} {
+		if got := c.HoldsNeverAuto(rel); !reflect.DeepEqual(got, want) && !(len(got) == 0 && len(want) == 0) {
+			t.Errorf("HoldsNeverAuto(%q) = %v, want %v", rel, got, want)
+		}
+	}
+	// A path that is not clean is treated as the whole home.
+	want := []string{"Deep", "Literal", "Wild", "Wild tail"}
+	for _, rel := range []string{"~", "/etc", "~/a/../b", "~/a//b", ""} {
+		if got := c.HoldsNeverAuto(rel); !reflect.DeepEqual(got, want) {
+			t.Errorf("HoldsNeverAuto(%q) = %v, want %v", rel, got, want)
+		}
+	}
+	// Entries without path patterns are ignored.
+	if got := (&Catalogue{}).HoldsNeverAuto("~/a/b"); len(got) != 0 {
+		t.Errorf("empty catalogue: %v", got)
 	}
 }
