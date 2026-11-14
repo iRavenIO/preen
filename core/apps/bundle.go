@@ -81,6 +81,56 @@ static int preen_parse_info(const UInt8 *bytes, long n, char **id, char **name, 
 	CFRelease(plist);
 	return rc;
 }
+
+// preen_parse_string_key parses the bytes of a property list in memory and
+// copies the string value of one top-level key. It returns
+//   0 the key is a string; *out holds it
+//   1 the bytes are not a property list, or not a dictionary
+//   2 the key is missing
+//   3 the key is present and is not a string
+//   4 the string holds a NUL or cannot be converted
+// No path is involved.
+static int preen_parse_string_key(const UInt8 *bytes, long n, const char *key, char **out) {
+	*out = NULL;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)n);
+	if (data == NULL) {
+		return 1;
+	}
+	CFErrorRef err = NULL;
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+		kCFPropertyListImmutable, NULL, &err);
+	CFRelease(data);
+	if (err != NULL) {
+		CFRelease(err);
+	}
+	if (plist == NULL) {
+		return 1;
+	}
+	if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 1;
+	}
+	CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+	if (k == NULL) {
+		CFRelease(plist);
+		return 4;
+	}
+	int rc = 0;
+	CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)plist, k);
+	if (v == NULL) {
+		rc = 2;
+	} else {
+		int r = preen_copy_string(v, out);
+		if (r == 1) {
+			rc = 3;
+		} else if (r == 2) {
+			rc = 4;
+		}
+	}
+	CFRelease(k);
+	CFRelease(plist);
+	return rc;
+}
 */
 import "C"
 
@@ -204,10 +254,16 @@ func ReadID(d *fsx.Dir) (string, error) {
 	return in.ID, err
 }
 
-// readPlist reads the file at comps below d. found is false when a component
-// is missing. A link anywhere on the way, a file that is not a regular file,
-// or a read error is an error.
+// readPlist reads the file at comps below d, at most maxPlist bytes. See
+// readPlistMax.
 func readPlist(d *fsx.Dir, comps ...string) (data []byte, found bool, err error) {
+	return readPlistMax(d, maxPlist, comps...)
+}
+
+// readPlistMax reads the file at comps below d. found is false when a
+// component is missing. A link anywhere on the way, a file that is not a
+// regular file, a file larger than limit bytes, or a read error is an error.
+func readPlistMax(d *fsx.Dir, limit int64, comps ...string) (data []byte, found bool, err error) {
 	cur := d
 	defer func() {
 		if cur != d {
@@ -262,17 +318,44 @@ func readPlist(d *fsx.Dir, comps ...string) (data []byte, found bool, err error)
 	if !ok || st.Ino != id.Ino || uint64(uint32(st.Dev)) != id.Dev {
 		return nil, false, fmt.Errorf("%s changed while it was opened", where)
 	}
-	if fi.Size() > maxPlist {
-		return nil, false, fmt.Errorf("%s is larger than %d bytes", where, maxPlist)
+	if fi.Size() > limit {
+		return nil, false, fmt.Errorf("%s is larger than %d bytes", where, limit)
 	}
-	data, err = io.ReadAll(io.LimitReader(f, maxPlist+1))
+	data, err = io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, false, fmt.Errorf("%s cannot be read: %w", where, err)
 	}
-	if len(data) > maxPlist {
-		return nil, false, fmt.Errorf("%s is larger than %d bytes", where, maxPlist)
+	if int64(len(data)) > limit {
+		return nil, false, fmt.Errorf("%s is larger than %d bytes", where, limit)
 	}
 	return data, true, nil
+}
+
+// parseStringKey parses the bytes of a plist read from where and returns the
+// string value of one top-level key. A missing key, a value that is not a
+// string and bytes that are not a dictionary are errors.
+func parseStringKey(data []byte, key, where string) (string, error) {
+	if len(data) == 0 {
+		return "", fmt.Errorf("%s is empty", where)
+	}
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	var out *C.char
+	rc := C.preen_parse_string_key((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), ck, &out)
+	if out != nil {
+		defer C.free(unsafe.Pointer(out))
+	}
+	switch rc {
+	case 0:
+		return C.GoString(out), nil
+	case 2:
+		return "", fmt.Errorf("%s has no %s", where, key)
+	case 3:
+		return "", fmt.Errorf("%s: %s is not a string", where, key)
+	case 4:
+		return "", fmt.Errorf("%s: %s cannot be used", where, key)
+	}
+	return "", fmt.Errorf("%s cannot be parsed", where)
 }
 
 // parseInfo parses the bytes of a plist read from where.

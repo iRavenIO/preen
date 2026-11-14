@@ -169,7 +169,9 @@ The table is catalogue data. The rules are code:
 2. `container` match. A folder of `~/Library/Containers` whose own metadata file names the app's
    bundle id or a nested id. The metadata file is opened through the container's handle with no
    link, read up to a fixed size and parsed in memory for that one key. A container whose metadata
-   cannot be read has no container match and is never a leftover; the location gets a note.
+   cannot be read has no container match and is never a leftover; the location gets a note. A
+   container whose name carries one app's id while its metadata names another id belongs to
+   nobody: it is not a part and not a leftover.
 3. `name` match. Only in the locations that list `<name>`. The entry's name equals the app's file
    name, bundle name or display name, with case and Unicode form folded the same way on both
    sides; the name has at least five characters; no other app, Apple's included, has that name;
@@ -189,7 +191,10 @@ Leftovers. An entry is a leftover when all of these hold:
 - It is in a location with "yes" above.
 - Its name, without the form's suffix, has the shape of a bundle id with at least three parts.
 - No bundle, nested bundle, running process or Launch Services answer has that id.
-- No installed id is a leading part of it at a dot (a Chrome web app id belongs to Chrome).
+- No installed id is a leading part of it at a dot (a Chrome web app id belongs to Chrome), and
+  it is not a leading part of an installed id either.
+- Its first part is not `group` and does not look like a team id (ten upper-case letters and
+  digits). Such names belong to app groups, which an id alone cannot tie to an app.
 - It does not start with `com.apple.`, and is not on the catalogue's lists of generic ids and of
   ids that belong to command line tools and system services.
 - Nothing inside it changed in the last 30 days, and that could be measured in full.
