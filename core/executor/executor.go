@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/owner"
@@ -60,6 +61,13 @@ const (
 	ReasonAppInstalled  = "app-installed"
 	ReasonAppUnknown    = "app-unknown"
 	ReasonAppIncomplete = "app-incomplete"
+	// Reasons of bundles. They are the plan's, word for word, so that a
+	// person sees one name for one cause: ReasonProtected, ReasonChanged and
+	// ReasonOtherDevice above are used too.
+	ReasonNeedsAdmin      = "needs-admin"
+	ReasonSystemExtension = "system-extension"
+	ReasonNoID            = "no-id"
+	ReasonBundleUnknown   = "bundle-unknown"
 )
 
 // Result is the outcome of one item. Bytes is the space freed for a deleted
@@ -120,6 +128,10 @@ type Deps struct {
 	// skipped when its seam is missing or fails.
 	RunningInside func(dir string) (who string, running bool, err error)
 	AppKnown      func(id string) (known bool, err error)
+	// InspectBundle and EngineExe are the seams of bundle items, as in
+	// plan.Deps. A bundle is skipped when either is missing or fails.
+	InspectBundle func(path string) (apps.BundleFacts, error)
+	EngineExe     func() (string, error)
 }
 
 // Executor runs plans. It holds no state between runs.
@@ -270,10 +282,15 @@ func (r *run) fail(it scanner.Item, reason string) Result { return r.result(it, 
 // item runs the checks and the removal for one accepted item.
 func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	it := a.Item
+	// No item claims to be a kind it may not be (a bundle under another rule,
+	// a preference file that is not a part or a leftover).
+	if plan.KindGuard(it) != "" {
+		return r.fail(it, ReasonPolicy)
+	}
 	// An item of the applications module only ever goes to the Trash, and a
 	// bundle goes only when every part of its app that was in the plan went.
 	if plan.IsAppItem(it) {
-		if it.Remove != catalogue.RemoveTrash || a.Action != plan.ActionTrash || it.Risk == catalogue.RiskSafe {
+		if it.Remove != catalogue.RemoveTrash || plan.AppPolicy(it, a.Action) != "" {
 			return r.fail(it, ReasonPolicy)
 		}
 		// A part that several apps share goes only when none of its apps has a
@@ -305,10 +322,30 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 
 	// The parent folder, opened through a resolved path with no link in it.
 	// The scan wrote paths with the plain home; the resolved home replaces it.
-	if !strings.HasPrefix(it.Path, r.plain+"/") || filepath.Clean(it.Path) != it.Path {
-		return r.skip(it, ReasonProtected)
+	// A bundle may lie outside the home, in an app folder: for a bundle only,
+	// the test "the path starts with the home" is replaced by the bundle check
+	// of package paths, and its parent is resolved by itself. Every other item
+	// keeps the home test.
+	bundle, pref := plan.IsBundle(it), plan.IsPreference(it)
+	var resolved string
+	if bundle {
+		if filepath.Clean(it.Path) != it.Path || !paths.CheckBundle(it.Path).Allowed {
+			return r.skip(it, ReasonProtected)
+		}
+		rp, err := filepath.EvalSymlinks(filepath.Dir(it.Path))
+		switch {
+		case errors.Is(err, unix.ENOENT):
+			return r.skip(it, ReasonGone)
+		case err != nil:
+			return r.skip(it, ReasonChanged)
+		}
+		resolved = filepath.Join(rp, filepath.Base(it.Path))
+	} else {
+		if !strings.HasPrefix(it.Path, r.plain+"/") || filepath.Clean(it.Path) != it.Path {
+			return r.skip(it, ReasonProtected)
+		}
+		resolved = filepath.Join(r.home, strings.TrimPrefix(it.Path, r.plain+"/"))
 	}
-	resolved := filepath.Join(r.home, strings.TrimPrefix(it.Path, r.plain+"/"))
 	parent, name := filepath.Split(resolved)
 	parent = filepath.Clean(parent)
 	if name == "" || name == "." || name == ".." {
@@ -330,14 +367,28 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	if got, err := dir.Path(); err != nil || got != parent {
 		return r.skip(it, ReasonProtected)
 	}
-	if !r.checker.Check(it.Path).Allowed {
-		return r.skip(it, ReasonProtected)
-	}
-	switch v := r.checker.CheckResolved(parent); {
-	case v.Allowed:
-	case v.Reason == paths.ReasonRootEqual, v.Reason == paths.ReasonRootContains, v.Reason == paths.ReasonSubtreeContains:
+	switch {
+	case bundle:
+		// CheckBundle above allowed the path, which includes its parent.
+	case pref:
+		// The one file allowed inside a protected folder: the path is checked by
+		// the preference check, and the parent must be exactly the resolved
+		// home's Library/Preferences.
+		if !paths.CheckPreference(it.Path).Allowed ||
+			plan.PreferenceShape(it, plan.Homes{Plain: r.plain, Resolved: r.home}) != "" ||
+			parent != filepath.Join(r.home, "Library", "Preferences") {
+			return r.skip(it, ReasonProtected)
+		}
 	default:
-		return r.skip(it, ReasonProtected)
+		if !r.checker.Check(it.Path).Allowed {
+			return r.skip(it, ReasonProtected)
+		}
+		switch v := r.checker.CheckResolved(parent); {
+		case v.Allowed:
+		case v.Reason == paths.ReasonRootEqual, v.Reason == paths.ReasonRootContains, v.Reason == paths.ReasonSubtreeContains:
+		default:
+			return r.skip(it, ReasonProtected)
+		}
 	}
 
 	// The ignore lists may have grown since the plan was made.
@@ -400,6 +451,21 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		}
 	}
 
+	// The last look at what is about to move, after the slow questions: a bundle
+	// or a preference file must still pass the check of its own kind.
+	if bundle && !paths.CheckBundle(it.Path).Allowed || pref && !paths.CheckPreference(it.Path).Allowed {
+		return r.skip(it, ReasonProtected)
+	}
+
+	// What a bundle is, looked at again through handles: its id, owner, folder,
+	// daemon and extension folders, device and identity. It comes after the
+	// slow questions, so nothing slow sits between this look and the move.
+	if bundle {
+		if reason := r.bundleRecheck(it); reason != "" {
+			return r.skip(it, reason)
+		}
+	}
+
 	if r.dryRun {
 		st := Deleted
 		if a.Action == plan.ActionTrash {
@@ -417,6 +483,27 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.remove(ctx, dir, name, it)
 	}
 	return r.trash(dir, parent, name, resolved, it)
+}
+
+// bundleRecheck asks again what the plan asked about a bundle, through fresh
+// handles, and applies the same rules. It returns the reason to skip, or "". A
+// missing seam or a bundle that cannot be inspected skips.
+func (r *run) bundleRecheck(it scanner.Item) string {
+	if r.e.d.InspectBundle == nil || r.e.d.EngineExe == nil {
+		return ReasonBundleUnknown
+	}
+	f, err := r.e.d.InspectBundle(it.Path)
+	if err != nil {
+		return ReasonBundleUnknown
+	}
+	exe, err := r.e.d.EngineExe()
+	if err != nil {
+		return ReasonBundleUnknown
+	}
+	if reason, _ := plan.BundleVerdict(it, f, exe); reason != "" {
+		return string(reason)
+	}
+	return ""
 }
 
 // appRecheck asks again what the plan asked: does anything run from inside the
@@ -483,9 +570,7 @@ func (r *run) noteApp(it scanner.Item, res Result) {
 	}
 }
 
-func sameIdentity(a, b fsx.Identity) bool {
-	return a.Dev == b.Dev && a.Ino == b.Ino && a.Type == b.Type && a.Birth.Equal(b.Birth)
-}
+func sameIdentity(a, b fsx.Identity) bool { return apps.SameIdentity(a, b) }
 
 func (r *run) remove(ctx context.Context, dir *fsx.Dir, name string, it scanner.Item) Result {
 	st, err := dir.RemoveItem(ctx, name, it.Identity, paths.ProtectedName)

@@ -52,7 +52,7 @@ func TestPreferenceFileOfAnInstalledApp(t *testing.T) {
 	if v.Risk != catalogue.RiskNeverAuto || v.AppDefault {
 		t.Errorf("protected app's preference file: risk %q default %v", v.Risk, v.AppDefault)
 	}
-	if g := s.Groups()[0]; g.Items != 3 || g.Selected != 0 || g.Size == 0 {
+	if g := s.Groups()[0]; g.Items != 6 || g.Selected != 0 || g.Size == 0 {
 		t.Errorf("group %+v", g)
 	}
 
@@ -61,6 +61,22 @@ func TestPreferenceFileOfAnInstalledApp(t *testing.T) {
 	b := f.item(f.scanWith(sc), prefsRel+"com.acme.foo.plist")
 	if b.Blocked != BlockedOwnerRunning || b.BlockedBy != "Acme Foo" {
 		t.Errorf("blocked: %q by %q", b.Blocked, b.BlockedBy)
+	}
+}
+
+// A preference file named for a nested id of an app is not the app's own file;
+// the plan refuses it, so the scan does not offer it. The file named for the
+// app's own id, in the same scan, is offered.
+func TestNestedIDPreferenceFileIsNotOffered(t *testing.T) {
+	f := newAppsFix(t)
+	a := f.app("", "Acme Foo", "com.acme.foo")
+	f.nested(a, "Contents/Frameworks/Helper.app", "com.acme.foo.helper")
+	f.pref("com.acme.foo.plist")
+	f.pref("com.acme.foo.helper.plist")
+	s := f.scan()
+	f.item(s, prefsRel+"com.acme.foo.plist")
+	if _, ok := f.byPath(s)[prefsRel+"com.acme.foo.helper.plist"]; ok {
+		t.Error("the preference file of a nested id is offered")
 	}
 }
 

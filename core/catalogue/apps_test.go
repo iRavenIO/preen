@@ -243,7 +243,7 @@ func badFixtures(t *testing.T, dir string, n int) []string {
 }
 
 func TestBadAppLocationFiles(t *testing.T) {
-	for _, f := range badFixtures(t, "bad-app-locations", 28) {
+	for _, f := range badFixtures(t, "bad-app-locations", 29) {
 		name := strings.TrimSuffix(filepath.Base(f), ".yaml")
 		t.Run(name, func(t *testing.T) {
 			want := ErrApps

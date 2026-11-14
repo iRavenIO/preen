@@ -60,6 +60,10 @@ type Scanner struct {
 	// is called once per scan that covers the module. With no Apps the module
 	// offers nothing and the scan says so in a note.
 	Apps func(ctx context.Context) (*apps.Index, error)
+	// EngineExe says which executable runs the engine, resolved. A bundle that
+	// holds it is shown blocked. With no EngineExe, or when it fails, that rule
+	// is not shown; the plan asks again and decides.
+	EngineExe func() (string, error)
 }
 
 // ListFunc runs the named list of a tool and returns its records.
@@ -114,7 +118,7 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 	}
 	if scanned[appsModule] {
 		// The module has no entries: its groups are the two the app source fills.
-		sess.addGroup(GroupInstalledApps, RulePart)
+		sess.addGroup(GroupInstalledApps, RulePart, apps.RuleBundle)
 		sess.addGroup(GroupLeftovers, RuleLeftover)
 	}
 	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue, scanned: scanned,
@@ -251,7 +255,9 @@ func openReason(err error) string {
 // markBlocked sets the display mark of an item from the scan's process
 // snapshot. Items without owners are never blocked.
 func (r *run) markBlocked(it *Item) {
-	if !r.ownersOn || len(it.Owners) == 0 {
+	// A reason that no process can lift stays; it is not replaced by a running
+	// owner.
+	if it.Blocked != "" || !r.ownersOn || len(it.Owners) == 0 {
 		return
 	}
 	if r.ownersErr != nil {
@@ -274,7 +280,17 @@ func (r *run) markBlocked(it *Item) {
 }
 
 func (r *run) note(e catalogue.Entry, rel []string, reason string) {
-	r.addNote(RuleNote{RuleID: e.ID, Path: filepath.Join(append([]string{r.plainHome}, rel...)...), Reason: reason})
+	r.addNote(RuleNote{RuleID: e.ID, Path: r.relPath(rel), Reason: reason})
+}
+
+// relPath is the absolute path of components below the home. The components of
+// an app bundle outside the home start with bundleMark and then name the whole
+// path; see scanBundles.
+func (r *run) relPath(rel []string) string {
+	if len(rel) > 0 && rel[0] == bundleMark {
+		return "/" + filepath.Join(rel[1:]...)
+	}
+	return filepath.Join(append([]string{r.plainHome}, rel...)...)
 }
 
 // addNote records a note once.
@@ -605,7 +621,7 @@ func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string,
 		}
 		return nil
 	}
-	full := filepath.Join(append([]string{r.plainHome}, rel...)...)
+	full := r.relPath(rel)
 	if !r.itemPathAllowed(e, ext, rel, full) {
 		return nil
 	}
@@ -715,6 +731,9 @@ func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string,
 
 	if ext != nil && ext.useMtime {
 		it.LastUsed = mtime
+	}
+	if ext != nil && ext.app != nil {
+		ext.app.finish(&it)
 	}
 	if ext != nil && !ext.lastUsed.IsZero() {
 		it.LastUsed = ext.lastUsed

@@ -39,6 +39,10 @@ const (
 	// PartPreferences is an app's preference file. It is allowed in one place
 	// only: PreferencesLocation, with the one form described there.
 	PartPreferences = "preferences"
+	// PartBundle is the part of an app bundle item. It is not a part of any
+	// location: the loader refuses it in app-locations.yaml. Only the scanner
+	// offers a bundle, from the app index.
+	PartBundle = "bundle"
 )
 
 // PreferencesLocation is the one protected folder a row of the app-locations
@@ -195,6 +199,9 @@ func loadAppLocations(fsys fs.FS, opts Options) ([]AppLocation, error) {
 		exp, err := opts.Expand(loc)
 		if err != nil {
 			return nil, bad("%v", err)
+		}
+		if r.Part == PartBundle {
+			return nil, bad("part %s is not a part of a location: bundles come from the app index", PartBundle)
 		}
 		if !appParts[r.Part] {
 			return nil, bad("part %q is not one of the known parts", r.Part)

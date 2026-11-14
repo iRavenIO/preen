@@ -150,7 +150,7 @@ func build(o Options, s seams) (*Engine, error) {
 		// A fresh process snapshot on every call.
 		e.execOwners = procs.Running
 	}
-	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots, Apps: apps.Build}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots, Apps: apps.Build, EngineExe: engineExe}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
 		Ignored:    store.AllIgnored,
@@ -166,6 +166,8 @@ func build(o Options, s seams) (*Engine, error) {
 		// test build. They are asked fresh on every call.
 		RunningInside: runningInside,
 		AppKnown:      appKnown,
+		InspectBundle: apps.InspectBundle,
+		EngineExe:     engineExe,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
@@ -363,6 +365,8 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 		// A fresh process snapshot on every call, and Launch Services asked again.
 		RunningInside: runningInside,
 		AppKnown:      appKnown,
+		InspectBundle: apps.InspectBundle,
+		EngineExe:     engineExe,
 	})
 	if err != nil {
 		return Outcome{}, err

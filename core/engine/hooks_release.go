@@ -24,3 +24,7 @@ func allowNotReady() bool { return false }
 // appKnown asks Launch Services whether an app with the bundle id is
 // installed anywhere on this Mac.
 func appKnown(id string) (known bool, err error) { return apps.KnownToLaunchServices(id) }
+
+// engineExe says which executable runs the engine. A release build asks the
+// system and nothing can change the answer.
+func engineExe() (string, error) { return realExe() }

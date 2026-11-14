@@ -31,6 +31,13 @@ const (
 	// of the leftovers of apps that are gone.
 	RulePart     = "apps.part"
 	RuleLeftover = "apps.leftover"
+	// MatchBundle is the Match of a bundle item.
+	MatchBundle = "bundle"
+
+	// bundleMark starts the rel of a bundle item, which lies outside the home:
+	// the components after it are the bundle's absolute path. No path below the
+	// home starts with it, so a bundle never collides with a home item.
+	bundleMark = "\x00bundle"
 
 	// leftoverQuietDays is how long nothing inside a leftover may have changed
 	// for it to be offered (design section 5).
@@ -77,7 +84,7 @@ func (r *run) preferencesFolderAllowed(path string) bool {
 }
 
 // itemPathAllowed is the protected-path check of one item. It is the general
-// check for every item, with one branch: an item of the applications module
+// check for every item, with two branches. The first: an item of the applications module
 // that is a preference file. That branch is taken only when all of these hold:
 // the item comes from the app source (ext carries the app fields, which no
 // other source sets), its rule is one of the two applications rules, its part
@@ -91,6 +98,16 @@ func (r *run) itemPathAllowed(e catalogue.Entry, ext *listedExt, rel []string, f
 		len(rel) == 3 && rel[0] == "Library" && rel[1] == "Preferences" {
 		return paths.CheckPreference(full).Allowed
 	}
+	// An app bundle lies outside the home, where the general check refuses
+	// everything. The same keying as above: the app fields, the bundle rule, the
+	// part bundle, the module, and a rel that starts with bundleMark. The answer
+	// is paths.CheckBundle's, except that a bundle that sits on another device is
+	// still listed, blocked as other-device, so the person is told why.
+	if ext != nil && ext.app != nil && ext.app.part == catalogue.PartBundle &&
+		e.Module == appsModule && e.ID == apps.RuleBundle && len(rel) > 1 && rel[0] == bundleMark {
+		v := paths.CheckBundle(full)
+		return v.Allowed || (v.Reason == paths.ReasonOtherDevice && ext.app.blocked == BlockedOtherDevice)
+	}
 	return r.checker.Check(full).Allowed
 }
 
@@ -99,15 +116,37 @@ type appFields struct {
 	key, app, name, part, match, holds string
 	keys                               []string
 	shared                             bool
+	// blocked and blockedBy are the reason a bundle cannot be removed by this
+	// program alone, for display. lastOpened is the date the index has for a
+	// bundle.
+	blocked, blockedBy string
+	lastOpened         time.Time
+}
+
+func (f *appFields) isBundle() bool { return f.part == catalogue.PartBundle }
+
+// finish sets what is known only after the owner check: whether a bundle is
+// ticked with its app, and its last-used date. The date of a bundle is the one
+// the index has, and zero when the system has none. The newest time inside the
+// bundle says nothing about when the app was opened.
+func (f *appFields) finish(it *Item) {
+	if !f.isBundle() {
+		return
+	}
+	it.AppDefault = it.Blocked == "" && !it.Partial
+	it.LastUsed = f.lastOpened
 }
 
 func (f *appFields) apply(it *Item) {
 	it.AppKey, it.App, it.AppName = f.key, f.app, f.name
 	it.AppKeys = append([]string(nil), f.keys...)
 	it.Part, it.Match, it.Holds = f.part, f.match, f.holds
+	if f.blocked != "" {
+		it.Blocked, it.BlockedBy = f.blocked, f.blockedBy
+	}
 	// A very large item is never-auto, whatever else is true of it. Another
-	// reason it is held stays as it is.
-	if it.SizeOnDisk >= largeItemBytes {
+	// reason it is held stays as it is. A bundle is not held for its size.
+	if it.SizeOnDisk >= largeItemBytes && !f.isBundle() {
 		it.Risk = catalogue.RiskNeverAuto
 		if it.Holds == "" {
 			it.Holds = HoldsLarge
@@ -116,7 +155,7 @@ func (f *appFields) apply(it *Item) {
 	// Nothing in this module is ticked for the person. An item that is ticked
 	// with its app is a different thing, and says so in AppDefault.
 	it.Preselected = false
-	it.AppDefault = (f.match == apps.MatchID || f.match == apps.MatchContainer) &&
+	it.AppDefault = !f.isBundle() && (f.match == apps.MatchID || f.match == apps.MatchContainer) &&
 		it.Risk == catalogue.RiskReview && it.Holds == "" && !f.shared && !it.Partial
 }
 
@@ -315,6 +354,146 @@ func (r *run) scanApps() error {
 		r.addNote(RuleNote{RuleID: RuleLeftover, Path: r.locPath(l.rel), Reason: ReasonTooRecent,
 			Detail: fmt.Sprintf("%d held back: something inside changed in the last %d days, or could not be read in full",
 				held[l.loc.Location], leftoverQuietDays)})
+	}
+	return r.scanBundles(list, carried)
+}
+
+// bundleBlock says why an app bundle cannot be removed by this program alone,
+// and a short text for the person, or "" when nothing stands in the way of the
+// index's facts. exe is the engine's own executable, or "". The order is the
+// one plan.BundleVerdict uses: no id, an Apple id, Preen's own id, the bundle
+// that holds the engine, needs an administrator (owner, folder, daemon), a
+// system extension, another device. The plan and the executor decide again;
+// this is for display.
+func bundleBlock(a apps.App, otherDevice bool, exe string) (reason, by string) {
+	switch {
+	case a.BundleID == "":
+		return BlockedNoID, "the app has no bundle id"
+	case strings.HasPrefix(strings.ToLower(a.BundleID), "com.apple."):
+		return BlockedApple, "an Apple app"
+	case strings.EqualFold(a.BundleID, apps.PreenID):
+		return BlockedProtected, "Preen's own app"
+	case apps.HoldsEngine(a.Path, exe):
+		return BlockedProtected, "the app holds the program that is running this engine"
+	case !a.OwnedByUser:
+		return BlockedNeedsAdmin, "the app is not owned by you"
+	case !a.ParentWritable:
+		return BlockedNeedsAdmin, "the folder that holds the app is not writable by you"
+	case a.HasDaemon:
+		return BlockedNeedsAdmin, "the app holds a launch daemon or a privileged helper"
+	case a.SystemExtension:
+		return BlockedSystemExtension, "the app holds a system extension"
+	case otherDevice:
+		return BlockedOtherDevice, "the app is on another volume than its folder"
+	}
+	return "", ""
+}
+
+// scanBundles offers the app bundles of the index: one item for each app that
+// may be offered, is not Apple's system app and was not reached through a link.
+// The bundle is measured and identified through a handle of its parent folder,
+// opened with no link allowed. Its path is checked by paths.CheckBundle, in
+// itemPathAllowed, and a bundle that check refuses is not offered; one note
+// counts those with their reasons.
+func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
+	handles := map[string]*fsx.Dir{}
+	devs := map[string]uint64{}
+	defer func() {
+		for _, d := range handles {
+			if d != nil {
+				d.Close()
+			}
+		}
+	}()
+	refused := map[string]int{}
+	exe := ""
+	if r.sc.EngineExe != nil {
+		if x, err := r.sc.EngineExe(); err == nil {
+			exe = x
+		}
+	}
+	for pos, a := range list {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		if !a.Offerable || a.System || a.FromLink {
+			continue
+		}
+		parent, name := filepath.Dir(a.Path), filepath.Base(a.Path)
+		dir, ok := handles[parent]
+		if !ok {
+			d, err := fsx.OpenRoot(parent)
+			if err == nil {
+				if got, perr := d.Path(); perr != nil || got != parent {
+					d.Close()
+					err = errors.New("moved")
+				}
+			}
+			if err != nil {
+				refused["the folder cannot be opened"]++
+				handles[parent] = nil
+				continue
+			}
+			if id, ierr := d.Identity(); ierr == nil {
+				devs[parent] = id.Dev
+			}
+			handles[parent], dir = d, d
+		}
+		if dir == nil {
+			refused["the folder cannot be opened"]++
+			continue
+		}
+		id, st, err := dir.Lstat(name)
+		if err != nil || id.Type != unix.S_IFDIR {
+			refused["the bundle is gone or is not a folder"]++
+			continue
+		}
+		if id.Dev != a.Identity.Dev || id.Ino != a.Identity.Ino {
+			refused["the bundle changed since the index"]++
+			continue
+		}
+		otherDev := a.Dev != a.RootDev || id.Dev != devs[parent]
+		reason, by := bundleBlock(a, otherDev, exe)
+		owners, protected := r.ownersOf([]int{pos}, list, carried)
+		f := &appFields{
+			key: appKey(r.sess.id, pos), app: a.BundleID, name: appName(a),
+			part: catalogue.PartBundle, match: MatchBundle,
+			blocked: reason, blockedBy: by, lastOpened: a.LastOpened,
+		}
+		risk := catalogue.RiskReview
+		if protected {
+			risk = catalogue.RiskNeverAuto
+		}
+		full := filepath.Join(parent, name)
+		rel := append([]string{bundleMark}, strings.Split(strings.TrimPrefix(full, "/"), "/")...)
+		e := appEntry(apps.RuleBundle, GroupInstalledApps, name, risk, unix.S_IFDIR)
+		ext := &listedExt{label: f.name, owners: owners, app: f}
+		// The path check decides in itemPathAllowed. It is asked here as well so
+		// that the refusals can be counted in one note.
+		if v := paths.CheckBundle(full); !v.Allowed && !(v.Reason == paths.ReasonOtherDevice && reason == BlockedOtherDevice) {
+			refused[string(v.Reason)]++
+			continue
+		}
+		// The device of the folder is the one the item is allowed on: a bundle
+		// on another device is listed blocked, not dropped.
+		if err := r.itemExt(e, dir, id.Dev, rel, id, st, ext); err != nil {
+			return err
+		}
+	}
+	if len(refused) > 0 {
+		var parts []string
+		total := 0
+		var ks []string
+		for k := range refused {
+			ks = append(ks, k)
+		}
+		sort.Strings(ks)
+		for _, k := range ks {
+			parts = append(parts, fmt.Sprintf("%s (%d)", k, refused[k]))
+			total += refused[k]
+		}
+		r.addNote(RuleNote{RuleID: apps.RuleBundle, Reason: ReasonBundleRefused,
+			Detail: shorten(fmt.Sprintf("%d bundles not offered: %s", total, strings.Join(parts, "; ")))})
 	}
 	return nil
 }
@@ -565,21 +744,52 @@ func (r *run) offerPart(l *appLocation, p apps.Part, list []apps.App, carried ma
 		return nil // gone or changed since the listing; a preference is a regular file
 	}
 	f := &appFields{part: p.Part, match: p.Match, shared: p.Shared || len(p.Apps) > 1}
-	var owners []string
+	owners, protected := r.ownersOf(p.Apps, list, carried)
+	if f.shared {
+		for _, pos := range p.Apps {
+			f.keys = append(f.keys, appKey(r.sess.id, pos))
+		}
+		f.app, f.name = p.ID, r.namesOf(p, list)
+	} else {
+		a := p.Apps[0]
+		// A preference file is the app's own only when it is named for the app's
+		// own id; a file named for a nested id is not offered, as the plan would
+		// refuse it.
+		if p.Part == catalogue.PartPreferences && !strings.EqualFold(p.ID, list[a].BundleID) {
+			return nil
+		}
+		f.key = appKey(r.sess.id, a)
+		f.app, f.name = list[a].BundleID, appName(list[a])
+	}
+	holds, never := r.holdsOf(rel, l, p.Name, p.Part == catalogue.PartContainer)
+	f.holds = holds
+	risk := catalogue.RiskReview
+	if protected || never {
+		risk = catalogue.RiskNeverAuto
+	}
+	e := appEntry(RulePart, GroupInstalledApps, p.Name, risk, id.Type)
+	ext := &listedExt{label: f.name, owners: owners, app: f}
+	return r.itemExt(e, l.dir, l.dev, rel, id, st, ext)
+}
+
+// ownersOf gives the owners of the items of the apps at the given positions of
+// the index, and whether one of them is a protected kind of app. The app's own
+// id always owns its parts. A nested id does only when it can be a bundle id,
+// is not one that many apps ship, and no other bundle carries it: the framework
+// or helper of another app that runs must not hold this one back.
+func (r *run) ownersOf(positions []int, list []apps.App, carried map[string]int) (owners []string, protected bool) {
 	seen := map[string]bool{}
+	// Not nil even when empty: an app with no id has no owners, and must not get
+	// the owner guessed from its file name.
+	owners = []string{}
 	addOwner := func(o string) {
 		if k := strings.ToLower(o); !seen[k] {
 			seen[k] = true
 			owners = append(owners, o)
 		}
 	}
-	protected := false
-	for _, pos := range p.Apps {
+	for _, pos := range positions {
 		a := list[pos]
-		// The app's own id always owns its parts. A nested id does only when it
-		// can be a bundle id, is not one that many apps ship, and no other
-		// bundle carries it: the framework or helper of another app that runs
-		// must not hold this one back.
 		if bundleLike.MatchString(a.BundleID) {
 			addOwner(a.BundleID)
 		}
@@ -597,25 +807,7 @@ func (r *run) offerPart(l *appLocation, p apps.Part, list []apps.App, carried ma
 			}
 		}
 	}
-	if f.shared {
-		for _, pos := range p.Apps {
-			f.keys = append(f.keys, appKey(r.sess.id, pos))
-		}
-		f.app, f.name = p.ID, r.namesOf(p, list)
-	} else {
-		a := p.Apps[0]
-		f.key = appKey(r.sess.id, a)
-		f.app, f.name = list[a].BundleID, appName(list[a])
-	}
-	holds, never := r.holdsOf(rel, l, p.Name, p.Part == catalogue.PartContainer)
-	f.holds = holds
-	risk := catalogue.RiskReview
-	if protected || never {
-		risk = catalogue.RiskNeverAuto
-	}
-	e := appEntry(RulePart, GroupInstalledApps, p.Name, risk, id.Type)
-	ext := &listedExt{label: f.name, owners: owners, app: f}
-	return r.itemExt(e, l.dir, l.dev, rel, id, st, ext)
+	return owners, protected
 }
 
 // namesOf joins the names of the apps that claim a part, without repeats.

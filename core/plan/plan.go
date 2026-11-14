@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
@@ -135,6 +136,11 @@ type Deps struct {
 	// fails, never passed.
 	RunningInside func(dir string) (who string, running bool, err error)
 	AppKnown      func(id string) (known bool, err error)
+	// InspectBundle looks at an app bundle through handles (apps.InspectBundle),
+	// and EngineExe says which executable runs the engine, resolved. A bundle
+	// item is refused when either is missing or fails.
+	InspectBundle func(path string) (apps.BundleFacts, error)
+	EngineExe     func() (string, error)
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -260,6 +266,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	}
 	pl := &Plan{ID: id, Session: req.Session, Created: now}
 	st := &makeState{}
+	stops := appStops{}
 	for _, f := range list {
 		if !f.ok {
 			pl.Rejected = append(pl.Rejected, Rejected{ItemID: f.id, Reason: ReasonUnknownItem,
@@ -269,10 +276,12 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id], st)
 		if rej != nil {
 			pl.Rejected = append(pl.Rejected, *rej)
+			stops.note(f.item, *rej)
 			continue
 		}
 		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act})
 	}
+	stops.dropBundles(pl)
 	dropShared(pl)
 	pl.Accepted = RunOrder(pl.Accepted)
 
@@ -314,16 +323,33 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		return rej(ReasonPolicy, "unknown risk %q", it.Risk)
 	}
 
-	// An item of the applications module only ever goes to the Trash.
+	// An item of the applications module only ever goes to the Trash, and no
+	// item claims to be a kind it may not be.
+	if why := KindGuard(it); why != "" {
+		return rej(ReasonPolicy, "%s", why)
+	}
 	if IsAppItem(it) {
-		if why := appPolicy(it, act); why != "" {
+		if why := AppPolicy(it, act); why != "" {
 			return rej(ReasonPolicy, "%s", why)
 		}
 	}
 
 	var ent catalogue.Entry
 	var tool catalogue.Tool
-	if act == ActionCommand {
+	switch {
+	case IsBundle(it):
+		// A bundle may lie outside the home, so the general check, which
+		// refuses everything there, is replaced by the bundle's own.
+		if r, detail := p.bundleChecks(it); r != "" {
+			return rej(r, "%s", detail)
+		}
+	case IsPreference(it):
+		// One preference file is allowed inside a folder the general check
+		// protects as a whole.
+		if r, detail := p.preferenceChecks(it, st); r != "" {
+			return rej(r, "%s", detail)
+		}
+	case act == ActionCommand:
 		if it.ToolRefuses {
 			return rej(ReasonPolicy, "the tool says it cannot remove this")
 		}
@@ -338,8 +364,10 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		if _, why := CommandPath(c, ent, it.Path, h); why != "" {
 			return rej(ReasonProtected, "%s", why)
 		}
-	} else if v := c.Check(it.Path); !v.Allowed {
-		return rej(ReasonProtected, "%s (%s)", v.Reason, v.Protected)
+	default:
+		if v := c.Check(it.Path); !v.Allowed {
+			return rej(ReasonProtected, "%s (%s)", v.Reason, v.Protected)
+		}
 	}
 
 	// A build folder found by searching must pass the path rules of its entry

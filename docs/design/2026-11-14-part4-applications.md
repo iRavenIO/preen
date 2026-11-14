@@ -88,6 +88,9 @@ Order and outcome of a run:
 - A part the plan refused (partial, shared, needs confirmation, ignored, protected) does not stop
   the bundle, but the plan result and the confirmation name each part that will stay behind. An
   uninstall that leaves data is never silent.
+- A requested part that the plan refused because something runs (`owner-running`, or
+  `owner-unknown` when the process list could not be read) does stop the bundle, at plan time and
+  with the same reason: something of that app runs, so the app is not moved.
 - An interrupted run leaves parts in the Trash and the bundle in place. The report says so per
   app: "not uninstalled; its files are in the Trash".
 
@@ -253,6 +256,7 @@ Bundles that are listed and refused, each with its reason:
 | No readable bundle id | `no-id` | Move it to the Trash in Finder |
 | The app, a nested bundle, or anything inside it runs | `owner-running` | Quit what runs; the message names it |
 | On another volume than its root | `other-device` | as before |
+| Apple's (`com.apple.`) in an app root, Preen itself, the bundle that holds the running engine | `protected` | It is listed so that nothing found is hidden, and is never moved |
 
 Their parts in the home can still be removed (that is a reset).
 
@@ -315,7 +319,9 @@ Foundation section 7 stays as it is, with these changes made on purpose:
   other purpose, and exactly one kind of item inside it is allowed. It is a regular file directly
   in that folder, named `<id>.plist`, offered by this module as the `preferences` part of an id
   match or as a leftover, and moved to the Trash. Nothing else in the folder, no folder, no link,
-  nothing under `ByHost`, and never by a pattern of the catalogue. The general path check is not
+  nothing under `ByHost`, and never by a pattern of the catalogue. The id is the app's own
+  bundle id: a file named after a nested id (a helper's) is not offered, which is a known gap in
+  reach. The general path check is not
   changed: a second, separate check answers for this one shape, as for bundles.
 
 Added rules:

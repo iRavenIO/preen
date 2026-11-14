@@ -12,6 +12,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -75,6 +76,9 @@ type appRun struct {
 	sess *scanner.Session
 	// def are the ids of the default parts of the app, by path relative to home.
 	def map[string]string
+	// bundle is the id and path of the app's bundle, when the scanner offers one.
+	bundle     string
+	bundlePath string
 	// name is the id of the part that matches by name only.
 	name string
 	left map[string]string // leftover ids by path relative to home
@@ -100,6 +104,9 @@ func newAppRun(t *testing.T) *appRun {
 		switch {
 		case it.RuleID == scanner.RuleLeftover:
 			r.left[rel] = it.ID
+		case it.Part == "bundle":
+			// The bundle is not one of the default parts of the tests of the parts.
+			r.bundle, r.bundlePath = it.ID, it.Path
 		case it.AppDefault:
 			r.def[rel] = it.ID
 		case it.Match == "name":
@@ -406,4 +413,92 @@ func TestEngineAppsStubIsTheOnlyAnswerForLeftovers(t *testing.T) {
 			t.Fatalf("%+v", p.Rejected)
 		}
 	})
+}
+
+// E: the whole app. Scan, plan the bundle with its parts, dry run (nothing
+// changes in the fake home or the fake /Applications), then a real run: the
+// parts go first, the bundle last, all into the fake Trash.
+func TestEngineUninstallsAnAppWithItsBundle(t *testing.T) {
+	r := newAppRun(t)
+	if r.bundle == "" {
+		t.Fatal("the scanner offers no bundle")
+	}
+	sysRoot, err := paths.SystemRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := append(r.ids(), r.bundle)
+	home, sys := tree(t, r.home), tree(t, sysRoot)
+
+	p := r.plan(ids...)
+	if len(p.Rejected) != 0 || len(p.Accepted) != 4 {
+		t.Fatalf("accepted %d rejected %+v", len(p.Accepted), p.Rejected)
+	}
+	if last := p.Accepted[3].Item; last.ID != r.bundle || last.Part != "bundle" {
+		t.Errorf("the bundle is not last: %+v", last)
+	}
+	res, sum := r.run(p, true)
+	if len(res) != 4 || sum.Trashed != 4 || !sum.DryRun {
+		t.Fatalf("dry run: %+v %+v", res, sum)
+	}
+	sameTree(t, home, tree(t, r.home))
+	sameTree(t, sys, tree(t, sysRoot))
+
+	res, sum = r.run(r.plan(ids...), false)
+	if sum.Trashed != 4 || sum.Failed != 0 || sum.Skipped != 0 {
+		t.Fatalf("real run: %+v %+v", res, sum)
+	}
+	if res[3].ItemID != r.bundle {
+		t.Errorf("the bundle did not go last: %+v", res)
+	}
+	if exists(r.bundlePath) {
+		t.Error("the bundle is still in /Applications")
+	}
+	for _, x := range res {
+		if x.State != executor.Trashed || !strings.HasPrefix(x.TrashedTo, filepath.Join(r.home, ".Trash")+"/") || !exists(x.TrashedTo) {
+			t.Errorf("result %+v", x)
+		}
+	}
+}
+
+// E: with something running from inside a part, the part stays and so does the
+// bundle: it is not uninstalled.
+func TestEngineBundleStaysWhenAPartDoesNotGo(t *testing.T) {
+	r := newAppRun(t)
+	if r.bundle == "" {
+		t.Fatal("the scanner offers no bundle")
+	}
+	ids := append(r.ids(), r.bundle)
+	p := r.plan(ids...)
+	if len(p.Accepted) != 4 {
+		t.Fatalf("%+v", p.Rejected)
+	}
+	support := filepath.Join(r.home, "Library/Application Support/com.acme.foo")
+	defer SetRunningExesForTest([]string{filepath.Join(support, "Updater")})()
+	res, sum := r.run(p, false)
+	if sum.Trashed != 2 || sum.Skipped != 2 {
+		t.Fatalf("%+v %+v", res, sum)
+	}
+	last := res[len(res)-1]
+	if last.ItemID != r.bundle || last.State != executor.Skipped || last.Reason != executor.ReasonAppIncomplete {
+		t.Errorf("bundle result %+v", last)
+	}
+	if !exists(r.bundlePath) || !exists(support) {
+		t.Error("the bundle or the running part was moved")
+	}
+}
+
+// E: the bundle holding the running engine, and Preen's own id, are refused by
+// the plan.
+func TestEngineRefusesTheBundleThatHoldsTheEngine(t *testing.T) {
+	r := newAppRun(t)
+	if r.bundle == "" {
+		t.Fatal("the scanner offers no bundle")
+	}
+	defer SetEngineExeForTest(filepath.Join(r.bundlePath, "Contents", "MacOS", "preen"))()
+	p := r.plan(r.bundle)
+	if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonProtected ||
+		!strings.Contains(p.Rejected[0].Detail, "engine") {
+		t.Fatalf("%+v", p)
+	}
 }
