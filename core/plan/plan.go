@@ -11,6 +11,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -106,8 +108,9 @@ type Deps struct {
 	// OwnerName, when set, gives the name to show for a running owner. It
 	// only words the rejection and never decides anything.
 	OwnerName func(owner string) string
-	// Entry and Tool look up the catalogue entry of an item by rule id and a
-	// tool by id. Without them no command item is accepted.
+	// Entry looks up the catalogue entry of an item by rule id and is
+	// required: New refuses a planner without it. Tool looks up a tool by id;
+	// without it no command item is accepted.
 	Entry func(ruleID string) (catalogue.Entry, bool)
 	Tool  func(id string) (catalogue.Tool, bool)
 	// Resolve vets a tool's binary and Locate asks the tool where its data
@@ -161,6 +164,10 @@ func New(d Deps) (*Planner, error) {
 		return nil, errors.New("plan: no path checker constructor")
 	case d.Now == nil:
 		return nil, errors.New("plan: no clock")
+	case d.Entry == nil:
+		// Without the entry lookup the path rules of found build folders
+		// could not be applied.
+		return nil, errors.New("plan: no entry lookup")
 	}
 	p := &Planner{d: d, plans: map[string]*stored{}}
 	p.session = func(id string) (source, bool) {
@@ -306,6 +313,27 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		}
 	} else if v := c.Check(it.Path); !v.Allowed {
 		return rej(ReasonProtected, "%s (%s)", v.Reason, v.Protected)
+	}
+
+	// A build folder found by searching must pass the path rules of its entry
+	// again, so that a path the scanner should not have offered is refused here.
+	if p.d.Entry != nil {
+		if fe, ok := p.d.Entry(it.RuleID); ok && fe.Found != nil {
+			h, err := st.homeForms()
+			if err != nil {
+				return rej(ReasonProtected, "home folder: %v", err)
+			}
+			var rel []string
+			for _, home := range []string{h.Plain, h.Resolved} {
+				if len(it.Path) > len(home)+1 && it.Path[:len(home)+1] == home+"/" {
+					rel = strings.Split(it.Path[len(home)+1:], "/")
+					break
+				}
+			}
+			if rel == nil || filepath.Clean(it.Path) != it.Path || !catalogue.FoundPathOK(rel) {
+				return rej(ReasonProtected, "a project build folder is never in an app, a package folder, Library, Applications or a tool's hidden folder")
+			}
+		}
 	}
 
 	if ig, rel, hit := IgnoredBy(it.Path, ignored); hit {

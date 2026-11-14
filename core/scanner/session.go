@@ -109,6 +109,15 @@ const (
 	ReasonDuplicate = "duplicate"
 	// ReasonToolRefuses says the tool reports the item as not removable.
 	ReasonToolRefuses = "tool-refuses"
+	// ReasonNoRoots says no folder was named for a search. The note belongs to
+	// the group, and its rule is the group's id.
+	ReasonNoRoots = "no-roots"
+	// ReasonDepthLimit says a search stopped at its depth limit: folders
+	// below it were not looked at. The note's path is the search folder.
+	ReasonDepthLimit = "depth-limit"
+	// ReasonWalkCap says a search stopped at the number of folders it looks
+	// at. The note's path is the search folder.
+	ReasonWalkCap = "walk-cap"
 	// ReasonCheckIncomplete says the stored-twice check of an item stopped
 	// before it had looked at everything.
 	ReasonCheckIncomplete = "check-incomplete"

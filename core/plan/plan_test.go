@@ -136,6 +136,7 @@ func newEnv(t *testing.T, specs ...spec) *env {
 		Owners:     func(o []string) (bool, string, error) { return e.owner(o) },
 		NewChecker: paths.NewChecker,
 		Now:        func() time.Time { return e.now },
+		Entry:      cat.Entry,
 	}
 	e.p, err = New(e.deps)
 	if err != nil {
@@ -668,6 +669,7 @@ func TestNewRejectsNilDependencies(t *testing.T) {
 		"owners":     func(d *Deps) { d.Owners = nil },
 		"newchecker": func(d *Deps) { d.NewChecker = nil },
 		"now":        func(d *Deps) { d.Now = nil },
+		"entry":      func(d *Deps) { d.Entry = nil },
 	} {
 		d := e.deps
 		mut(&d)

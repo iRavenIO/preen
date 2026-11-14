@@ -41,12 +41,22 @@ type listedExt struct {
 	toolRefuses bool
 	// sizes, when set, replace the measured sizes.
 	sizes *sizePair
+	// title, when set, replaces the entry's title.
+	title string
+	// atLeast, when later than the last-used time found, becomes it.
+	atLeast time.Time
+	// idle, when set, keeps the item from being preselected unless its last
+	// use is longer ago than this.
+	idle time.Duration
 }
 
 type sizePair struct{ onDisk, nominal int64 }
 
 func (x *listedExt) apply(it *Item) {
 	it.Label = x.label
+	if x.title != "" {
+		it.Title = x.title
+	}
 	if x.sizes != nil {
 		it.SizeOnDisk, it.NominalSize = x.sizes.onDisk, x.sizes.nominal
 	}

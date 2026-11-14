@@ -65,7 +65,7 @@ func exists(p string) bool {
 // An error event ends any answer.
 var lastEvent = map[string]string{
 	"hello": "hello", "scan": "scan_done", "plan": "plan_ready",
-	"execute": "run_done", "ignore": "ignore", "status": "status",
+	"execute": "run_done", "ignore": "ignore", "roots": "roots", "status": "status",
 }
 
 type golden struct {

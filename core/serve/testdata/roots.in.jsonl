@@ -1,0 +1,26 @@
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"roots","request_id":"2","op":"list","module":"developer"}
+{"type":"roots","request_id":"3","op":"add","module":"developer","path":"$HOME/Sites"}
+{"type":"roots","request_id":"4","op":"add","module":"developer","path":"$HOME/Sites"}
+{"type":"roots","request_id":"5","op":"add","module":"developer","path":"$HOME/Code"}
+{"type":"roots","request_id":"6","op":"list","module":"developer"}
+{"type":"roots","request_id":"7","op":"list","module":"cleanup"}
+# Refused folders and bad requests leave the list as it was.
+{"type":"roots","request_id":"8","op":"add","module":"developer","path":"$HOME/Missing"}
+{"type":"roots","request_id":"9","op":"add","module":"developer","path":"$HOME/file"}
+{"type":"roots","request_id":"10","op":"add","module":"developer","path":"$HOME/link"}
+{"type":"roots","request_id":"11","op":"add","module":"developer","path":"$HOME/.ssh"}
+{"type":"roots","request_id":"12","op":"add","module":"developer","path":"/tmp"}
+{"type":"roots","request_id":"13","op":"add","module":"developer","path":"Sites"}
+{"type":"roots","request_id":"14","op":"add","module":"developer","path":"$HOME/Sites/../Code"}
+{"type":"roots","request_id":"15","op":"frob","module":"developer","path":"$HOME/Sites"}
+{"type":"roots","request_id":"16","op":"list"}
+{"type":"roots","request_id":"17","op":"remove","module":"developer","path":"$HOME/Sites"}
+{"type":"roots","request_id":"18","op":"remove","module":"developer","path":"$HOME/Sites"}
+{"type":"roots","request_id":"19","op":"remove","module":"developer","path":"$HOME/Code"}
+{"type":"roots","request_id":"20","op":"list","module":"developer"}
+{"type":"roots","request_id":"21","op":"add","module":"developer","path":"$HOME"}
+{"type":"roots","request_id":"22","op":"add","module":"developer","path":"$HOME/Library/Caches"}
+{"type":"roots","request_id":"23","op":"add","module":"developer","path":"$HOME/Sites/Ed.app/Contents"}
+{"type":"roots","request_id":"24","op":"add","module":"cleanup","path":"$HOME/Sites"}
+{"type":"roots","request_id":"25","op":"add","module":"developer","path":"$HOME/Documents"}
