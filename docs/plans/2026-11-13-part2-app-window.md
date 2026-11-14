@@ -2,7 +2,14 @@
 
 Date: 2026-11-13
 Design: [../design/2026-11-11-foundation.md](../design/2026-11-11-foundation.md), sections 9, 10, 12
-Status: plan, nothing built
+Status: built (2026-11-14), steps 1 to 7 committed; the real-machine check is partly done
+
+Real-machine check so far (reference Mac, ad hoc build): the app starts its bundled engine, the
+version check passes, the Start and Scanning screens work against the real engine. The scan then
+waited on the macOS prompt for Downloads (design section 16), which is the owner's to answer.
+Results, Review, a dry run and Done in the real window are still to be looked at; they are
+covered by the rendered pictures and the model tests only. No real run from the app has been
+made.
 
 ## Outcome
 

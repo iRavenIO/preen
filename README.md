@@ -4,26 +4,33 @@ Preen is a Mac cleaner with the familiar flow: scan, review what was found, clea
 built for a developer's machine, so it knows about the caches, logs, reports and leftovers
 that pile up there, and it shows every finding with its size instead of hiding anything.
 
-Today it is a command line. A window app is coming and will use the same engine.
+It comes as a window app, `Preen.app`, and as a command line, `preen`. Both use the same
+engine, which holds every rule and does every removal; the window only shows what the engine
+reports and sends what you select.
 
 ## Status
 
-Part 1 is done: the engine and the command line, with the Cleanup module. The window app,
-the root helper for system folders and the menu bar app come in later parts. The design
-is in `docs/design/2026-11-11-foundation.md`.
+Part 1 is done: the engine and the command line, with the Cleanup module. Part 2 adds the
+window app for Cleanup. The Developer, Virtual Machines and AI Models modules are next
+(part 3); the root helper for system folders and the menu bar app come later. The design is in
+`docs/design/`, the plans in `docs/plans/`, and pictures of every window screen in
+`docs/screens/`.
 
 ## Requirements
 
 - macOS
 - Go 1.27
 - Xcode command line tools (`xcode-select --install`), because the engine uses cgo
+- Xcode with Swift 6 for the window app
 
 ## Build
 
 ```
 make build    # universal binary (arm64 and amd64) in build/preen
-make test     # unit tests, run with and without the test tag
-make vet      # go vet, with and without the test tag, and a gofmt check
+make app      # build/Preen.app with the engine inside, signed for this Mac only
+make test     # engine tests with and without the test tag, app tests, source check test
+make vet      # go vet, gofmt, swift build, and a check that the app cannot change files
+make screens  # render every window screen to docs/screens
 ```
 
 ## Commands
@@ -94,10 +101,13 @@ the group shows as `no-access` instead of looking empty, and `preen doctor` says
 folders it could not read.
 
 To grant it: System Settings, Privacy & Security, Full Disk Access, switch on the app
-that runs Preen (the terminal, for the command line), then start that app again.
+that runs Preen (Preen itself for the window app, the terminal for the command line), then
+start that app again. The window app shows this on its first launch and opens the right
+page of System Settings.
 
 Reading `~/Downloads` also makes macOS ask for its own consent when Full Disk Access is
-missing. Preen only looks there when you start a scan.
+missing. Preen only looks there when you start a scan; until you answer, the scan waits, and
+the window says so.
 
 ## Safety
 
