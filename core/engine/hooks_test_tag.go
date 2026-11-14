@@ -13,11 +13,35 @@ import (
 )
 
 var (
-	hookMu      sync.Mutex
-	hookRunning = map[string]string{} // owner -> display name of the app that runs
-	hookFree    func() (int64, error) // nil: free space is not measured
-	hookExes    []string              // executables declared as running, absolute paths
+	hookMu       sync.Mutex
+	hookRunning  = map[string]string{} // owner -> display name of the app that runs
+	hookFree     func() (int64, error) // nil: free space is not measured
+	hookExes     []string              // executables declared as running, absolute paths
+	hookNotReady bool                  // a module that is not ready may be scanned
 )
+
+// SetAllowNotReadyForTest lets Engine.Scan accept a module that is described
+// but not ready, so that a test can scan a module before it is released. The
+// default is that it is refused, as in a release build. It exists only in test
+// builds. The returned function puts the previous setting back.
+func SetAllowNotReadyForTest(allow bool) (restore func()) {
+	hookMu.Lock()
+	prev := hookNotReady
+	hookNotReady = allow
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookNotReady = prev
+		hookMu.Unlock()
+	}
+}
+
+// allowNotReady says whether a module that is not ready may be scanned.
+func allowNotReady() bool {
+	hookMu.Lock()
+	defer hookMu.Unlock()
+	return hookNotReady
+}
 
 // SetFreeForTest sets what the free space of the home volume reads, for every
 // engine built from now on that has no free space seam of its own. The default

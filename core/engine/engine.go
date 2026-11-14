@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/executor"
@@ -149,7 +150,7 @@ func build(o Options, s seams) (*Engine, error) {
 		// A fresh process snapshot on every call.
 		e.execOwners = procs.Running
 	}
-	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots, Apps: apps.Build}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
 		Ignored:    store.AllIgnored,
@@ -200,10 +201,8 @@ func (e *Engine) Session(id string) (*scanner.Session, bool) { return e.sessions
 func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error) {
 	set := map[string]bool{}
 	for _, m := range modules {
-		// A module that is described but not ready is refused like an unknown
-		// one: its entries load and are checked, but nothing is offered yet.
-		if !e.cat.ModuleReady(m) && len(e.cat.Module(m)) > 0 {
-			return nil, fmt.Errorf("%w: %q is not ready yet", scanner.ErrUnknownModule, m)
+		if err := refuseNotReady(e.cat, m); err != nil {
+			return nil, err
 		}
 		set[m] = true
 	}
@@ -235,6 +234,25 @@ func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.I
 		e.sessions.Add(sess)
 	}
 	return sess, err
+}
+
+// refuseNotReady refuses a module that is described but not ready, like an
+// unknown one: its rules load and are checked, but nothing is offered yet. A
+// module with no entries counts as described when the catalogue describes it,
+// which is how the applications module is built. A test build may allow a
+// module that is not ready (see allowNotReady); a release build never does.
+func refuseNotReady(cat *catalogue.Catalogue, module string) error {
+	if cat.ModuleReady(module) || allowNotReady() {
+		return nil
+	}
+	described := len(cat.Module(module)) > 0
+	for _, m := range cat.AllModules() {
+		described = described || m.ID == module
+	}
+	if described {
+		return fmt.Errorf("%w: %q is not ready yet", scanner.ErrUnknownModule, module)
+	}
+	return nil
 }
 
 // Plan checks the requested items and makes a plan. The owners of all its

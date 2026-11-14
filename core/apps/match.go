@@ -87,10 +87,40 @@ type Leftover struct {
 	Protected string
 }
 
+// Why a leftover candidate was held back.
+const (
+	// HeldNoEvidence: no entry of container, scripts or saved-state part
+	// carries the id, so nothing shows the id ever belonged to an app. Command
+	// line tools and libraries leave folders in Application Support, HTTPStorages
+	// and WebKit; the system makes the three evidence locations only for apps and
+	// their extensions.
+	HeldNoEvidence = "no-evidence"
+	// HeldNoIDApp: an installed app without a bundle id has a word of its file
+	// name in the id. Such an app (a game wrapper) cannot be tied to its data by
+	// id, so data that looks like its own is not offered as a leftover.
+	HeldNoIDApp = "no-id-app"
+)
+
+// Held is a leftover candidate that was not offered, and why.
+type Held struct {
+	Location string
+	Name     string
+	ID       string
+	// Reason is HeldNoEvidence or HeldNoIDApp. Detail is the file name of the
+	// app without an id for HeldNoIDApp, empty otherwise.
+	Reason string
+	Detail string
+}
+
 // Result is what Match found.
 type Result struct {
 	Parts     []Part
 	Leftovers []Leftover
+	// HeldBack lists the candidates that passed every leftover rule and were
+	// held back by the evidence rule or the apps-without-id rule, in the same
+	// order as Leftovers. Like Leftovers it is empty when the index is not
+	// complete.
+	HeldBack []Held
 	// LeftoversOff says why the leftover search gives nothing: the reasons the
 	// index is incomplete. Empty when the search ran.
 	LeftoversOff []string
@@ -106,6 +136,43 @@ var (
 )
 
 const appleIDPrefix = "com.apple."
+
+// idWordStop lists the words of an app's file name that never hold a leftover
+// back: filler words of product names that appear in many ids. Only words of at
+// least four characters are used at all, so the short ones here are listed for
+// the reader, not for the code.
+var idWordStop = map[string]bool{
+	"the": true, "and": true, "for": true, "with": true, "game": true, "edition": true,
+	"total": true, "mac": true, "app": true, "pro": true, "lite": true, "free": true,
+	"plus": true, "desktop": true,
+}
+
+// idWords splits a file name into words at anything that is not an ASCII letter
+// or digit, lower-cases them and keeps those of at least four characters that
+// are not on idWordStop.
+func idWords(name string) []string {
+	var words []string
+	var cur []byte
+	flush := func() {
+		if w := string(cur); len(w) >= 4 && !idWordStop[w] {
+			words = append(words, w)
+		}
+		cur = cur[:0]
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case 'a' <= c && c <= 'z', '0' <= c && c <= '9':
+			cur = append(cur, c)
+		case 'A' <= c && c <= 'Z':
+			cur = append(cur, c+'a'-'A')
+		default:
+			flush()
+		}
+	}
+	flush()
+	return words
+}
 
 // foldASCII lower-cases the ASCII letters of s and leaves every other byte
 // alone. The matcher compares with it, never with a Unicode fold: names and
@@ -239,6 +306,12 @@ type matcher struct {
 	// ASCII fold cannot tell. It is a crude guard that can only refuse.
 	reduced   map[string]bool
 	protected []catalogue.ProtectedApp
+	// evidence is the set of folded ids carried by an entry of a location whose
+	// part is container, scripts or saved-state, over every listing given.
+	evidence map[string]bool
+	// noID lists the installed apps that have no bundle id and are not system
+	// apps, with the words of their file names.
+	noID []noIDApp
 	// gone caches the Launch Services and index answers per folded id.
 	// Launch Services compares ids without case, so the answer asked for the
 	// first spelling met serves every later spelling.
@@ -283,6 +356,11 @@ func newMatcher(ix *Index, cat *catalogue.Catalogue) *matcher {
 		m.names[k] = append(m.names[k], pos)
 	}
 	for i, a := range ix.apps {
+		if a.BundleID == "" && !a.System {
+			if w := idWords(a.Name); len(w) > 0 {
+				m.noID = append(m.noID, noIDApp{name: a.Name, words: w})
+			}
+		}
 		addID(a.BundleID, i)
 		for _, n := range a.NestedIDs {
 			addID(n, i)
@@ -368,6 +446,11 @@ func (m *matcher) orphanID(id string) bool {
 	return gone
 }
 
+type noIDApp struct {
+	name  string
+	words []string
+}
+
 type work struct {
 	idx int
 	loc catalogue.AppLocation
@@ -406,7 +489,9 @@ type work struct {
 //   - system and com.apple.* apps: their entries are claimed, so they are never
 //     leftovers and never anyone's name match, but they produce no part.
 //   - leftovers: see Leftover and the conditions of design section 5 that need
-//     no disk, plus three more: the first part of the id is not "group" or a
+//     no disk, then two holds (HeldBack): an id with no evidence of an app, and
+//     an id that holds a word of an installed app's name when that app has no
+//     bundle id. Plus three more: the first part of the id is not "group" or a
 //     team id, the id is not a leading part of an installed id, and an
 //     entry listed twice with different fields is no leftover. They are given
 //     only when the index is complete after the last lookup.
@@ -470,6 +555,22 @@ func Match(ix *Index, cat *catalogue.Catalogue, listings []Listing) Result {
 	})
 
 	m := newMatcher(ix, cat)
+	// Evidence that an id was an app: an entry of the three parts the system
+	// makes only for apps and their extensions. A container counts by its
+	// name's id, never by its metadata id. Entries listed twice with differing
+	// fields are not trusted.
+	m.evidence = map[string]bool{}
+	for _, w := range items {
+		if w.conflict {
+			continue
+		}
+		switch w.loc.Part {
+		case catalogue.PartContainer, catalogue.PartScripts, catalogue.PartSavedState:
+			if id, dir, ok := derive(w.loc, w.c.Name); ok && w.c.kindOK(dir) {
+				m.evidence[foldASCII(id)] = true
+			}
+		}
+	}
 	// An index that is incomplete before the first lookup needs no lookups.
 	search := ix.Complete()
 	for _, w := range items {
@@ -487,13 +588,18 @@ func Match(ix *Index, cat *catalogue.Catalogue, listings []Listing) Result {
 			continue
 		}
 		if lo, ok := m.leftover(w); ok {
-			res.Leftovers = append(res.Leftovers, lo)
+			if h, held := m.holdBack(lo, w); held {
+				res.HeldBack = append(res.HeldBack, h)
+			} else {
+				res.Leftovers = append(res.Leftovers, lo)
+			}
 		}
 	}
 	// Complete is read after the last lookup: a Launch Services failure met by
 	// a later lookup drops every leftover decided so far.
 	if !ix.Complete() {
 		res.Leftovers = nil
+		res.HeldBack = nil
 		res.LeftoversOff = ix.Incomplete()
 	}
 	return res
@@ -610,4 +716,35 @@ func (m *matcher) protectedKind(id string) string {
 		}
 	}
 	return ""
+}
+
+// holdBack applies the two holds to a leftover candidate. The rule about apps
+// without an id is tried first, since it names the app; the evidence rule next.
+func (m *matcher) holdBack(lo Leftover, w work) (Held, bool) {
+	held := Held{Location: lo.Location, Name: lo.Name, ID: lo.ID}
+	ids := []string{lo.ID}
+	if hasForm(w.loc, catalogue.FormContainerMetadata) && w.c.ContainerID != "" {
+		ids = append(ids, w.c.ContainerID)
+	}
+	for _, id := range ids {
+		var squashed []byte
+		for _, b := range []byte(foldASCII(id)) {
+			if 'a' <= b && b <= 'z' || '0' <= b && b <= '9' {
+				squashed = append(squashed, b)
+			}
+		}
+		for _, a := range m.noID {
+			for _, word := range a.words {
+				if strings.Contains(string(squashed), word) {
+					held.Reason, held.Detail = HeldNoIDApp, a.name
+					return held, true
+				}
+			}
+		}
+	}
+	if !m.evidence[foldASCII(lo.ID)] {
+		held.Reason = HeldNoEvidence
+		return held, true
+	}
+	return Held{}, false
 }

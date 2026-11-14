@@ -13,3 +13,7 @@ func hookSeams(*seams) {}
 func runningInside(dir string) (who string, running bool, err error) {
 	return procs.RunningInside(dir)
 }
+
+// allowNotReady is false in a release build: a module that is not ready is
+// refused, with no setting that changes it.
+func allowNotReady() bool { return false }
