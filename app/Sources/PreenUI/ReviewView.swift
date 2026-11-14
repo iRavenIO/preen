@@ -145,6 +145,7 @@ struct ReviewView: View {
 }
 
 struct ItemRow: View {
+    @Environment(\.renderNow) private var renderNow
     @Environment(\.staticRender) private var staticRender
     let model: ModuleModel
     let item: ItemBody
@@ -171,7 +172,7 @@ struct ItemRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(Format.size(item.sizeOnDisk)).font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text).monospacedDigit()
-                Text(Format.relative(item.lastUsed)).font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                Text(Format.relative(item.lastUsed, now: renderNow ?? Date())).font(.system(size: 11)).foregroundStyle(Palette.secondary)
             }
             if staticRender {
                 Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)

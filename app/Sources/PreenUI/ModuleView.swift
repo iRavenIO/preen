@@ -95,12 +95,24 @@ struct ScanningView: View {
                 Text(Format.count(items, "item found", "items found"))
                     .font(.system(size: 16, design: .rounded)).foregroundStyle(Palette.secondary).monospacedDigit()
             }
+            if model.scanLooksStalled {
+                Text("macOS may be asking for permission in a separate window. Answer it to go on, or give Preen Full Disk Access so it does not ask.")
+                    .font(.system(size: 14, design: .rounded)).foregroundStyle(Palette.warn)
+                    .multilineTextAlignment(.center).frame(maxWidth: 440)
+            }
             Button("Stop") { Task { await model.cancel() } }.buttonStyle(PillButtonStyle(prominent: false))
                 .keyboardShortcut(.cancelAction)
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            // Once a second the model compares the clock with the last event.
+            while !Task.isCancelled {
+                model.refreshStall()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 }
 

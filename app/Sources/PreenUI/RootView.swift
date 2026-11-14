@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PreenKit
 
@@ -23,9 +24,14 @@ public struct RootView: View {
             case .failed(let message):
                 LaunchFailedView(message: message) { Task { await app.start() } }
             case .ready:
-                HStack(spacing: 0) {
-                    Sidebar(app: app, plain: plainSidebar)
-                    ModuleHost(app: app)
+                if case .firstLaunch(let unreadable) = app.accessScreen {
+                    FirstLaunchView(unreadable: unreadable, openSettings: FirstLaunchView.openSettings,
+                                    skip: { app.continueWithoutAccess() })
+                } else {
+                    HStack(spacing: 0) {
+                        Sidebar(app: app, plain: plainSidebar)
+                        ModuleHost(app: app)
+                    }
                 }
             }
         }
@@ -33,6 +39,9 @@ public struct RootView: View {
         .preferredColorScheme(.dark)
         .environment(\.staticRender, plainSidebar)
         .task { if autoStart { await app.start() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if app.state == .ready { Task { await app.recheckAccess() } }
+        }
     }
 }
 

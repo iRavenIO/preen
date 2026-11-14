@@ -21,6 +21,9 @@ public final class AppModel {
     public private(set) var access: FullDiskAccess = .unknown
     public private(set) var accessLocations: [StatusLocation] = []
 
+    /// The person chose to go on without Full Disk Access. Kept in memory only.
+    public private(set) var continuedWithoutAccess = false
+
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var watcher: Task<Void, Never>?
@@ -30,6 +33,14 @@ public final class AppModel {
     }
 
     public var selectedModule: ModuleModel? { modules.first { $0.id == selectedModuleID } }
+
+    /// The screen the access state calls for. The view only reads it.
+    public var accessScreen: AccessScreen {
+        AccessGate.screen(access: access, locations: accessLocations, continued: continuedWithoutAccess)
+    }
+
+    /// Hides the first-launch screen until the app is started again.
+    public func continueWithoutAccess() { continuedWithoutAccess = true }
 
     /// Runs hello, builds the modules and asks for the access state.
     public func start() async {
