@@ -13,8 +13,14 @@ import (
 
 const marker = "PREEN_PROCS_TEST_SLEEP"
 
+// ready is what a helper process writes once it runs.
+const ready = "ready\n"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(marker) != "" {
+		// The line is written by the helper's own code, so it comes only after
+		// the system has finished checking the new executable and let it run.
+		os.Stdout.WriteString(ready)
 		time.Sleep(10 * time.Minute)
 		return
 	}
@@ -74,6 +80,10 @@ func start(t *testing.T, exe string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(exe)
 	cmd.Env = append(os.Environ(), marker+"=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +91,14 @@ func start(t *testing.T, exe string) *exec.Cmd {
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
+	// Wait until the helper itself runs. While the system still checks a new
+	// executable, the process is listed but can be ended by that check when a
+	// test renames or removes its files, which looks like a process that is
+	// not matched.
+	got := make([]byte, len(ready))
+	if _, err := io.ReadFull(out, got); err != nil || string(got) != ready {
+		t.Fatalf("helper did not start: %q, %v", got, err)
+	}
 	return cmd
 }
 
