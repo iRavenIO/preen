@@ -451,6 +451,13 @@ func TestMatchTable(t *testing.T) {
 				"HTTPStorages/com.gone.thing.binarycookies web-data com.gone.thing",
 				"WebKit/com.gone.thing web-data com.gone.thing",
 			},
+			// Launch Services is asked last, so an id that only Launch Services
+			// knows and that has no evidence is reported as held back (not
+			// offered either way) and costs no lookup.
+			held: []string{
+				"Application Support/com.known.byls com.known.byls no-evidence",
+				"Application Support/com.lsknown.suite.sub com.lsknown.suite.sub no-evidence",
+			},
 		},
 		{
 			// Case of the name, of the suffix, hidden entries, and a file where
@@ -995,5 +1002,56 @@ func TestIsPrefixOfInstalled(t *testing.T) {
 		if got := ix.IsPrefixOfInstalled(id); got != want {
 			t.Errorf("IsPrefixOfInstalled(%q) = %v, want %v", id, got, want)
 		}
+	}
+}
+
+// Launch Services is asked last: names without evidence cost no lookup, and an
+// id with evidence costs what it always did (Installed for the id, then the
+// leading part com.gone for HasPrefixOwner), once however many entries carry it.
+func TestLaunchServicesAskedLast(t *testing.T) {
+	e := newMenv(t)
+	e.f.app(e.f.apps, "Google Chrome.app", "com.google.Chrome")
+	var calls int32
+	t.Cleanup(SetLaunchServicesForTest(func(id string) (bool, error) {
+		if id != probeID {
+			atomic.AddInt32(&calls, 1)
+		}
+		return id == probeID, nil
+	}))
+	ix := e.f.build()
+	var names []string
+	for i := 0; i < 5000; i++ {
+		names = append(names, fmt.Sprintf("com.bulk.n%04d", i))
+	}
+	res := Match(ix, e.cat, []Listing{e.list("Application Support", dirs(names...))})
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Errorf("%d Launch Services lookups for 5000 names without evidence", n)
+	}
+	if len(res.Leftovers) != 0 || len(res.HeldBack) != 5000 || len(res.LeftoversOff) != 0 {
+		t.Errorf("leftovers %d, held back %d, off %v", len(res.Leftovers), len(res.HeldBack), res.LeftoversOff)
+	}
+	for _, h := range res.HeldBack {
+		if h.Reason != HeldNoEvidence {
+			t.Fatalf("%+v", h)
+		}
+	}
+
+	// An id with evidence, among the same 5000 names: two lookups, however
+	// many entries carry it.
+	res = Match(ix, e.cat, []Listing{
+		e.list("Application Support", dirs(names...), dirs("com.gone.thing")),
+		e.list("Containers", dirs("com.gone.thing")),
+		e.list("WebKit", dirs("com.gone.thing")),
+	})
+	if n := atomic.LoadInt32(&calls); n != 2 {
+		t.Errorf("%d lookups for one id with evidence, want 2 (the id and its leading part)", n)
+	}
+	same(t, "leftovers", leftLines(res), []string{
+		"Application Support/com.gone.thing support com.gone.thing",
+		"Containers/com.gone.thing container com.gone.thing",
+		"WebKit/com.gone.thing web-data com.gone.thing",
+	})
+	if len(res.HeldBack) != 5000 {
+		t.Errorf("held back %d", len(res.HeldBack))
 	}
 }

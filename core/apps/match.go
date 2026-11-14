@@ -413,11 +413,13 @@ func (m *matcher) idPart(loc catalogue.AppLocation, name, id, kind string, carri
 	return p, true
 }
 
-// orphanID is the leftover test for one id, without the shape of the entry:
-// the id has at least three parts of bundle id shape, no app claims it, the
-// catalogue does not exclude it, and neither the index, a running program nor
-// Launch Services knows it or an owner that is its leading part.
-func (m *matcher) orphanID(id string) bool {
+// cheapOrphan is the part of the leftover test for one id that costs nothing:
+// the id has at least three parts of bundle id shape, is not Apple's, a group
+// or a team id, is not on the catalogue's lists, no app claims it, the index
+// does not hold it or an owner that is its leading part, and it is not a
+// leading part of an installed id. Launch Services is not asked here: that is
+// goneID, which runs last, only for an id that passed everything else.
+func (m *matcher) cheapOrphan(id string) bool {
 	switch {
 	case !leftoverIDRE.MatchString(id) || idParts(id) < 3,
 		isApple(id),
@@ -427,12 +429,38 @@ func (m *matcher) orphanID(id string) bool {
 		len(m.ids[foldASCII(id)]) > 0:
 		return false
 	}
+	if m.indexOwns(id) {
+		return false
+	}
 	// An id that is a leading part of an installed id (com.foo.bar while
 	// com.foo.bar.helper is installed) is shared vendor data. Launch Services
 	// cannot answer this direction, so the index is asked.
-	if m.ix.IsPrefixOfInstalled(id) {
-		return false
+	return !m.ix.IsPrefixOfInstalled(id)
+}
+
+// indexOwns is the part of Index.Installed and Index.HasPrefixOwner that needs
+// no Launch Services: the id, or a leading part of it that ends at a dot, is a
+// bundle id, a nested id or the id of a running program.
+func (m *matcher) indexOwns(id string) bool {
+	if _, ok := m.ix.owned[foldASCII(id)]; ok {
+		return true
 	}
+	for i := len(id) - 1; i > 0; i-- {
+		if id[i] == '.' {
+			if _, ok := m.ix.owned[foldASCII(id[:i])]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// goneID asks the index and Launch Services whether nothing installed has the
+// id or a leading part of it. It is the only place that asks Launch Services,
+// and it is asked last, so that the many names that fail a cheap test cost
+// nothing. The answer is cached per folded id. Complete() is read by the caller
+// after the last lookup.
+func (m *matcher) goneID(id string) bool {
 	k := foldASCII(id)
 	gone, ok := m.gone[k]
 	if !ok {
@@ -587,9 +615,9 @@ func Match(ix *Index, cat *catalogue.Catalogue, listings []Listing) Result {
 		if claimed || !search || !w.loc.Leftovers || w.c.ContainerErr {
 			continue
 		}
-		if lo, ok := m.leftover(w); ok {
-			if h, held := m.holdBack(lo, w); held {
-				res.HeldBack = append(res.HeldBack, h)
+		if lo, h, ok := m.leftover(w); ok {
+			if h != nil {
+				res.HeldBack = append(res.HeldBack, *h)
 			} else {
 				res.Leftovers = append(res.Leftovers, lo)
 			}
@@ -679,29 +707,47 @@ func (m *matcher) one(w work) (part *Part, claimed bool) {
 	return nil, false
 }
 
-// leftover applies the rules of design section 5 that need no disk to an
-// entry no app claims. The location's leftover flag and the index's
-// completeness are checked by the caller.
-func (m *matcher) leftover(w work) (Leftover, bool) {
+// leftover decides an entry no app claims. The location's leftover flag and the
+// index's completeness are checked by the caller. The tests run from the
+// cheapest to the dearest, and Launch Services is asked last, only for an id
+// that passed all the others:
+//
+//  1. the cheap tests (cheapOrphan) on the name's id and, for a container, on
+//     the id its metadata names;
+//  2. the two holds, the apps without an id first (it names the app) and the
+//     evidence rule next; an entry that fails one is returned as held back;
+//  3. Launch Services and the index (goneID) for the name's id and, for a
+//     container, the metadata id.
+//
+// It returns the leftover and, when it was held back, the Held record.
+// Because a held-back entry is not asked about, it may be an id that Launch
+// Services knows as installed; it is not offered either way.
+func (m *matcher) leftover(w work) (Leftover, *Held, bool) {
 	c := w.c
 	id, dir, ok := derive(w.loc, c.Name)
-	if !ok || !c.kindOK(dir) || !m.orphanID(id) {
-		return Leftover{}, false
+	if !ok || !c.kindOK(dir) || !m.cheapOrphan(id) {
+		return Leftover{}, nil, false
 	}
-	protected := m.protectedKind(id)
 	// A container is a leftover only when the id its metadata names passes the
 	// same tests as its name.
+	cid := ""
 	if hasForm(w.loc, catalogue.FormContainerMetadata) && c.ContainerID != "" {
-		if !m.orphanID(c.ContainerID) {
-			return Leftover{}, false
-		}
-		if protected == "" {
-			protected = m.protectedKind(c.ContainerID)
+		cid = c.ContainerID
+		if !m.cheapOrphan(cid) {
+			return Leftover{}, nil, false
 		}
 	}
-	return Leftover{
-		Location: w.loc.Location, Name: c.Name, Part: w.loc.Part, ID: id, Protected: protected,
-	}, true
+	lo := Leftover{Location: w.loc.Location, Name: c.Name, Part: w.loc.Part, ID: id, Protected: m.protectedKind(id)}
+	if lo.Protected == "" && cid != "" {
+		lo.Protected = m.protectedKind(cid)
+	}
+	if h, held := m.holdBack(lo, cid); held {
+		return lo, &h, true
+	}
+	if !m.goneID(id) || (cid != "" && !m.goneID(cid)) {
+		return Leftover{}, nil, false
+	}
+	return lo, nil, true
 }
 
 // protectedKind gives the protected kind of an id: the id is a protected id, or
@@ -718,13 +764,15 @@ func (m *matcher) protectedKind(id string) string {
 	return ""
 }
 
-// holdBack applies the two holds to a leftover candidate. The rule about apps
-// without an id is tried first, since it names the app; the evidence rule next.
-func (m *matcher) holdBack(lo Leftover, w work) (Held, bool) {
+// holdBack applies the two holds to a leftover candidate. The precedence is
+// fixed: the rule about apps without an id is tried first, since it names the
+// app, and the evidence rule next, so an entry that fails both is reported as
+// no-id-app. containerID is the id a container's metadata names, or empty.
+func (m *matcher) holdBack(lo Leftover, containerID string) (Held, bool) {
 	held := Held{Location: lo.Location, Name: lo.Name, ID: lo.ID}
 	ids := []string{lo.ID}
-	if hasForm(w.loc, catalogue.FormContainerMetadata) && w.c.ContainerID != "" {
-		ids = append(ids, w.c.ContainerID)
+	if containerID != "" {
+		ids = append(ids, containerID)
 	}
 	for _, id := range ids {
 		var squashed []byte
