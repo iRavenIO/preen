@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Mail
+    part: preferences
+    forms: [{form: id-suffix, suffix: .plist}]

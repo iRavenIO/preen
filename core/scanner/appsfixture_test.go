@@ -192,3 +192,17 @@ func (f *appsFix) evidence(id string) {
 	f.data(rel)
 	f.age(rel, 90)
 }
+
+// pref makes a preference file of the fake home.
+func (f *appsFix) pref(name string) string {
+	f.t.Helper()
+	p := filepath.Join(f.home, "Library/Preferences", name)
+	mkfile(f.t, p, 300)
+	return p
+}
+
+// ageFile gives one file a modification time.
+func (f *appsFix) ageFile(rel string, daysAgo float64) {
+	f.t.Helper()
+	touchAt(f.t, filepath.Join(f.home, rel), appsNow.Add(-time.Duration(daysAgo*24*float64(time.Hour))))
+}

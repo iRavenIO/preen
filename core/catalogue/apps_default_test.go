@@ -3,8 +3,10 @@
 package catalogue
 
 import (
+	"errors"
 	"testing"
 
+	"gitlab.com/koushamad/preen/core/catalogue/cattest"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
@@ -39,12 +41,14 @@ func TestDefaultLoadsAppTables(t *testing.T) {
 		}
 	}
 	locs := c.AppLocations()
-	if len(locs) != 9 {
+	if len(locs) != 10 {
 		t.Fatalf("got %d locations", len(locs))
 	}
 	for _, l := range locs {
-		if l.Part == "preferences" || l.Location == "~/Library/Preferences" {
-			t.Errorf("Preferences is in the table: %+v", l)
+		// Preferences is the one protected folder in the table, and only as the
+		// preferences part.
+		if (l.Part == "preferences") != (l.Location == "~/Library/Preferences") {
+			t.Errorf("the preferences part and folder do not go together: %+v", l)
 		}
 		// Caches and Logs stay with Cleanup.
 		if (l.Part == "caches" || l.Part == "logs" || l.Part == "launch-agent") == l.Leftovers {
@@ -91,6 +95,61 @@ func TestHoldsNeverAutoBuiltIn(t *testing.T) {
 	} {
 		if got := c.HoldsNeverAuto(rel); len(got) != 0 {
 			t.Errorf("HoldsNeverAuto(%q) = %v, want none", rel, got)
+		}
+	}
+}
+
+// The built-in table has the preferences row, loaded against the real
+// protected-path rules, which refuse that folder for everything else.
+func TestDefaultHasThePreferencesRow(t *testing.T) {
+	t.Cleanup(paths.SetRootForTest(t.TempDir()))
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range c.AppLocations() {
+		if l.Location == PreferencesLocation {
+			found = true
+			if l.Part != PartPreferences || !l.Leftovers || len(l.Forms) != 1 ||
+				l.Forms[0] != (AppForm{Kind: FormIDSuffix, Suffix: ".plist"}) {
+				t.Errorf("row: %+v", l)
+			}
+		}
+	}
+	if !found {
+		t.Error("no preferences row")
+	}
+	// The general check still refuses the folder and everything in it.
+	home, _ := paths.Expand("~")
+	for _, p := range []string{home + "/Library/Preferences", home + "/Library/Preferences/com.example.app.plist"} {
+		if paths.Check(p).Allowed || paths.CheckResolved(p).Allowed {
+			t.Errorf("the general check allows %s", p)
+		}
+	}
+}
+
+// No pattern of an ordinary entry may reach into ~/Library/Preferences: the
+// load checks refuse it, however it is written.
+func TestNoEntryMayReachIntoPreferences(t *testing.T) {
+	t.Cleanup(paths.SetRootForTest(t.TempDir()))
+	for _, pat := range []string{
+		"~/Library/Preferences/*",
+		"~/Library/Preferences/com.example.app.plist",
+		"~/Library/Preferences/ByHost/*",
+		"~/Library/Preferences",
+		"~/Library/Pref*/*",
+		"~/Library/*/com.example.app.plist",
+		"~/Library/Preferences/*.plist",
+	} {
+		entry := "- id: bad.prefs\n  module: cleanup\n  group: g\n  title: Bad\n  paths: [\"" + pat + "\"]\n  risk: safe\n  remove: delete\n"
+		c, err := loadDefault(cattest.FS(entry))
+		if c != nil || err == nil {
+			t.Errorf("%s: loaded (%v)", pat, err)
+			continue
+		}
+		if !errors.Is(err, ErrProtected) {
+			t.Errorf("%s: refused with %v, want ErrProtected", pat, err)
 		}
 	}
 }

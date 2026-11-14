@@ -36,7 +36,20 @@ const (
 	PartLogs        = "logs"
 	PartWebData     = "web-data"
 	PartLaunchAgent = "launch-agent"
+	// PartPreferences is an app's preference file. It is allowed in one place
+	// only: PreferencesLocation, with the one form described there.
+	PartPreferences = "preferences"
 )
+
+// PreferencesLocation is the one protected folder a row of the app-locations
+// table may name. ~/Library/Preferences is subtree protected for every other
+// purpose. The row is accepted only when its part is PartPreferences and its
+// forms are exactly one id-suffix form with the suffix ".plist": a regular file
+// directly in the folder named <id>.plist. The loader is not what protects a
+// single file: the scanner, the planner and the executor check each file with
+// paths.CheckPreference. Everything else about the folder stays refused, and
+// no pattern of an ordinary entry may reach into it.
+const PreferencesLocation = "~/Library/Preferences"
 
 // Forms of a name inside a location.
 const (
@@ -50,6 +63,7 @@ var (
 	appParts = map[string]bool{
 		PartSupport: true, PartCaches: true, PartContainer: true, PartScripts: true,
 		PartSavedState: true, PartLogs: true, PartWebData: true, PartLaunchAgent: true,
+		PartPreferences: true,
 	}
 	appForms = map[string]bool{
 		FormID: true, FormName: true, FormIDSuffix: true, FormContainerMetadata: true,
@@ -91,16 +105,18 @@ type appData struct {
 	genericPr []string          // lower case prefixes, each ending in a dot
 }
 
+type rawAppLocation struct {
+	Location  string `yaml:"location"`
+	Part      string `yaml:"part"`
+	Leftovers bool   `yaml:"leftovers"`
+	Forms     []struct {
+		Form   string `yaml:"form"`
+		Suffix string `yaml:"suffix"`
+	} `yaml:"forms"`
+}
+
 type rawAppLocations struct {
-	Locations []struct {
-		Location  string `yaml:"location"`
-		Part      string `yaml:"part"`
-		Leftovers bool   `yaml:"leftovers"`
-		Forms     []struct {
-			Form   string `yaml:"form"`
-			Suffix string `yaml:"suffix"`
-		} `yaml:"forms"`
-	} `yaml:"locations"`
+	Locations []rawAppLocation `yaml:"locations"`
 }
 
 type rawProtectedApps struct {
@@ -180,11 +196,24 @@ func loadAppLocations(fsys fs.FS, opts Options) ([]AppLocation, error) {
 		if err != nil {
 			return nil, bad("%v", err)
 		}
-		if err := opts.CheckParent(exp); err != nil {
-			return nil, bad("%v", err)
-		}
 		if !appParts[r.Part] {
 			return nil, bad("part %q is not one of the known parts", r.Part)
+		}
+		// The single exception to the protected-path check: the preferences row,
+		// compared exactly. The part preferences is allowed nowhere else, and
+		// the folder is allowed with no other part and no other forms. Every
+		// other location goes through the check as before.
+		isPref := loc == PreferencesLocation
+		prefShape := r.Part == PartPreferences && isPreferencesForms(r)
+		switch {
+		case r.Part == PartPreferences && !isPref:
+			return nil, bad("part %s is allowed only for %s", PartPreferences, PreferencesLocation)
+		case isPref && !prefShape:
+			return nil, bad("%s is allowed only with part %s and the one form id-suffix .plist", PreferencesLocation, PartPreferences)
+		case !prefShape:
+			if err := opts.CheckParent(exp); err != nil {
+				return nil, bad("%v", err)
+			}
 		}
 		if len(r.Forms) == 0 {
 			return nil, bad("forms is empty")
@@ -211,6 +240,12 @@ func loadAppLocations(fsys fs.FS, opts Options) ([]AppLocation, error) {
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+// isPreferencesForms reports whether the row's forms are exactly the one the
+// preferences location allows: id-suffix with the suffix ".plist".
+func isPreferencesForms(r rawAppLocation) bool {
+	return len(r.Forms) == 1 && r.Forms[0].Form == FormIDSuffix && r.Forms[0].Suffix == ".plist"
 }
 
 func loadProtectedApps(fsys fs.FS, d *appData) error {

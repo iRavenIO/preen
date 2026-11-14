@@ -1,6 +1,12 @@
 # The places inside the home where an app keeps files, searched one level deep.
 # Each row says which part the files are and which names carry the app's id.
-# The matching rules are code, not data. Preferences is not here on purpose.
+# The matching rules are code, not data.
+# ~/Library/Preferences is subtree protected for every other purpose. The one row
+# below is allowed because the owner agreed to exactly one kind of item in it: a
+# regular file directly in the folder named <id>.plist. The loader accepts the
+# folder only for the part preferences with the one form id-suffix .plist, and
+# the part nowhere else. The scanner, planner and executor check every single
+# file with paths.CheckPreference. No pattern of an ordinary entry may reach in.
 # leftovers is false where Cleanup already offers every entry, and for launch
 # agents, which are never leftovers because a person's own agents look like one.
 locations:
@@ -40,3 +46,7 @@ locations:
     part: launch-agent
     forms: [{form: id-suffix, suffix: .plist}]
     leftovers: false
+  - location: ~/Library/Preferences
+    part: preferences
+    forms: [{form: id-suffix, suffix: .plist}]
+    leftovers: true

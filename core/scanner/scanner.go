@@ -353,6 +353,13 @@ func (r *run) openFolder(e catalogue.Entry, prefix []string, notFound bool) (*fs
 // openFolderFor is openFolder for a source that files its notes under several
 // rule ids: the app source reads one folder for two groups.
 func (r *run) openFolderFor(rules []string, prefix []string, notFound bool) (*fsx.Dir, uint64, bool) {
+	return r.openFolderWith(rules, prefix, notFound, r.ruleFolderAllowed)
+}
+
+// openFolderWith is openFolderFor with the test that vets the opened folder.
+// Only openFolderFor and the one allowance of the applications module (see
+// preferencesFolderAllowed) call it.
+func (r *run) openFolderWith(rules []string, prefix []string, notFound bool, allowed func(path string) bool) (*fsx.Dir, uint64, bool) {
 	note := func(reason string) {
 		for _, id := range rules {
 			r.addNote(RuleNote{RuleID: id, Path: filepath.Join(append([]string{r.plainHome}, prefix...)...), Reason: reason})
@@ -378,7 +385,7 @@ func (r *run) openFolderFor(rules []string, prefix []string, notFound bool) (*fs
 		note(ReasonUnreadable)
 		return nil, 0, false
 	}
-	if !r.ruleFolderAllowed(path) {
+	if !allowed(path) {
 		root.Close()
 		note(ReasonProtected)
 		return nil, 0, false
@@ -599,7 +606,7 @@ func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string,
 		return nil
 	}
 	full := filepath.Join(append([]string{r.plainHome}, rel...)...)
-	if !r.checker.Check(full).Allowed {
+	if !r.itemPathAllowed(e, ext, rel, full) {
 		return nil
 	}
 	if id.Dev != dev {

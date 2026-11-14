@@ -60,7 +60,7 @@ generic:
 func refuseMail() Options {
 	o := allowAll()
 	o.CheckParent = func(p string) error {
-		if strings.Contains(p, "/Library/Mail") {
+		if l := strings.ToLower(p); strings.Contains(l, "/library/mail") || strings.Contains(l, "/library/preferences") {
 			return errors.New("refused: protected")
 		}
 		return nil
@@ -100,6 +100,43 @@ func TestAppTablesLoad(t *testing.T) {
 	locs[2].Forms[0].Suffix = "changed"
 	if again := c.AppLocations(); again[2].Forms[0].Suffix != ".savedState" {
 		t.Error("AppLocations returned shared storage")
+	}
+}
+
+const preferencesRow = `  - location: ~/Library/Preferences
+    part: preferences
+    forms: [{form: id-suffix, suffix: .plist}]
+    leftovers: true
+`
+
+// The preferences row is the one protected location the loader accepts, and
+// only in exactly this shape. The test's CheckParent refuses the folder, as
+// the real one does, so loading it shows the check is skipped for it.
+func TestPreferencesRowIsTheOneException(t *testing.T) {
+	c, err := loadApp(appDesc, goodLocations+preferencesRow, goodProtected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs := c.AppLocations()
+	got := locs[len(locs)-1]
+	want := AppLocation{Location: PreferencesLocation, Part: PartPreferences,
+		Forms: []AppForm{{Kind: FormIDSuffix, Suffix: ".plist"}}, Leftovers: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// The leftover flag is not part of the exception.
+	off := strings.Replace(preferencesRow, "leftovers: true", "leftovers: false", 1)
+	if _, err := loadApp(appDesc, goodLocations+off, goodProtected); err != nil {
+		t.Errorf("leftovers false: %v", err)
+	}
+	// Any other protected location is still refused, with whatever part.
+	for _, loc := range []string{"~/Library/Mail", "~/Library/Preferences/ByHost", "~/Library/preferences"} {
+		for _, part := range []string{"support", "preferences"} {
+			row := "locations:\n  - location: " + loc + "\n    part: " + part + "\n    forms: [{form: id-suffix, suffix: .plist}]\n"
+			if c, err := loadApp(appDesc, row, ""); c != nil || !errors.Is(err, ErrApps) {
+				t.Errorf("%s with part %s: got %v, %v; want a refusal", loc, part, c, err)
+			}
+		}
 	}
 }
 
@@ -206,7 +243,7 @@ func badFixtures(t *testing.T, dir string, n int) []string {
 }
 
 func TestBadAppLocationFiles(t *testing.T) {
-	for _, f := range badFixtures(t, "bad-app-locations", 18) {
+	for _, f := range badFixtures(t, "bad-app-locations", 28) {
 		name := strings.TrimSuffix(filepath.Base(f), ".yaml")
 		t.Run(name, func(t *testing.T) {
 			want := ErrApps

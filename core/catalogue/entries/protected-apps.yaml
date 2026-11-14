@@ -39,6 +39,9 @@ generic:
     - com.github.Electron
     - com.github.Electron.helper
     - com.github.Electron.framework
+    - com.Breakpad.crash_report_sender
+    - com.google.Keystone.Agent
+    - org.sparkle-project.Sparkle.Autoupdate
   prefixes:
     - com.example.
     - com.yourcompany.
