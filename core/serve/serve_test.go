@@ -17,6 +17,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -29,6 +30,11 @@ type fakeEngine struct {
 	execute func(ctx context.Context, id string, dry bool, emit func(executor.Result)) (executor.Summary, error)
 	store   *records.Store
 	cat     *catalogue.Catalogue
+
+	// The memory calls; a nil one answers that the engine has no memory.
+	memSnap func(ctx context.Context) (*memory.Snapshot, error)
+	memQuit func(ctx context.Context, snapshot, row string, force bool) (memory.Result, error)
+	memFree func(ctx context.Context) (memory.FreeResult, error)
 
 	// freeBefore and freeAfter are what a real run reports as measured.
 	freeBefore, freeAfter *int64
@@ -62,6 +68,27 @@ func (f *fakeEngine) dryFlags() []bool {
 	return append([]bool(nil), f.dry...)
 }
 func (f *fakeEngine) Records() *records.Store { return f.store }
+
+func (f *fakeEngine) MemorySnapshot(ctx context.Context) (*memory.Snapshot, error) {
+	if f.memSnap == nil {
+		return nil, errors.New("no memory in this fake")
+	}
+	return f.memSnap(ctx)
+}
+
+func (f *fakeEngine) MemoryQuit(ctx context.Context, snapshot, row string, force bool) (memory.Result, error) {
+	if f.memQuit == nil {
+		return memory.Result{}, errors.New("no memory in this fake")
+	}
+	return f.memQuit(ctx, snapshot, row, force)
+}
+
+func (f *fakeEngine) MemoryFree(ctx context.Context) (memory.FreeResult, error) {
+	if f.memFree == nil {
+		return memory.FreeResult{}, errors.New("no memory in this fake")
+	}
+	return f.memFree(ctx)
+}
 
 // Catalogue is the built-in one, loaded with stub path checks so that no test
 // depends on a home folder.

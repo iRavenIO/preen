@@ -107,6 +107,9 @@ type opts struct {
 	location func(path string) string
 	// stderrTerminal makes the app think stderr is a terminal.
 	stderrTerminal bool
+	// root makes the command line think it runs as root. The default is that
+	// it does not, whoever runs the test.
+	root bool
 }
 
 // runCmd runs preen with a fake home already set, free space and the Full Disk
@@ -119,6 +122,7 @@ func runCmd(t *testing.T, o opts, args ...string) result {
 	a.isTerminal = func(io.Reader) bool { return o.terminal }
 	a.freeSpace = func(string) (int64, int64, error) { return 100_000_000_000, 120_000_000_000, nil }
 	a.probeFDA = func() string { return o.fda }
+	a.isRoot = func() bool { return o.root }
 	if o.stderrTerminal {
 		a.isTerminalOut = func(io.Writer) bool { return true }
 	}

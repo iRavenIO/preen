@@ -404,8 +404,9 @@ func TestLogPrintsQuitAndFreeLines(t *testing.T) {
 		}
 	}
 	for _, f := range []records.FreeRecord{
-		{Time: at, State: records.FreeAsked, Exit: -1},
-		{Time: at, State: records.FreeDone, Exit: 0},
+		{Time: at, State: records.FreeAsked, Exit: -1, FreeBefore: u64(344_064_000), CachedBefore: u64(4_096_000_000)},
+		{Time: at, State: records.FreeDone, Exit: 0, FreeBefore: u64(344_064_000), CachedBefore: u64(4_096_000_000),
+			FreeAfter: u64(376_832_000), CachedAfter: u64(3_000_000_000)},
 		{Time: at, State: records.FreeFailed, Reason: "exit-status", Detail: "the command ended with status 1", Exit: 1},
 	} {
 		if err := st.AppendFree(f); err != nil {
@@ -598,3 +599,5 @@ func TestVisibleReplacesInvisibleCharacters(t *testing.T) {
 		t.Errorf("note: %q", n)
 	}
 }
+
+func u64(v uint64) *uint64 { return &v }

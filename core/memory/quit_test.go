@@ -1381,3 +1381,30 @@ func TestWriteLogRefusesABadResult(t *testing.T) {
 		t.Error("empty name written")
 	}
 }
+
+// The permission to force runs out two minutes after the "still running"
+// result, measured by the stay clock.
+func TestForcePermissionExpires(t *testing.T) {
+	w, snap := newWorld(t)
+	now := time.Now()
+	t.Cleanup(SetStayClockForTest(func() time.Time { return now }))
+	if res := mustQuit(t, snap, notes, false); res.State != StateStillRunning {
+		t.Fatalf("result = %+v", res)
+	}
+	n := len(w.askList())
+	now = now.Add(forceFor + time.Second)
+	res := mustQuit(t, snap, notes, true)
+	wantRefused2(t, res, ReasonForceNotAllowed)
+	if len(w.askList()) != n {
+		t.Errorf("an expired force asked: %v", w.askList())
+	}
+	// Asking normally again gives a new permission.
+	if res := mustQuit(t, snap, notes, false); res.State != StateStillRunning {
+		t.Fatalf("second quit = %+v", res)
+	}
+	now = now.Add(forceFor - time.Second)
+	w.quitsOnAsk = true
+	if res := mustQuit(t, snap, notes, true); res.State != StateQuit {
+		t.Errorf("a force inside the limit = %+v", res)
+	}
+}

@@ -71,6 +71,20 @@ app. That is the person quitting it.
   user). A row that changed is refused and the person sees a fresh list.
 - Every quit and its outcome is written to the operations log.
 
+As built:
+
+- Force Quit is offered only after a Quit that left the app running, and that permission ends
+  two minutes after the result. An app the system reports as not responding is not detected yet,
+  so it goes the same way: Quit first.
+- On the command line `--yes` stands for the yes of a plain quit, so a script can quit a named
+  app. It never stands for the yes of Force Quit, which is always typed at a terminal.
+- The engine keeps the last eight snapshots for two minutes. A quit that names an older one is
+  answered with `unknown-snapshot` and the window shows a fresh list.
+- Under `sudo` the engine's home is the administrator's, so the lines of `sudo preen memory free`
+  go to the administrator's operations log and the command prints that log's path. Nothing is
+  written into the person's home as root. The helper of part 5 is what puts these lines into the
+  person's own log.
+
 ## 4. Free up
 
 `purge` empties the file cache and needs root. It is run only by the helper of part 5, as one of

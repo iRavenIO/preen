@@ -184,12 +184,21 @@ func freeOnce(l FreeLogger, res FreeResult) (FreeResult, error) {
 }
 
 func writeFree(l FreeLogger, state records.FreeState, r FreeResult) error {
-	return l.AppendFree(records.FreeRecord{
+	rec := records.FreeRecord{
 		State:  state,
 		Reason: r.Reason,
 		Detail: r.Detail,
 		Exit:   r.Exit,
-	})
+	}
+	if r.Before != nil {
+		f, c := r.Before.Free, r.Before.Cached
+		rec.FreeBefore, rec.CachedBefore = &f, &c
+	}
+	if r.After != nil {
+		f, c := r.After.Free, r.After.Cached
+		rec.FreeAfter, rec.CachedAfter = &f, &c
+	}
+	return l.AppendFree(rec)
 }
 
 // vetPurge checks the command and every folder above it, without following a

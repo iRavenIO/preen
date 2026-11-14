@@ -89,6 +89,12 @@ var (
 
 const maxStayed = 256
 
+// forceFor is how long after a "still running" result a force of that app is
+// allowed. The age is measured by stayClock, which tests replace.
+const forceFor = 2 * time.Minute
+
+var stayClock = time.Now
+
 func markStayed(k forceKey) {
 	quitMu.Lock()
 	defer quitMu.Unlock()
@@ -103,13 +109,19 @@ func markStayed(k forceKey) {
 		}
 		delete(stayed, oldest)
 	}
-	stayed[k] = time.Now()
+	stayed[k] = stayClock()
 }
 
 func hasStayed(k forceKey) bool {
 	quitMu.Lock()
 	defer quitMu.Unlock()
-	_, ok := stayed[k]
+	at, ok := stayed[k]
+	if ok && stayClock().Sub(at) > forceFor {
+		// The permission has run out: the app must be asked to quit
+		// normally again first.
+		delete(stayed, k)
+		return false
+	}
 	return ok
 }
 

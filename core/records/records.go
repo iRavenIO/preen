@@ -408,14 +408,20 @@ func (s FreeState) valid() bool {
 
 // FreeRecord is the line written for one emptying of the file cache. Exit is
 // the exit status of the command, or -1 when it did not run or ended by a
-// signal.
+// signal. The figures are the free memory and the cached files in bytes, read
+// before and after the command; a figure that was not read is nil and left
+// out of the line, and lines written without them are still read.
 type FreeRecord struct {
-	Time   time.Time `json:"time"`
-	Kind   string    `json:"kind"`
-	State  FreeState `json:"state"`
-	Reason string    `json:"reason"`
-	Detail string    `json:"detail"`
-	Exit   int       `json:"exit"`
+	Time         time.Time `json:"time"`
+	Kind         string    `json:"kind"`
+	State        FreeState `json:"state"`
+	Reason       string    `json:"reason"`
+	Detail       string    `json:"detail"`
+	Exit         int       `json:"exit"`
+	FreeBefore   *uint64   `json:"memory_free_before,omitempty"`
+	CachedBefore *uint64   `json:"cached_before,omitempty"`
+	FreeAfter    *uint64   `json:"memory_free_after,omitempty"`
+	CachedAfter  *uint64   `json:"cached_after,omitempty"`
 }
 
 // Entry is one line of the log: an item record, a run line when Run is set,

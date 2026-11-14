@@ -40,10 +40,13 @@ func TestBinaryVersionAndHelp(t *testing.T) {
 		t.Fatalf("--help: %v", err)
 	}
 	help := string(out)
-	for _, cmd := range []string{"scan", "clean", "rules", "ignore", "log", "doctor", "version"} {
+	for _, cmd := range []string{"scan", "clean", "rules", "ignore", "log", "doctor", "memory", "version"} {
 		if !regexp.MustCompile(`(?m)^\s+` + cmd + `\s`).MatchString(help) {
 			t.Errorf("--help does not list %q", cmd)
 		}
+	}
+	if !strings.Contains(help, "cached files") || !strings.Contains(help, "app memory + wired + compressed") {
+		t.Error("--help does not say how used and cached files are worked out")
 	}
 	// No flag or variable may move the root or the home folder.
 	flagRE := regexp.MustCompile(`(?m)^\s+(-\w, )?--[\w-]+`)

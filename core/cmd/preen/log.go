@@ -121,8 +121,9 @@ func printQuit(w io.Writer, q records.QuitRecord) {
 	fmt.Fprintln(w, logLine(q.Time, "quit", what, q.Reason, q.Detail))
 }
 
-// printFree shows the line of one emptying of the file cache. The log keeps the
-// outcome and the exit status of the command, not the memory figures.
+// printFree shows the line of one emptying of the file cache: what happened
+// and, when the line holds them, the free memory and the cached files before
+// and after. A line written before the figures were kept shows none.
 func printFree(w io.Writer, f records.FreeRecord) {
 	var what string
 	switch f.State {
@@ -140,6 +141,7 @@ func printFree(w io.Writer, f records.FreeRecord) {
 	default:
 		what = string(f.State) + " emptying the file cache"
 	}
+	what += freeFigures(f)
 	fmt.Fprintln(w, logLine(f.Time, "free", what, f.Reason, f.Detail))
 }
 
@@ -156,4 +158,22 @@ func logLine(t time.Time, kind, what, reason, detail string) string {
 		line += ": " + detail
 	}
 	return line
+}
+
+// freeFigures says the figures of a free line, each as "before -> after", or
+// as the one value that was read, with ", " in front. It is empty for a line
+// without figures.
+func freeFigures(f records.FreeRecord) string {
+	one := func(label string, before, after *uint64) string {
+		switch {
+		case before != nil && after != nil:
+			return fmt.Sprintf(", %s %s -> %s", label, formatMem(*before), formatMem(*after))
+		case before != nil:
+			return fmt.Sprintf(", %s %s before", label, formatMem(*before))
+		case after != nil:
+			return fmt.Sprintf(", %s %s after", label, formatMem(*after))
+		}
+		return ""
+	}
+	return one("free memory", f.FreeBefore, f.FreeAfter) + one("cached files", f.CachedBefore, f.CachedAfter)
 }

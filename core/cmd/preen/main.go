@@ -60,6 +60,9 @@ type app struct {
 	// probeLocation reports locReadable, locNotReadable or locNotPresent for
 	// a folder, by opening it for listing.
 	probeLocation func(path string) string
+	// isRoot reports whether the process runs as root, which emptying the file
+	// cache needs.
+	isRoot func() bool
 	// freeSpace returns the free space of the volume that holds path.
 	freeSpace func(path string) (raw, withPurgeable int64, err error)
 	// titles gives a group its display name. It is set once an engine exists.
@@ -105,6 +108,7 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 		isTerminalOut: writerIsTerminal,
 		probeFDA:      access.ProbeFDA,
 		probeLocation: access.ProbeLocation,
+		isRoot:        func() bool { return os.Geteuid() == 0 },
 		freeSpace:     disk.Free,
 		ctx:           context.Background(),
 	}
@@ -142,6 +146,7 @@ func (a *app) root() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "preen",
 		Short:         "A cleaner for developer machines",
+		Long:          "A cleaner for developer machines.\n\nMemory: preen memory shows the figures and the biggest consumers, preen memory quit NAME asks\none app to quit, sudo preen memory free empties the file cache. " + memoryFormulas,
 		Version:       a.version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
