@@ -356,7 +356,7 @@ func TestMemoryFreeNeedsRootAndTriesNothingWithout(t *testing.T) {
 	home := fakeHome(t)
 	m := installMemMac(t, false)
 	r := runCmd(t, opts{}, "memory", "free")
-	if r.code == 0 || r.stdout != "" || !strings.Contains(r.err, "sudo preen memory free") || m.purge != 0 {
+	if r.code != 2 || r.stdout != "" || !strings.Contains(r.err, "sudo preen memory free") || m.purge != 0 {
 		t.Errorf("exit %d: %s %q purge %d", r.code, r.err, r.stdout, m.purge)
 	}
 	if en := logOf(t, home); len(en) != 0 {
@@ -521,5 +521,20 @@ func TestMemoryFreeAsRootSaysWhereTheLogIs(t *testing.T) {
 	}
 	if len(logOf(t, root)) != 2 {
 		t.Errorf("root's log = %+v", logOf(t, root))
+	}
+}
+
+func TestMemoryQuitSaysWhenOnlyAHelperRuns(t *testing.T) {
+	fakeHome(t)
+	m := installMemMac(t, false)
+	helper := memProc(300, "/Applications/Widgety.app/Contents/PlugIns/W.appex/Contents/MacOS/W", 10)
+	t.Cleanup(memory.SetProcessesForTest(func() ([]memory.Process, int, error) { return []memory.Process{helper}, 0, nil }))
+	t.Cleanup(memory.SetBundleIDForTest(func(string) string { return "org.example.widgety" }))
+	r := runCmd(t, opts{}, "memory", "quit", "--yes", "Widgety")
+	if r.code != 2 || !strings.Contains(r.err, "cannot be quit from Preen: the app itself is not running; only a helper of it is") {
+		t.Errorf("exit %d: %s", r.code, r.err)
+	}
+	if a := m.asked(); len(a) != 0 {
+		t.Errorf("asked %v", a)
 	}
 }

@@ -213,3 +213,32 @@ func TestMainProcessIsNotANestedHelper(t *testing.T) {
 		t.Errorf("row = %+v", rows[0])
 	}
 }
+
+// An app whose own process is not running, while a helper inside its bundle
+// is, gets its own reason. Every other cause keeps "unknown".
+func TestHelperOnlyRowHasItsOwnReason(t *testing.T) {
+	const mac = "/Contents/MacOS/"
+	procs := []Process{
+		p(200, "/Applications/Widget.app/Contents/PlugIns/W.appex"+mac+"W", 10),
+		p(201, "/Applications/Helper.app/Contents/Frameworks/H.app"+mac+"H", 10),
+		p(210, "/Applications/Mystery.app"+mac+"M", 10),
+		p(220, "/Applications/NoId.app/Contents/Helpers/Only", 10),
+	}
+	ids := map[string]string{
+		"/Applications/Widget.app":  "org.example.widget",
+		"/Applications/Helper.app":  "org.example.helper",
+		"/Applications/Mystery.app": "org.example.mystery",
+	}
+	kinds := map[int][2]bool{210: {true, false}}
+	rows := buildRows(procs, 16<<30, testEnv(ids, kinds, self{PID: 900}))
+	for key, want := range map[string]string{
+		"/Applications/Widget.app":  WhyHelperOnly,
+		"/Applications/Helper.app":  WhyHelperOnly,
+		"/Applications/Mystery.app": WhyUnknown, // its kind cannot be read
+		"/Applications/NoId.app":    WhyUnknown, // its identifier cannot be read
+	} {
+		if r := rowByKey(t, rows, key); r.Quittable || r.WhyNot != want {
+			t.Errorf("%s: quittable %v why %q; want %q", key, r.Quittable, r.WhyNot, want)
+		}
+	}
+}

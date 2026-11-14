@@ -2,8 +2,8 @@
 
 Date: 2026-11-14
 Design: [../design/2026-11-14-part4-applications.md](../design/2026-11-14-part4-applications.md)
-Status: in progress. Step 1 committed; the design was reviewed and changed after it, so step 1
-gets a follow-up (1b)
+Status: built, steps 1 to 11. Step 10: the module is marked ready. A real uninstall and a real
+reset have not yet been run on the reference Mac; they wait for the owner's yes
 
 ## Outcome
 

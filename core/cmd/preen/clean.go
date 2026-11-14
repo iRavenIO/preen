@@ -53,8 +53,8 @@ type jsonLeftPart struct {
 }
 
 // jsonAppLeft says, for an app whose bundle is in the plan, what happened or
-// would happen to it and what stays behind. Outcome is would-move (dry run),
-// moved or not-uninstalled.
+// would happen to it and what stays behind. Outcome is would-move or
+// would-not-uninstall (dry run), moved or not-uninstalled.
 type jsonAppLeft struct {
 	App              string         `json:"app"`
 	Name             string         `json:"name"`
@@ -73,6 +73,9 @@ type jsonStayInstalled struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
+	// data says whether the app has a part that --reset would take. It is
+	// not part of the JSON.
+	data bool
 }
 
 type jsonSummary struct {
@@ -197,7 +200,7 @@ func newCleanCmd(a *app) *cobra.Command {
 						n.Flag, n.Arg, appLine(n.App), n.App.Why)
 				}
 				for _, b := range res.BlockedApps {
-					fmt.Fprintf(a.stderr, "preen: %s\n", blockedAppText(b))
+					fmt.Fprintf(a.stderr, "preen: %s\n", blockedAppText(b, blockedAppHasResetParts(sess, b)))
 				}
 				for _, c := range res.Conflicts {
 					fmt.Fprintf(a.stderr, "preen: %s is named by both --app and --reset; name it once\n", visible(c))
@@ -252,13 +255,19 @@ func newCleanCmd(a *app) *cobra.Command {
 					}
 					it, _ := sess.Item(id)
 					out.StaysInstalled = append(out.StaysInstalled, jsonStayInstalled{App: it.App, Name: it.AppName,
-						Reason: string(r.Reason), Detail: r.Detail})
+						Reason: string(r.Reason), Detail: r.Detail, data: hasResetParts(sess, it.AppKey)})
 				}
 				if apply && len(out.StaysInstalled) > 0 {
 					for _, si := range out.StaysInstalled {
 						fmt.Fprintf(a.stderr, "preen: %s\n", stayInstalledText(si, false))
 					}
-					fmt.Fprintln(a.stderr, "preen: nothing was run; use --reset to remove only the data of an app")
+					hint := ""
+					for _, si := range out.StaysInstalled {
+						if si.data {
+							hint = "; use --reset to remove only the data of an app"
+						}
+					}
+					fmt.Fprintln(a.stderr, "preen: nothing was run"+hint)
 					return &exitCode{exitUsage, nil}
 				}
 				lbs := staysBehind(sess, ids, p)
@@ -270,9 +279,7 @@ func newCleanCmd(a *app) *cobra.Command {
 						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, r.Detail,
 						r.Args, filepath.Base(r.Binary)})
 				})
-				if apply {
-					settle(lbs, out.Results)
-				}
+				settle(lbs, out.Results, !apply)
 				for _, lb := range lbs {
 					al := jsonAppLeft{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash,
 						Refused: []jsonLeftPart{}, NotSelected: lb.NotSelectedCount, NotSelectedBytes: lb.NotSelectedBytes}
@@ -446,6 +453,13 @@ func (a *app) printStaysBehind(apps []jsonAppLeft, stays []jsonStayInstalled, ap
 			} else {
 				head += "; none of its files were moved"
 			}
+		case "would-not-uninstall":
+			head = fmt.Sprintf("%s would not be uninstalled (%s)", name, al.Reason)
+			if al.InTrash > 0 {
+				head += "; its files would go to the Trash"
+			} else {
+				head += "; none of its files would be moved"
+			}
 		default:
 			head = name + " would move to the Trash"
 		}
@@ -478,6 +492,9 @@ func stayInstalledText(si jsonStayInstalled, dry bool) string {
 	verb, data := "stays", "goes"
 	if dry {
 		verb, data = "would stay", "would go"
+	}
+	if !si.data {
+		return fmt.Sprintf("%s %s installed (%s); nothing of it %s to the Trash", visible(si.Name), verb, why, data)
 	}
 	return fmt.Sprintf("%s %s installed (%s); only its data %s to the Trash", visible(si.Name), verb, why, data)
 }
@@ -512,7 +529,7 @@ func appLine(c plan.AppChoice) string {
 
 // blockedAppText words an --app that is refused because the bundle is blocked
 // or partial.
-func blockedAppText(b plan.BlockedApp) string {
+func blockedAppText(b plan.BlockedApp, hasData bool) string {
 	var why string
 	switch {
 	case b.Blocked != "":
@@ -530,8 +547,37 @@ func blockedAppText(b plan.BlockedApp) string {
 	case b.Partial:
 		why = "partial: part of the bundle could not be read"
 	}
-	return fmt.Sprintf("--app %q: %s cannot be uninstalled (%s), so nothing of it is selected; use --reset to remove only its data",
-		b.Arg, visible(b.Name), why)
+	hint := ""
+	if hasData {
+		hint = "; use --reset to remove only its data"
+	}
+	return fmt.Sprintf("--app %q: %s cannot be uninstalled (%s), so nothing of it is selected%s",
+		b.Arg, visible(b.Name), why, hint)
+}
+
+// hasResetParts says whether the app with this key has at least one part that
+// --reset takes: a default part that is neither the bundle nor a leftover.
+func hasResetParts(sess *scanner.Session, appKey string) bool {
+	if appKey == "" {
+		return false
+	}
+	for _, it := range sess.Items() {
+		if it.AppKey == appKey && plan.IsAppItem(it) && !plan.IsBundle(it) && !plan.IsLeftover(it) && it.AppDefault {
+			return true
+		}
+	}
+	return false
+}
+
+// blockedAppHasResetParts is hasResetParts for the app of a refused --app,
+// found by the path of its bundle.
+func blockedAppHasResetParts(sess *scanner.Session, b plan.BlockedApp) bool {
+	for _, it := range sess.Items() {
+		if plan.IsBundle(it) && it.Path == b.Path {
+			return hasResetParts(sess, it.AppKey)
+		}
+	}
+	return false
 }
 
 func (a *app) printClean(o jsonClean, apply, empty bool) {

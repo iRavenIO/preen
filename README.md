@@ -14,8 +14,14 @@ Part 1 is done: the engine and the command line, with the Cleanup module. Part 2
 window app. Part 3 adds the Developer, Virtual Machines and AI Models modules: Xcode data,
 simulators and their runtimes, package caches, project build folders in the folders you name,
 virtual machine disks and local AI models. Some of these are removed by their own tool's command
-(`xcrun simctl`, `go clean`, `ollama rm`), never by deleting their files. The uninstaller, the
-root helper for system folders and the menu bar app come later. The design is in
+(`xcrun simctl`, `go clean`, `ollama rm`), never by deleting their files.
+
+Part 4 adds the Applications module: uninstall an app with the files it keeps around your home
+folder, remove only an app's data and keep the app (reset), and find the leftovers of apps that
+are gone. Part 6 adds Memory: the memory figures, the biggest consumers, Quit for one named app,
+and emptying the file cache. Both are in the command line and in the window. A real uninstall and
+a real reset, a real quit and the real `purge` have not yet been run on the reference Mac, so treat
+them as new. The root helper for system folders and the menu bar app come later. The design is in
 `docs/design/`, the plans in `docs/plans/`, and pictures of every window screen in
 `docs/screens/`.
 
@@ -99,6 +105,89 @@ Only safe items that were read completely and whose app is not running are prese
 The Trash group empties the Trash for real, so it is only touched when you select it
 (by name or with `--all`). Trash folders on other volumes are not covered yet.
 
+## Applications
+
+```
+preen scan applications                      # installed apps with their parts, then the leftovers
+preen clean applications --app "Name"        # dry run: the app and its default parts to the Trash
+preen clean applications --reset "Name"      # dry run: its default parts only, the app stays
+preen clean applications --group leftovers   # dry run: the leftovers of apps that are gone
+preen clean applications --app "Name" --apply
+```
+
+`--app` and `--reset` take a name, a bundle id or a bundle path, and one app each. A name that
+fits more than one bundle selects nothing and lists them with their paths. `--all` and
+`--group installed-apps` are refused for this module: apps are taken one at a time. Everything is
+a dry run unless you add `--apply`.
+
+### What Applications covers
+
+- Uninstall: the app bundle and the parts Preen can tie to it (support files, caches, the sandbox
+  container, scripts, saved window state, logs, web data, the app's own preference file and its
+  launch agents). Everything goes to the Trash, never a delete. All parts go first and the app
+  last; if a part did not go, the app stays in place and still starts.
+- Reset: the same parts without the app.
+- Leftovers: data of apps that are no longer installed, found by the shape of the app's id and
+  only when something shows that the id belonged to an app. Nothing is preselected, and nothing is
+  offered while the list of installed apps cannot be trusted or when something inside changed in
+  the last 30 days.
+- Last opened and Unused: an app not opened for six months is unused. An app with no last-opened
+  date is never called unused.
+
+What is refused, and why:
+
+- Apple apps and system apps are never uninstalled, and their parts are not offered, because they
+  hold system data.
+- An app that is running is refused until you quit it.
+- An app that needs an administrator (it is not in a folder you can write to), holds a system
+  extension, or has no bundle id cannot be moved by Preen. It is listed with the reason, and you
+  move it in Finder.
+- Password managers, VPNs and similar apps are `never-auto`: each is confirmed on its own.
+- A part that several apps share stays unless every one of those apps is in the same run.
+- A part that holds documents, or something of another module, is ticked on its own, never with
+  its app.
+- A weak match (the folder is only named like the app) is shown but never ticked for you.
+
+Known gaps:
+
+- No administrator work yet: apps in system folders that you cannot write to are listed but not
+  moved, until the root helper arrives.
+- Apps with no last-opened date are never shown as unused.
+- Preference files of an app's helpers, whose id differs from the app's, are not offered.
+- Group containers are not matched yet.
+- The window has the filters All, Unused and Leftovers; the App Store filter of the design is not built yet.
+
+## Memory
+
+```
+preen memory                  # the figures and the biggest consumers
+preen memory --json
+preen memory quit "Name"      # ask one app to quit, after a yes at the terminal
+preen memory quit "Name" --force
+sudo preen memory free        # empty the file cache
+```
+
+### What Memory covers
+
+- Figures: installed memory, used, app, wired, compressed, cached files, free, swap and the
+  memory pressure, worked out from the kernel's counters. "Used" and "cached files" are Preen's
+  own formulas, which the help text states; they are not Apple's definitions.
+- Consumers: every process of yours with its memory footprint, grouped under the app it belongs
+  to, so a browser's helpers are one row. Processes of other users and of root are counted but not
+  listed, and Preen never guesses their size.
+- Quit: asks one named app to quit the normal way, the same request the Dock's Quit sends, and
+  reports what happened. Preen never quits anything by itself. A row that is not an app, a
+  background program, the system apps that hold the session together, Preen and the program that
+  runs it get no Quit. A row whose app itself does not run, while only a helper of it does, says
+  so.
+- Force Quit is a separate action. It is offered only after a Quit left the app running, it
+  always asks its own yes at a terminal (`--yes` never answers it), and it warns that unsaved work
+  is lost.
+- Free up: empties the file cache with `/usr/sbin/purge`, which needs an administrator. Today that
+  is `sudo preen memory free`; the window shows the button and says so. The result shows free
+  memory and cached files before and after. The effect is temporary: macOS fills the cache again
+  as you work.
+
 ## Full Disk Access
 
 Some folders, the Trash among them, cannot be read without Full Disk Access. Without it
@@ -123,7 +212,7 @@ the window says so.
 - A never-auto item needs a yes for that single item, at a terminal. No flag, `--all`
   included, answers for you.
 - An item whose app is running is refused ("quit the app to clean"). Preen never quits
-  an app for you.
+  an app for you. The one exception is the Memory screen, where you press Quit on one named app.
 - Protected paths (keychains, Mail, Messages, Photos, Calendars, Contacts, `~/.ssh`,
   `~/.gnupg` and similar) can never be removed, whatever the catalogue, an ignore list
   or a request says.

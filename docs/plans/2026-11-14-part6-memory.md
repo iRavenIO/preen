@@ -2,8 +2,9 @@
 
 Date: 2026-11-14
 Design: [../design/2026-11-14-part6-memory.md](../design/2026-11-14-part6-memory.md)
-Status: plan, nothing built. Runs beside part 4; steps that touch `core/serve`, `core/cmd/preen`
-or `app/` wait for part 4's steps on the same files.
+Status: built, steps M1 to M5. M6: the module is ready and the documents are written. A quit of an
+app the check started itself, and `purge`, have not yet been run on the reference Mac; both wait for
+the owner at the keyboard.
 
 ## Outcome
 

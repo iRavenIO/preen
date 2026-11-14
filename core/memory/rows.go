@@ -33,11 +33,14 @@ type ProcRef struct {
 
 // Why a row cannot be quit.
 const (
-	WhyNotApp        = "not-an-app"
-	WhyBackground    = "background"
-	WhySystem        = "system"
-	WhyPreen         = "preen"
-	WhyUnknown       = "unknown"
+	WhyNotApp     = "not-an-app"
+	WhyBackground = "background"
+	WhySystem     = "system"
+	WhyPreen      = "preen"
+	WhyUnknown    = "unknown"
+	// WhyHelperOnly: the app itself does not run; only a helper or widget
+	// inside its bundle does.
+	WhyHelperOnly    = "helper-only"
 	WhyOtherUser     = "other-user"
 	whyQuittableNone = ""
 )
@@ -221,7 +224,7 @@ func decide(r *Row, mainPID int, e env) (bool, string) {
 		return false, why
 	}
 	if mainPID == 0 {
-		return false, WhyUnknown
+		return false, WhyHelperOnly
 	}
 	regular, known := e.appKind(mainPID)
 	if !known {

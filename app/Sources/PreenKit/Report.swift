@@ -14,15 +14,9 @@ public struct ItemOutcome: Equatable, Sendable {
     /// The name of the listed thing the item stands for, when it has one.
     public var label: String = ""
 
-    /// What the report says about the result: the reason, then the remark.
-    public var reasonText: String {
-        switch (reason.isEmpty, detail.isEmpty) {
-        case (true, true): ""
-        case (false, true): reason
-        case (true, false): detail
-        case (false, false): "\(reason): \(detail)"
-        }
-    }
+    /// What the report says about the result: the sentence for the reason,
+    /// then the engine's remark. A reason without a sentence is shown as its code.
+    public var reasonText: String { ResultText.text(reason: reason, detail: detail) }
 }
 
 /// An item the plan refused, with the engine's reason.

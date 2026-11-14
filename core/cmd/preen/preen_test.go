@@ -77,7 +77,7 @@ func TestScanDefaultIsCleanupOnly(t *testing.T) {
 	}{
 		{[]string{"--module", "developer"}, []string{"developer"}},
 		{[]string{"developer", "--module", "ai-models", "developer"}, []string{"ai-models", "developer"}},
-		{[]string{"all"}, []string{"cleanup", "developer", "virtual-machines", "ai-models"}},
+		{[]string{"all"}, []string{"cleanup", "developer", "virtual-machines", "ai-models", "applications"}},
 	} {
 		out := runCmd(t, opts{}, append([]string{"scan", "--json"}, tt.args...)...).stdout
 		if err := json.Unmarshal([]byte(out), &v); err != nil {

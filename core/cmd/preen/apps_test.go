@@ -342,15 +342,36 @@ func TestAppReasonTexts(t *testing.T) {
 	}
 }
 
+// The exact sentences of the three notes that tell why a leftover or a part is
+// not offered. The window says the same (AppText.note).
+func TestAppNoteSentencesOfTheScanNotes(t *testing.T) {
+	for _, c := range []struct{ rule, path, reason, detail, want string }{
+		{"apps.leftover", "", "index-incomplete", "no app index is available",
+			"no leftovers are offered, because the list of installed apps could not be trusted: no app index is available"},
+		{"apps.part", "/h/Library/Caches/x", "offered-elsewhere", "/h/Library/Caches/x belongs to X and is offered by module cleanup",
+			"/h/Library/Caches/x belongs to X and is offered by module cleanup, so it is not offered a second time here"},
+		{"apps.leftover", "/h/Library/Caches", "too-recent", "2 held back: something inside changed in the last 30 days, or could not be read in full",
+			"/h/Library/Caches: 2 held back: something inside changed in the last 30 days, or could not be read in full. Preen offers them once nothing in them has changed for that long"},
+	} {
+		got, ok := appNoteText(scannerNote(c.rule, c.path, c.reason, c.detail))
+		if !ok || got != c.want {
+			t.Errorf("%s: %q %v", c.reason, got, ok)
+		}
+	}
+}
+
 // Point 5: the notes of the module are words; a note of another module that has
 // the same reason name keeps its short form.
 func TestAppNoteTexts(t *testing.T) {
 	cases := map[string]string{
-		"bundle-refused": "3 bundles not offered: bundle-shape (3); A.app, B.app, C.app",
-		"no-id-app":      "2 held back: the id looks like the data of an installed app that has no bundle id (X)",
-		"no-evidence":    "1 held back: no container, scripts or saved-state entry shows that the id belonged to an app",
-		"unreadable":     "the container's metadata file could not be read: permission denied",
-		"no-id":          "installed apps without a bundle id: 2; their data cannot be told from a leftover by id",
+		"bundle-refused":    "3 bundles not offered: bundle-shape (3); A.app, B.app, C.app",
+		"no-id-app":         "2 held back: the id looks like the data of an installed app that has no bundle id (X)",
+		"no-evidence":       "1 held back: no container, scripts or saved-state entry shows that the id belonged to an app",
+		"unreadable":        "the container's metadata file could not be read: permission denied",
+		"no-id":             "installed apps without a bundle id: 2; their data cannot be told from a leftover by id",
+		"index-incomplete":  "the app index could not be built: boom",
+		"offered-elsewhere": "/h/Library/Caches/x belongs to X and is offered by module cleanup",
+		"too-recent":        "2 held back: something inside changed in the last 30 days, or could not be read in full",
 	}
 	for reason, detail := range cases {
 		n := scannerNote("apps.leftover", "/h/Library/Application Support", reason, detail)
@@ -430,6 +451,70 @@ func TestLogPrintsQuitAndFreeLines(t *testing.T) {
 
 func scannerNote(rule, path, reason, detail string) scanner.RuleNote {
 	return scanner.RuleNote{RuleID: rule, Path: path, Reason: reason, Detail: detail}
+}
+
+// The hint to use --reset is printed only for an app that has a part --reset
+// would take. An app with no such part gets only the reason.
+func TestCleanAppHintsAtResetOnlyWhenThereIsDataToReset(t *testing.T) {
+	e := appsHome(t)
+	putText(t, filepath.Join(e.root, "Bare.app", "Contents", "Info.plist"), plistFor("com.acme.bare", "Bare"))
+	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Bare")
+	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "Bare cannot be uninstalled") ||
+		!strings.Contains(r.err, "needs-admin") || strings.Contains(r.err, "--reset") {
+		t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+	}
+	r = runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
+	if !strings.Contains(r.err, "use --reset to remove only its data") {
+		t.Errorf("an app with data lost its hint: %q", r.err)
+	}
+	if got := stayInstalledText(jsonStayInstalled{Name: "Bare", Reason: "app-incomplete"}, false); strings.Contains(got, "only its data") {
+		t.Errorf("stay text for an app with no data: %q", got)
+	}
+	if got := stayInstalledText(jsonStayInstalled{Name: "Foo", Reason: "app-incomplete", data: true}, true); !strings.Contains(got, "only its data would go to the Trash") {
+		t.Errorf("stay text for an app with data: %q", got)
+	}
+}
+
+// A scan of every module in one session keeps a path that Cleanup offers out of
+// the app's parts: it is listed once, as Cleanup's item, and a note says so.
+func TestScanOfAllModulesOffersACachePathOnce(t *testing.T) {
+	e := appsHome(t)
+	r := runCmd(t, opts{}, "scan", "all", "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.err)
+	}
+	var out jsonScan
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range out.Modules {
+		found = found || m == "applications"
+	}
+	if !found {
+		t.Errorf("the applications module is not in the scan of all modules: %v", out.Modules)
+	}
+	cache := filepath.Join(e.home, "Library/Caches/com.acme.foo")
+	seen := map[string][]string{}
+	for _, it := range out.Items {
+		seen[it.Path] = append(seen[it.Path], it.Module)
+	}
+	for path, mods := range seen {
+		if len(mods) > 1 {
+			t.Errorf("%s is offered %d times, by %v", path, len(mods), mods)
+		}
+	}
+	if m := seen[cache]; len(m) != 1 || m[0] != "cleanup" {
+		t.Errorf("the cache folder is offered by %v, want cleanup only", m)
+	}
+	note := false
+	for _, n := range out.Notes {
+		note = note || n.Reason == "offered-elsewhere"
+	}
+	if !note {
+		t.Errorf("no offered-elsewhere note: %+v", out.Notes)
+	}
 }
 
 // F2a: --app means uninstall; a bundle the scan shows blocked selects nothing of
@@ -544,7 +629,7 @@ func TestAppsLinesAreBuiltFromTheResults(t *testing.T) {
 		{Item: "p2", State: "failed", Reason: "trash-failed"},
 		{Item: "b", State: "skipped", Reason: "app-incomplete"},
 	}
-	settle(lbs, results)
+	settle(lbs, results, false)
 	lb := lbs[0]
 	if lb.Outcome != "not-uninstalled" || lb.Reason != "app-incomplete" || lb.InTrash != 1 ||
 		len(lb.Refused) != 1 || lb.Refused[0].Reason != "trash-failed" {
@@ -561,7 +646,7 @@ func TestAppsLinesAreBuiltFromTheResults(t *testing.T) {
 	}
 
 	ok := []leftBehind{{Name: "A", BundleID: "b", Parts: []leftPart{{"p1", "/h/p1", "support", ""}}}}
-	settle(ok, []jsonResult{{Item: "p1", State: "trashed"}, {Item: "b", State: "trashed"}})
+	settle(ok, []jsonResult{{Item: "p1", State: "trashed"}, {Item: "b", State: "trashed"}}, false)
 	if ok[0].Outcome != "moved" || ok[0].InTrash != 1 || len(ok[0].Refused) != 0 {
 		t.Errorf("%+v", ok[0])
 	}
@@ -573,9 +658,47 @@ func TestAppsLinesAreBuiltFromTheResults(t *testing.T) {
 
 	// A bundle with no result at all (the run stopped) is not uninstalled.
 	gone := []leftBehind{{Name: "A", BundleID: "b"}}
-	settle(gone, nil)
+	settle(gone, nil, false)
 	if gone[0].Outcome != "not-uninstalled" || gone[0].Reason != "not-run" {
 		t.Errorf("%+v", gone[0])
+	}
+}
+
+// A dry run builds the Apps lines from its results too: a bundle it reports
+// skipped "would not be uninstalled", with the reason, and the parts that would
+// go to the Trash are said as such.
+func TestDryRunAppsLinesAreBuiltFromTheResults(t *testing.T) {
+	lbs := []leftBehind{{Name: "Acme Foo", ID: "com.acme.foo", BundleID: "b", Outcome: "would-move",
+		Parts: []leftPart{{"p1", "/h/p1", "support", ""}, {"p2", "/h/p2", "caches", ""}}}}
+	settle(lbs, []jsonResult{
+		{Item: "p1", State: "trashed", DryRun: true},
+		{Item: "p2", State: "skipped", Reason: "owner-running", DryRun: true},
+		{Item: "b", State: "skipped", Reason: "app-incomplete", DryRun: true},
+	}, true)
+	lb := lbs[0]
+	if lb.Outcome != "would-not-uninstall" || lb.Reason != "app-incomplete" || lb.InTrash != 1 ||
+		len(lb.Refused) != 1 || lb.Refused[0].Reason != "owner-running" {
+		t.Fatalf("%+v", lb)
+	}
+	var buf strings.Builder
+	a := &app{stdout: &buf}
+	a.printStaysBehind([]jsonAppLeft{{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash,
+		Refused: []jsonLeftPart{{lb.Refused[0].Item, lb.Refused[0].Path, lb.Refused[0].Part, lb.Refused[0].Reason}}}}, nil, false)
+	out := buf.String()
+	if !strings.Contains(out, "Acme Foo would not be uninstalled (app-incomplete); its files would go to the Trash") ||
+		!strings.Contains(out, "these parts stay behind") || strings.Contains(out, "would move to the Trash") {
+		t.Errorf("text:\n%s", out)
+	}
+
+	ok := []leftBehind{{Name: "A", BundleID: "b", Parts: []leftPart{{"p1", "/h/p1", "support", ""}}}}
+	settle(ok, []jsonResult{{Item: "p1", State: "trashed", DryRun: true}, {Item: "b", State: "trashed", DryRun: true}}, true)
+	if ok[0].Outcome != "would-move" || ok[0].InTrash != 1 || len(ok[0].Refused) != 0 {
+		t.Errorf("%+v", ok[0])
+	}
+	none := []leftBehind{{Name: "A", BundleID: "b"}}
+	settle(none, nil, true)
+	if none[0].Outcome != "would-not-uninstall" || none[0].Reason != "not-run" {
+		t.Errorf("%+v", none[0])
 	}
 }
 

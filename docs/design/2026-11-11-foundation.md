@@ -545,6 +545,33 @@ with part 3: Xcode junk. Left out for good by section 2: language files, univers
 gap: broken preferences and broken login items. Both are a few kilobytes, finding them means
 reading file contents, which the scanner does not do, and login items belong to part 6.
 
+Part 4 (design [2026-11-14-part4-applications.md](2026-11-14-part4-applications.md)):
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| How apps are listed | Groups All, Unused, Suspicious, Stores, Vendors, Plugins; sort by size, name, last opened | Filters All, Unused, App Store, Leftovers; same sorts. No Suspicious group, no vendors or plugins yet | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
+| What is selected when an app is ticked | Not documented | Bundle, id matches and container matches. Name matches, parts that hold documents or another module's items are ticked one by one | https://macpaw.com/how-to/uninstall-apps-on-mac |
+| Uninstall or reset | Both in the older version; reset not documented in version 5 | Both. Reset is the same selection without the bundle | https://macpaw.com/support/cleanmymac-x/knowledgebase/uninstaller |
+| Leftovers of deleted apps | A list of their own; matching and defaults not documented | Group `leftovers`, by id shape only, never preselected, none while the index is incomplete, never a launch agent | https://macpaw.com/support/cleanmymac/knowledgebase/my-tools ; https://cleanmymac.com/blog/remove-app-leftovers-mac |
+| System and Apple apps | Cannot be uninstalled; hidden by default; can be reset | Never offered for uninstall. Their parts are not offered either: they hold system data | https://macpaw.com/support/cleanmymac/knowledgebase/ignore-lists ; https://macpaw.com/support/cleanmymac-x/knowledgebase/uninstaller |
+| App is running | Not documented for uninstall | Every item of the app refused until it is quit | https://macpaw.com/support/cleanmymac/knowledgebase/safety-database (cache cleaning only) |
+| Trash or delete | Not documented | Always the Trash | none found |
+| Administrator password | Asked once for a helper | Never asked in this part. Such apps are listed with `needs-admin` | https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-agent |
+| Unused | Six months | Six months; an unknown date is not unused | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
+| Password managers, VPNs | Not documented | `never-auto`, each confirmed alone | none found |
+| Matching | A private database of rules | Exact id, container metadata, and exact unique name as a weaker claim | https://macpaw.com/support/cleanmymac/knowledgebase/safety-database ; https://github.com/alienator88/Pearcleaner |
+| Select everything | Select All exists | Not for installed apps. One app at a time by name, id or tick | none found |
+
+Part 6, Memory (design [2026-11-14-part6-memory.md](2026-11-14-part6-memory.md)):
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| Figures | Available memory, a split, pressure, swap | Used, app, wired, compressed, cached, free, pressure, swap | https://macpaw.com/support/cleanmymac-x/knowledgebase/ram-monitoring ; https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-menu |
+| Top consumers | A list refreshed every second, paused on hover, heavy ones marked above 20%, Quit per row | The same, every two seconds, helpers grouped under their app | https://macpaw.com/support/cleanmymac/knowledgebase/ram-intensive-apps |
+| Quit | Per row; graceful or forced not documented | Graceful first; Force Quit separate and confirmed | https://macpaw.com/support/cleanmymac/knowledgebase/ram-intensive-apps ; https://developer.apple.com/forums/thread/768174 |
+| Free up | A button in the older version; a maintenance task on Intel only in version 5; what it does is not documented | Empties the file cache through the helper, with measured before and after and a note that it is temporary | https://macpaw.com/support/cleanmymac-x/knowledgebase/ram-monitoring ; https://macpaw.com/support/cleanmymac/knowledgebase/maintenance-tasks |
+| Automatic freeing | Not documented | None. Nothing is quit or purged without a click | none found |
+
 ## Appendix: feature list for later parts
 
 Part 3, Developer:

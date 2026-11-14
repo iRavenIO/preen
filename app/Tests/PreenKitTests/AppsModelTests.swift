@@ -157,6 +157,18 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
             == "/Users/t/Library/Application Support: 3 folders have no sign of an app. Preen does not call it a leftover without that proof")
         let unread = NoteBody(rule: "apps.part", path: "/x", reason: "unreadable", detail: "denied")
         #expect(NoteText.line(unread, size: SizeText.format) == "/x: could not be read, so it is not offered: denied")
+        // The sentences the command line has for the three notes of held-back data.
+        let idx = NoteBody(rule: "apps.leftover", path: "", reason: "index-incomplete", detail: "no app index is available")
+        #expect(NoteText.line(idx, size: SizeText.format)
+            == "no leftovers are offered, because the list of installed apps could not be trusted: no app index is available")
+        let els = NoteBody(rule: "apps.part", path: "/h/Library/Caches/x", reason: "offered-elsewhere",
+                           detail: "/h/Library/Caches/x belongs to X and is offered by module cleanup")
+        #expect(NoteText.line(els, size: SizeText.format)
+            == "/h/Library/Caches/x belongs to X and is offered by module cleanup, so it is not offered a second time here")
+        let rec = NoteBody(rule: "apps.leftover", path: "/h/Library/Caches", reason: "too-recent",
+                           detail: "2 held back: something inside changed in the last 30 days, or could not be read in full")
+        #expect(NoteText.line(rec, size: SizeText.format)
+            == "/h/Library/Caches: 2 held back: something inside changed in the last 30 days, or could not be read in full. Preen offers them once nothing in them has changed for that long")
         // A note of another module keeps its own words.
         let other = NoteBody(rule: "cleanup.user-logs", path: "/x", reason: "unreadable")
         #expect(NoteText.line(other, size: SizeText.format) == "/x: could not be read")
