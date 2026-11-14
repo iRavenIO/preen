@@ -19,3 +19,23 @@ func TestNoRootFailsClosed(t *testing.T) {
 		t.Errorf("NewChecker = %v, %v, want an error", c, err)
 	}
 }
+
+// A test build with no fake system root must not fall back to "/".
+func TestNoSystemRootFailsClosed(t *testing.T) {
+	if SystemRootSet() {
+		t.Fatal("a system root was left set by another test")
+	}
+	if p, err := SystemRoot(); err == nil || p != "" {
+		t.Errorf("SystemRoot = %q, %v, want an error", p, err)
+	}
+	for _, name := range []string{"/Applications", "/System", "/"} {
+		if p, err := SystemPath(name); err == nil || p != "" {
+			t.Errorf("SystemPath(%q) = %q, %v, want an error", name, p, err)
+		}
+	}
+	for _, p := range []string{"/Applications/Safari.app", "/Applications", "/System/Applications/Mail.app"} {
+		if v := CheckBundle(p); v.Allowed {
+			t.Errorf("CheckBundle allowed %q with no roots: %+v", p, v)
+		}
+	}
+}

@@ -8,3 +8,10 @@ func root() (plain, resolved string) {
 	loadHome()
 	return homePlain, homeResolved
 }
+
+// sysRoot returns the system root and its symlink-resolved form. In a
+// release build it is always "/": there is no variable behind it, so
+// nothing can move it.
+func sysRoot() (plain, resolved string) {
+	return "/", "/"
+}
