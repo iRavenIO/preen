@@ -1,7 +1,8 @@
 # The places inside the home where an app keeps files, searched one level deep.
 # Each row says which part the files are and which names carry the app's id.
 # The matching rules are code, not data. Preferences is not here on purpose.
-# leftovers is false where Cleanup already offers every entry.
+# leftovers is false where Cleanup already offers every entry, and for launch
+# agents, which are never leftovers because a person's own agents look like one.
 locations:
   - location: ~/Library/Application Support
     part: support
@@ -37,5 +38,5 @@ locations:
     leftovers: true
   - location: ~/Library/LaunchAgents
     part: launch-agent
-    forms: [{form: id-suffix, suffix: .plist}, {form: id-dot-plist-prefix}]
-    leftovers: true
+    forms: [{form: id-suffix, suffix: .plist}]
+    leftovers: false

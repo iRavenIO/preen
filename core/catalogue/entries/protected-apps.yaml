@@ -23,9 +23,18 @@ protected:
 # a dot. Command line tools and system services keep data under these names
 # without an app bundle.
 never_leftover:
-  ids:
-    - org.swift.swiftpm
   prefixes:
     - com.apple.
     - homebrew.mxcl.
     - org.swift.
+
+# Ids that many apps ship unchanged, so they are never trusted as an exact
+# match for one app: framework defaults and example ids. Same shape as the
+# list above.
+generic:
+  ids:
+    - com.github.Electron
+    - com.github.Electron.helper
+  prefixes:
+    - com.example.
+    - com.yourcompany.
