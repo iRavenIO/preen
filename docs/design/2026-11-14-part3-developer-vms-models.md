@@ -55,8 +55,11 @@ tools:
 
 - `binaries`: absolute paths, tried in order. PATH is never used. A candidate is accepted only if,
   after resolving symbolic links, it is a regular executable file owned by root or by the user, not
-  writable by group or others, and every folder above it is owned by root or the user and not
-  writable by others. The resolved path is what runs and what the log records.
+  writable by group or others, and every folder above it is owned by root or the user, not
+  writable by others, and writable by its group only when that group is `wheel` or `admin`
+  (whose members can already act as root; `/opt/homebrew/bin`, `/usr/local/bin` and
+  `/Applications` are group-writable by `admin` on a normal Mac). The resolved path is what runs
+  and what the log records.
 - `env`: the process gets only `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `PATH=/usr/bin:/bin`,
   `LANG=C`, plus the tool's own fixed keys. Nothing from the engine's environment passes through.
 - `locate`: a read-only command that tells where the tool keeps its data. `parse` is `line` (one
