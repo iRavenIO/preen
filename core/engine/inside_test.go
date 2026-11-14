@@ -2,7 +2,10 @@
 
 package engine
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestRunningInsideHook(t *testing.T) {
 	if who, ok, err := runningInside("/a/Foo"); err != nil || ok || who != "" {
@@ -24,5 +27,20 @@ func TestRunningInsideHook(t *testing.T) {
 	restore()
 	if _, ok, err := runningInside("/a/Foo"); err != nil || ok {
 		t.Errorf("after restore: ok=%v err=%v, want not running", ok, err)
+	}
+}
+
+func TestEngineExeHook(t *testing.T) {
+	exe, err := engineExe()
+	if err != nil || !filepath.IsAbs(exe) {
+		t.Fatalf("default: %q %v", exe, err)
+	}
+	restore := SetEngineExeForTest("/some/bundle/Contents/MacOS/preen")
+	if got, err := engineExe(); err != nil || got != "/some/bundle/Contents/MacOS/preen" {
+		t.Errorf("declared: %q %v", got, err)
+	}
+	restore()
+	if got, _ := engineExe(); got != exe {
+		t.Errorf("after restore: %q, want %q", got, exe)
 	}
 }

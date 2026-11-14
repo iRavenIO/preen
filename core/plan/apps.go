@@ -3,14 +3,23 @@ package plan
 import (
 	"fmt"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
-// PartBundle is the Part of an item that is an app bundle. The plan and the
-// executor treat it the same wherever the bundle lies; the scanner is the
-// only code that offers one.
-const PartBundle = "bundle"
+// PartBundle is the Part of an item that is an app bundle, and RuleBundle the
+// rule id such an item is offered under. Both live in package apps, which the
+// scanner, the plan and the executor all import. The plan and the executor
+// treat a bundle the same wherever it lies; the scanner is the only code that
+// offers one.
+const (
+	PartBundle = apps.PartBundle
+	RuleBundle = apps.RuleBundle
+)
+
+// PartPreferences is the Part of an item that is one preference file of an app.
+const PartPreferences = catalogue.PartPreferences
 
 // IsAppItem reports whether an item belongs to the applications module: a part
 // of an installed app, a leftover of a removed one, or a bundle. These items
@@ -18,7 +27,30 @@ const PartBundle = "bundle"
 // wide on purpose: the module, or either of its two rules, is enough.
 func IsAppItem(it scanner.Item) bool {
 	return it.Module == "applications" ||
-		it.RuleID == scanner.RulePart || it.RuleID == scanner.RuleLeftover
+		it.RuleID == scanner.RulePart || it.RuleID == scanner.RuleLeftover || it.RuleID == RuleBundle
+}
+
+// IsPreference reports whether an item claims to be one preference file of an
+// app. Only an application part or leftover may be one.
+func IsPreference(it scanner.Item) bool {
+	return it.Part == PartPreferences && IsAppItem(it)
+}
+
+// KindGuard refuses an item that claims a kind of item it may not be. A
+// bundle is offered under the bundle rule and under no other, and the bundle
+// rule offers nothing else; a preference file is a part or a leftover and
+// nothing else. It looks at every item, of every module, so that no other kind
+// of item can take the branches of a bundle or a preference file.
+func KindGuard(it scanner.Item) string {
+	switch {
+	case it.Part == PartBundle && it.RuleID != RuleBundle:
+		return "an item with the part bundle must come from the bundle rule"
+	case it.RuleID == RuleBundle && it.Part != PartBundle:
+		return "an item of the bundle rule must be a bundle"
+	case it.Part == PartPreferences && it.RuleID != scanner.RulePart && it.RuleID != scanner.RuleLeftover:
+		return "an item with the part preferences must be a part or a leftover of an app"
+	}
+	return ""
 }
 
 // IsLeftover reports whether an item is a leftover of an app that is gone.
@@ -35,9 +67,13 @@ func IsShared(it scanner.Item) bool {
 // IsBundle reports whether an item is an app bundle.
 func IsBundle(it scanner.Item) bool { return IsAppItem(it) && it.Part == PartBundle }
 
-// appPolicy refuses an application item that would not go to the Trash, or a
-// bundle that carries no app key (the plan could not tie parts to it).
-func appPolicy(it scanner.Item, act Action) string {
+// AppPolicy refuses an application item that would not go to the Trash, or a
+// bundle that carries no app key (the plan could not tie parts to it), or one
+// that claims a kind it may not be (see KindGuard).
+func AppPolicy(it scanner.Item, act Action) string {
+	if why := KindGuard(it); why != "" {
+		return why
+	}
 	switch {
 	case it.Remove != catalogue.RemoveTrash || act != ActionTrash:
 		return "an item of the applications module is only moved to the Trash"
@@ -85,6 +121,52 @@ func (p *Planner) appChecks(it scanner.Item) (Reason, string) {
 		return ReasonAppInstalled, fmt.Sprintf("an app with the id %s is installed now", it.App)
 	}
 	return "", ""
+}
+
+// appStops remembers, for each app key, the first requested part of that app
+// that was refused because something of the app runs, or because that could
+// not be told.
+type appStops map[string]Rejected
+
+// note records a refusal of a part of an app. Other reasons, and items that are
+// not parts, do not stop a bundle.
+func (s appStops) note(it scanner.Item, r Rejected) {
+	if !IsAppItem(it) || IsBundle(it) || IsLeftover(it) {
+		return
+	}
+	if r.Reason != ReasonOwnerRunning && r.Reason != ReasonOwnerUnknown {
+		return
+	}
+	keys := append([]string{it.AppKey}, it.AppKeys...)
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		if _, ok := s[k]; !ok {
+			s[k] = r
+		}
+	}
+}
+
+// dropBundles moves to Rejected every accepted bundle whose app has a requested
+// part that was refused as running or unknown: something of that app runs, so
+// the app is not moved. The bundle gets the reason of that part.
+func (s appStops) dropBundles(pl *Plan) {
+	if len(s) == 0 {
+		return
+	}
+	kept := pl.Accepted[:0:0]
+	for _, a := range pl.Accepted {
+		if IsBundle(a.Item) {
+			if r, ok := s[a.Item.AppKey]; ok {
+				pl.Rejected = append(pl.Rejected, Rejected{ItemID: a.Item.ID, Path: a.Item.Path, Reason: r.Reason,
+					Detail: fmt.Sprintf("a part of the app is refused (%s): %s", r.Path, r.Detail)})
+				continue
+			}
+		}
+		kept = append(kept, a)
+	}
+	pl.Accepted = kept
 }
 
 // dropShared is the second pass over the accepted list. An item that several

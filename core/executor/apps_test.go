@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/catalogue/cattest"
 	"gitlab.com/koushamad/preen/core/paths"
@@ -61,9 +62,14 @@ type appFix struct {
 func newAppFix(t *testing.T) *appFix {
 	t.Helper()
 	f := &appFix{t: t, home: fakeHome(t), h: newHarness(t), items: map[string]scanner.Item{}}
+	// Bundles are checked against the app folders: a fake system root beside the
+	// fake home, and the real inspection of a bundle on it.
+	t.Cleanup(paths.SetSystemRootForTest(t.TempDir()))
 	f.inside = func(string) (string, bool, error) { return "", false, nil }
 	f.known = func(string) (bool, error) { return false, nil }
 	f.h.tweak = func(d *Deps) {
+		d.InspectBundle = apps.InspectBundle
+		d.EngineExe = func() (string, error) { return "/preen-test-engine/preen", nil }
 		if !f.noInside {
 			d.RunningInside = func(dir string) (string, bool, error) {
 				f.insideCalls = append(f.insideCalls, dir)
@@ -137,15 +143,20 @@ func (f *appFix) leftover(name, app string) scanner.Item {
 	return it
 }
 
-// bundle makes a bundle folder under ~/Applications by hand. In this package a
-// bundle is an ordinary folder inside the fake home: the second root of the
-// next step is not involved.
+// infoPlist is the Info.plist of a bundle with an id.
+func infoPlist(id string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>` +
+		`<key>CFBundleIdentifier</key><string>` + id + `</string></dict></plist>`
+}
+
+// bundle makes a bundle folder under ~/Applications with an Info.plist, and
+// the item the scan would make for it.
 func (f *appFix) bundle(name, key, app string) scanner.Item {
 	f.t.Helper()
-	put(f.t, filepath.Join(f.home, "Applications", name+".app", "Contents", "Info.plist"), "plist")
+	put(f.t, filepath.Join(f.home, "Applications", name+".app", "Contents", "Info.plist"), infoPlist(app))
 	it := f.scan()["Applications/"+name+".app"]
 	it.ID = name
-	it.RuleID, it.Module, it.Group = scanner.RulePart, "applications", scanner.GroupInstalledApps
+	it.RuleID, it.Module, it.Group = plan.RuleBundle, "applications", scanner.GroupInstalledApps
 	it.Risk, it.Remove = catalogue.RiskReview, catalogue.RemoveTrash
 	it.AppKey, it.App, it.AppName, it.Part, it.Match = key, app, app, plan.PartBundle, "bundle"
 	it.Owners = []string{app}

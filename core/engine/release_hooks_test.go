@@ -20,3 +20,11 @@ func TestReleaseSeamsAreTheRealOnesAndRefuseBadInput(t *testing.T) {
 		}
 	}
 }
+
+// The release build asks the system which executable runs the engine.
+func TestReleaseEngineExeIsTheRunningExecutable(t *testing.T) {
+	exe, err := engineExe()
+	if err != nil || exe == "" || exe[0] != '/' {
+		t.Fatalf("engineExe() = %q, %v", exe, err)
+	}
+}

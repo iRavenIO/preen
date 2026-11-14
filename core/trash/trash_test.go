@@ -165,3 +165,98 @@ func TestRefusesWithoutTestRoot(t *testing.T) {
 		t.Error("item gone")
 	}
 }
+
+// fakeSystem sets a fake system root beside the fake home and returns it.
+func fakeSystem(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(paths.SetSystemRootForTest(dir))
+	return dir
+}
+
+// An item in the fake system root goes to the fake home's Trash.
+func TestMovesFromTheFakeSystemRootIntoTheFakeHomeTrash(t *testing.T) {
+	home := fakeHome(t)
+	sys := fakeSystem(t)
+	src := filepath.Join(sys, "Applications", "Foo.app")
+	write(t, filepath.Join(src, "Contents", "Info.plist"), "x")
+	to, err := Default().Move(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".Trash", "Foo.app"); to != want {
+		t.Errorf("trashedTo = %q, want %q", to, want)
+	}
+	if _, err := os.Lstat(src); err == nil {
+		t.Error("item still in place")
+	}
+	if b, _ := os.ReadFile(filepath.Join(to, "Contents", "Info.plist")); string(b) != "x" {
+		t.Error("content not moved")
+	}
+	// The fake system root has no Trash of its own.
+	if _, err := os.Lstat(filepath.Join(sys, ".Trash")); err == nil {
+		t.Error("a Trash was made in the fake system root")
+	}
+}
+
+// With both roots set, a third folder is refused, a link out of the system
+// root is refused, and so are the roots themselves.
+func TestRefusesOutsideBothRoots(t *testing.T) {
+	home := fakeHome(t)
+	sys := fakeSystem(t)
+	outside, _ := filepath.EvalSymlinks(t.TempDir())
+	victim := filepath.Join(outside, "victim")
+	write(t, victim, "keep")
+	write(t, filepath.Join(sys, "Applications", "x"), "x")
+	if err := os.Symlink(outside, filepath.Join(sys, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{victim, filepath.Join(sys, "lnk", "victim"), sys, home, "relative/x"} {
+		if _, err := Default().Move(p); err == nil {
+			t.Errorf("Move(%q) succeeded", p)
+		}
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("outside item gone")
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".Trash")); err == nil {
+		t.Error("Trash created for refused items")
+	}
+}
+
+// With no fake home nothing is moved, even from the fake system root.
+func TestRefusesSystemRootItemsWithoutAFakeHome(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	restore := paths.SetRootForTest(dir)
+	restore() // no home in effect again
+	sys := fakeSystem(t)
+	victim := filepath.Join(sys, "Applications", "Foo.app", "f")
+	write(t, victim, "keep")
+	if _, err := Default().Move(filepath.Join(sys, "Applications", "Foo.app")); err == nil {
+		t.Fatal("moved an item with no fake home")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("item gone")
+	}
+}
+
+// With no fake system root, an item that would be in it is refused: only the
+// fake home is accepted then.
+func TestRefusesAFolderBesideTheHomeWhenNoSystemRootIsSet(t *testing.T) {
+	fakeHome(t)
+	other, _ := filepath.EvalSymlinks(t.TempDir())
+	victim := filepath.Join(other, "Applications", "Foo.app", "f")
+	write(t, victim, "keep")
+	if paths.SystemRootSet() {
+		t.Fatal("a system root is set")
+	}
+	if _, err := Default().Move(filepath.Join(other, "Applications", "Foo.app")); err == nil {
+		t.Fatal("moved an item outside the fake home")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("item gone")
+	}
+}

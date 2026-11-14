@@ -20,6 +20,7 @@ var (
 	hookExes     []string              // executables declared as running, absolute paths
 	hookNotReady bool                  // a module that is not ready may be scanned
 	hookAppKnown func(id string) (bool, error)
+	hookExe      *string // the executable declared as running the engine
 )
 
 // SetAllowNotReadyForTest lets Engine.Scan accept a module that is described
@@ -113,6 +114,34 @@ func SetAppKnownForTest(f func(id string) (bool, error)) (restore func()) {
 		hookAppKnown = prev
 		hookMu.Unlock()
 	}
+}
+
+// SetEngineExeForTest declares which executable runs the engine, for the rule
+// that a bundle holding it is never moved. The default in a test build is the
+// test binary itself, which no fake bundle holds. It exists only in test
+// builds. The returned function puts the previous setting back.
+func SetEngineExeForTest(exe string) (restore func()) {
+	hookMu.Lock()
+	prev := hookExe
+	hookExe = &exe
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookExe = prev
+		hookMu.Unlock()
+	}
+}
+
+// engineExe says which executable runs the engine: the declared one, or the
+// test binary.
+func engineExe() (string, error) {
+	hookMu.Lock()
+	e := hookExe
+	hookMu.Unlock()
+	if e != nil {
+		return *e, nil
+	}
+	return realExe()
 }
 
 // appKnown answers from the test setting. With none set it asks

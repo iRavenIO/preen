@@ -23,8 +23,10 @@ type Item struct {
 	Owners                                          []string // the entry's owners, or the bundle id the name shows
 	Identity                                        fsx.Identity
 	IsLink                                          bool
-	// Blocked is empty, BlockedOwnerRunning or BlockedOwnerUnknown. It is for
-	// display: the plan and the executor ask again and decide.
+	// Blocked is empty, BlockedOwnerRunning or BlockedOwnerUnknown, or, for an
+	// app bundle, one of the reasons that no process can lift (BlockedNeedsAdmin,
+	// BlockedSystemExtension, BlockedNoID, BlockedApple, BlockedOtherDevice). It
+	// is for display: the plan and the executor ask again and decide.
 	Blocked string
 	// BlockedBy is the name of the running app when Blocked is
 	// BlockedOwnerRunning.
@@ -80,6 +82,18 @@ type Item struct {
 const (
 	BlockedOwnerRunning = "owner-running"
 	BlockedOwnerUnknown = "owner-unknown"
+
+	// Reasons an app bundle is listed but cannot be removed by this program
+	// alone. BlockedBy carries a short text for each. A reason of this kind
+	// takes the place of owner-running when both hold.
+	BlockedNeedsAdmin      = "needs-admin"
+	BlockedSystemExtension = "system-extension"
+	BlockedNoID            = "no-id"
+	BlockedApple           = "apple"
+	BlockedOtherDevice     = "other-device"
+	// BlockedProtected is Preen's own app, or the app that holds the program
+	// that is running the engine.
+	BlockedProtected = "protected"
 )
 
 func (it Item) clone() Item {
@@ -172,6 +186,10 @@ const (
 	// looks like the data of an installed app that has no bundle id. Detail
 	// gives the count and the apps.
 	ReasonNoIDApp = "no-id-app"
+	// ReasonBundleRefused says bundles of the index were not offered because
+	// the bundle path check refused them. Detail gives the count and the
+	// reasons.
+	ReasonBundleRefused = "bundle-refused"
 )
 
 // RuleNote tells why a rule offered nothing for a place, so that the absence

@@ -96,8 +96,9 @@ func TestEngineRefusesApplicationsUnlessTheTestOptionIsSet(t *testing.T) {
 	if !ok || left.RuleID != "apps.leftover" || left.Group != "leftovers" || left.Preselected {
 		t.Errorf("leftover: %+v", left)
 	}
-	if len(emitted) != len(sess.Items()) || len(emitted) != 3 {
-		t.Errorf("emitted %d, session %d, want 3", len(emitted), len(sess.Items()))
+	// The part, its evidence entry, the leftover, and the app's own bundle.
+	if len(emitted) != len(sess.Items()) || len(emitted) != 4 {
+		t.Errorf("emitted %d, session %d, want 4", len(emitted), len(sess.Items()))
 	}
 	if got, ok := e.Session(sess.ID()); !ok || got != sess {
 		t.Error("the session was not registered")

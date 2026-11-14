@@ -4,12 +4,15 @@ package plan
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/procs"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
@@ -34,6 +37,11 @@ func newAppEnv(t *testing.T) *appEnv {
 	// One ordinary cleanup item, so that the plan has a module that is not
 	// the applications module to compare with.
 	a := &appEnv{env: newEnv(t, spec{name: "a"}), items: map[string]scanner.Item{}}
+	// Bundles are checked against the app folders: a fake system root beside the
+	// fake home, and the real inspection of a bundle on it.
+	t.Cleanup(paths.SetSystemRootForTest(t.TempDir()))
+	a.p.d.InspectBundle = apps.InspectBundle
+	a.p.d.EngineExe = func() (string, error) { return "/preen-test-engine/preen", nil }
 	a.inside = func(string) (string, bool, error) { return "", false, nil }
 	a.known = func(string) (bool, error) { return false, nil }
 	a.p.d.RunningInside = func(dir string) (string, bool, error) {
@@ -85,11 +93,30 @@ func (a *appEnv) leftover(id, app string) scanner.Item {
 	return it
 }
 
-// bundle adds an app bundle by hand. Nothing in this package executes it.
+// infoPlist is the Info.plist of a bundle with an id.
+func infoPlist(id string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>` +
+		`<key>CFBundleIdentifier</key><string>` + id + `</string></dict></plist>`
+}
+
+// bundle adds an app bundle in ~/Applications of the fake home, as a real folder
+// with an Info.plist, and the item the scan would make for it. Nothing in this
+// package executes it.
 func (a *appEnv) bundle(id, key, app string) scanner.Item {
+	path := filepath.Join(a.home, "Applications", id+".app")
+	if err := os.MkdirAll(filepath.Join(path, "Contents"), 0o755); err != nil {
+		a.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "Contents", "Info.plist"), []byte(infoPlist(app)), 0o644); err != nil {
+		a.t.Fatal(err)
+	}
+	facts, err := apps.InspectBundle(path)
+	if err != nil {
+		a.t.Fatal(err)
+	}
 	it := scanner.Item{
-		ID: id, Path: filepath.Join(a.home, "Applications", id+".app"),
-		RuleID: scanner.RulePart, Module: "applications", Group: scanner.GroupInstalledApps,
+		ID: id, Path: path, Identity: facts.Identity,
+		RuleID: RuleBundle, Module: "applications", Group: scanner.GroupInstalledApps,
 		Risk: catalogue.RiskReview, Remove: catalogue.RemoveTrash,
 		Owners: []string{app}, AppKey: key, App: app, AppName: app, Part: PartBundle, Match: "bundle",
 	}

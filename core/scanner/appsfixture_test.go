@@ -151,10 +151,14 @@ func (f *appsFix) scanWith(sc *Scanner, modules ...string) *Session {
 	return s
 }
 
-// byPath returns the items of a session by their path below the home.
+// byPath returns the items of a session that lie in the home, by their path
+// below it. The bundles outside the home are not in it; see bundles.
 func (f *appsFix) byPath(s *Session) map[string]Item {
 	m := map[string]Item{}
 	for _, it := range s.Items() {
+		if it.RuleID == apps.RuleBundle {
+			continue
+		}
 		r, err := filepath.Rel(f.home, it.Path)
 		if err != nil {
 			f.t.Fatal(err)
@@ -205,4 +209,31 @@ func (f *appsFix) pref(name string) string {
 func (f *appsFix) ageFile(rel string, daysAgo float64) {
 	f.t.Helper()
 	touchAt(f.t, filepath.Join(f.home, rel), appsNow.Add(-time.Duration(daysAgo*24*float64(time.Hour))))
+}
+
+// bundles returns the bundle items of a session by the bundle's file name.
+func bundles(s *Session) map[string]Item {
+	m := map[string]Item{}
+	for _, it := range s.Items() {
+		if it.RuleID == apps.RuleBundle {
+			m[filepath.Base(it.Path)] = it
+		}
+	}
+	return m
+}
+
+// appPath returns the path the index gives the app called name.
+func appPath(t *testing.T, name string) string {
+	t.Helper()
+	ix, err := apps.Build(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range ix.Apps() {
+		if a.Name == name {
+			return a.Path
+		}
+	}
+	t.Fatalf("no app %q in the index", name)
+	return ""
 }

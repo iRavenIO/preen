@@ -84,8 +84,8 @@ func TestAppPartsCarryTheirFields(t *testing.T) {
 			t.Errorf("%s: session %q identity %+v link %v size %d", rel, it.Session, it.Identity, it.IsLink, it.SizeOnDisk)
 		}
 	}
-	if len(s.Items()) != len(table)+1 {
-		t.Errorf("%d items, want %d: %v", len(s.Items()), len(table)+1, keysOf(f.byPath(s)))
+	if len(f.byPath(s)) != len(table)+1 {
+		t.Errorf("%d items, want %d: %v", len(f.byPath(s)), len(table)+1, keysOf(f.byPath(s)))
 	}
 	o := f.item(s, "Library/Application Support/com.acme.other")
 	if o.AppKey == "" || o.AppKey == key || o.App != "com.acme.other" {
@@ -133,7 +133,7 @@ func TestSharedIDGivesOneItemWithAppKeys(t *testing.T) {
 			t.Errorf("a key is shared between unrelated apps: %q", k)
 		}
 	}
-	if n := len(s.Items()); n != 2 {
+	if n := len(f.byPath(s)); n != 2 {
 		t.Errorf("%d items, want 2", n)
 	}
 }
@@ -179,7 +179,7 @@ func TestDockerContainerIsNeverAutoAndHolds(t *testing.T) {
 	if it.Part != "container" || it.Match != "id" || it.App != "com.docker.docker" {
 		t.Errorf("docker container: part %q match %q app %q", it.Part, it.Match, it.App)
 	}
-	if n := len(s.Items()); n != 1 {
+	if n := len(f.byPath(s)); n != 1 {
 		t.Errorf("%d items, want only the container: %v", n, keysOf(f.byPath(s)))
 	}
 }
@@ -407,7 +407,7 @@ func TestAppleEntriesGiveNothing(t *testing.T) {
 		f.age(rel, 90)
 	}
 	s := f.scan()
-	if n := len(s.Items()); n != 0 {
+	if n := len(f.byPath(s)); n != 0 {
 		t.Errorf("items for Apple's entries: %v", keysOf(f.byPath(s)))
 	}
 }
@@ -462,7 +462,7 @@ func TestLinksInLocationsAreNotItems(t *testing.T) {
 	symlink(t, target, filepath.Join(f.home, "Library/Containers/com.acme.foo"))
 	symlink(t, filepath.Join(target, "data"), filepath.Join(f.home, "Library/LaunchAgents/com.acme.foo.plist"))
 	s := f.scan()
-	if n := len(s.Items()); n != 0 {
+	if n := len(f.byPath(s)); n != 0 {
 		t.Errorf("a link became an item: %v", keysOf(f.byPath(s)))
 	}
 }
@@ -513,21 +513,27 @@ func TestOwnersBlockPartsOfARunningApp(t *testing.T) {
 	}
 }
 
-// A7: the module offers no bundle and reads nothing outside the home.
-func TestNoBundleItems(t *testing.T) {
+// A7: parts and leftovers are never bundles and never outside the home; the
+// bundles are their own items, under their own rule.
+func TestPartsAndLeftoversStayInTheHome(t *testing.T) {
 	f := newAppsFix(t)
 	f.app("", "Acme Foo", "com.acme.foo")
 	f.app(filepath.Join(f.home, "Applications"), "Home App", "com.acme.homeapp")
 	f.data("Library/Application Support/com.acme.foo")
 	f.data("Library/Application Support/com.acme.homeapp")
 	s := f.scan()
+	bundles := 0
 	for _, it := range s.Items() {
+		if it.RuleID == apps.RuleBundle {
+			bundles++
+			continue
+		}
 		if strings.HasSuffix(it.Path, ".app") || !strings.HasPrefix(it.Path, f.home+"/") {
 			t.Errorf("item outside the home or a bundle: %s", it.Path)
 		}
 	}
-	if len(s.Items()) != 2 {
-		t.Errorf("items %v", keysOf(f.byPath(s)))
+	if bundles != 2 || len(f.byPath(s)) != 2 {
+		t.Errorf("bundles %d, home items %v", bundles, keysOf(f.byPath(s)))
 	}
 }
 
@@ -544,7 +550,7 @@ func TestGroupSummaries_Applications(t *testing.T) {
 			t.Errorf("group %+v", g)
 		}
 	}
-	if !reflect.DeepEqual(gs[0].Rules, []string{"apps.part"}) || !reflect.DeepEqual(gs[1].Rules, []string{"apps.leftover"}) {
+	if !reflect.DeepEqual(gs[0].Rules, []string{"apps.bundle", "apps.part"}) || !reflect.DeepEqual(gs[1].Rules, []string{"apps.leftover"}) {
 		t.Errorf("rules %v %v", gs[0].Rules, gs[1].Rules)
 	}
 
@@ -554,7 +560,8 @@ func TestGroupSummaries_Applications(t *testing.T) {
 	f.age("Library/Application Support/com.gone.old.app", 60)
 	f.evidence("com.gone.old.app") // a leftover of its own
 	gs = f.scan().Groups()
-	if gs[0].Items != 1 || gs[1].Items != 2 || gs[0].Selected != 0 || gs[1].Selected != 0 ||
+	// Installed apps hold the part and the bundle; leftovers hold the leftover and its evidence.
+	if gs[0].Items != 2 || gs[1].Items != 2 || gs[0].Selected != 0 || gs[1].Selected != 0 ||
 		gs[0].State != GroupOK || gs[1].State != GroupOK || gs[0].Size == 0 {
 		t.Errorf("groups %+v", gs)
 	}
@@ -660,7 +667,7 @@ func TestEmittedItemsMatchTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || !reflect.DeepEqual(got[0], s.Items()[0]) {
+	if len(got) != 3 || !reflect.DeepEqual(got, s.Items()) {
 		t.Fatalf("emitted %+v, session %+v", got, s.Items())
 	}
 	got[0].AppKeys[0] = "changed"
