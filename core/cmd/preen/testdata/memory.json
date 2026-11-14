@@ -1,0 +1,56 @@
+{
+  "taken": "TIME",
+  "stats": {
+    "installed": 17179869184,
+    "app": 5734400000,
+    "wired": 2457600000,
+    "compressed": 1638400000,
+    "cached": 4096000000,
+    "free": 344064000,
+    "used": 9830400000,
+    "swap_used": 1073741824,
+    "swap_total": 2147483648,
+    "pressure": "normal",
+    "page_size": 16384
+  },
+  "rows": [
+    {
+      "name": "Notes",
+      "bundle_id": "org.example.notes",
+      "bundle_path": "/Applications/Notes.app",
+      "pids": [
+        100,
+        101
+      ],
+      "footprint": 419430400,
+      "share": 0.0244140625,
+      "quittable": true
+    },
+    {
+      "name": "Stay",
+      "bundle_id": "org.example.stay",
+      "bundle_path": "/Applications/Stay.app",
+      "pids": [
+        150
+      ],
+      "footprint": 209715200,
+      "share": 0.01220703125,
+      "quittable": true
+    },
+    {
+      "name": "Finder",
+      "bundle_id": "com.apple.finder",
+      "bundle_path": "/System/Library/CoreServices/Finder.app",
+      "pids": [
+        120
+      ],
+      "footprint": 52428800,
+      "share": 0.0030517578125,
+      "quittable": false,
+      "why_not": "system"
+    }
+  ],
+  "shown": 3,
+  "total": 8,
+  "unread": 3
+}

@@ -29,6 +29,7 @@ var update = flag.Bool("update", false, "rewrite the expected event streams in t
 //	$SESSION    the session of the latest scan_done
 //	$PLAN       the plan of the latest plan_ready
 //	$ITEM[n]    the nth item of the latest scan, in path order
+//	$SNAP       the snapshot of the latest memory event
 //
 // Events are read after each request until its last event arrives. The same
 // placeholders replace ids and paths in the events before they are compared
@@ -66,6 +67,7 @@ func exists(p string) bool {
 var lastEvent = map[string]string{
 	"hello": "hello", "scan": "scan_done", "plan": "plan_ready",
 	"execute": "run_done", "ignore": "ignore", "roots": "roots", "status": "status",
+	"memory": "memory", "quit": "quit_done", "free": "free_done",
 }
 
 type golden struct {
@@ -74,6 +76,7 @@ type golden struct {
 	home  string
 	sess  string
 	plan  string
+	snap  string
 	items []string // ids in path order
 	// rev maps ids back to placeholders.
 	rev map[string]string
@@ -82,7 +85,7 @@ type golden struct {
 }
 
 func (g *golden) subst(line string) string {
-	r := strings.NewReplacer("$HOME", g.home, "$SESSION", g.sess, "$PLAN", g.plan)
+	r := strings.NewReplacer("$HOME", g.home, "$SESSION", g.sess, "$PLAN", g.plan, "$SNAP", g.snap)
 	line = r.Replace(line)
 	return regexp.MustCompile(`\$ITEM\[(\d+)\]`).ReplaceAllStringFunc(line, func(m string) string {
 		var n int
@@ -114,7 +117,7 @@ func (g *golden) norm(v any) any {
 					x[k] = "$SIZE"
 					continue
 				}
-			case "last_used":
+			case "last_used", "taken":
 				if e != nil {
 					x[k] = "$DATE"
 					continue
@@ -179,6 +182,9 @@ func (g *golden) learn(evs []event) {
 		case "plan_ready":
 			g.plan = e.str("plan")
 			g.rev[g.plan] = "$PLAN"
+		case "memory":
+			g.snap = e.str("snapshot")
+			g.rev[g.snap] = "$SNAP"
 		}
 	}
 	if len(items) == 0 {

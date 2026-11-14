@@ -2,6 +2,6 @@ DATE  quit  asked Acme Foo (com.acme.foo) to quit
 DATE  quit  Acme Foo (com.acme.foo) ended after the request to quit
 DATE  quit  Acme Bar (com.acme.bar) is still running after the request to force quit
 DATE  quit  the request to quit Acme Baz was refused: protected (a system app)
-DATE  free  asked to empty the file cache
-DATE  free  emptied the file cache
+DATE  free  asked to empty the file cache, free memory 328.1 MiB before, cached files 3.8 GiB before
+DATE  free  emptied the file cache, free memory 328.1 MiB -> 359.4 MiB, cached files 3.8 GiB -> 2.8 GiB
 DATE  free  emptying the file cache failed (exit status 1): exit-status (the command ended with status 1)

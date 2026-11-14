@@ -23,6 +23,7 @@ import (
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
@@ -37,6 +38,9 @@ type Engine interface {
 	ExecuteMeasured(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (engine.Outcome, error)
 	Records() *records.Store
 	Catalogue() *catalogue.Catalogue
+	MemorySnapshot(ctx context.Context) (*memory.Snapshot, error)
+	MemoryQuit(ctx context.Context, snapshotID, row string, force bool) (memory.Result, error)
+	MemoryFree(ctx context.Context) (memory.FreeResult, error)
 }
 
 // stagedEngine is an Engine that can tell when a module reaches a stage of its
@@ -246,6 +250,12 @@ func (s *server) handle(line []byte) {
 		s.ignore(req)
 	case "roots":
 		s.roots(req)
+	case "memory":
+		s.memorySnapshot(req)
+	case "quit":
+		s.memoryQuit(req)
+	case "free":
+		s.memoryFree(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -271,7 +281,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath()})
+	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: []string{"memory"}})
 }
 
 // status answers with the Full Disk Access state and the state of each

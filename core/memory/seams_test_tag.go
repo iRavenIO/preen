@@ -257,3 +257,21 @@ func SetFreePauseForTest(d time.Duration) (restore func()) {
 	freePause = d
 	return func() { freePause = prev }
 }
+
+// SetQuitWaitsForTest sets how long a quit waits for the app to end after a
+// graceful request and after a force request, and how often it looks. It
+// exists only in test builds, so that a test of an app that stays running does
+// not wait the real ten seconds.
+func SetQuitWaitsForTest(graceful, force, poll time.Duration) (restore func()) {
+	pw, pe, pp := quitWait, forceWait, pollEvery
+	quitWait, forceWait, pollEvery = graceful, force, poll
+	return func() { quitWait, forceWait, pollEvery = pw, pe, pp }
+}
+
+// SetStayClockForTest replaces the clock that dates the permission to force an
+// app that stayed running. It exists only in test builds.
+func SetStayClockForTest(now func() time.Time) (restore func()) {
+	prev := stayClock
+	stayClock = now
+	return func() { stayClock = prev }
+}

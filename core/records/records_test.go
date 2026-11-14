@@ -821,3 +821,53 @@ func TestFreeLinesAmongOthersKeepOrder(t *testing.T) {
 		t.Errorf("order = %v", kinds)
 	}
 }
+
+// The free line may carry the free memory and the cached files before and
+// after. They are left out of the line when not read, and a line written
+// without them is read as before.
+func TestFreeLineFiguresAreAdditive(t *testing.T) {
+	s, dir := open(t)
+	n := func(v uint64) *uint64 { return &v }
+	f := freeRec(FreeDone)
+	f.FreeBefore, f.CachedBefore, f.FreeAfter, f.CachedAfter = n(100), n(900), n(450), n(300)
+	if err := s.AppendFree(f); err != nil {
+		t.Fatal(err)
+	}
+	g := freeRec(FreeAsked)
+	g.FreeBefore = n(0) // zero is a figure, not a missing one
+	if err := s.AppendFree(g); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendFree(freeRec(FreeRefused)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	want := `{"time":"2026-11-14T09:30:00Z","kind":"free","state":"done","reason":"why","detail":"detail","exit":2,` +
+		`"memory_free_before":100,"cached_before":900,"memory_free_after":450,"cached_after":300}`
+	if lines[0] != want {
+		t.Errorf("line = %s\nwant   %s", lines[0], want)
+	}
+	if !strings.Contains(lines[1], `"memory_free_before":0`) || strings.Contains(lines[1], "cached") {
+		t.Errorf("asked line = %s", lines[1])
+	}
+	if strings.Contains(lines[2], "memory_free") || strings.Contains(lines[2], "cached") {
+		t.Errorf("a line without figures grew some: %s", lines[2])
+	}
+	// An old line, written before the figures existed, is still read.
+	old := `{"time":"2026-11-14T09:30:00Z","kind":"free","state":"done","reason":"","detail":"","exit":0}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "operations.jsonl"), append([]byte(old), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var entries []Entry
+	if err := s.ReadEntries(func(e Entry) error { entries = append(entries, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 4 || entries[0].Free.FreeBefore != nil || entries[0].Free.State != FreeDone ||
+		entries[1].Free.FreeBefore == nil || *entries[1].Free.CachedAfter != 300 || *entries[2].Free.FreeBefore != 0 {
+		t.Errorf("entries = %+v", entries)
+	}
+}

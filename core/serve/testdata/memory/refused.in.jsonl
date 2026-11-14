@@ -1,0 +1,12 @@
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"memory","request_id":"2"}
+{"type":"quit","request_id":"3","snapshot":"nosuchsnapshot","row":"/Applications/Notes.app"}
+{"type":"quit","request_id":"4","snapshot":"$SNAP","row":"/Applications/Nope.app"}
+{"type":"quit","request_id":"5","snapshot":"$SNAP","row":"/System/Library/CoreServices/Finder.app"}
+{"type":"quit","request_id":"6","snapshot":"$SNAP","row":"/Applications/Agent.app"}
+{"type":"quit","request_id":"7","snapshot":"$SNAP","row":"pid:140"}
+{"type":"quit","request_id":"8","snapshot":"$SNAP","row":"/Applications/Notes.app","force":true}
+{"type":"quit","request_id":"9","snapshot":"$SNAP"}
+{"type":"quit","request_id":"10","snapshot":"$SNAP","row":"/Applications/Terminal.app"}
+{"type":"quit","request_id":"11","snapshot":"$SNAP","row":"pid:180"}
+{"type":"quit","request_id":"12","snapshot":"$SNAP","row":"/Applications/Notes.app","force":"yes"}

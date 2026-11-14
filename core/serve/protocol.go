@@ -30,6 +30,12 @@ const (
 	codeRunFailed        = "run-failed"
 	codeIgnoreFailed     = "ignore-failed"
 	codeRootsFailed      = "roots-failed"
+	codeUnknownSnapshot  = "unknown-snapshot"
+	codeUnknownRow       = "unknown-row"
+	codeMemoryFailed     = "memory-failed"
+	codeQuitFailed       = "quit-failed"
+	codeFreeFailed       = "free-failed"
+	codeCancelled        = "cancelled"
 )
 
 // request is every request type in one struct. Fields that a type does not
@@ -48,6 +54,11 @@ type request struct {
 	Op        string          `json:"op"`
 	Module    string          `json:"module"`
 	Path      string          `json:"path"`
+	// Snapshot and Row name the row of a memory snapshot that a quit is
+	// meant for; Force asks for a Force Quit. No request names a pid.
+	Snapshot string `json:"snapshot"`
+	Row      string `json:"row"`
+	Force    bool   `json:"force"`
 }
 
 // groupRef names a group of a module.
@@ -72,6 +83,9 @@ type helloEvent struct {
 	Modules   []moduleBody `json:"modules"`
 	// LogPath is the operations log the engine writes, as an absolute path.
 	LogPath string `json:"log_path"`
+	// Capabilities lists what the engine offers besides the catalogue's
+	// modules. "memory" means the requests memory, quit and free.
+	Capabilities []string `json:"capabilities"`
 }
 
 type locationBody struct {

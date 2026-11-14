@@ -1,0 +1,6 @@
+The file cache was emptied.
+  Free memory   328.1 MiB -> 343.8 MiB
+  Cached files  3.8 GiB -> 3.8 GiB
+This is temporary: macOS fills the cache again as you work.
+Recorded in $HOME/Library/Application Support/preen/operations.jsonl.
+This is the administrator's log, not yours: preen log run as yourself does not show it.
