@@ -13,7 +13,7 @@ final class TestClock: @unchecked Sendable {
 }
 
 @MainActor
-private func waitUntil(_ what: String, _ cond: @MainActor () -> Bool) async throws {
+func waitUntil(_ what: String, _ cond: @MainActor () -> Bool) async throws {
     let end = ContinuousClock.now + .seconds(60)
     while !cond() {
         if ContinuousClock.now > end { throw Failure(what: what) }
@@ -29,7 +29,7 @@ private struct Failure: Error, CustomStringConvertible {
 /// Renders a screen at 1100 wide and 720 high (taller when `tall`, so the whole content shows), scale 1, checks it is not empty and, when
 /// PREEN_SCREENS_DIR is set, writes the PNG there.
 @MainActor
-private func drawOnce(_ name: String, _ view: some View, tall: Bool) throws -> Data {
+func drawOnce(_ name: String, _ view: some View, tall: Bool) throws -> Data {
     let framed: AnyView = tall
         ? AnyView(view.environment(\.staticFullHeight, true).frame(width: 1100).fixedSize(horizontal: false, vertical: true))
         : AnyView(view.frame(width: 1100, height: 720))
@@ -46,7 +46,7 @@ private func drawOnce(_ name: String, _ view: some View, tall: Bool) throws -> D
 /// until three in a row are identical and return that one, so the bytes do not
 /// depend on what ran before.
 @MainActor
-private func render(_ name: String, _ view: some View, tall: Bool = false) async throws -> Data {
+func render(_ name: String, _ view: some View, tall: Bool = false) async throws -> Data {
     var last = try drawOnce(name, view, tall: tall)
     var run = 1
     for _ in 0..<30 {
@@ -62,7 +62,7 @@ private func render(_ name: String, _ view: some View, tall: Bool = false) async
 }
 
 @MainActor
-private func snapshot(_ name: String, _ view: some View, tall: Bool = false) async throws {
+func snapshot(_ name: String, _ view: some View, tall: Bool = false) async throws {
     let png = try await render(name, view, tall: tall)
     #expect(png.count > 10_000, "\(name) looks empty (\(png.count) bytes)")
     if let dir = ProcessInfo.processInfo.environment["PREEN_SCREENS_DIR"], !dir.isEmpty {
@@ -74,7 +74,7 @@ private func snapshot(_ name: String, _ view: some View, tall: Bool = false) asy
 /// The window around one module. The sidebar is a flat colour here, because
 /// materials do not render in ImageRenderer.
 @MainActor
-private func window(_ app: AppModel) -> some View { RootView(app: app, autoStart: false, plainSidebar: true).environment(\.renderNow, Recorded.now) }
+func window(_ app: AppModel) -> some View { RootView(app: app, autoStart: false, plainSidebar: true).environment(\.renderNow, Recorded.now) }
 
 @MainActor
 private func ready(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {

@@ -48,14 +48,17 @@ public struct HelloEvent: Codable, Sendable, Equatable {
     public var modules: [HelloModule]?
     /// The engine's operations log. Empty from older engines or when it keeps none.
     public var logPath: String
+    /// What the engine offers besides its modules, such as "memory". Empty
+    /// from older engines.
+    public var capabilities: [String]
 
     enum CodingKeys: String, CodingKey {
-        case requestID = "request_id", protocolVersion = "protocol", version, modules, logPath = "log_path"
+        case requestID = "request_id", protocolVersion = "protocol", version, modules, logPath = "log_path", capabilities
     }
     public init(requestID: String, protocolVersion: Int, version: String, modules: [HelloModule]? = nil,
-                logPath: String = "") {
+                logPath: String = "", capabilities: [String] = []) {
         self.requestID = requestID; self.protocolVersion = protocolVersion
-        self.version = version; self.modules = modules; self.logPath = logPath
+        self.version = version; self.modules = modules; self.logPath = logPath; self.capabilities = capabilities
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,6 +67,7 @@ public struct HelloEvent: Codable, Sendable, Equatable {
         version = try c.value(.version, "")
         modules = try c.decodeIfPresent([HelloModule].self, forKey: .modules)
         logPath = try c.value(.logPath, "")
+        capabilities = try c.value(.capabilities, [])
     }
 }
 
@@ -71,16 +75,20 @@ public struct ProgressEvent: Codable, Sendable, Equatable {
     public var requestID: String
     public var items: Int
     public var bytes: Int64
+    /// The stage a module's scan has reached (app-index, matching or
+    /// measuring). Empty in the events that only count.
+    public var stage: String
 
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", items, bytes }
-    public init(requestID: String, items: Int, bytes: Int64) {
-        self.requestID = requestID; self.items = items; self.bytes = bytes
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", items, bytes, stage }
+    public init(requestID: String, items: Int, bytes: Int64, stage: String = "") {
+        self.requestID = requestID; self.items = items; self.bytes = bytes; self.stage = stage
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         requestID = try c.value(.requestID, "")
         items = try c.value(.items, 0)
         bytes = try c.value(.bytes, 0)
+        stage = try c.value(.stage, "")
     }
 }
 
@@ -114,23 +122,52 @@ public struct ItemBody: Codable, Sendable, Equatable {
     /// True when the tool says it will not remove the item.
     public var toolRefuses: Bool
 
+    // The fields below belong to the applications module and are empty for
+    // every other item.
+
+    /// Ties the items of one bundle together for this scan. Empty for a
+    /// leftover and for a part that several bundles claim.
+    public var appKey: String
+    /// For a shared part: the keys of every bundle that claims it.
+    public var appKeys: [String]
+    /// The bundle id. For a leftover: the id its name carries.
+    public var app: String
+    /// The name of the app to show. For a leftover: the id.
+    public var appName: String
+    /// bundle, support, caches, container, scripts, saved-state, logs,
+    /// web-data, preferences or launch-agent.
+    public var part: String
+    /// How the path was tied to the app: bundle, id, container or name.
+    public var match: String
+    /// Why a part is not ticked with its app: documents, large, or the title
+    /// of another module's item inside it.
+    public var holds: String
+    /// True for an item that is ticked together with its app.
+    public var appDefault: Bool
+
     enum CodingKeys: String, CodingKey {
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
         case partial, blocked, blockedBy = "blocked_by"
         case command, tool, label, sizeFromTool = "size_from_tool", toolRefuses = "tool_refuses"
+        case appKey = "app_key", appKeys = "app_keys", app, appName = "app_name", part, match, holds
+        case appDefault = "app_default"
     }
     public init(id: String, path: String = "", rule: String = "", module: String = "", group: String = "",
                 title: String = "", risk: String = "", remove: String = "", preselected: Bool = false,
                 sizeOnDisk: Int64 = 0, nominalSize: Int64 = 0, lastUsed: String? = nil,
                 partial: Bool = false, blocked: String = "", blockedBy: String = "",
                 command: [String]? = nil, tool: String = "", label: String = "", sizeFromTool: Bool = false,
-                toolRefuses: Bool = false) {
+                toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
+                appName: String = "", part: String = "", match: String = "", holds: String = "",
+                appDefault: Bool = false) {
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
         self.partial = partial; self.blocked = blocked; self.blockedBy = blockedBy
         self.command = command; self.tool = tool; self.label = label; self.sizeFromTool = sizeFromTool; self.toolRefuses = toolRefuses
+        self.appKey = appKey; self.appKeys = appKeys; self.app = app; self.appName = appName
+        self.part = part; self.match = match; self.holds = holds; self.appDefault = appDefault
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -154,6 +191,14 @@ public struct ItemBody: Codable, Sendable, Equatable {
         label = try c.value(.label, "")
         sizeFromTool = try c.value(.sizeFromTool, false)
         toolRefuses = try c.value(.toolRefuses, false)
+        appKey = try c.value(.appKey, "")
+        appKeys = try c.value(.appKeys, [])
+        app = try c.value(.app, "")
+        appName = try c.value(.appName, "")
+        part = try c.value(.part, "")
+        match = try c.value(.match, "")
+        holds = try c.value(.holds, "")
+        appDefault = try c.value(.appDefault, false)
     }
 }
 

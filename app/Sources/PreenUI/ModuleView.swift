@@ -27,7 +27,16 @@ struct ModuleView: View {
         case .results:
             ResultsView(model: model)
         case .review(let group):
-            ReviewView(model: model, groupID: group)
+            if model.isApplications {
+                AppsReviewView(model: model)
+            } else {
+                ReviewView(model: model, groupID: group)
+            }
+        case .confirmPlan(let preview):
+            ZStack {
+                AppsReviewView(model: model).disabled(true)
+                AppPlanView(model: model, preview: preview)
+            }
         case .running(let done, let total, let current, let dryRun):
             RunningView(model: model, done: done, total: total, current: current, dryRun: dryRun)
         case .done(let report):
@@ -164,6 +173,9 @@ struct ScanningView: View {
             Spacer(minLength: 0)
             Spinner()
             Text("Scanning").font(.system(size: 30, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+            if let stage = AppText.stage(model.scanStage) {
+                Text(stage).font(.system(size: 16, design: .rounded)).foregroundStyle(Palette.secondary)
+            }
             VStack(spacing: Gap.xs) {
                 Text(Format.size(bytes)).font(.system(size: 54, weight: .bold, design: .rounded))
                     .foregroundStyle(Palette.text).monospacedDigit()

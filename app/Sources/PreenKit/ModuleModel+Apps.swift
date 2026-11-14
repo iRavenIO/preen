@@ -1,0 +1,99 @@
+import Foundation
+
+/// Choosing apps in the applications module. Everything here only fills the
+/// set of item ids that the plan request takes; the engine's plan decides what
+/// is accepted. There is no choice for all installed apps at once.
+extension ModuleModel {
+    /// What the tick of an app says and whether it can be used.
+    public struct UninstallTick: Equatable, Sendable {
+        public var state: TickState
+        public var enabled: Bool
+        /// Why the tick is off, in words, when it is.
+        public var reason: String?
+    }
+
+    /// The installed apps of the scan, one row each.
+    public var appRows: [AppRow] { AppList.apps(from: items).rows }
+
+    /// Parts that belong to no listed app.
+    public var unplacedParts: [ItemBody] { AppList.apps(from: items).unplaced }
+
+    /// The lines of the list under the current filter and sort.
+    public var appEntries: [AppEntry] {
+        AppList.entries(items: items, filter: appFilter, sort: appSort, now: now())
+    }
+
+    /// The default parts of an app: the ones the engine ticks with it. A part
+    /// that several apps claim is never one.
+    public func defaultParts(of row: AppRow) -> [ItemBody] {
+        row.parts.filter { $0.appKey == row.id && $0.appDefault }
+    }
+
+    /// The tick that uninstalls an app. It is usable only when the engine marks
+    /// the bundle as ticked with its app, and nothing of the app that would be
+    /// ticked with it is blocked: an app is not moved while something of it
+    /// runs.
+    public func uninstallTick(_ row: AppRow) -> UninstallTick {
+        let on = row.bundle.map { selected.contains($0.id) } ?? false
+        let state: TickState = on ? .on : .off
+        if let why = AppText.uninstallBlocked(bundle: row.bundle) {
+            return UninstallTick(state: state, enabled: false, reason: why)
+        }
+        if let held = defaultParts(of: row).first(where: { !canSelect($0) }) {
+            let why = unselectableReason(held) ?? "Cannot be cleaned right now"
+            return UninstallTick(state: state, enabled: false,
+                                 reason: "\(AppText.part(held.part)): \(why). The app stays until it can be moved with its data")
+        }
+        return UninstallTick(state: state, enabled: true, reason: nil)
+    }
+
+    /// True when the app is chosen for a reset: some of its parts are ticked
+    /// and its bundle is not.
+    public func isReset(_ row: AppRow) -> Bool {
+        guard let b = row.bundle, !selected.contains(b.id) else { return false }
+        return row.parts.contains { $0.appKey == row.id && selected.contains($0.id) }
+    }
+
+    /// True when a reset has something to tick: a default part that can be ticked.
+    public func canReset(_ row: AppRow) -> Bool {
+        defaultParts(of: row).contains { canSelect($0) }
+    }
+
+    /// How many items of the app are ticked, the app itself included.
+    public func selectedCount(of row: AppRow) -> Int {
+        row.items.filter { ($0.appKey == row.id) && selected.contains($0.id) }.count
+    }
+
+    /// Ticks or unticks an app for uninstall: its bundle and its default
+    /// parts, as `--app` does. Unticking clears everything ticked for the app.
+    public func toggleUninstall(_ row: AppRow) {
+        guard selectionOpen, let b = row.bundle else { return }
+        if selected.contains(b.id) { clear(row); return }
+        guard uninstallTick(row).enabled else { return }
+        selected.insert(b.id)
+        for p in defaultParts(of: row) { selected.insert(p.id) }
+    }
+
+    /// Chooses a reset of the app, or takes the choice back: the default parts
+    /// without the bundle.
+    public func toggleReset(_ row: AppRow) {
+        guard selectionOpen else { return }
+        if isReset(row) { clear(row); return }
+        guard canReset(row) else { return }
+        applyReset(row)
+    }
+
+    func applyReset(appKey: String) {
+        guard let row = appRows.first(where: { $0.id == appKey }) else { return }
+        applyReset(row)
+    }
+
+    private func applyReset(_ row: AppRow) {
+        if let b = row.bundle { selected.remove(b.id); confirmed[b.id] = nil }
+        for p in defaultParts(of: row) where canSelect(p) { selected.insert(p.id) }
+    }
+
+    private func clear(_ row: AppRow) {
+        for i in row.items { selected.remove(i.id); confirmed[i.id] = nil }
+    }
+}

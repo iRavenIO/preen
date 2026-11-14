@@ -80,7 +80,7 @@ struct GroupTile: View {
                 Text(row.title).font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text).lineLimit(2)
                 Spacer(minLength: Gap.s)
-                if usable {
+                if usable && row.tickable {
                     Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Select \(row.title)")

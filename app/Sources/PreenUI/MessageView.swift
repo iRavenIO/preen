@@ -20,6 +20,9 @@ struct MessageView: View {
                     .multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled)
                 if case .interrupted(_, _, let outcomes, let dry) = kind {
                     outcomeSummary(outcomes, dryRun: dry)
+                    if !model.interruptedApps.isEmpty {
+                        AppOutcomesView(apps: model.interruptedApps).frame(maxWidth: 640)
+                    }
                     outcomeRemarks(outcomes)
                 }
                 if !tail.isEmpty {

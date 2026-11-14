@@ -52,22 +52,7 @@ enum Metrics {
 enum Format {
     /// One format for every figure: decimal units, three significant digits
     /// (1.84 GB, 48.2 GB, 620 MB), so figures on one screen line up.
-    static func size(_ bytes: Int64) -> String {
-        if bytes < 1_000 { return bytes == 1 ? "1 byte" : "\(max(0, bytes)) bytes" }
-        let units = ["KB", "MB", "GB", "TB", "PB"]
-        var value = Double(bytes) / 1_000
-        var i = 0
-        while true {
-            let text = digits(value)
-            if Double(text) ?? 0 < 1_000 || i == units.count - 1 { return "\(text) \(units[i])" }
-            value /= 1_000; i += 1
-        }
-    }
-
-    private static func digits(_ v: Double) -> String {
-        let places = v < 10 ? 2 : (v < 100 ? 1 : 0)
-        return String(format: "%.\(places)f", v)
-    }
+    static func size(_ bytes: Int64) -> String { SizeText.format(bytes) }
 
     static func count(_ n: Int, _ one: String, _ many: String) -> String {
         n == 1 ? "1 \(one)" : "\(n) \(many)"

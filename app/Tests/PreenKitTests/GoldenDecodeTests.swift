@@ -149,3 +149,32 @@ private func fill(_ line: String) -> String {
     guard case .roots(let bare) = try EngineEvent.decode(line: Data(#"{"type":"roots"}"#.utf8)) else { return }
     #expect(bare.paths.isEmpty && bare.module == "")
 }
+
+@Test func theApplicationsRecordingDecodesWithItsAppFields() throws {
+    let root = try #require(repoRoot(), "repo root not found")
+    let url = root.appendingPathComponent("core/serve/testdata/apps.out.jsonl")
+    let text = try String(contentsOf: url, encoding: .utf8)
+    var items: [ItemBody] = []
+    var groups: [GroupBody] = []
+    for line in text.split(separator: "\n") where !line.isEmpty {
+        switch try EngineEvent.decode(line: Data(fill(String(line)).utf8)) {
+        case .item(let i): items.append(i.item)
+        case .scanDone(let s): groups = s.groups
+        case .unknown(let t, _): Issue.record("unknown type \(t)")
+        default: break
+        }
+    }
+    #expect(items.count == 6)
+    #expect(items.allSatisfy { $0.module == "applications" && !$0.preselected && $0.remove == "trash" })
+    let parts = Set(items.map(\.part))
+    #expect(parts == ["bundle", "support", "caches", "scripts"])
+    #expect(Set(items.map(\.match)).isSuperset(of: ["bundle", "id", "name"]))
+    #expect(items.filter(\.appDefault).count == 3)
+    #expect(items.filter { !$0.appKey.isEmpty }.count == 4 && items.filter { $0.group == "leftovers" }.allSatisfy { $0.appKey.isEmpty })
+    #expect(groups.map(\.id) == ["installed-apps", "leftovers"])
+    // The hello of the recording lists the engine's capabilities.
+    guard case .hello(let h) = try EngineEvent.decode(line: Data(try #require(text.split(separator: "\n").first).utf8)) else {
+        Issue.record("the first line is not hello"); return
+    }
+    #expect(h.capabilities == ["memory"])
+}
