@@ -9,6 +9,13 @@ enum Step {
     case hold
 }
 
+/// One thing the test sends to a held stream.
+private enum HeldAction {
+    case event(EngineEvent)
+    case finish
+    case fail(EngineError)
+}
+
 /// A stand-in for the engine client. Each request kind has a script; the
 /// requests it receives are recorded. Like EngineClient, an engine exit
 /// (exitEngine) ends every stream still open, so nothing waits on a stream
@@ -18,7 +25,12 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     private var _requests: [EngineRequest] = []
     private var scripts: [String: [Step]] = [:]
     private var queues: [String: [[Step]]] = [:]
+    /// The held stream that is still open, if any.
     private var held: AsyncThrowingStream<EngineEvent, Error>.Continuation?
+    /// What the test sent while no held stream was open, in order. A model
+    /// may show its waiting state before its request reaches the engine, so
+    /// the next held stream receives these first.
+    private var early: [HeldAction] = []
     private var open: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = []
     private var exited: EngineExit?
     private var openError: EngineError?
@@ -70,7 +82,7 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         let streams: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = lock.withLock {
             guard exited == nil else { return [] }
             exited = e
-            defer { open = []; held = nil }
+            defer { open = []; held = nil; early = [] }
             return open
         }
         for c in streams { c.finish(throwing: EngineError.engineExited(e)) }
@@ -78,10 +90,30 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         exitContinuation.finish()
     }
 
-    /// Pushes an event into the held stream.
-    func push(_ e: EngineEvent) { lock.withLock { held }?.yield(e) }
-    func finishHeld() { lock.withLock { held }?.finish() }
-    func failHeld(_ e: EngineError) { lock.withLock { held }?.finish(throwing: e) }
+    /// Pushes an event into the held stream. With no held stream open yet,
+    /// the event waits for the next one, so it is never lost.
+    func push(_ e: EngineEvent) { send(.event(e)) }
+    /// Ends the held stream, or the next one if none is open yet.
+    func finishHeld() { send(.finish) }
+    func failHeld(_ e: EngineError) { send(.fail(e)) }
+
+    private func send(_ a: HeldAction) {
+        lock.withLock {
+            if exited != nil { return }
+            if held == nil { early.append(a) } else { apply(a) }
+        }
+    }
+
+    /// Hands one action to the held stream; a stream that ends is no longer
+    /// held. Called with the lock taken, so actions keep their order.
+    private func apply(_ a: HeldAction) {
+        guard let c = held else { return }
+        switch a {
+        case .event(let e): c.yield(e)
+        case .finish: c.finish(); held = nil
+        case .fail(let e): c.finish(throwing: e); held = nil
+        }
+    }
 
     private func open(_ req: EngineRequest) throws -> EngineCall {
         let steps: [Step] = try lock.withLock {
@@ -106,7 +138,17 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
             case .hold: hold = true
             }
         }
-        if hold { lock.withLock { held = cont; open.append(cont) } } else { cont.finish() }
+        if hold {
+            lock.withLock {
+                held = cont
+                open.append(cont)
+                // What the test sent before this stream opened goes in first,
+                // up to the end of the stream; the rest waits for the next one.
+                while held != nil, !early.isEmpty { apply(early.removeFirst()) }
+            }
+        } else {
+            cont.finish()
+        }
         return EngineCall(id: "c\(counter)", events: stream)
     }
 
@@ -134,11 +176,12 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     }
     func cancel(_ requestID: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
-        let (c, evs): (AsyncThrowingStream<EngineEvent, Error>.Continuation?, [EngineEvent]) = lock.withLock {
-            _requests.append(.cancel(target: requestID)); return (held, onCancel)
+        lock.withLock {
+            _requests.append(.cancel(target: requestID))
+            guard held != nil else { return }
+            for e in onCancel { apply(.event(e)) }
+            if !onCancel.isEmpty { apply(.finish) }
         }
-        for e in evs { c?.yield(e) }
-        if !evs.isEmpty { c?.finish() }
     }
     func recentLog() async -> [String] { log }
     func stop() async {}

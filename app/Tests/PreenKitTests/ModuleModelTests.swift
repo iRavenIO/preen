@@ -545,6 +545,24 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         await #expect(throws: EngineError.engineExited(EngineExit(status: 5))) { try await e.status() }
     }
 
+    @Test func scriptedPushBeforeTheHeldStreamOpensIsKept() async throws {
+        // A model shows its waiting state before its request reaches the
+        // engine, so a test may push before the held stream exists.
+        let e = ScriptedEngine()
+        e.script("scan", [.hold])
+        let p = EngineEvent.progress(ProgressEvent(requestID: "x", items: 1, bytes: 1))
+        e.push(p)
+        e.push(scanDone(state: "finished"))
+        e.finishHeld()
+        e.push(scanDone(state: "cancelled"))
+        let first = try await e.scan(modules: ["cleanup"])
+        #expect(try await collect(first) == [p, scanDone(state: "finished")])
+        // What came after the end waits for the next held stream.
+        let second = try await e.scan(modules: ["cleanup"])
+        e.finishHeld()
+        #expect(try await collect(second) == [scanDone(state: "cancelled")])
+    }
+
     @Test func runDoneWithErrorIsDoneWithWarning() async {
         let (m, e, _) = await scanned()
         m.dryRun = false
