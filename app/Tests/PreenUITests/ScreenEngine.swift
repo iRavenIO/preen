@@ -1,0 +1,53 @@
+import Foundation
+@testable import PreenKit
+
+/// A scripted stand-in for the engine, for rendering screens. It never starts a
+/// process and never touches a file. One request kind has one script; a `hold`
+/// keeps that stream open until the test finishes it.
+final class ScreenEngine: EngineService, @unchecked Sendable {
+    enum Step {
+        case event(EngineEvent)
+        case hold
+    }
+
+    private let lock = NSLock()
+    private var scripts: [String: [Step]] = [:]
+    private var held: AsyncThrowingStream<EngineEvent, Error>.Continuation?
+    private var counter = 0
+    let exits: AsyncStream<EngineExit>
+    private let exitContinuation: AsyncStream<EngineExit>.Continuation
+    var helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: [
+        HelloModule(id: "cleanup", title: "Cleanup",
+                    summary: "Clear out caches, logs and leftovers that are safe to remove.")
+    ])
+    var log: [String] = []
+
+    init() { (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self) }
+
+    func script(_ type: String, _ steps: [Step]) { lock.withLock { scripts[type] = steps } }
+    func finishHeld() { lock.withLock { held }?.finish() }
+
+    private func open(_ type: String) -> EngineCall {
+        let steps = lock.withLock { counter += 1; return scripts[type] ?? [] }
+        let (stream, cont) = AsyncThrowingStream<EngineEvent, Error>.makeStream()
+        var hold = false
+        for s in steps {
+            switch s {
+            case .event(let e): cont.yield(e)
+            case .hold: hold = true
+            }
+        }
+        if hold { lock.withLock { held = cont } } else { cont.finish() }
+        return EngineCall(id: "c\(lock.withLock { counter })", events: stream)
+    }
+
+    func hello() async throws -> HelloEvent { helloResult }
+    func scan(modules: [String]) async throws -> EngineCall { open("scan") }
+    func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall { open("plan") }
+    func execute(plan: String, dryRun: Bool) async throws -> EngineCall { open("execute") }
+    func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall { open("ignore") }
+    func status() async throws -> EngineCall { open("status") }
+    func cancel(_ requestID: String) async throws {}
+    func recentLog() async -> [String] { log }
+    func stop() async {}
+}

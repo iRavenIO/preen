@@ -11,3 +11,8 @@ import Testing
 @Test func versionIsSet() {
     #expect(!PreenKit.version.isEmpty)
 }
+
+@Test func operationsLogIsInTheRecordsFolder() {
+    let url = PreenKit.operationsLogURL(home: URL(fileURLWithPath: "/Users/someone"))
+    #expect(url.path == "/Users/someone/Library/Application Support/preen/operations.jsonl")
+}
