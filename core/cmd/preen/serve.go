@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"io"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -19,6 +21,11 @@ func newServeCmd(a *app) *cobra.Command {
 			"per line on stdout. It is what the app starts. Diagnostics go to stderr.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// A write to a closed stdout must return an error, not kill the
+			// process, so that a run in progress can log its remaining items
+			// and its run line. Only serve does this; the other commands keep
+			// the default on a closed pipe.
+			signal.Ignore(syscall.SIGPIPE)
 			eng, err := a.engine()
 			if err != nil {
 				return err

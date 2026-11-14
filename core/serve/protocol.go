@@ -69,6 +69,8 @@ type helloEvent struct {
 	Protocol  int          `json:"protocol"`
 	Version   string       `json:"version"`
 	Modules   []moduleBody `json:"modules"`
+	// LogPath is the operations log the engine writes, as an absolute path.
+	LogPath string `json:"log_path"`
 }
 
 type locationBody struct {
@@ -83,6 +85,7 @@ type statusEvent struct {
 	Version        string         `json:"version"`
 	FullDiskAccess string         `json:"full_disk_access"` // granted, denied or unknown
 	Locations      []locationBody `json:"locations"`
+	LogPath        string         `json:"log_path"`
 }
 
 type progressEvent struct {
