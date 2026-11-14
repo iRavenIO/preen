@@ -102,9 +102,11 @@ newest file time inside the bundle is not used for this.
 
 Before matching, the scan builds an index of installed apps. Read only.
 
-- Roots: `/Applications`, `/Applications/Utilities`, `~/Applications`, each one level deep, plus
-  one more level inside folders that are not bundles. `/System/Applications` is read for ids only;
-  its apps are never offered.
+- Roots: `/Applications`, `/Applications/Utilities`, `~/Applications`. A bundle is offered only
+  one level deep, or one more level inside a folder that is not a bundle. The roots are read four
+  levels deep for ids, hidden names included: a bundle found deeper than it may be offered joins
+  the index and is never offered. Anything deeper still makes the index incomplete.
+  `/System/Applications` is read for ids only; its apps are never offered.
 - Per app: bundle id (from `Contents/Info.plist`, or `Wrapper/<name>.app/Info.plist` for iPhone
   and iPad apps), file name, bundle name, display name, nested ids, whether it has an App Store
   receipt, whether it holds a system extension or a launch daemon
@@ -116,8 +118,11 @@ Before matching, the scan builds an index of installed apps. Read only.
   bundle is moved.
 - Nested ids come from a bounded walk of the whole bundle, by handles and without following
   links, over every folder whose name ends in `.app`, `.appex`, `.xpc`, `.framework`, `.bundle`,
-  `.plugin`, `.qlgenerator`, `.mdimporter` or `.systemextension`, in both layouts.
-- A link in a root is never offered. Its target is read for its id, which joins the index.
+  `.plugin`, `.qlgenerator`, `.mdimporter`, `.systemextension`, `.prefPane`, `.saver`, `.kext`,
+  `.dext` or `.component`, in both layouts.
+- A link in a root is never offered. A link named like a bundle is read for its id when its
+  target is a bundle too; the id joins the index. Any other link to a folder makes the index
+  incomplete, because apps may sit behind it.
 - More ids, never offered: the bundle ids of every running process of the user.
 - Launch Services is asked as well: an id it can resolve to an app anywhere on the Mac counts as
   installed for the leftover search, wherever that app lives.
