@@ -11,6 +11,9 @@ public protocol EngineService: Sendable {
     func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall
     func roots(_ op: RootsOp, module: String, path: String?) async throws -> EngineCall
     func status() async throws -> EngineCall
+    func memory() async throws -> EngineCall
+    func quit(snapshot: String, row: String, force: Bool) async throws -> EngineCall
+    func free() async throws -> EngineCall
     func cancel(_ requestID: String) async throws
     func recentLog() async -> [String]
     func stop() async

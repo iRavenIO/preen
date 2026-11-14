@@ -23,6 +23,13 @@ public final class AppModel {
     public private(set) var state: State = .launching
     public private(set) var engineVersion = ""
     public private(set) var modules: [ModuleModel] = []
+    /// What the engine offers besides its modules, from its hello.
+    public private(set) var capabilities: [String] = []
+    /// The Memory screen's model; nil when the engine does not offer memory.
+    public private(set) var memory: MemoryModel?
+    /// The sidebar choice that stands for the Memory screen. It is no module
+    /// of the engine, so it never clashes with one.
+    public static let memoryID = "memory"
     public var selectedModuleID: String?
     /// Unknown until the engine answers, and when it cannot.
     public private(set) var access: FullDiskAccess = .unknown
@@ -40,13 +47,22 @@ public final class AppModel {
 
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let memoryTicker: any MemoryTicker
     @ObservationIgnored private var watcher: Task<Void, Never>?
 
-    public init(client: any EngineService, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.client = client; self.now = now
+    public init(client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
+                memoryTicker: any MemoryTicker = SystemTicker()) {
+        self.client = client; self.now = now; self.memoryTicker = memoryTicker
     }
 
     public var selectedModule: ModuleModel? { modules.first { $0.id == selectedModuleID } }
+
+    /// True when the sidebar shows the Memory entry: only when the engine says
+    /// it offers memory.
+    public var hasMemory: Bool { memory != nil }
+
+    /// True while the Memory screen is the one chosen.
+    public var memorySelected: Bool { selectedModuleID == Self.memoryID && memory != nil }
 
     /// The screen the access state calls for. The view only reads it.
     public var accessScreen: AccessScreen {
@@ -114,6 +130,9 @@ public final class AppModel {
                             groups: $0.groups, client: client, now: now)
             }
             for m in modules { m.logPath = logPath }
+            capabilities = h.capabilities
+            memory = h.capabilities.contains("memory")
+                ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
             if selectedModule == nil { selectedModuleID = modules.first?.id }
             watchExits()
             state = .ready
@@ -171,6 +190,7 @@ public final class AppModel {
     func engineExited(_ e: EngineExit) async {
         if e.requested { return }
         for m in modules { await m.engineDidExit(e) }
+        memory?.engineDidExit(e)
     }
 
     private static func describe(_ e: EngineError) -> String {

@@ -58,22 +58,10 @@ struct Sidebar: View {
                 .foregroundStyle(Palette.text)
                 .padding(.bottom, Gap.m)
             ForEach(app.modules, id: \.id) { m in
-                let chosen = m.id == app.selectedModuleID
-                Button { app.selectedModuleID = m.id } label: {
-                    Text(m.title)
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .foregroundStyle(Palette.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
-                        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-                            .fill(chosen ? Palette.chip : Color.clear))
-                        // A plain button only takes clicks where something is drawn: without
-                        // this, a click past the end of the title (the row's centre for a
-                        // short title) fell through and the row never opened.
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(chosen ? .isSelected : [])
+                SidebarRow(title: m.title, chosen: m.id == app.selectedModuleID) { app.selectedModuleID = m.id }
+            }
+            if app.hasMemory {
+                SidebarRow(title: "Memory", chosen: app.memorySelected) { app.selectedModuleID = AppModel.memoryID }
             }
             Spacer()
             if !app.engineVersion.isEmpty {
@@ -87,10 +75,37 @@ struct Sidebar: View {
     }
 }
 
+/// One choice of the sidebar: a module, or the Memory screen.
+struct SidebarRow: View {
+    let title: String
+    let chosen: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            Text(title)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(Palette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
+                .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+                    .fill(chosen ? Palette.chip : Color.clear))
+                // A plain button only takes clicks where something is drawn: without
+                // this, a click past the end of the title (the row's centre for a
+                // short title) fell through and the row never opened.
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 struct ModuleHost: View {
     let app: AppModel
     var body: some View {
-        if let m = app.selectedModule {
+        if app.memorySelected, let memory = app.memory {
+            MemoryView(model: memory)
+        } else if let m = app.selectedModule {
             ModuleView(model: m).id(m.id)
         } else {
             Text("Choose a module.").foregroundStyle(Palette.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)

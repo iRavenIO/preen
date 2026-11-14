@@ -24,6 +24,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     private var openError: EngineError?
     private var openErrors: [String: EngineError] = [:]
     private var counter = 0
+    private var gates: [String: AsyncStream<Void>] = [:]
+    private var gateReleases: [String: AsyncStream<Void>.Continuation] = [:]
 
     let exits: AsyncStream<EngineExit>
     let exitContinuation: AsyncStream<EngineExit>.Continuation
@@ -43,6 +45,20 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     /// Answers for the next requests of one kind, one script each, in order.
     /// When the queue is used up the plain script answers.
     func scriptEach(_ type: String, _ answers: [[Step]]) { lock.withLock { queues[type] = answers } }
+    /// Makes quit() or free() wait before it sends, until released: the
+    /// request is not recorded while it waits.
+    func gateQuit() { gate("quit") }
+    func releaseQuit() { release("quit") }
+    func gateFree() { gate("free") }
+    func releaseFree() { release("free") }
+    private func gate(_ type: String) {
+        let (stream, cont) = AsyncStream.makeStream(of: Void.self)
+        lock.withLock { gates[type] = stream; gateReleases[type] = cont }
+    }
+    private func release(_ type: String) {
+        let c = lock.withLock { () -> AsyncStream<Void>.Continuation? in defer { gates[type] = nil }; return gateReleases[type] }
+        c?.yield(); c?.finish()
+    }
     func failOpen(_ e: EngineError?) { lock.withLock { openError = e } }
     /// Makes opening one kind of request throw, as EngineClient does when it
     /// cannot send it. The request is still recorded as attempted.
@@ -107,6 +123,15 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         try open(.roots(op: op, module: module, path: path))
     }
     func status() async throws -> EngineCall { try open(.status) }
+    func memory() async throws -> EngineCall { try open(.memory) }
+    func quit(snapshot: String, row: String, force: Bool) async throws -> EngineCall {
+        if let gate = lock.withLock({ gates["quit"] }) { for await _ in gate { break } }
+        return try open(.quit(snapshot: snapshot, row: row, force: force))
+    }
+    func free() async throws -> EngineCall {
+        if let gate = lock.withLock({ gates["free"] }) { for await _ in gate { break } }
+        return try open(.free)
+    }
     func cancel(_ requestID: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         let (c, evs): (AsyncThrowingStream<EngineEvent, Error>.Continuation?, [EngineEvent]) = lock.withLock {
