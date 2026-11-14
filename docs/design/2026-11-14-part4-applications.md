@@ -63,7 +63,9 @@ Risk is set by the scanner, per item:
 - `never-auto`: the bundle and parts of a protected kind of app (section 6), a leftover whose id is
   on that list, and any part that holds another module's `never-auto` item. A part holds one when
   a catalogue entry of risk `never-auto`, in any module, can match a path inside it. The catalogue
-  answers that from its patterns, without looking at the disk.
+  answers that from its patterns, without looking at the disk. Also any part or leftover of one
+  gibibyte or more (`holds: large`): something that big is a disk image, a library or a set of
+  installs more often than settings.
 - `review`: everything else.
 
 What ticking an app ticks ("the default items" of an app): its bundle, and its `id` and
@@ -89,8 +91,9 @@ Order and outcome of a run:
 - An interrupted run leaves parts in the Trash and the bundle in place. The report says so per
   app: "not uninstalled; its files are in the Trash".
 
-Owners. Every item of an app carries the app's owners: its bundle id and every nested id. On top
-of that, an item of this module is refused while any process of the user runs from an executable
+Owners. Every item of an app carries the app's owners: its bundle id, and those nested ids that
+have the shape of an id, are not generic and are carried by no other bundle. A framework's id that
+many apps ship must not block one app because another runs. On top of that, an item of this module is refused while any process of the user runs from an executable
 inside the item's own path (an updater inside a support folder, a helper inside the bundle). The
 refusal names what runs. Preen never quits anything.
 
@@ -197,6 +200,12 @@ Leftovers. An entry is a leftover when all of these hold:
   digits). Such names belong to app groups, which an id alone cannot tie to an app.
 - It does not start with `com.apple.`, and is not on the catalogue's lists of generic ids and of
   ids that belong to command line tools and system services.
+- The id shows that it was an app: an entry with exactly that id exists among the containers,
+  the application scripts or the saved window states. The system makes those only for apps and
+  their extensions. A command line tool or a library leaves a folder in Application Support or a
+  web data store under an id of its own; without that evidence its data is never a leftover.
+- No installed app without a bundle id has a word of its name in the id. Such an app (a game
+  wrapper, say) cannot be looked up by id, so its data is held back by name.
 - Nothing inside it changed in the last 30 days, and that could be measured in full.
 - The index is complete (section 4).
 

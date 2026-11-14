@@ -48,6 +48,17 @@ type listedExt struct {
 	// idle, when set, keeps the item from being preselected unless its last
 	// use is longer ago than this.
 	idle time.Duration
+
+	// owners, when not nil, replace the owners guessed from the entry and the
+	// item's name.
+	owners []string
+	// quietBefore, when set, holds the item back unless it was measured in full
+	// and nothing inside it changed at or after this time. heldBack is set when
+	// that happened, and the item was not offered.
+	quietBefore time.Time
+	heldBack    bool
+	// app, when set, carries the fields of an item of the applications module.
+	app *appFields
 }
 
 type sizePair struct{ onDisk, nominal int64 }
@@ -64,6 +75,12 @@ func (x *listedExt) apply(it *Item) {
 		it.Partial = true
 	}
 	it.ToolRefuses = x.toolRefuses
+	if x.owners != nil {
+		it.Owners = append([]string(nil), x.owners...)
+	}
+	if x.app != nil {
+		x.app.apply(it)
+	}
 }
 
 // runLists starts, once, each list that an entry of the scan uses, beside

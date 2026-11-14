@@ -49,6 +49,31 @@ type Item struct {
 	// item, with Value filled in, for display and for the plan. It is nil
 	// for items of entries that do not remove by command.
 	Command []string
+
+	// The fields below are set by the applications module only; the other
+	// modules leave them empty. See the design of part 4, section 3.
+	//
+	// AppKey is one opaque value per app bundle for this session: two bundles
+	// with one bundle id have different keys. A part that several bundles claim
+	// has no AppKey, and AppKeys holds the key of each of them. A leftover has
+	// neither.
+	AppKey  string
+	AppKeys []string
+	// App is the bundle id of the app (for a shared part, the shared id, for a
+	// leftover the id its name carries). AppName is the name to show for it:
+	// for a leftover the id, for a shared part the names of the apps.
+	App     string
+	AppName string
+	// Part is the kind of part (support, caches, container, ...). Match is how
+	// the path was tied to its app: id, container or name. A leftover has no
+	// Match.
+	Part  string
+	Match string
+	// Holds says why a part is not ticked together with its app: "documents",
+	// or the title of another module's item inside it.
+	Holds string
+	// AppDefault is true for a part that is ticked together with its app.
+	AppDefault bool
 }
 
 // Blocked values.
@@ -62,6 +87,10 @@ func (it Item) clone() Item {
 	it.Command = append([]string(nil), it.Command...)
 	if len(it.Command) == 0 {
 		it.Command = nil
+	}
+	it.AppKeys = append([]string(nil), it.AppKeys...)
+	if len(it.AppKeys) == 0 {
+		it.AppKeys = nil
 	}
 	return it
 }
@@ -121,6 +150,28 @@ const (
 	// ReasonCheckIncomplete says the stored-twice check of an item stopped
 	// before it had looked at everything.
 	ReasonCheckIncomplete = "check-incomplete"
+
+	// ReasonIndexIncomplete says the app index could not be trusted, so the
+	// leftover search offered nothing. Detail gives the reasons.
+	ReasonIndexIncomplete = "index-incomplete"
+	// ReasonNoID says some installed apps have no bundle id, so their data
+	// cannot be told from a leftover by id. Detail gives the count.
+	ReasonNoID = "no-id"
+	// ReasonOfferedElsewhere says a path of an app is offered by another module
+	// of the same scan, and so not here. Detail names the path and the app.
+	ReasonOfferedElsewhere = "offered-elsewhere"
+	// ReasonTooRecent says leftovers were held back because something inside
+	// changed in the last 30 days, or could not be measured in full. Detail
+	// gives the count. The note's path is the folder they are in.
+	ReasonTooRecent = "too-recent"
+	// ReasonNoEvidence says leftover candidates were held back because no
+	// container, scripts or saved-state entry shows their id ever belonged to an
+	// app. Detail gives the count; the note's path is the folder they are in.
+	ReasonNoEvidence = "no-evidence"
+	// ReasonNoIDApp says leftover candidates were held back because their id
+	// looks like the data of an installed app that has no bundle id. Detail
+	// gives the count and the apps.
+	ReasonNoIDApp = "no-id-app"
 )
 
 // RuleNote tells why a rule offered nothing for a place, so that the absence
@@ -204,6 +255,18 @@ func newSession(modules []string, entries []catalogue.Entry) *Session {
 		sort.Strings(s.groups[i].rules)
 	}
 	return s
+}
+
+// addGroup adds a group with the given rules, unless the session has it.
+func (s *Session) addGroup(id string, rules ...string) {
+	for _, g := range s.groups {
+		if g.id == id {
+			return
+		}
+	}
+	g := groupDef{id: id, rules: append([]string(nil), rules...)}
+	sort.Strings(g.rules)
+	s.groups = append(s.groups, g)
 }
 
 // ID returns the opaque session id.

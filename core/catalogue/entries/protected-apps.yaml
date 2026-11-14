@@ -6,6 +6,8 @@ protected:
   - {id: com.bitwarden.desktop, kind: password-manager}
   - {id: org.keepassxc.keepassxc, kind: password-manager}
   - {id: com.lastpass.lastpass, kind: password-manager}
+  - {id: com.lastpass.lastpassmacdesktop, kind: password-manager}
+  - {id: com.okta.mobile, kind: security}
   - {id: com.dashlane.dashlanephonefinal, kind: password-manager}
   - {id: ch.protonvpn.mac, kind: vpn}
   - {id: com.nordvpn.macos, kind: vpn}
@@ -25,6 +27,7 @@ protected:
 never_leftover:
   prefixes:
     - com.apple.
+    - developer.apple.
     - homebrew.mxcl.
     - org.swift.
 
@@ -35,6 +38,7 @@ generic:
   ids:
     - com.github.Electron
     - com.github.Electron.helper
+    - com.github.Electron.framework
   prefixes:
     - com.example.
     - com.yourcompany.

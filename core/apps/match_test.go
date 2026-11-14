@@ -107,6 +107,18 @@ func leftLines(res Result) []string {
 	return out
 }
 
+func heldLines(res Result) []string {
+	var out []string
+	for _, h := range res.HeldBack {
+		line := fmt.Sprintf("%s/%s %s %s", strings.TrimPrefix(h.Location, "~/Library/"), h.Name, h.ID, h.Reason)
+		if h.Detail != "" {
+			line += " (" + h.Detail + ")"
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
 func same(t *testing.T, what string, got, want []string) {
 	t.Helper()
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -140,6 +152,7 @@ func TestMatchTable(t *testing.T) {
 		lists func(e *menv) []Listing
 		parts []string
 		left  []string
+		held  []string
 		unrd  []string
 	}
 	cases := []tc{
@@ -415,7 +428,7 @@ func TestMatchTable(t *testing.T) {
 						box("com.gone.four", "com.bitwarden.desktop"),
 						box("com.gone.five", "com.gone.five"),
 					),
-					e.list("Application Scripts", dirs("com.gone.thing")),
+					e.list("Application Scripts", dirs("com.gone.thing", "com.1password.1password", "COM.BITWARDEN.DESKTOP")),
 					e.list("Saved Application State", dirs("com.gone.thing.savedState"), files("com.gone.file.savedState")),
 					e.list("Logs", dirs("com.gone.thing")),
 					e.list("HTTPStorages", dirs("com.gone.thing"), files("com.gone.thing.binarycookies"), dirs("com.gone.cookiedir.binarycookies")),
@@ -430,6 +443,8 @@ func TestMatchTable(t *testing.T) {
 				"Containers/com.gone.five container com.gone.five",
 				"Containers/com.gone.four container com.gone.four protected=password-manager",
 				"Containers/com.gone.thing container com.gone.thing",
+				"Application Scripts/COM.BITWARDEN.DESKTOP scripts COM.BITWARDEN.DESKTOP protected=password-manager",
+				"Application Scripts/com.1password.1password scripts com.1password.1password protected=password-manager",
 				"Application Scripts/com.gone.thing scripts com.gone.thing",
 				"Saved Application State/com.gone.thing.savedState saved-state com.gone.thing",
 				"HTTPStorages/com.gone.thing web-data com.gone.thing",
@@ -452,6 +467,7 @@ func TestMatchTable(t *testing.T) {
 						dirs("COM.GOOGLE.CHROME", ".com.google.Chrome", ".com.gone.hidden", "COM.GONE.THING"),
 						files("dev.yak.Yak", "com.gone.file"),
 						dirs("DEV.ZED.zed")),
+					e.list("Containers", dirs("com.gone.thing")),
 					e.list("Saved Application State",
 						dirs("com.google.Chrome.SAVEDSTATE"),
 						files("dev.zed.Zed.savedState"),
@@ -467,7 +483,10 @@ func TestMatchTable(t *testing.T) {
 				"HTTPStorages/COM.GOOGLE.CHROME.BINARYCOOKIES web-data id com.google.Chrome [Google Chrome]",
 				"LaunchAgents/DEV.ZED.ZED.PLIST launch-agent id dev.zed.Zed [Zed]",
 			},
-			left: []string{"Application Support/COM.GONE.THING support COM.GONE.THING"},
+			left: []string{
+				"Application Support/COM.GONE.THING support COM.GONE.THING",
+				"Containers/com.gone.thing container com.gone.thing",
+			},
 		},
 		{
 			// Group and team-id names carry an owner's id behind a prefix and are
@@ -544,7 +563,7 @@ func TestMatchTable(t *testing.T) {
 						{Name: "com.gone.k", IsDir: true}, {Name: "com.gone.k", IsFile: true},
 						{Name: "COM.GONE.TWO", IsDir: true}, {Name: "com.gone.two", IsDir: true},
 					}),
-					e.list("Containers",
+					e.list("Containers", dirs("com.gone.thing"),
 						[]Candidate{{Name: "com.gone.box", IsDir: true, ContainerErr: true}, {Name: "com.gone.box", IsDir: true}},
 						[]Candidate{{Name: "com.gone.same", IsDir: true, ContainerErr: true}, {Name: "com.gone.same", IsDir: true, ContainerErr: true}},
 						// The unreadable copy is the second one.
@@ -553,8 +572,11 @@ func TestMatchTable(t *testing.T) {
 				}
 			},
 			parts: []string{"Application Support/com.foo.app support id com.foo.app [Foo]"},
-			left:  []string{"Application Support/com.gone.thing support com.gone.thing"},
-			unrd:  []string{"com.gone.box", "com.gone.rev", "com.gone.same"},
+			left: []string{
+				"Application Support/com.gone.thing support com.gone.thing",
+				"Containers/com.gone.thing container com.gone.thing",
+			},
+			unrd: []string{"com.gone.box", "com.gone.rev", "com.gone.same"},
 		},
 		{
 			// A helper or extension of a protected app is protected too. An id
@@ -567,6 +589,7 @@ func TestMatchTable(t *testing.T) {
 					e.list("Containers",
 						box("COM.BITWARDEN.DESKTOP.safari", ""),
 						box("com.gone.box", "com.bitwarden.desktop.safari")),
+					e.list("Application Scripts", dirs("com.1password.1password.helper", "com.1password.1passwordx", "COM.1PASSWORD.1PASSWORD.Ext.x")),
 				}
 			},
 			left: []string{
@@ -575,6 +598,9 @@ func TestMatchTable(t *testing.T) {
 				"Application Support/com.1password.1passwordx support com.1password.1passwordx",
 				"Containers/COM.BITWARDEN.DESKTOP.safari container COM.BITWARDEN.DESKTOP.safari protected=password-manager",
 				"Containers/com.gone.box container com.gone.box protected=password-manager",
+				"Application Scripts/COM.1PASSWORD.1PASSWORD.Ext.x scripts COM.1PASSWORD.1PASSWORD.Ext.x protected=password-manager",
+				"Application Scripts/com.1password.1password.helper scripts com.1password.1password.helper protected=password-manager",
+				"Application Scripts/com.1password.1passwordx scripts com.1password.1passwordx",
 			},
 		},
 		{
@@ -591,11 +617,14 @@ func TestMatchTable(t *testing.T) {
 			lists: func(e *menv) []Listing {
 				return []Listing{e.list("Application Support", dirs(
 					"com.jetbrains.intellij", "COM.JETBRAINS.INTELLIJ", "com.vendor.suite", "com.run.daemon",
-					"com.jetbrains.intell", "com.jetbrains.intellij2", "com.vendor.suite.agent.x"))}
+					"com.jetbrains.intell", "com.jetbrains.intellij2", "com.vendor.suite.agent.x")),
+					e.list("Application Scripts", dirs("com.jetbrains.intell", "com.jetbrains.intellij2"))}
 			},
 			left: []string{
 				"Application Support/com.jetbrains.intell support com.jetbrains.intell",
 				"Application Support/com.jetbrains.intellij2 support com.jetbrains.intellij2",
+				"Application Scripts/com.jetbrains.intell scripts com.jetbrains.intell",
+				"Application Scripts/com.jetbrains.intellij2 scripts com.jetbrains.intellij2",
 			},
 		},
 		{
@@ -628,6 +657,101 @@ func TestMatchTable(t *testing.T) {
 			},
 		},
 		{
+			// Evidence of an app: an entry of part container, scripts or saved-state
+			// carrying exactly the id, in any case. Without it the id is held back,
+			// also when only a container's metadata names it.
+			name:  "evidence",
+			setup: func(e *menv) {},
+			lists: func(e *menv) []Listing {
+				return []Listing{
+					e.list("Application Support", dirs(
+						"com.ev.cont", "com.ev.scr", "com.ev.sav", "COM.EV.CASE", "com.noev.a", "com.ev.meta", "com.ev.file")),
+					e.list("Containers", dirs("com.ev.cont"),
+						box("B93CAD45-1AE2-4262-A4A2-24BE011FDEDC", "com.ev.meta")),
+					e.list("Application Scripts", dirs("com.ev.scr", "com.ev.case")),
+					e.list("Saved Application State", dirs("com.ev.sav.savedState"), files("com.ev.file.savedState")),
+					e.list("HTTPStorages", dirs("com.ev.cont", "com.noev.b", "com.ev.meta")),
+					e.list("WebKit", dirs("com.ev.scr", "com.noev.c")),
+				}
+			},
+			left: []string{
+				"Application Support/COM.EV.CASE support COM.EV.CASE",
+				"Application Support/com.ev.cont support com.ev.cont",
+				"Application Support/com.ev.sav support com.ev.sav",
+				"Application Support/com.ev.scr support com.ev.scr",
+				"Containers/com.ev.cont container com.ev.cont",
+				"Application Scripts/com.ev.case scripts com.ev.case",
+				"Application Scripts/com.ev.scr scripts com.ev.scr",
+				"Saved Application State/com.ev.sav.savedState saved-state com.ev.sav",
+				"HTTPStorages/com.ev.cont web-data com.ev.cont",
+				"WebKit/com.ev.scr web-data com.ev.scr",
+			},
+			held: []string{
+				"Application Support/com.ev.file com.ev.file no-evidence",
+				"Application Support/com.ev.meta com.ev.meta no-evidence",
+				"Application Support/com.noev.a com.noev.a no-evidence",
+				"HTTPStorages/com.ev.meta com.ev.meta no-evidence",
+				"HTTPStorages/com.noev.b com.noev.b no-evidence",
+				"WebKit/com.noev.c com.noev.c no-evidence",
+			},
+		},
+		{
+			// Games without a bundle id: data that carries a word of the app's
+			// file name is held back, with the app named. A system app without an
+			// id, and apps whose words are short or filler, hold nothing back.
+			name: "apps without an id",
+			setup: func(e *menv) {
+				f := e.f
+				mkdir(f.t, filepath.Join(f.apps, "Frostpunk.app", "Contents"))
+				mkdir(f.t, filepath.Join(f.apps, "Total War ROME II.app", "Contents"))
+				mkdir(f.t, filepath.Join(f.apps, "Crusader Kings III.app", "Contents"))
+				mkdir(f.t, filepath.Join(f.apps, "The Pro Game.app", "Contents"))
+				mkdir(f.t, filepath.Join(f.apps, "Mac Plus Desktop Free.app", "Contents"))
+				mkdir(f.t, filepath.Join(f.apps, "Go 2.app", "Contents"))
+				mkdir(f.t, filepath.Join(f.sys, "Rocket.app", "Contents"))
+				f.app(f.apps, "Real.app", "com.vendor.real")
+			},
+			lists: func(e *menv) []Listing {
+				return []Listing{
+					e.list("Application Support", dirs(
+						"com.11bitstudios.frostpunk", "com.sega.mac.rome2", "com.feralinteractive.rome2tw",
+						"com.paradox.crusaderkings3", "com.gone.game", "com.gone.rocket", "com.gone.progame",
+						"com.gone.plusfree", "com.gone.go2", "com.frostpunk.nothing", "com.gone.kingsx")),
+					e.list("Application Scripts", dirs(
+						"com.11bitstudios.frostpunk", "com.sega.mac.rome2", "com.feralinteractive.rome2tw",
+						"com.paradox.crusaderkings3", "com.gone.game", "com.gone.rocket", "com.gone.progame",
+						"com.gone.plusfree", "com.gone.go2", "com.gone.kingsx")),
+					e.list("Saved Application State", dirs("com.sega.mac.rome2.savedState")),
+				}
+			},
+			left: []string{
+				"Application Support/com.gone.game support com.gone.game",
+				"Application Support/com.gone.go2 support com.gone.go2",
+				"Application Support/com.gone.plusfree support com.gone.plusfree",
+				"Application Support/com.gone.progame support com.gone.progame",
+				"Application Support/com.gone.rocket support com.gone.rocket",
+				"Application Scripts/com.gone.game scripts com.gone.game",
+				"Application Scripts/com.gone.go2 scripts com.gone.go2",
+				"Application Scripts/com.gone.plusfree scripts com.gone.plusfree",
+				"Application Scripts/com.gone.progame scripts com.gone.progame",
+				"Application Scripts/com.gone.rocket scripts com.gone.rocket",
+			},
+			held: []string{
+				"Application Support/com.11bitstudios.frostpunk com.11bitstudios.frostpunk no-id-app (Frostpunk)",
+				"Application Support/com.feralinteractive.rome2tw com.feralinteractive.rome2tw no-id-app (Total War ROME II)",
+				"Application Support/com.frostpunk.nothing com.frostpunk.nothing no-id-app (Frostpunk)",
+				"Application Support/com.gone.kingsx com.gone.kingsx no-id-app (Crusader Kings III)",
+				"Application Support/com.paradox.crusaderkings3 com.paradox.crusaderkings3 no-id-app (Crusader Kings III)",
+				"Application Support/com.sega.mac.rome2 com.sega.mac.rome2 no-id-app (Total War ROME II)",
+				"Application Scripts/com.11bitstudios.frostpunk com.11bitstudios.frostpunk no-id-app (Frostpunk)",
+				"Application Scripts/com.feralinteractive.rome2tw com.feralinteractive.rome2tw no-id-app (Total War ROME II)",
+				"Application Scripts/com.gone.kingsx com.gone.kingsx no-id-app (Crusader Kings III)",
+				"Application Scripts/com.paradox.crusaderkings3 com.paradox.crusaderkings3 no-id-app (Crusader Kings III)",
+				"Application Scripts/com.sega.mac.rome2 com.sega.mac.rome2 no-id-app (Total War ROME II)",
+				"Saved Application State/com.sega.mac.rome2.savedState com.sega.mac.rome2 no-id-app (Total War ROME II)",
+			},
+		},
+		{
 			// The table decides, not the caller: a listing that claims forms or
 			// a leftover search the table does not have is read by the table's
 			// row, and an unknown location is ignored.
@@ -655,6 +779,7 @@ func TestMatchTable(t *testing.T) {
 			}
 			same(t, "parts", partLines(ix, res), c.parts)
 			same(t, "leftovers", leftLines(res), c.left)
+			same(t, "held back", heldLines(res), c.held)
 			same(t, "unreadable", res.Unreadable, c.unrd)
 			if len(res.LeftoversOff) != 0 {
 				t.Errorf("leftovers off: %v", res.LeftoversOff)
@@ -665,7 +790,10 @@ func TestMatchTable(t *testing.T) {
 
 // Parts and leftovers of one run, reused by the tests below.
 func incompleteListings(e *menv) []Listing {
-	return []Listing{e.list("Application Support", dirs("com.google.Chrome", "com.gone.thing"))}
+	return []Listing{
+		e.list("Application Support", dirs("com.google.Chrome", "com.gone.thing", "com.noev.thing")),
+		e.list("Containers", dirs("com.gone.thing")),
+	}
 }
 
 // An index that is not complete gives no leftovers, says why, and asks Launch
@@ -675,7 +803,11 @@ func TestIncompleteIndexNoLeftovers(t *testing.T) {
 	e.f.app(e.f.apps, "Google Chrome.app", "com.google.Chrome")
 	res, ix := e.run(incompleteListings(e)...)
 	wantParts := partLines(ix, res)
-	same(t, "complete run", leftLines(res), []string{"Application Support/com.gone.thing support com.gone.thing"})
+	same(t, "complete run", leftLines(res), []string{
+		"Application Support/com.gone.thing support com.gone.thing",
+		"Containers/com.gone.thing container com.gone.thing",
+	})
+	same(t, "complete run held back", heldLines(res), []string{"Application Support/com.noev.thing com.noev.thing no-evidence"})
 
 	var calls int32
 	t.Cleanup(SetRunningIDsForTest(func() ([]string, bool, error) { return nil, false, nil }))
@@ -690,6 +822,9 @@ func TestIncompleteIndexNoLeftovers(t *testing.T) {
 		t.Fatal("the index is complete")
 	}
 	res = Match(ix, e.cat, incompleteListings(e))
+	if len(res.HeldBack) != 0 {
+		t.Errorf("held back with an incomplete index: %v", heldLines(res))
+	}
 	if len(res.Leftovers) != 0 || len(res.LeftoversOff) == 0 || !strings.Contains(strings.Join(res.LeftoversOff, "\n"), "running programs") {
 		t.Errorf("leftovers %v, off %v", res.Leftovers, res.LeftoversOff)
 	}
@@ -728,9 +863,12 @@ func TestLaunchServicesFailureDuringLookups(t *testing.T) {
 	if !ix.Complete() {
 		t.Fatalf("incomplete: %v", ix.Incomplete())
 	}
-	lists := []Listing{e.list("Application Support", dirs("com.google.Chrome", "com.gone.first", "com.gone.second"))}
+	lists := []Listing{
+		e.list("Application Support", dirs("com.google.Chrome", "com.gone.first", "com.gone.second", "com.noev.x")),
+		e.list("Containers", dirs("com.gone.first", "com.gone.second")),
+	}
 	res := Match(ix, e.cat, lists)
-	if len(res.Leftovers) != 2 || len(res.LeftoversOff) != 0 {
+	if len(res.Leftovers) != 4 || len(res.HeldBack) != 1 || len(res.LeftoversOff) != 0 {
 		t.Fatalf("baseline: %v off %v", leftLines(res), res.LeftoversOff)
 	}
 	wantParts := partLines(ix, res)
@@ -738,8 +876,8 @@ func TestLaunchServicesFailureDuringLookups(t *testing.T) {
 	failing = true
 	ix = e.f.build()
 	res = Match(ix, e.cat, lists)
-	if len(res.Leftovers) != 0 {
-		t.Errorf("leftovers after a failure: %v", leftLines(res))
+	if len(res.Leftovers) != 0 || len(res.HeldBack) != 0 {
+		t.Errorf("leftovers after a failure: %v, held back %v", leftLines(res), heldLines(res))
 	}
 	if len(res.LeftoversOff) == 0 || !strings.Contains(strings.Join(res.LeftoversOff, "\n"), "Launch Services failed") {
 		t.Errorf("off: %v", res.LeftoversOff)
@@ -767,7 +905,7 @@ func TestMatchDeterministicOrder(t *testing.T) {
 	}
 	ix := e.f.build()
 	want := Match(ix, e.cat, build())
-	if len(want.Parts) == 0 || len(want.Leftovers) == 0 || len(want.Unreadable) == 0 {
+	if len(want.Parts) == 0 || len(want.Leftovers) == 0 || len(want.Unreadable) == 0 || len(want.HeldBack) < 3 {
 		t.Fatalf("the test has nothing to order: %+v", want)
 	}
 	// Table order, then name.

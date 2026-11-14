@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/owner"
@@ -55,6 +56,10 @@ type Scanner struct {
 	// Roots gives the folders the person named for a module's searches. With
 	// no Roots, such entries find nothing and the scan says so in a note.
 	Roots func(module string) ([]string, error)
+	// Apps builds the index of installed apps for the applications module. It
+	// is called once per scan that covers the module. With no Apps the module
+	// offers nothing and the scan says so in a note.
+	Apps func(ctx context.Context) (*apps.Index, error)
 }
 
 // ListFunc runs the named list of a tool and returns its records.
@@ -94,7 +99,7 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 		}
 		seen[m] = true
 		es := sc.Catalogue.Module(m)
-		if len(es) == 0 {
+		if len(es) == 0 && !sc.isAppsModule(m) {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownModule, m)
 		}
 		mods = append(mods, m)
@@ -103,7 +108,16 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 
 	sess := newSession(mods, entries)
-	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue,
+	scanned := map[string]bool{}
+	for _, m := range mods {
+		scanned[m] = true
+	}
+	if scanned[appsModule] {
+		// The module has no entries: its groups are the two the app source fills.
+		sess.addGroup(GroupInstalledApps, RulePart)
+		sess.addGroup(GroupLeftovers, RuleLeftover)
+	}
+	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue, scanned: scanned,
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},
 		modelDigests: map[string][]string{}}
 	err := r.scan(entries)
@@ -126,6 +140,8 @@ type run struct {
 	emit    func(Item)
 	cat     *catalogue.Catalogue
 	checker *paths.Checker
+	// scanned holds the modules this scan covers.
+	scanned map[string]bool
 
 	plainHome    string
 	resolvedHome string
@@ -186,6 +202,9 @@ func (r *run) scan(entries []catalogue.Entry) error {
 		}
 	}
 	if err := r.scanFound(entries); err != nil {
+		return err
+	}
+	if err := r.scanApps(); err != nil {
 		return err
 	}
 	r.noteOtherVolumes(entries)
@@ -328,35 +347,46 @@ func (r *run) scanPattern(e catalogue.Entry, p catalogue.Pattern) error {
 // says why in a note and returns false. A folder that is not there gets a
 // note only when notFound is set.
 func (r *run) openFolder(e catalogue.Entry, prefix []string, notFound bool) (*fsx.Dir, uint64, bool) {
+	return r.openFolderFor([]string{e.ID}, prefix, notFound)
+}
+
+// openFolderFor is openFolder for a source that files its notes under several
+// rule ids: the app source reads one folder for two groups.
+func (r *run) openFolderFor(rules []string, prefix []string, notFound bool) (*fsx.Dir, uint64, bool) {
+	note := func(reason string) {
+		for _, id := range rules {
+			r.addNote(RuleNote{RuleID: id, Path: filepath.Join(append([]string{r.plainHome}, prefix...)...), Reason: reason})
+		}
+	}
 	root, err := fsx.OpenRoot(filepath.Join(append([]string{r.resolvedHome}, prefix...)...))
 	if err != nil {
 		switch {
 		case errors.Is(err, fsx.ErrLink):
-			r.note(e, prefix, ReasonLink)
+			note(ReasonLink)
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOTDIR):
 			if notFound {
-				r.note(e, prefix, ReasonNotFound)
+				note(ReasonNotFound)
 			}
 		default:
-			r.note(e, prefix, openReason(err))
+			note(openReason(err))
 		}
 		return nil, 0, false
 	}
 	path, err := root.Path()
 	if err != nil {
 		root.Close()
-		r.note(e, prefix, ReasonUnreadable)
+		note(ReasonUnreadable)
 		return nil, 0, false
 	}
 	if !r.ruleFolderAllowed(path) {
 		root.Close()
-		r.note(e, prefix, ReasonProtected)
+		note(ReasonProtected)
 		return nil, 0, false
 	}
 	id, err := root.Identity()
 	if err != nil {
 		root.Close()
-		r.note(e, prefix, ReasonUnreadable)
+		note(ReasonUnreadable)
 		return nil, 0, false
 	}
 	return root, id.Dev, true
@@ -626,6 +656,18 @@ func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string,
 	}
 	if err := r.ctx.Err(); err != nil {
 		return err
+	}
+	// A source that wants quiet items offers only those whose newest change is
+	// older than its cutoff and that were measured in full.
+	if ext != nil && !ext.quietBefore.IsZero() {
+		newest := use.Newest
+		if mtime.After(newest) {
+			newest = mtime
+		}
+		if use.Partial || !newest.Before(ext.quietBefore) {
+			ext.heldBack = true
+			return nil
+		}
 	}
 
 	it := Item{
