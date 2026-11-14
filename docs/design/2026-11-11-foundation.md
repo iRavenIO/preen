@@ -489,10 +489,19 @@ Answered by the step 0 experiments of part 1 (2026-11-13, macOS 26.5.2, Apple Si
   ("Operation not permitted"), and so do the Mail downloads and iOS backup folders (seen on the
   reference Mac, 2026-11-13). The scanner reports that as `no-access`, apart from other read errors.
 
+- Privacy prompts from the app's engine (2026-11-14, reference Mac, ad hoc signed build). When the
+  engine started by the app opened `~/Downloads`, macOS showed "Preen.app would like to access
+  files in your Downloads folder", and the engine's `open` waited until the prompt was answered.
+  So macOS attributes the engine's access to the app, not to the terminal that built it. Two
+  consequences: without Full Disk Access a scan can wait on a system prompt, so the Scanning screen
+  says so when no progress has arrived for a few seconds; and an ad hoc signature changes with
+  every build, so grants may be asked again after each rebuild until the app is signed with a
+  Developer ID (part 8).
+
 Still to verify:
 
-- A child process started by the app inherits the app's Full Disk Access grant; the standalone
-  command line uses the terminal's grant. Checked in part 2.
+- That a Full Disk Access grant to Preen.app covers its engine child as the prompt above suggests,
+  and that the standalone command line uses the terminal's grant. Checked in part 2, step 7.
 - The exact paths in every catalogue entry. Each is checked on a real machine before it ships
   (part 1, step 4).
 - Creation time through the bulk attribute call was not tested. The scanner does not rely on it.
