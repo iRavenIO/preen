@@ -1,0 +1,8 @@
+- id: x.del
+  module: dev
+  group: g
+  title: T
+  paths: ["~/a/b"]
+  risk: safe
+  remove: delete
+  needs_running: true

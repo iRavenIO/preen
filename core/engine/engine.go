@@ -184,6 +184,11 @@ func (e *Engine) Session(id string) (*scanner.Session, bool) { return e.sessions
 func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error) {
 	set := map[string]bool{}
 	for _, m := range modules {
+		// A module that is described but not ready is refused like an unknown
+		// one: its entries load and are checked, but nothing is offered yet.
+		if !e.cat.ModuleReady(m) && len(e.cat.Module(m)) > 0 {
+			return nil, fmt.Errorf("%w: %q is not ready yet", scanner.ErrUnknownModule, m)
+		}
 		set[m] = true
 	}
 	e.mu.Lock()

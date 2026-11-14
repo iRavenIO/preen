@@ -43,6 +43,13 @@ func TestScanOneModule(t *testing.T) {
 	if r.code != 2 || !strings.Contains(r.err, "unknown module") {
 		t.Errorf("unknown module: exit %d, stderr %q", r.code, r.err)
 	}
+	// The part 3 modules load but are not offered yet.
+	for _, m := range []string{"developer", "virtual-machines", "ai-models"} {
+		r = runCmd(t, opts{}, "scan", m)
+		if r.code != 2 || !strings.Contains(r.err, "not ready") {
+			t.Errorf("%s: exit %d, stderr %q", m, r.code, r.err)
+		}
+	}
 }
 
 func TestCleanDryRunChangesNothing(t *testing.T) {

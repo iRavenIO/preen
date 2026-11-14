@@ -236,7 +236,9 @@ func TestBuiltinCoversGroups(t *testing.T) {
 
 func TestEveryEntryHasFixture(t *testing.T) {
 	c := builtin(t)
-	for _, e := range c.Entries() {
+	// The fixtures are Cleanup's. The entries of the later modules are covered
+	// by TestPartThreeEntriesClaimTheirOwnPaths.
+	for _, e := range c.Module("cleanup") {
 		if _, ok := fixtures[e.ID]; !ok {
 			t.Errorf("entry %q has no fixture", e.ID)
 		}

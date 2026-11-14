@@ -1,0 +1,119 @@
+# Virtual Machines module. Every disk is never-auto: listed, never
+# preselected, moved to the Trash as one bundle after a yes for that VM.
+
+# Docker
+
+# The VM folder is named 0 on the reference Mac. A wildcard there would break
+# the protected-path rule against wildcards before the last component.
+- id: vm.docker.desktop-disk
+  module: virtual-machines
+  group: docker
+  title: Docker Desktop disk (all images, containers and volumes)
+  paths: ["~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"]
+  kind: file
+  risk: never-auto
+  remove: trash
+  owners: ["com.docker.docker"]
+
+- id: vm.docker.orbstack
+  module: virtual-machines
+  group: docker
+  title: OrbStack data
+  paths: ["~/Library/Group Containers/HUC928SN6S.dev.orbstack/data"]
+  risk: never-auto
+  remove: trash
+  owners: ["dev.orbstack.OrbStack"] # not verified on the reference Mac
+
+# Linux VMs
+
+- id: vm.linux.lima
+  module: virtual-machines
+  group: linux-vms
+  title: Lima instances
+  paths: ["~/.lima/*"]
+  kind: dir
+  marker: lima.yaml
+  risk: never-auto
+  remove: trash
+  owners: ["/opt/homebrew/bin/limactl"]
+
+- id: vm.linux.colima
+  module: virtual-machines
+  group: linux-vms
+  title: Colima instances
+  paths: ["~/.colima/*"]
+  kind: dir
+  risk: never-auto
+  remove: trash
+  owners: ["/opt/homebrew/bin/colima"]
+
+- id: vm.linux.podman
+  module: virtual-machines
+  group: linux-vms
+  title: Podman machines
+  paths: ["~/.local/share/containers/podman/machine/*"]
+  risk: never-auto
+  remove: trash
+  owners: ["/opt/homebrew/bin/podman"] # not verified on the reference Mac
+
+# Mac and other VMs
+
+- id: vm.other.utm
+  module: virtual-machines
+  group: other-vms
+  title: UTM virtual machines
+  paths: ["~/Library/Containers/com.utmapp.UTM/Data/Documents/*.utm"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.utmapp.UTM"] # not verified on the reference Mac
+
+- id: vm.other.parallels
+  module: virtual-machines
+  group: other-vms
+  title: Parallels virtual machines
+  paths: ["~/Parallels/*.pvm", "~/Parallels/*.macvm"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.parallels.desktop.console"] # not verified on the reference Mac
+
+- id: vm.other.vmware
+  module: virtual-machines
+  group: other-vms
+  title: VMware Fusion virtual machines
+  paths: ["~/Virtual Machines.localized/*.vmwarevm"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.vmware.fusion"] # not verified on the reference Mac
+
+- id: vm.other.virtualbox
+  module: virtual-machines
+  group: other-vms
+  title: VirtualBox virtual machines
+  paths: ["~/VirtualBox VMs/*"]
+  kind: dir
+  marker: "*.vbox"
+  risk: never-auto
+  remove: trash
+  owners: ["org.virtualbox.app.VirtualBox"] # not verified on the reference Mac
+
+- id: vm.other.tart
+  module: virtual-machines
+  group: other-vms
+  title: Tart virtual machines
+  paths: ["~/.tart/vms/*"]
+  risk: never-auto
+  remove: trash
+  owners: ["/opt/homebrew/bin/tart"] # not verified on the reference Mac
+
+# Android
+
+# The emulator path is the one a Homebrew command line tools install uses;
+# it is not verified on the reference Mac, which has no Android SDK.
+- id: vm.android.avd
+  module: virtual-machines
+  group: android
+  title: Android emulator images
+  paths: ["~/.android/avd/*.avd"]
+  risk: never-auto
+  remove: trash
+  owners: ["/opt/homebrew/share/android-commandlinetools/emulator/emulator", "com.google.android.studio"] # not verified on the reference Mac

@@ -1,0 +1,10 @@
+- id: x.cmd
+  module: dev
+  group: g
+  title: T
+  risk: review
+  remove: command
+  tool: t
+  args: ["rm", "{value}"]
+  value_from: id
+  list: {tool: t, name: things}

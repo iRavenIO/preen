@@ -122,11 +122,15 @@ func sortedNotes(notes []scanner.RuleNote) []scanner.RuleNote {
 	return out
 }
 
-// moduleNames returns the module names of the catalogue, sorted.
+// moduleNames returns the names of the ready modules of the catalogue that
+// have entries, sorted.
 func moduleNames(e *engine.Engine) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, en := range e.Catalogue().Entries() {
+		if !e.Catalogue().ModuleReady(en.Module) {
+			continue
+		}
 		if !seen[en.Module] {
 			seen[en.Module] = true
 			out = append(out, en.Module)

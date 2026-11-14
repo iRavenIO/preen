@@ -1,0 +1,7 @@
+- id: x.del
+  module: dev
+  group: g
+  title: T
+  paths: ["~/a/b"]
+  risk: never-auto
+  remove: delete
