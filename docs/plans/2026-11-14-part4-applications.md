@@ -2,7 +2,8 @@
 
 Date: 2026-11-14
 Design: [../design/2026-11-14-part4-applications.md](../design/2026-11-14-part4-applications.md)
-Status: plan, nothing built
+Status: in progress. Step 1 committed; the design was reviewed and changed after it, so step 1
+gets a follow-up (1b)
 
 ## Outcome
 
@@ -14,103 +15,122 @@ Done means:
 
 - Every rule of design sections 3 to 6 has a test.
 - A dry run on the reference Mac lists the apps of the survey, offers nothing of Apple's, and the
-  leftovers group holds no entry of an installed app.
+  leftovers group holds no entry of an installed app and no launch agent.
 - Nothing is removed from the reference Mac by this part's work without the owner's yes.
 
 ## Ground rules
 
-- All of part 1's rules. Tests use the fake home and the fake app root. No test reads the real
-  `/Applications`, asks Launch Services or Spotlight, or starts a real tool.
+- All of part 1's rules. Tests use the fake home and the fake system root beside it. No test
+  reads the real `/Applications`, asks Launch Services, Spotlight or the real process list, or
+  starts a real tool.
 - One step, one commit, tests included, pushed. One builder per step; steps that share a package
   run one after another.
-- The module stays `ready: false` until step 9, so no build offers a half-made module.
+- The module stays `ready: false` until step 10. Tests reach it through a test-only engine option
+  that accepts a not-ready module. Step 10's dry run uses a local build with `ready: true` that is
+  committed only when the run is clean.
 - Steps marked "review" get an independent review of code and design before the commit.
 
 ## Steps
 
-### 1. Catalogue data
+### 1. Catalogue data (committed)
 
-- `modules.yaml`: `applications`, `ready: false`, groups `installed-apps` and `leftovers`.
-- `app-locations.yaml`: the table of design section 5 (location, part, forms). Preferences is not
-  in it.
-- `protected-apps.yaml`: bundle ids of password managers, VPN clients, security tools, and the
-  list of ids that are never leftovers.
-- Loader and load checks: locations are `~/Library/...` literals that pass the protected-path
-  rules, forms are from a fixed set, ids have id shape, no duplicates.
+- Module `applications` (`ready: false`), groups, `app-locations.yaml`, `protected-apps.yaml`,
+  loaders and load checks.
+
+### 1b. Catalogue follow-up
+
+- Drop the form `<id>.<more>.plist`. The leftover flag of LaunchAgents becomes false.
+- `generic` ids in `protected-apps.yaml` (framework defaults, example ids), with a lookup.
+- `HoldsNeverAuto(path below the home)`: the titles of `never-auto` entries, of any module, whose
+  patterns can match a path inside the given folder. A test asserts Docker's, UTM's and Draw
+  Things' containers.
 - Files: `core/catalogue` only.
 
 ### 2. App index (`core/apps`)
 
-- Reads the roots of design section 4 through directory handles, no links followed.
-- Per app the fields of section 4. Bundle id and names through the existing CFBundle bridge, with
-  the wrapper form for iPhone and iPad apps.
-- Seams: the app roots, the Launch Services lookup, the Spotlight last-opened lookup. Test builds
-  point the roots below the fake root and stub the two lookups.
-- `Index.Complete()` and the reasons it is not.
-- Files: `core/apps` (new), nothing else. Review (it reads outside the home).
+- Roots, bundles, wrapper form, receipt, owner uid, identity, last opened, completeness.
+- After the design review: `Info.plist` read by handle and parsed from bytes; nested ids by a
+  bounded walk of the whole bundle in both layouts; launch daemon and privileged helper folders;
+  link targets read for their id; running process ids as a seam; folder write access; the system
+  roots in a fake folder beside the fake home; a uid seam; the completeness rules of design
+  section 4.
+- Files: `core/apps` only. Review.
 
-### 3. Matcher (`core/apps`)
+### 3. Paths: the new root-protected folders and the fake system root
 
-- Pure functions over an index and a location listing: parts of each app with their `match`, the
-  shared-id case, and leftovers by the rules of section 5.
+- Root-protect the location folders of design section 5 and `~/Applications`.
+- The test-only system root beside the fake home, in `core/paths`, with the release guard. `core/apps`
+  then takes its fake roots from there.
+- Files: `core/paths`, the seam file of `core/apps`. Review.
+
+### 4. Matcher (`core/apps`)
+
+- Pure functions over an index, the catalogue tables and location listings: parts of each app
+  with `match`, `shared`, generic ids, and leftovers by the rules of design section 5.
+- Container metadata reader, by handle and size-capped.
 - Table tests from the survey cases named in design section 10.
-- Files: `core/apps/match*.go`. Review (false matches).
+- Files: `core/apps`. Review (false matches).
 
-### 4. Scanner source
+### 5. Owners by path (`core/procs`)
 
-- A new source for the module: build the index, list the locations, run the matcher, offer items
-  with `App`, `AppName`, `Part`, `Match` and the app's owners. Notes for an incomplete index, for
-  files under `/Library` found by exact id, and for bundles without an id.
-- In-home parts and leftovers only. No bundle items yet.
-- Files: `core/scanner`, `core/engine` wiring.
+- "A process of the user runs from an executable inside this path", next to the id and exact path
+  matches, with the engine's test hook extended for it. The refusal names what runs.
+- Files: `core/procs`, the engine test hook. Review.
 
-### 5. Plan and executor: app rules for in-home items
+### 6. Scanner source
 
-- Owners taken from the item. The `shared` refusal. Risk `never-auto` for protected kinds.
+- Build the index, list the locations, run the matcher, offer in-home parts and leftovers with
+  the fields and risks of design section 3 (`holds`, `never-auto` set here), the Spotlight date
+  for bundles, notes for an incomplete index, unreadable containers, files under `/Library` found
+  by exact id, and the two-modules-in-one-session rule.
+- The test-only engine option for a not-ready module.
+- Files: `core/scanner`, `core/engine`.
+
+### 7. Plan and executor: app rules for in-home items
+
+- Owners from the item and by path. `shared`. Parts before bundles. The leftover re-check through
+  Launch Services at plan time and before the move. What stays behind is named in the plan result.
 - Files: `core/plan`, `core/executor`. Review.
 
-### 6. The bundle
+### 8. The bundle
 
-- `paths`: the check for the app root of design section 6. The home check is not changed.
-- Scanner offers bundle items with their refusals (`needs-admin`, `system-extension`).
-- Plan: bundle last. Executor: second root, Trash only, bundle id read again, `app-incomplete`.
-- Test Trash accepts the fake app root.
-- Files: `core/paths`, `core/scanner`, `core/plan`, `core/executor`, `core/trash`.
-  Review, the widest of this part. Split into 6a (paths and trash seam) and 6b (the rest).
+- 8a `paths` and `trash`: the check for the app root; the test Trash accepts the fake home and the
+  fake system root only. Review.
+- 8b Scanner offers bundle items with their refusals. Plan: bundles last. Executor: second root,
+  Trash only, the re-checks of design section 6, `app-incomplete`. Review, the widest of this part.
+- Files: `core/paths`, `core/trash`, then `core/scanner`, `core/plan`, `core/executor`.
 
-### 7. Protocol and command line
+### 9. Protocol, command line, window
 
-- `item` fields, recorded streams and goldens.
-- `preen scan applications` output, `--app`, `--reset`, the note texts.
-- Files: `core/serve`, `core/cmd/preen`.
+- 9a `item` fields, recorded streams and goldens; selectors `--app` and `--reset` in
+  `core/plan/select.go`; `--all` and `--group installed-apps` refused for this module; scan
+  output; note texts. Files: `core/serve`, `core/cmd/preen`, `core/plan/select.go`.
+- 9b Window: app list review screen, sort, filters, per-app confirmation with what stays behind,
+  no group tick for installed apps, note texts, pictures. Files: `app/` only.
 
-### 8. Window
+### 10. Real-machine check
 
-- App list review screen, sort, filters, per-app confirmation, note texts.
-- Pictures of the new screens.
-- Files: `app/` only.
-
-### 9. Real-machine check
-
-- Dry runs on the reference Mac, compared with the survey. Fix what they show.
+- Dry runs on the reference Mac, compared with the survey: no Apple app, no launch agent, no data
+  of an installed app among the leftovers, Docker's container asks for its own yes. Check the
+  protected ids against the apps installed here. Measure how often `owner-unknown` appears.
 - `ready: true`, README, foundation section 17 rows, this plan's status.
 - A real uninstall waits for the owner's yes.
 
-### 10. Preference files (only with the owner's yes)
+### 11. Preference files (only with the owner's yes)
 
 - The narrow allowance of design section 9, the Preferences row in `app-locations.yaml`. Review.
 
 ## Order
 
 ```
-1 -> 2 -> 3 -> 4 -> 5 -> 6a -> 6b -> 7 -> 8 -> 9
-                                  (10 after 9, if agreed)
+1 -> 1b -> 4 -> 6 -> 7 -> 8a -> 8b -> 9a -> 9b -> 10      (11 after 10, if agreed)
+2 -> 3 -/        5 -/
 ```
 
-Steps 1 and 2 touch different packages and can run side by side.
+1b and 2 touch different packages and run side by side. 5 can run beside 4.
 
 ## Not in this part
 
 - Root-owned apps and files under `/Library` (part 5).
-- Vendor and plugin groups, app updates.
+- Vendor and plugin groups, group containers, alias names, app updates.
 - Login items and background items (part 6).
