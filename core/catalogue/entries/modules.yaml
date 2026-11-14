@@ -2,6 +2,18 @@ modules:
   - id: cleanup
     title: Cleanup
     summary: Clears caches, logs and other files that come back on their own, and the Trash and old downloads.
+  - id: developer
+    title: Developer
+    summary: Build output, package downloads, simulators and editor caches that the tools fetch or build again.
+    ready: false
+  - id: virtual-machines
+    title: Virtual Machines
+    summary: The disks of virtual machines and containers, listed one by one and removed only after a yes for each.
+    ready: false
+  - id: ai-models
+    title: AI Models
+    summary: Language and image models downloaded to this Mac, each listed with its size and removed only after a yes.
+    ready: false
 
 groups:
   - id: user-caches
@@ -28,3 +40,39 @@ groups:
   - id: ios-backups
     title: iOS device backups
     module: cleanup
+  - id: xcode
+    title: Xcode
+    module: developer
+  - id: simulators
+    title: Simulators
+    module: developer
+  - id: package-caches
+    title: Package caches
+    module: developer
+  - id: editor-caches
+    title: Editor caches
+    module: developer
+  - id: docker
+    title: Docker
+    module: virtual-machines
+  - id: linux-vms
+    title: Linux VMs
+    module: virtual-machines
+  - id: other-vms
+    title: Mac and other VMs
+    module: virtual-machines
+  - id: android
+    title: Android
+    module: virtual-machines
+  - id: ollama
+    title: Ollama
+    module: ai-models
+  - id: lm-studio
+    title: LM Studio
+    module: ai-models
+  - id: hugging-face
+    title: Hugging Face
+    module: ai-models
+  - id: other-ai-apps
+    title: Other apps
+    module: ai-models

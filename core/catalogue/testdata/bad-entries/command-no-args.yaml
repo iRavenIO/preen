@@ -1,0 +1,10 @@
+- id: x.cmd
+  module: dev
+  group: g
+  title: T
+  risk: review
+  remove: command
+  tool: t
+  value_from: id
+  value_pattern: "^[a-z]+$"
+  list: {tool: t, name: things}

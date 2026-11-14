@@ -28,6 +28,8 @@ var (
 	ErrOwners       = errors.New("owners required")
 	ErrOptions      = errors.New("missing option")
 	ErrDescribe     = errors.New("invalid module or group description")
+	ErrCommand      = errors.New("invalid owner command")
+	ErrTool         = errors.New("invalid tool record")
 )
 
 type (
@@ -43,6 +45,8 @@ const (
 
 	RemoveDelete Remove = "delete"
 	RemoveTrash  Remove = "trash"
+	// RemoveCommand is removal by the command of the tool that owns the data.
+	RemoveCommand Remove = "command"
 
 	KindAny  Kind = "any"
 	KindFile Kind = "file"
@@ -54,8 +58,6 @@ const (
 	GroupTrash         = "trash"
 	GroupBrowserCaches = "browser-caches"
 )
-
-var knownModules = map[string]bool{"cleanup": true}
 
 var (
 	idRE    = regexp.MustCompile(`^[a-z0-9.-]+$`)
@@ -78,13 +80,57 @@ type Entry struct {
 	Requires   []string
 	MinAgeDays int
 	Excludes   []Pattern
+
+	// Fields of remove: command entries. Tool is a tool id, Args the fixed
+	// argument list with at most one {value} placeholder, ValueFrom the listed
+	// field that gives the value and ValuePattern the anchored expression the
+	// value must match.
+	Tool         string
+	Args         []string
+	ValueFrom    string
+	ValuePattern string
+	NeedsRunning bool
+	valueRE      *regexp.Regexp
+
+	// List says the items come from a tool's list command. Such an entry has
+	// no Paths.
+	List *ListRef
+
+	// KeepNewest is for device support: the newest folder is not preselected.
+	KeepNewest bool
+	// Marker is a file name, or a name with one * such as *.vbox, that must
+	// exist inside a found folder. Only data here; the scanner uses it.
+	Marker string
 }
+
+// ListRef names one list of a tool and the filter that picks the items.
+// Filter values are compared with the text of the listed field.
+type ListRef struct {
+	Tool   string
+	Name   string
+	Filter map[string]string
+}
+
+// ValueRegexp returns the compiled value pattern, or nil when the entry has
+// none.
+func (e Entry) ValueRegexp() *regexp.Regexp { return e.valueRE }
 
 func (e Entry) clone() Entry {
 	e.Paths = append([]Pattern(nil), e.Paths...)
 	e.Owners = append([]string(nil), e.Owners...)
 	e.Requires = append([]string(nil), e.Requires...)
 	e.Excludes = append([]Pattern(nil), e.Excludes...)
+	e.Args = append([]string(nil), e.Args...)
+	if e.List != nil {
+		l := *e.List
+		if l.Filter != nil {
+			l.Filter = make(map[string]string, len(e.List.Filter))
+			for k, v := range e.List.Filter {
+				l.Filter[k] = v
+			}
+		}
+		e.List = &l
+	}
 	return e
 }
 
@@ -117,6 +163,7 @@ type Catalogue struct {
 	entries []Entry // sorted by id
 	byID    map[string]int
 	modules []Module // in modules.yaml order
+	tools   []Tool   // in tools.yaml order
 }
 
 //go:embed entries/*.yaml
@@ -143,6 +190,19 @@ type rawEntry struct {
 	Kind       string   `yaml:"kind"`
 	Requires   []string `yaml:"requires"`
 	MinAgeDays int      `yaml:"min_age_days"`
+
+	Tool         string   `yaml:"tool"`
+	Args         []string `yaml:"args"`
+	ValueFrom    string   `yaml:"value_from"`
+	ValuePattern string   `yaml:"value_pattern"`
+	NeedsRunning bool     `yaml:"needs_running"`
+	List         *struct {
+		Tool   string            `yaml:"tool"`
+		Name   string            `yaml:"name"`
+		Filter map[string]string `yaml:"filter"`
+	} `yaml:"list"`
+	KeepNewest bool   `yaml:"keep_newest"`
+	Marker     string `yaml:"marker"`
 }
 
 // Load reads modules.yaml and every other *.yaml file at the top of fsys, in
@@ -160,6 +220,17 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 	if err != nil {
 		return nil, err
 	}
+	tools, err := loadTools(fsys)
+	if err != nil {
+		return nil, err
+	}
+	bc := buildCtx{modules: map[string]bool{}, tools: map[string]Tool{}}
+	for _, m := range mods {
+		bc.modules[m.ID] = true
+	}
+	for _, t := range tools {
+		bc.tools[t.ID] = t
+	}
 	var entries []Entry
 	seen := map[string]string{}
 	for _, name := range names {
@@ -172,7 +243,7 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 			return nil, err
 		}
 		for _, r := range raws {
-			e, err := buildEntry(name, r, opts)
+			e, err := buildEntry(name, r, opts, bc)
 			if err != nil {
 				return nil, err
 			}
@@ -190,7 +261,7 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods}
+	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, tools: tools}
 	for i, e := range entries {
 		c.byID[e.ID] = i
 	}
@@ -207,7 +278,7 @@ func yamlNames(fsys fs.FS) ([]string, error) {
 	}
 	var names []string
 	for _, it := range items {
-		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile {
+		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile && it.Name() != toolsFile {
 			names = append(names, it.Name())
 		}
 	}
@@ -232,14 +303,21 @@ func decode(name string, data []byte) ([]rawEntry, error) {
 	return raws, nil
 }
 
-func buildEntry(file string, r rawEntry, opts Options) (Entry, error) {
+// buildCtx is what an entry is checked against: the described modules and
+// the known tools.
+type buildCtx struct {
+	modules map[string]bool
+	tools   map[string]Tool
+}
+
+func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, error) {
 	field := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s: entry %q: %s", ErrField, file, r.ID, fmt.Sprintf(format, args...))
 	}
 	if !idRE.MatchString(r.ID) {
 		return Entry{}, field("id must match [a-z0-9.-]+")
 	}
-	if !knownModules[r.Module] {
+	if !bc.modules[r.Module] {
 		return Entry{}, field("unknown module %q", r.Module)
 	}
 	if strings.TrimSpace(r.Group) == "" {
@@ -248,13 +326,14 @@ func buildEntry(file string, r rawEntry, opts Options) (Entry, error) {
 	if strings.TrimSpace(r.Title) == "" {
 		return Entry{}, field("title is empty")
 	}
-	if len(r.Paths) == 0 {
+	if len(r.Paths) == 0 && r.List == nil {
 		return Entry{}, field("paths is empty")
 	}
 	e := Entry{
 		ID: r.ID, Module: r.Module, Group: r.Group, Title: r.Title,
 		Risk: Risk(r.Risk), Remove: Remove(r.Remove), Kind: Kind(r.Kind),
 		Owners: r.Owners, Requires: r.Requires, MinAgeDays: r.MinAgeDays,
+		KeepNewest: r.KeepNewest, Marker: r.Marker,
 	}
 	switch e.Risk {
 	case RiskSafe, RiskReview, RiskNeverAuto:
@@ -262,9 +341,9 @@ func buildEntry(file string, r rawEntry, opts Options) (Entry, error) {
 		return Entry{}, field("risk %q is not safe, review or never-auto", r.Risk)
 	}
 	switch e.Remove {
-	case RemoveDelete, RemoveTrash:
+	case RemoveDelete, RemoveTrash, RemoveCommand:
 	default:
-		return Entry{}, field("remove %q is not delete or trash", r.Remove)
+		return Entry{}, field("remove %q is not delete, trash or command", r.Remove)
 	}
 	switch e.Kind {
 	case "":
@@ -294,10 +373,14 @@ func buildEntry(file string, r rawEntry, opts Options) (Entry, error) {
 		e.Paths = append(e.Paths, p)
 	}
 
+	if err := buildCommand(file, r, &e, bc); err != nil {
+		return Entry{}, err
+	}
+
 	// Removal policy.
 	switch {
-	case e.Risk == RiskNeverAuto && e.Remove != RemoveTrash:
-		return Entry{}, fmt.Errorf("%w: %s: entry %q: never-auto must use remove: trash", ErrRemovePolicy, file, e.ID)
+	case e.Risk == RiskNeverAuto && e.Remove == RemoveDelete:
+		return Entry{}, fmt.Errorf("%w: %s: entry %q: never-auto must use remove: trash or command", ErrRemovePolicy, file, e.ID)
 	case e.Remove == RemoveDelete && e.Risk != RiskSafe && !(e.Risk == RiskReview && e.Group == GroupTrash):
 		return Entry{}, fmt.Errorf("%w: %s: entry %q: only safe entries may use remove: delete", ErrRemovePolicy, file, e.ID)
 	}

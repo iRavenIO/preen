@@ -1,0 +1,41 @@
+# The programs that own data and can list or remove it. Binaries are absolute
+# paths, tried in order; PATH is never used.
+tools:
+  - id: go
+    binaries: ["/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr/local/bin/go"]
+    env: {GOFLAGS: "", GOTOOLCHAIN: "local"}
+    locate:
+      args: ["env", "GOMODCACHE"]
+      parse: line
+    timeout: 10m
+
+  # simctl runs through the xcrun shim. The two lists are JSON.
+  # devices: an object whose values are arrays of devices, one array per runtime.
+  # runtimes: an object whose values are the runtimes, keyed by identifier.
+  - id: xcrun
+    binaries: ["/usr/bin/xcrun"]
+    lists:
+      - name: devices
+        args: ["simctl", "list", "-j", "devices"]
+        parse: json
+        field: devices
+        fields: [udid, name, state, isAvailable, dataPath, lastBootedAt, deviceTypeIdentifier]
+        path_field: dataPath
+      - name: runtimes
+        args: ["simctl", "runtime", "list", "-j"]
+        parse: json
+        fields: [identifier, build, version, runtimeIdentifier, kind, state, sizeBytes, mountPath, path, deletable, lastUsedAt, platformIdentifier]
+        path_field: mountPath
+    timeout: 10m
+
+  # The Ollama app's own binary comes first: the brew client can be older than
+  # the server the app runs and then warns about the version.
+  - id: ollama
+    binaries: ["/Applications/Ollama.app/Contents/Resources/ollama", "/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"]
+    lists:
+      - name: models
+        args: ["list"]
+        parse: table
+        header: [NAME, ID, SIZE, MODIFIED]
+        fields: [name, id, size, modified]
+    timeout: 5m

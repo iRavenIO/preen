@@ -20,7 +20,10 @@ type Module struct {
 	ID      string
 	Title   string
 	Summary string
-	Groups  []Group // in file order
+	// Ready is false for a module whose entries load and are checked but
+	// that is not offered yet.
+	Ready  bool
+	Groups []Group // in file order
 }
 
 // Group is one results tile of a module.
@@ -35,6 +38,7 @@ type rawDesc struct {
 		ID      string `yaml:"id"`
 		Title   string `yaml:"title"`
 		Summary string `yaml:"summary"`
+		Ready   *bool  `yaml:"ready"`
 	} `yaml:"modules"`
 	Groups []struct {
 		ID     string `yaml:"id"`
@@ -78,7 +82,8 @@ func loadDesc(fsys fs.FS) ([]Module, error) {
 			return nil, bad("module %q is described twice", m.ID)
 		}
 		at[m.ID] = len(mods)
-		mods = append(mods, Module{ID: m.ID, Title: m.Title, Summary: m.Summary})
+		ready := m.Ready == nil || *m.Ready
+		mods = append(mods, Module{ID: m.ID, Title: m.Title, Summary: m.Summary, Ready: ready})
 	}
 	seen := map[string]bool{}
 	for _, g := range raw.Groups {
@@ -130,15 +135,38 @@ func checkDesc(mods []Module, entries []Entry) error {
 	return nil
 }
 
-// Modules returns copies of the described modules, in file order, each with
-// its groups in file order.
+// Modules returns copies of the ready modules, in file order, each with its
+// groups in file order.
 func (c *Catalogue) Modules() []Module {
+	out := []Module{}
+	for _, m := range c.AllModules() {
+		if m.Ready {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// AllModules is Modules including the modules that are not ready. It is for
+// tests and checks, not for what the person is offered.
+func (c *Catalogue) AllModules() []Module {
 	out := make([]Module, len(c.modules))
 	for i, m := range c.modules {
 		m.Groups = append([]Group(nil), m.Groups...)
 		out[i] = m
 	}
 	return out
+}
+
+// ModuleReady reports whether the module is described and ready. A module
+// the catalogue does not describe is not ready.
+func (c *Catalogue) ModuleReady(id string) bool {
+	for _, m := range c.modules {
+		if m.ID == id {
+			return m.Ready
+		}
+	}
+	return false
 }
 
 // Group returns the description of one group.

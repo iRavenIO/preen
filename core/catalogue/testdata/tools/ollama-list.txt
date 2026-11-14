@@ -1,0 +1,3 @@
+NAME                                     ID              SIZE      MODIFIED
+huihui_ai/gemma-4-abliterated:12b-qat    00d9951e4140    7.6 GB    7 days ago
+nomic-embed-text:latest                  0a109f422b47    274 MB    7 weeks ago

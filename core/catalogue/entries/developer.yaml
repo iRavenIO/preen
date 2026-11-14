@@ -1,0 +1,228 @@
+# Developer module. Caches under ~/Library/Caches (Homebrew, pip, go-build,
+# Yarn, JetBrains, CocoaPods) stay in Cleanup's user caches.
+# Project build folders are searched under folders the person names; they
+# come with the scanner step and are not entries yet.
+
+# Xcode
+
+- id: developer.xcode.derived-data
+  module: developer
+  group: xcode
+  title: Derived data per project
+  paths: ["~/Library/Developer/Xcode/DerivedData/*"]
+  risk: safe
+  remove: delete
+
+- id: developer.xcode.module-cache
+  module: developer
+  group: xcode
+  title: Module cache
+  paths: ["~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex"]
+  risk: review
+  remove: trash
+
+- id: developer.xcode.archives
+  module: developer
+  group: xcode
+  title: Archives
+  paths: ["~/Library/Developer/Xcode/Archives/*"]
+  risk: review
+  remove: trash
+
+# The newest folder of each platform is kept out of the preselection.
+- id: developer.xcode.device-support
+  module: developer
+  group: xcode
+  title: Device support
+  paths:
+    - "~/Library/Developer/Xcode/iOS DeviceSupport/*"
+    - "~/Library/Developer/Xcode/watchOS DeviceSupport/*"
+    - "~/Library/Developer/Xcode/tvOS DeviceSupport/*"
+    - "~/Library/Developer/Xcode/visionOS DeviceSupport/*"
+  risk: safe
+  remove: delete
+  keep_newest: true
+
+- id: developer.xcode.documentation-cache
+  module: developer
+  group: xcode
+  title: Documentation cache
+  paths: ["~/Library/Developer/Xcode/DocumentationCache"]
+  risk: review
+  remove: trash
+
+- id: developer.xcode.device-logs
+  module: developer
+  group: xcode
+  title: Device logs
+  paths:
+    - "~/Library/Developer/Xcode/iOS Device Logs"
+    - "~/Library/Developer/Xcode/DeviceLogs"
+  risk: safe
+  remove: delete
+
+- id: developer.xcode.previews
+  module: developer
+  group: xcode
+  title: Previews
+  paths: ["~/Library/Developer/Xcode/UserData/Previews/*"]
+  risk: safe
+  remove: delete
+
+# Simulators. Devices and runtimes come from simctl's own lists, and simctl
+# removes them. A runtime lives in /Library/Developer/CoreSimulator, which
+# only the tool may touch.
+
+- id: developer.simulators.unavailable
+  module: developer
+  group: simulators
+  title: Unavailable simulators
+  risk: safe
+  remove: command
+  tool: xcrun
+  args: ["simctl", "delete", "{value}"]
+  value_from: udid
+  value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+  list:
+    tool: xcrun
+    name: devices
+    filter: {isAvailable: "false"}
+
+- id: developer.simulators.available
+  module: developer
+  group: simulators
+  title: Simulators
+  risk: review
+  remove: command
+  tool: xcrun
+  args: ["simctl", "delete", "{value}"]
+  value_from: udid
+  value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+  list:
+    tool: xcrun
+    name: devices
+    filter: {isAvailable: "true"}
+
+- id: developer.simulators.runtimes
+  module: developer
+  group: simulators
+  title: Simulator runtimes
+  risk: review
+  remove: command
+  tool: xcrun
+  args: ["simctl", "runtime", "delete", "{value}"]
+  value_from: identifier
+  value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+  list:
+    tool: xcrun
+    name: runtimes
+
+- id: developer.simulators.caches
+  module: developer
+  group: simulators
+  title: Simulator caches
+  paths: ["~/Library/Developer/CoreSimulator/Caches/*"]
+  risk: safe
+  remove: delete
+
+# Package caches
+
+# The module cache is write-protected by go itself, so go removes it.
+- id: developer.packages.go-modules
+  module: developer
+  group: package-caches
+  title: Go module cache
+  paths: ["~/go/pkg/mod"]
+  risk: safe
+  remove: command
+  tool: go
+  args: ["clean", "-modcache"]
+
+- id: developer.packages.npm
+  module: developer
+  group: package-caches
+  title: npm cache
+  paths: ["~/.npm/_cacache"]
+  risk: safe
+  remove: delete
+
+- id: developer.packages.cargo
+  module: developer
+  group: package-caches
+  title: Cargo registry
+  paths: ["~/.cargo/registry/cache", "~/.cargo/registry/src"]
+  risk: safe
+  remove: delete
+
+# Safe but not preselected (CleanMyMac leaves Gradle out). Part 1's selection
+# rule is risk only, so the scanner step has to carry this one.
+- id: developer.packages.gradle
+  module: developer
+  group: package-caches
+  title: Gradle caches
+  paths: ["~/.gradle/caches"]
+  risk: safe
+  remove: delete
+
+- id: developer.packages.maven
+  module: developer
+  group: package-caches
+  title: Maven repository
+  paths: ["~/.m2/repository"]
+  risk: review
+  remove: trash
+
+- id: developer.packages.bun
+  module: developer
+  group: package-caches
+  title: Bun cache
+  paths: ["~/.bun/install/cache"]
+  risk: safe
+  remove: delete
+
+- id: developer.packages.uv
+  module: developer
+  group: package-caches
+  title: uv cache
+  paths: ["~/.cache/uv"]
+  risk: safe
+  remove: delete
+
+- id: developer.packages.pnpm
+  module: developer
+  group: package-caches
+  title: pnpm store
+  paths: ["~/Library/pnpm/store"]
+  risk: review
+  remove: trash
+
+- id: developer.packages.cocoapods
+  module: developer
+  group: package-caches
+  title: CocoaPods specs
+  paths: ["~/.cocoapods/repos"]
+  risk: review
+  remove: trash
+
+# Editor caches
+
+- id: developer.editors.vscode
+  module: developer
+  group: editor-caches
+  title: VS Code caches
+  paths:
+    - "~/Library/Application Support/Code/Cache"
+    - "~/Library/Application Support/Code/CachedData"
+    - "~/Library/Application Support/Code/CachedExtensionVSIXs"
+    - "~/Library/Application Support/Code/Code Cache"
+  risk: safe
+  remove: delete
+  owners: ["com.microsoft.VSCode"] # not verified on the reference Mac
+
+- id: developer.editors.playwright
+  module: developer
+  group: editor-caches
+  title: Playwright browsers
+  paths: ["~/Library/Caches/ms-playwright/*"]
+  risk: review
+  remove: trash

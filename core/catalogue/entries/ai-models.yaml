@@ -1,0 +1,90 @@
+# AI Models module. Every model is never-auto.
+
+# One item per model, from `ollama list`. The server must run for `ollama rm`
+# to work, so a running Ollama is expected here.
+- id: ai.ollama.models
+  module: ai-models
+  group: ollama
+  title: Ollama models
+  risk: never-auto
+  remove: command
+  tool: ollama
+  args: ["rm", "{value}"]
+  value_from: name
+  value_pattern: "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,199}$"
+  needs_running: true
+  owners: ["com.electron.ollama"]
+  list:
+    tool: ollama
+    name: models
+
+# The design asks for one item per model folder, models/<publisher>/<model>.
+# A wildcard before the last component can match a Photos library, which the
+# protected-path rules refuse, so the item is the publisher folder here
+# until the scanner can go one level down inside a found folder.
+- id: ai.lmstudio.models
+  module: ai-models
+  group: lm-studio
+  title: LM Studio models
+  paths: ["~/.lmstudio/models/*", "~/.cache/lm-studio/models/*"]
+  risk: never-auto
+  remove: trash
+  owners: ["ai.elementlabs.lmstudio"] # not verified on the reference Mac
+
+- id: ai.huggingface.repositories
+  module: ai-models
+  group: hugging-face
+  title: Hugging Face repositories
+  paths: ["~/.cache/huggingface/hub/models--*", "~/.cache/huggingface/hub/datasets--*"]
+  kind: dir
+  risk: never-auto
+  remove: trash
+
+# Model folders of other apps. None of these apps is installed on the
+# reference Mac, so every path and bundle id below is unverified.
+
+- id: ai.apps.gpt4all
+  module: ai-models
+  group: other-ai-apps
+  title: GPT4All models
+  paths: ["~/Library/Application Support/nomic.ai/GPT4All/*.gguf"]
+  kind: file
+  risk: never-auto
+  remove: trash
+  owners: ["com.nomic.gpt4all"] # not verified on the reference Mac
+
+- id: ai.apps.jan
+  module: ai-models
+  group: other-ai-apps
+  title: Jan models
+  paths: ["~/Library/Application Support/Jan/data/models/*", "~/jan/models/*"]
+  risk: never-auto
+  remove: trash
+  owners: ["jan.ai.app"] # not verified on the reference Mac
+
+- id: ai.apps.draw-things
+  module: ai-models
+  group: other-ai-apps
+  title: Draw Things models
+  paths: ["~/Library/Containers/com.liuliu.draw-things/Data/Documents/Models/*"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.liuliu.draw-things"] # not verified on the reference Mac
+
+- id: ai.apps.diffusionbee
+  module: ai-models
+  group: other-ai-apps
+  title: DiffusionBee models
+  paths: ["~/.diffusionbee/models/*"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.diffusionbee.diffusionbee"] # not verified on the reference Mac
+
+- id: ai.apps.whisper
+  module: ai-models
+  group: other-ai-apps
+  title: Whisper models
+  paths: ["~/.cache/whisper/*"]
+  kind: file
+  risk: never-auto
+  remove: trash

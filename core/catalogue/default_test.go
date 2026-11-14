@@ -4,7 +4,9 @@ package catalogue
 
 import (
 	"errors"
+	"io/fs"
 	"testing"
+	"testing/fstest"
 
 	"gitlab.com/koushamad/preen/core/paths"
 )
@@ -15,7 +17,7 @@ func TestDefaultLoadsBuiltin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(c.Entries()); n != len(fixtures) {
+	if n := len(c.Module("cleanup")); n != len(fixtures) {
 		t.Errorf("got %d entries, want %d", n, len(fixtures))
 	}
 }
@@ -96,5 +98,40 @@ func TestDefaultStaticCheckAgainstLists(t *testing.T) {
 	subtree, root := paths.Protected()
 	if err := checkAgainstLists(c.entries, subtree, root); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A command entry in a module that is not ready is checked against the
+// protected paths like any other.
+func TestDefaultChecksCommandEntriesOfNotReadyModules(t *testing.T) {
+	t.Cleanup(paths.SetRootForTest(t.TempDir()))
+	mk := func(p string) fs.FS {
+		text := "- id: x.go\n  module: dev\n  group: g\n  title: T\n  paths: [\"" + p + "\"]\n  risk: safe\n  remove: command\n  tool: t\n  args: [\"clean\"]\n"
+		return fstest.MapFS{
+			"e.yaml":  &fstest.MapFile{Data: []byte(text)},
+			descFile:  &fstest.MapFile{Data: []byte(devDesc)},
+			toolsFile: &fstest.MapFile{Data: []byte(readFile(t, "good-tools.yaml"))},
+		}
+	}
+	for _, p := range []string{"~/.ssh/*", "~/Library/Mail/x", "~/Library/*", "~/Pictures/*/x"} {
+		if _, err := loadDefault(mk(p)); !errors.Is(err, ErrProtected) {
+			t.Errorf("%s: err = %v, want ErrProtected", p, err)
+		}
+	}
+	if _, err := loadDefault(mk("~/go/pkg/mod")); err != nil {
+		t.Errorf("good path: %v", err)
+	}
+}
+
+func TestDefaultBuiltinPartThreeModules(t *testing.T) {
+	t.Cleanup(paths.SetRootForTest(t.TempDir()))
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"developer", "virtual-machines", "ai-models"} {
+		if c.ModuleReady(id) || len(c.Module(id)) == 0 {
+			t.Errorf("%s: not ready is expected and entries must load (%d)", id, len(c.Module(id)))
+		}
 	}
 }

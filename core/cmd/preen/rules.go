@@ -35,6 +35,9 @@ func newRulesCmd(a *app) *cobra.Command {
 			}
 			rules := []jsonRule{}
 			for _, en := range e.Catalogue().Entries() {
+				if !e.Catalogue().ModuleReady(en.Module) {
+					continue
+				}
 				r := jsonRule{ID: en.ID, Module: en.Module, Group: en.Group, Title: en.Title,
 					Risk: string(en.Risk), Remove: string(en.Remove),
 					Paths: []string{}, Owners: append([]string{}, en.Owners...)}

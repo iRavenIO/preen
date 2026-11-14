@@ -199,7 +199,7 @@ running app blocks it.
 
 | Group | Entry | Path | Owner |
 |---|---|---|---|
-| Docker | Docker Desktop disk (all images, containers and volumes) | `~/Library/Containers/com.docker.docker/Data/vms/*/data/Docker.raw` | Docker Desktop |
+| Docker | Docker Desktop disk (all images, containers and volumes) | `~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw` | Docker Desktop |
 | Docker | OrbStack data | `~/Library/Group Containers/HUC928SN6S.dev.orbstack/data` | OrbStack |
 | Linux VMs | Colima and Lima instances | `~/.lima/*` with `lima.yaml` inside, and `~/.colima/*` | `limactl`, `colima` processes |
 | Linux VMs | Podman machines | `~/.local/share/containers/podman/machine/*` | `podman` machine process |
@@ -221,7 +221,7 @@ Every model is `never-auto`.
 | Group | Entry | How it is found | Remove |
 |---|---|---|---|
 | Ollama | one item per model | `ollama list`, each with its manifest under `~/.ollama/models/manifests` | command `ollama rm <name>`, needs the Ollama server running |
-| LM Studio | one item per model folder | `~/.lmstudio/models/*/*`, `~/.cache/lm-studio/models/*/*` | trash; owner LM Studio |
+| LM Studio | one item per publisher folder | `~/.lmstudio/models/*`, `~/.cache/lm-studio/models/*` | trash; owner LM Studio |
 | Hugging Face | one item per repository | `~/.cache/huggingface/hub/models--*`, `datasets--*` | trash |
 | Other apps | GPT4All, Jan, Draw Things, DiffusionBee models, Whisper models | their model folders, one item per file or folder | trash; owner the app |
 
@@ -234,6 +234,12 @@ Every model is `never-auto`.
 - CleanMyMac's "AI junk files" (caches and logs of AI apps) are already offered by Cleanup's user
   caches and logs. The tools' own dot-folders hold settings and history, which are data and are
   never offered.
+
+Two paths are narrower than first drawn, because the protected-path rules refuse a pattern with
+a wildcard in more than one place that could also match a Photos library: LM Studio is offered per
+publisher folder rather than per model, and the Docker disk uses the folder number `0` seen on the
+reference Mac. A safety rule wins over reach; the scanner may list the models inside a publisher
+folder for display in a later step.
 
 ## 7. Reach compared with CleanMyMac
 
