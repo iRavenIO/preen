@@ -392,6 +392,66 @@ func Running(owners []string) (bool, string, error) {
 	return NewSet(snap).Running(owners)
 }
 
+// RunningInside reports whether any process of the user runs from an
+// executable that lies inside dir, and under which name. dir must be an
+// absolute clean path. An executable counts when it equals dir or lies below
+// it, in its plain or link-resolved form, compared without regard to case.
+// The link-resolved form of dir is tried too. If nothing matched but some
+// processes could not be inspected, the answer is ErrIncomplete. Names of
+// processes and bundle ids play no part here.
+func (s Set) RunningInside(dir string) (who string, running bool, err error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", false, fmt.Errorf("procs: %q is not an absolute clean path", dir)
+	}
+	bases := []string{strings.ToLower(dir)}
+	if r, rerr := filepath.EvalSymlinks(dir); rerr == nil && !strings.EqualFold(r, dir) {
+		bases = append(bases, strings.ToLower(r))
+	}
+	var best string
+	for exe := range s.exes {
+		for _, b := range bases {
+			if !insideOrEqual(exe, b) {
+				continue
+			}
+			// The map has no order: pick the smallest path so the answer
+			// does not change from one call to the next.
+			if best == "" || exe < best {
+				best = exe
+			}
+		}
+	}
+	if best != "" {
+		return s.names[best], true, nil
+	}
+	if s.unreadable > 0 {
+		return "", false, ErrIncomplete
+	}
+	return "", false, nil
+}
+
+// insideOrEqual reports whether path equals base or lies below it. Both are
+// clean and lower-case. A sibling that shares a name prefix does not match.
+func insideOrEqual(path, base string) bool {
+	if base == "/" {
+		return strings.HasPrefix(path, "/")
+	}
+	return path == base || strings.HasPrefix(path, base+"/")
+}
+
+// RunningInside takes a fresh snapshot and reports whether any process runs
+// from an executable inside dir. A failed snapshot is an error, so callers
+// fail closed.
+func RunningInside(dir string) (who string, running bool, err error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", false, fmt.Errorf("procs: %q is not an absolute clean path", dir)
+	}
+	snap, err := Snapshot()
+	if err != nil {
+		return "", false, err
+	}
+	return NewSet(snap).RunningInside(dir)
+}
+
 // validOwner accepts an absolute path or a dotted bundle id. A bare process
 // name is refused on purpose.
 func validOwner(o string) error {

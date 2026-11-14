@@ -2,6 +2,14 @@
 
 package engine
 
+import "gitlab.com/koushamad/preen/core/procs"
+
 // hookSeams does nothing in a release build: the real process list is always
 // used.
 func hookSeams(*seams) {}
+
+// runningInside answers whether a process runs from an executable inside dir
+// and under which name, from a fresh snapshot of the user's processes.
+func runningInside(dir string) (who string, running bool, err error) {
+	return procs.RunningInside(dir)
+}
