@@ -92,6 +92,11 @@ trusted. A tool whose binary is not found, whose list command fails or times out
 does not parse gives a note (`tool-missing`, `tool-failed`) and no items from that list. Items found by walking
 paths are not affected.
 
+Sizes for listed items: an item whose path is inside the home is measured by walking it, as any
+item. A simulator runtime lives on its own mounted volume outside the home, which the scanner never
+crosses into, so its size is the `sizeBytes` the tool reports, shown as reported by the tool.
+Identity (device, inode, type, creation time) always comes from stat of the item's path.
+
 ### 3.3 Plan
 
 For a `command` item the plan checks, in addition to everything in foundation section 7:
@@ -236,8 +241,10 @@ Every model is `never-auto`.
 | Other apps | GPT4All, Jan, Draw Things, DiffusionBee models, Whisper models | their model folders, one item per file or folder | trash; owner the app |
 
 - Ollama's size per model counts only the blobs no other listed model uses. Shared blobs are
-  reported once, in a note, so the total is not counted twice. Blob names are their content hash,
-  so this needs no file reading.
+  reported once, in a note, so the total is not counted twice. To know which blobs a model uses
+  the scanner reads the model's manifest, the small JSON index Ollama keeps under
+  `~/.ollama/models/manifests` (at most 1 MiB, opened without following links). It reads no
+  other file contents.
 - A model stored twice is flagged with a note when two items in this module have a file with the
   same content-hash name (Ollama blobs, Hugging Face blobs), or the same file name and the same
   size above 100 MB (GGUF files in LM Studio, GPT4All, Jan).
