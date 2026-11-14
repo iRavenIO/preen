@@ -132,6 +132,7 @@ const goodCommand = `- id: x.cmd
   value_from: id
   value_pattern: "^[a-z]+$"
   needs_running: true
+  owners: ["com.example.srv"]
   list:
     tool: t
     name: things
@@ -575,5 +576,16 @@ func TestOutsideRootLoad(t *testing.T) {
 `
 	if c, err := loadWith(text, tools); c != nil || !errors.Is(err, ErrField) {
 		t.Errorf("walked entry: %v, %v", c, err)
+	}
+}
+
+func TestNeedsRunningWithoutOwnersIsRefusedAtLoad(t *testing.T) {
+	text := strings.Replace(goodCommand, "  owners: [\"com.example.srv\"]\n", "", 1)
+	if text == goodCommand {
+		t.Fatal("the fixture has no owners line")
+	}
+	_, err := loadWith(text, readFile(t, "good-tools.yaml"))
+	if !errors.Is(err, ErrOwners) || !strings.Contains(err.Error(), "x.cmd") {
+		t.Fatalf("got %v", err)
 	}
 }

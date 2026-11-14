@@ -6,6 +6,7 @@
 package plan
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/procs"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -39,6 +41,9 @@ type Action string
 const (
 	ActionDelete Action = "delete"
 	ActionTrash  Action = "trash"
+	// ActionCommand removes through the command of the tool that owns the
+	// data. The engine itself touches nothing.
+	ActionCommand Action = "command"
 )
 
 // Reason is the code for why an item was rejected.
@@ -53,6 +58,12 @@ const (
 	ReasonOwnerRunning      Reason = "owner-running"
 	ReasonOwnerUnknown      Reason = "owner-unknown"
 	ReasonNeedsConfirmation Reason = "needs-confirmation"
+
+	// Reasons of command items.
+	ReasonLocateMismatch  Reason = "locate-mismatch"
+	ReasonOwnerNotRunning Reason = "owner-not-running"
+	ReasonToolMissing     Reason = "tool-missing"
+	ReasonCommandMismatch Reason = "command-mismatch"
 )
 
 // Accepted is an item the plan will remove, and how.
@@ -95,6 +106,14 @@ type Deps struct {
 	// OwnerName, when set, gives the name to show for a running owner. It
 	// only words the rejection and never decides anything.
 	OwnerName func(owner string) string
+	// Entry and Tool look up the catalogue entry of an item by rule id and a
+	// tool by id. Without them no command item is accepted.
+	Entry func(ruleID string) (catalogue.Entry, bool)
+	Tool  func(id string) (catalogue.Tool, bool)
+	// Resolve vets a tool's binary and Locate asks the tool where its data
+	// is. Nil means owner.Resolve and owner.Locate; tests replace them.
+	Resolve func(catalogue.Tool) (owner.Binary, error)
+	Locate  func(context.Context, catalogue.Tool) ([]string, error)
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -215,13 +234,14 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		return nil, fmt.Errorf("plan: id: %w", err)
 	}
 	pl := &Plan{ID: id, Session: req.Session, Created: now}
+	st := &makeState{}
 	for _, f := range list {
 		if !f.ok {
 			pl.Rejected = append(pl.Rejected, Rejected{ItemID: f.id, Reason: ReasonUnknownItem,
 				Detail: "no such item in this scan"})
 			continue
 		}
-		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id])
+		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id], st)
 		if rej != nil {
 			pl.Rejected = append(pl.Rejected, *rej)
 			continue
@@ -236,12 +256,14 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 }
 
 // check runs the per-item checks in order. The first failure wins.
-func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, confirmed bool) (Action, *Rejected) {
+func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, confirmed bool, st *makeState) (Action, *Rejected) {
 	rej := func(r Reason, format string, args ...any) (Action, *Rejected) {
 		return "", &Rejected{ItemID: it.ID, Path: it.Path, Reason: r, Detail: fmt.Sprintf(format, args...)}
 	}
 
-	if it.Partial {
+	// A command item that is partial could not be read in full, but the tool
+	// removes it by its own index; every other item keeps the rule.
+	if it.Partial && it.Remove != catalogue.RemoveCommand {
 		return rej(ReasonPartial, "part of the item could not be read")
 	}
 
@@ -251,19 +273,38 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		act = ActionDelete
 	case catalogue.RemoveTrash:
 		act = ActionTrash
+	case catalogue.RemoveCommand:
+		act = ActionCommand
 	default:
 		return rej(ReasonPolicy, "unknown remove method %q", it.Remove)
 	}
 	switch {
 	case act == ActionDelete && it.Risk != catalogue.RiskSafe && it.Group != catalogue.GroupTrash:
 		return rej(ReasonPolicy, "delete is not allowed for risk %q in group %q", it.Risk, it.Group)
-	case it.Risk == catalogue.RiskNeverAuto && act != ActionTrash:
-		return rej(ReasonPolicy, "a never-auto item must go to the Trash")
+	case it.Risk == catalogue.RiskNeverAuto && act != ActionTrash && act != ActionCommand:
+		return rej(ReasonPolicy, "a never-auto item must go to the Trash or be removed by its tool")
 	case it.Risk != catalogue.RiskSafe && it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto:
 		return rej(ReasonPolicy, "unknown risk %q", it.Risk)
 	}
 
-	if v := c.Check(it.Path); !v.Allowed {
+	var ent catalogue.Entry
+	var tool catalogue.Tool
+	if act == ActionCommand {
+		if it.ToolRefuses {
+			return rej(ReasonPolicy, "the tool says it cannot remove this")
+		}
+		var why string
+		if ent, tool, why = Lookup(p.d.Entry, p.d.Tool, it); why != "" {
+			return rej(ReasonPolicy, "%s", why)
+		}
+		h, err := st.homeForms()
+		if err != nil {
+			return rej(ReasonProtected, "home folder: %v", err)
+		}
+		if _, why := CommandPath(c, ent, it.Path, h); why != "" {
+			return rej(ReasonProtected, "%s", why)
+		}
+	} else if v := c.Check(it.Path); !v.Allowed {
 		return rej(ReasonProtected, "%s (%s)", v.Reason, v.Protected)
 	}
 
@@ -278,12 +319,27 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		}
 	}
 
+	// A command that needs its owner (the Ollama server) is the other way
+	// round: the owner must run.
+	needsRunning := act == ActionCommand && ent.NeedsRunning
+	if needsRunning && len(it.Owners) == 0 {
+		return rej(ReasonPolicy, "the command needs its owner to run, and the item names none")
+	}
 	// An item with no owners has nothing to ask about.
 	if len(it.Owners) > 0 {
 		running, who, err := p.d.Owners(it.Owners)
 		switch {
 		case err != nil:
 			return rej(ReasonOwnerUnknown, "could not tell whether the owners run: %v", err)
+		case needsRunning && !running:
+			name := it.Owners[0]
+			if p.d.OwnerName != nil {
+				if n := p.d.OwnerName(name); n != "" {
+					name = n
+				}
+			}
+			return rej(ReasonOwnerNotRunning, "start %s to remove it", name)
+		case needsRunning:
 		case running:
 			if p.d.OwnerName != nil {
 				if name := p.d.OwnerName(who); name != "" {
@@ -291,6 +347,12 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 				}
 			}
 			return rej(ReasonOwnerRunning, "%s is running", who)
+		}
+	}
+
+	if act == ActionCommand {
+		if r, detail := p.commandChecks(it, ent, tool, st); r != "" {
+			return rej(r, "%s", detail)
 		}
 	}
 
@@ -346,6 +408,9 @@ func clonePlan(p *Plan) *Plan {
 	c.Accepted = make([]Accepted, len(p.Accepted))
 	for i, a := range p.Accepted {
 		a.Item.Owners = append([]string(nil), a.Item.Owners...)
+		if a.Item.Command != nil {
+			a.Item.Command = append([]string{}, a.Item.Command...)
+		}
 		c.Accepted[i] = a
 	}
 	c.Rejected = append([]Rejected(nil), p.Rejected...)

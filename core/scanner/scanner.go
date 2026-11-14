@@ -752,7 +752,9 @@ var bundleLike = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$`)
 // name as owner when that name looks like a bundle id.
 func owners(e catalogue.Entry, name string) []string {
 	out := append([]string(nil), e.Owners...)
-	if len(out) == 0 && bundleLike.MatchString(name) {
+	// An entry that needs its owner running names it itself: a guess from a
+	// folder name would turn a block into a pass.
+	if len(out) == 0 && !e.NeedsRunning && bundleLike.MatchString(name) {
 		out = append(out, name)
 	}
 	return out

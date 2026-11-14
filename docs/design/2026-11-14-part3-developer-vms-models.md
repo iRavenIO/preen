@@ -123,7 +123,8 @@ Immediately before the command: the identity check of the item's path as for any
 - Exit status 0 and the item's path is gone: `deleted`, with the item's scanned size as the space
   freed (for a runtime, the size the tool reported).
 - Exit status 0 but the path is still there: `failed`, reason `command-no-effect`.
-- Any other exit, a timeout, or a signal: `failed`, reason `command-failed`, with the end of
+- A timeout: `failed`, reason `command-timeout`. Any other exit or a signal: `failed`, reason
+  `command-failed`, with the end of
   stderr in the log.
 - A command that ran and failed is never followed by a delete or a move to the Trash.
 
