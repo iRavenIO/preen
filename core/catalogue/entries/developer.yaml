@@ -1,7 +1,7 @@
 # Developer module. Caches under ~/Library/Caches (Homebrew, pip, go-build,
 # Yarn, JetBrains, CocoaPods) stay in Cleanup's user caches.
-# Project build folders are searched under folders the person names; they
-# come with the scanner step and are not entries yet.
+# Project build folders are searched under folders the person names, and a
+# folder counts only when its marker is there.
 
 # Xcode
 
@@ -227,3 +227,78 @@
   paths: ["~/Library/Caches/ms-playwright/*"]
   risk: review
   remove: trash
+
+# Project build folders. Found by searching the folders the person named
+# (preen roots add), never by a fixed path. A folder is an item only with its
+# marker beside it, or inside it for a virtual environment. A project used in
+# the last 7 days is listed but not preselected.
+
+- id: developer.build.node-modules
+  module: developer
+  group: project-build-folders
+  title: node_modules
+  found_in_roots:
+    names: [node_modules]
+    beside: [package.json]
+  risk: safe
+  remove: delete
+
+- id: developer.build.cargo-target
+  module: developer
+  group: project-build-folders
+  title: Rust target folder
+  found_in_roots:
+    names: [target]
+    beside: [Cargo.toml]
+  risk: safe
+  remove: delete
+
+- id: developer.build.python-venv
+  module: developer
+  group: project-build-folders
+  title: Python virtual environment
+  found_in_roots:
+    names: [.venv, venv]
+    inside: pyvenv.cfg
+  risk: safe
+  remove: delete
+
+- id: developer.build.swift-build
+  module: developer
+  group: project-build-folders
+  title: Swift build folder
+  found_in_roots:
+    names: [.build]
+    beside: [Package.swift]
+  risk: safe
+  remove: delete
+
+- id: developer.build.gradle
+  module: developer
+  group: project-build-folders
+  title: Gradle build folder
+  found_in_roots:
+    names: [build, .gradle]
+    beside: [build.gradle, build.gradle.kts]
+  risk: safe
+  remove: delete
+
+- id: developer.build.web-caches
+  module: developer
+  group: project-build-folders
+  title: Web build cache
+  found_in_roots:
+    names: [.next, .nuxt, .turbo, .parcel-cache]
+    beside: [package.json]
+  risk: safe
+  remove: delete
+
+- id: developer.build.derived-data
+  module: developer
+  group: project-build-folders
+  title: Xcode project derived data
+  found_in_roots:
+    names: [DerivedData]
+    beside: ["*.xcodeproj", "*.xcworkspace"]
+  risk: safe
+  remove: delete

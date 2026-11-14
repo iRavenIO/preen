@@ -52,6 +52,9 @@ groups:
   - id: editor-caches
     title: Editor caches
     module: developer
+  - id: project-build-folders
+    title: Project build folders
+    module: developer
   - id: docker
     title: Docker
     module: virtual-machines

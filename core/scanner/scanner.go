@@ -52,6 +52,9 @@ type Scanner struct {
 	// List runs a tool's named read-only list. The default is owner.List; a
 	// test replaces it.
 	List ListFunc
+	// Roots gives the folders the person named for a module's searches. With
+	// no Roots, such entries find nothing and the scan says so in a note.
+	Roots func(module string) ([]string, error)
 }
 
 // ListFunc runs the named list of a tool and returns its records.
@@ -182,6 +185,9 @@ func (r *run) scan(entries []catalogue.Entry) error {
 			}
 		}
 	}
+	if err := r.scanFound(entries); err != nil {
+		return err
+	}
 	r.noteOtherVolumes(entries)
 	return r.noteStoredTwice()
 }
@@ -264,6 +270,9 @@ func (r *run) addNote(n RuleNote) {
 // scanEntry offers the items of one entry. Shallow patterns go first, so an
 // item that covers another one of the same entry is found before the inner one.
 func (r *run) scanEntry(e catalogue.Entry) error {
+	if e.Found != nil {
+		return nil // searched for together, in scanFound
+	}
 	r.kept = nil
 	if e.KeepNewest {
 		r.hold, r.held = true, nil
@@ -660,6 +669,15 @@ func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string,
 	}
 	if ext != nil && !ext.lastUsed.IsZero() {
 		it.LastUsed = ext.lastUsed
+	}
+	if ext != nil && ext.atLeast.After(it.LastUsed) {
+		it.LastUsed = ext.atLeast
+	}
+	// An item that was in use lately is listed, and left unselected.
+	if ext != nil && ext.idle > 0 && it.Preselected {
+		if it.LastUsed.IsZero() || !it.LastUsed.Before(r.sc.now().Add(-ext.idle)) {
+			it.Preselected = false
+		}
 	}
 
 	r.seen[flat] = true

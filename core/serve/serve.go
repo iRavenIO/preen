@@ -238,6 +238,8 @@ func (s *server) handle(line []byte) {
 		s.execute(req)
 	case "ignore":
 		s.ignore(req)
+	case "roots":
+		s.roots(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -556,4 +558,49 @@ func (s *server) ignore(req request) {
 		list = []string{}
 	}
 	s.send(ignoreEvent{Type: "ignore", RequestID: id, Module: req.Module, Paths: list})
+}
+
+// roots keeps the folders searched for a module's build folders. It answers
+// like ignore: the list as it stands after the request. A folder that is
+// refused is the sender's mistake, so it is a bad request, not a failure.
+func (s *server) roots(req request) {
+	id := req.RequestID
+	if req.Module == "" {
+		s.sendError(id, codeBadRequest, "roots needs a module")
+		return
+	}
+	st := s.eng.Records()
+	var err error
+	switch req.Op {
+	case "add", "remove":
+		if !filepath.IsAbs(req.Path) {
+			s.sendError(id, codeBadRequest, fmt.Sprintf("roots path %q is not absolute", req.Path))
+			return
+		}
+		if req.Op == "add" {
+			_, err = st.AddRoot(req.Module, req.Path)
+		} else {
+			_, err = st.RemoveRoot(req.Module, req.Path)
+		}
+	case "list":
+	default:
+		s.sendError(id, codeBadRequest, fmt.Sprintf("roots op %q is not add, remove or list", req.Op))
+		return
+	}
+	var list []string
+	if err == nil {
+		list, err = st.Roots(req.Module)
+	}
+	if err != nil {
+		code := codeRootsFailed
+		if errors.Is(err, records.ErrRoot) {
+			code = codeBadRequest
+		}
+		s.sendError(id, code, strings.TrimPrefix(err.Error(), "records: "))
+		return
+	}
+	if list == nil {
+		list = []string{}
+	}
+	s.send(rootsEvent{Type: "roots", RequestID: id, Module: req.Module, Paths: list})
 }

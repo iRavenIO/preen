@@ -361,7 +361,10 @@ func TestUnknownRuleOrToolRefusesTheCommandItem(t *testing.T) {
 	e.build()
 	wantRejected(t, e.make(it.ID), ReasonPolicy)
 
-	e.deps.Entry, e.deps.Tool = nil, nil
+	// New refuses a planner with no entry lookup, so "no entries" is a lookup
+	// that finds nothing.
+	e.deps.Entry = func(string) (catalogue.Entry, bool) { return catalogue.Entry{}, false }
+	e.deps.Tool = nil
 	e.build()
 	wantRejected(t, e.make(it.ID), ReasonPolicy)
 }

@@ -110,6 +110,50 @@ type Entry struct {
 	// listed items may live below (such as /Library/Developer/CoreSimulator).
 	// Without it a listed path outside the home is refused.
 	OutsideRoot string
+
+	// Found says the items are folders found by searching the folders the
+	// person named. Such an entry has no Paths and no List.
+	Found *FoundRef
+}
+
+// FoundRef says which folders an entry looks for in the search folders, and
+// how a folder shows that it is the kind the entry means. Names are single
+// path parts. A name is an item only when one of the Beside markers sits next
+// to it in the same folder, or, when Inside is set, that file is inside it.
+// A Beside marker is a plain name or one suffix form such as *.xcodeproj.
+type FoundRef struct {
+	Names  []string
+	Beside []string
+	Inside string
+}
+
+// MatchName reports whether name is one of the folder names. The match is
+// exact: a folder called Target is not one called target.
+func (f FoundRef) MatchName(name string) bool {
+	for _, n := range f.Names {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchMarker reports whether name is one of the Beside markers, ignoring
+// case. A *.ext marker fits any name that ends in .ext and has more before it.
+func (f FoundRef) MatchMarker(name string) bool {
+	for _, m := range f.Beside {
+		if strings.HasPrefix(m, "*") {
+			suf := m[1:]
+			if len(name) > len(suf) && strings.EqualFold(name[len(name)-len(suf):], suf) {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(m, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListRef names one list of a tool and the filter that picks the items.
@@ -130,6 +174,12 @@ func (e Entry) clone() Entry {
 	e.Requires = append([]string(nil), e.Requires...)
 	e.Excludes = append([]Pattern(nil), e.Excludes...)
 	e.Args = append([]string(nil), e.Args...)
+	if e.Found != nil {
+		f := *e.Found
+		f.Names = append([]string(nil), f.Names...)
+		f.Beside = append([]string(nil), f.Beside...)
+		e.Found = &f
+	}
 	if e.List != nil {
 		l := *e.List
 		if l.Filter != nil {
@@ -215,6 +265,12 @@ type rawEntry struct {
 	Preselect  *bool  `yaml:"preselect"`
 
 	OutsideRoot string `yaml:"outside_root"`
+
+	FoundInRoots *struct {
+		Names  []string `yaml:"names"`
+		Beside []string `yaml:"beside"`
+		Inside string   `yaml:"inside"`
+	} `yaml:"found_in_roots"`
 }
 
 // Load reads modules.yaml and every other *.yaml file at the top of fsys, in
@@ -338,7 +394,7 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 	if strings.TrimSpace(r.Title) == "" {
 		return Entry{}, field("title is empty")
 	}
-	if len(r.Paths) == 0 && r.List == nil {
+	if len(r.Paths) == 0 && r.List == nil && r.FoundInRoots == nil {
 		return Entry{}, field("paths is empty")
 	}
 	e := Entry{
@@ -386,6 +442,9 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 	}
 
 	if err := buildCommand(file, r, &e, bc); err != nil {
+		return Entry{}, err
+	}
+	if err := buildFound(file, r, &e); err != nil {
 		return Entry{}, err
 	}
 

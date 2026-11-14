@@ -162,7 +162,7 @@ func TestProtocolMissingIsMismatch(t *testing.T) {
 
 func TestRequestBeforeHello(t *testing.T) {
 	c := start(t, testServer(&fakeEngine{}))
-	for _, typ := range []string{"status", "scan", "cancel", "plan", "execute", "ignore", "bogus"} {
+	for _, typ := range []string{"status", "scan", "cancel", "plan", "execute", "ignore", "roots", "bogus"} {
 		c.send(fmt.Sprintf(`{"type":%q,"request_id":"r-%s"}`, typ, typ))
 		c.expectError("r-"+typ, "hello-required")
 	}

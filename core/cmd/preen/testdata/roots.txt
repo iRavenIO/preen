@@ -1,0 +1,102 @@
+$ preen roots list
+exit 0
+No folder is searched (developer). Add one with: preen roots add ~/Sites
+
+$ preen roots add ~/Sites
+exit 0
+Searching $HOME/Sites (developer)
+
+$ preen roots add $HOME/Sites
+exit 0
+Already searching: $HOME/Sites (developer)
+
+$ preen roots add ~/Code
+exit 0
+Searching $HOME/Code (developer)
+
+$ preen roots list
+exit 0
+$HOME/Code
+$HOME/Sites
+
+$ preen roots list --json
+exit 0
+{
+  "module": "developer",
+  "paths": [
+    "$HOME/Code",
+    "$HOME/Sites"
+  ]
+}
+
+$ preen roots add ~
+exit 0
+Searching $HOME (developer)
+
+$ preen roots list --module other
+exit 0
+No folder is searched (other). Add one with: preen roots add ~/Sites
+
+$ preen roots remove ~/Sites
+exit 0
+No longer searching $HOME/Sites (developer)
+
+$ preen roots remove ~/Sites
+exit 0
+Not on the list: $HOME/Sites (developer)
+
+$ preen roots list
+exit 0
+$HOME
+$HOME/Code
+
+$ preen roots add ~/Missing
+exit 2
+stderr: preen: records: search folder refused: $HOME/Missing does not exist
+
+$ preen roots add ~/file
+exit 2
+stderr: preen: records: search folder refused: $HOME/file is not a folder
+
+$ preen roots add ~/link
+exit 2
+stderr: preen: records: search folder refused: $HOME/link is a link
+
+$ preen roots add ~/.ssh
+exit 2
+stderr: preen: records: search folder refused: $HOME/.ssh is refused: subtree-equal (~/.ssh)
+
+$ preen roots add ~/Library/Caches
+exit 2
+stderr: preen: records: search folder refused: $HOME/Library/Caches is in Library or Applications, in a tool's hidden folder, in an app bundle or in node_modules
+
+$ preen roots add ~/Sites/Ed.app/Contents
+exit 2
+stderr: preen: records: search folder refused: $HOME/Sites/Ed.app/Contents is in Library or Applications, in a tool's hidden folder, in an app bundle or in node_modules
+
+$ preen roots add --module cleanup ~/Sites
+exit 2
+stderr: preen: records: search folder refused: module "cleanup" has nothing that is searched for in folders
+
+$ preen roots add /tmp
+exit 2
+stderr: preen: records: search folder refused: /tmp is not inside the home folder $HOME
+
+$ preen roots add ~/Sites/../Code
+exit 2
+stderr: preen: paths: path has a .. component: ~/Sites/../Code
+
+$ preen roots add relative
+exit 2
+stderr: preen: the path must be absolute or start with ~/: "relative"
+
+$ preen roots add ~/Documents
+exit 0
+Searching $HOME/Documents (developer)
+
+$ preen roots list
+exit 0
+$HOME
+$HOME/Code
+$HOME/Documents
+

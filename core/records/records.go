@@ -25,6 +25,7 @@ var ErrDamaged = errors.New("records: damaged file")
 
 const (
 	ignoreName = "ignore.json"
+	rootsName  = "roots.json"
 	logName    = "operations.jsonl"
 	version    = 1
 )
@@ -108,8 +109,15 @@ func (s *Store) damaged(name, format string, args ...any) error {
 }
 
 // loadIgnore reads the ignore file. A missing file is an empty list.
-func (s *Store) loadIgnore() (map[string][]string, error) {
-	data, err := os.ReadFile(s.ignorePath())
+func (s *Store) loadIgnore() (map[string][]string, error) { return s.loadLists(ignoreName, false) }
+
+// loadLists reads one of the per-module list files, which share a format. A
+// missing file is an empty list.
+//
+// With strict set, a path that is not clean is damage too: a search folder
+// written as ~/Sites/../Library must not be taken at its word.
+func (s *Store) loadLists(name string, strict bool) (map[string][]string, error) {
+	data, err := os.ReadFile(filepath.Join(s.dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string][]string{}, nil
 	}
@@ -120,24 +128,27 @@ func (s *Store) loadIgnore() (map[string][]string, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
-		return nil, s.damaged(ignoreName, "%v", err)
+		return nil, s.damaged(name, "%v", err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, s.damaged(ignoreName, "unexpected data after the JSON object")
+		return nil, s.damaged(name, "unexpected data after the JSON object")
 	}
 	if f.Version != version {
-		return nil, s.damaged(ignoreName, "unknown version %d", f.Version)
+		return nil, s.damaged(name, "unknown version %d", f.Version)
 	}
 	if f.Modules == nil {
 		f.Modules = map[string][]string{}
 	}
 	for m, paths := range f.Modules {
 		if m == "" {
-			return nil, s.damaged(ignoreName, "empty module name")
+			return nil, s.damaged(name, "empty module name")
 		}
 		for _, p := range paths {
 			if !filepath.IsAbs(p) {
-				return nil, s.damaged(ignoreName, "path %q is not absolute", p)
+				return nil, s.damaged(name, "path %q is not absolute", p)
+			}
+			if strict && filepath.Clean(p) != p {
+				return nil, s.damaged(name, "path %q is not clean", p)
 			}
 		}
 	}
@@ -145,6 +156,12 @@ func (s *Store) loadIgnore() (map[string][]string, error) {
 }
 
 func (s *Store) saveIgnore(modules map[string][]string) error {
+	return s.saveLists(ignoreName, modules)
+}
+
+// saveLists writes one of the per-module list files through a temporary file
+// and a rename, so a reader sees the old file or the new one.
+func (s *Store) saveLists(file string, modules map[string][]string) error {
 	out := make(map[string][]string, len(modules))
 	for m, paths := range modules {
 		if len(paths) == 0 {
@@ -160,7 +177,7 @@ func (s *Store) saveIgnore(modules map[string][]string) error {
 	}
 	data = append(data, '\n')
 
-	tmp, err := os.CreateTemp(s.dir, ignoreName+".tmp-*")
+	tmp, err := os.CreateTemp(s.dir, file+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("records: %w", err)
 	}
@@ -183,7 +200,7 @@ func (s *Store) saveIgnore(modules map[string][]string) error {
 		os.Remove(name)
 		return fmt.Errorf("records: %w", err)
 	}
-	if err := os.Rename(name, s.ignorePath()); err != nil {
+	if err := os.Rename(name, filepath.Join(s.dir, file)); err != nil {
 		os.Remove(name)
 		return fmt.Errorf("records: %w", err)
 	}

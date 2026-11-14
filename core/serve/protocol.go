@@ -29,6 +29,7 @@ const (
 	codePlanExpired      = "plan-expired"
 	codeRunFailed        = "run-failed"
 	codeIgnoreFailed     = "ignore-failed"
+	codeRootsFailed      = "roots-failed"
 )
 
 // request is every request type in one struct. Fields that a type does not
@@ -221,6 +222,13 @@ type runDoneEvent struct {
 }
 
 type ignoreEvent struct {
+	Type      string   `json:"type"`
+	RequestID string   `json:"request_id"`
+	Module    string   `json:"module"`
+	Paths     []string `json:"paths"`
+}
+
+type rootsEvent struct {
 	Type      string   `json:"type"`
 	RequestID string   `json:"request_id"`
 	Module    string   `json:"module"`

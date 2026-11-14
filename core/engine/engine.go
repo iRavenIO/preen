@@ -149,7 +149,7 @@ func build(o Options, s seams) (*Engine, error) {
 		// A fresh process snapshot on every call.
 		e.execOwners = procs.Running
 	}
-	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
 		Ignored:    store.AllIgnored,

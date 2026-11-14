@@ -1,0 +1,25 @@
+{"log_path":"$HOME/records/operations.jsonl","modules":[{"groups":[{"id":"user-caches","title":"User caches"},{"id":"user-logs","title":"User logs"},{"id":"crash-reports","title":"Crash and diagnostic reports"},{"id":"browser-caches","title":"Browser caches"},{"id":"trash","title":"Trash"},{"id":"installers","title":"Old installers and disk images"},{"id":"mail-downloads","title":"Mail downloads"},{"id":"ios-backups","title":"iOS device backups"}],"id":"cleanup","summary":"Clears caches, logs and other files that come back on their own, and the Trash and old downloads.","title":"Cleanup"}],"protocol":1,"request_id":"1","type":"hello","version":"test"}
+{"module":"developer","paths":[],"request_id":"2","type":"roots"}
+{"module":"developer","paths":["$HOME/Sites"],"request_id":"3","type":"roots"}
+{"module":"developer","paths":["$HOME/Sites"],"request_id":"4","type":"roots"}
+{"module":"developer","paths":["$HOME/Code","$HOME/Sites"],"request_id":"5","type":"roots"}
+{"module":"developer","paths":["$HOME/Code","$HOME/Sites"],"request_id":"6","type":"roots"}
+{"module":"cleanup","paths":[],"request_id":"7","type":"roots"}
+{"code":"bad-request","message":"search folder refused: $HOME/Missing does not exist","request_id":"8","type":"error"}
+{"code":"bad-request","message":"search folder refused: $HOME/file is not a folder","request_id":"9","type":"error"}
+{"code":"bad-request","message":"search folder refused: $HOME/link is a link","request_id":"10","type":"error"}
+{"code":"bad-request","message":"search folder refused: $HOME/.ssh is refused: subtree-equal (~/.ssh)","request_id":"11","type":"error"}
+{"code":"bad-request","message":"search folder refused: /tmp is not inside the home folder $HOME","request_id":"12","type":"error"}
+{"code":"bad-request","message":"roots path \"Sites\" is not absolute","request_id":"13","type":"error"}
+{"code":"bad-request","message":"search folder refused: \"$HOME/Sites/../Code\" is not a clean path (no ., .., doubled or trailing slash)","request_id":"14","type":"error"}
+{"code":"bad-request","message":"roots op \"frob\" is not add, remove or list","request_id":"15","type":"error"}
+{"code":"bad-request","message":"roots needs a module","request_id":"16","type":"error"}
+{"module":"developer","paths":["$HOME/Code"],"request_id":"17","type":"roots"}
+{"module":"developer","paths":["$HOME/Code"],"request_id":"18","type":"roots"}
+{"module":"developer","paths":[],"request_id":"19","type":"roots"}
+{"module":"developer","paths":[],"request_id":"20","type":"roots"}
+{"module":"developer","paths":["$HOME"],"request_id":"21","type":"roots"}
+{"code":"bad-request","message":"search folder refused: $HOME/Library/Caches is in Library or Applications, in a tool's hidden folder, in an app bundle or in node_modules","request_id":"22","type":"error"}
+{"code":"bad-request","message":"search folder refused: $HOME/Sites/Ed.app/Contents is in Library or Applications, in a tool's hidden folder, in an app bundle or in node_modules","request_id":"23","type":"error"}
+{"code":"bad-request","message":"search folder refused: module \"cleanup\" has nothing that is searched for in folders","request_id":"24","type":"error"}
+{"module":"developer","paths":["$HOME","$HOME/Documents"],"request_id":"25","type":"roots"}
