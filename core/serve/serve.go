@@ -167,8 +167,9 @@ func (s *server) diag(format string, args ...any) {
 	fmt.Fprintf(s.errw, "preen serve: "+format+"\n", args...)
 }
 
-// send writes one event as one line. After a failed write the other side is
-// gone, so everything is stopped and later events are dropped.
+// send writes one event as one line. The first failed write means the other
+// side is gone: scans are cancelled, a run stops after its current item (the
+// rest is logged as skipped), and no further write is attempted.
 func (s *server) send(ev any) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -262,7 +263,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods})
+	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath()})
 }
 
 // status answers with the Full Disk Access state and the state of each
@@ -275,7 +276,7 @@ func (s *server) status(req request) {
 		st := s.probe.Check()
 		cat := s.eng.Catalogue()
 		ev := statusEvent{Type: "status", RequestID: req.RequestID, Version: s.version,
-			FullDiskAccess: st.FullDiskAccess, Locations: []locationBody{}}
+			FullDiskAccess: st.FullDiskAccess, Locations: []locationBody{}, LogPath: s.logPath()}
 		for _, l := range st.Locations {
 			ev.Locations = append(ev.Locations, locationBody{ID: l.Location.ID, Title: cat.GroupTitle(l.Location.ID), State: l.State})
 		}
@@ -283,11 +284,23 @@ func (s *server) status(req request) {
 	}()
 }
 
+// logPath is the operations log of the engine, or "" if it has no records.
+func (s *server) logPath() string {
+	if st := s.eng.Records(); st != nil {
+		return st.LogPath()
+	}
+	return ""
+}
+
 // start registers a job under id and returns its context. It reports false,
 // and sends an error, if the id is already in use by a running job.
 func (s *server) start(id, kind string) (context.Context, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		// The front end is gone or the server is stopping: no new work.
+		return nil, false
+	}
 	if _, busy := s.jobs[id]; busy {
 		s.sendError(id, codeBadRequest, "request_id is already in use by a running "+s.jobs[id].kind)
 		return nil, false

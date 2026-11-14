@@ -167,7 +167,7 @@ func runGolden(t *testing.T, name string, setup func(home string)) string {
 		reads++
 		return int64(reads) * 1000, nil
 	}))
-	eng, err := engine.New(engine.Options{RecordsDir: filepath.Join(t.TempDir(), "records")})
+	eng, err := engine.New(engine.Options{RecordsDir: filepath.Join(home, "records")})
 	if err != nil {
 		t.Fatal(err)
 	}

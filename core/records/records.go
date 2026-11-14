@@ -87,6 +87,10 @@ type ignoreFile struct {
 	Modules map[string][]string `json:"modules"`
 }
 
+// LogPath is the absolute path of the operations log. The file may not exist
+// yet: it is created by the first record.
+func (s *Store) LogPath() string { return filepath.Join(s.dir, logName) }
+
 func (s *Store) ignorePath() string { return filepath.Join(s.dir, ignoreName) }
 
 func (s *Store) damaged(name, format string, args ...any) error {

@@ -1071,3 +1071,112 @@ func TestCancelThenErrorGivesOneRunDoneWithError(t *testing.T) {
 	c.noMore()
 	c.finish()
 }
+
+// countingFailWriter fails every write from the failAt-th on and counts the
+// writes it was asked for, so a test can see that none follows the first
+// failure.
+type countingFailWriter struct {
+	mu     sync.Mutex
+	failAt int
+	calls  int
+}
+
+func (w *countingFailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls++
+	if w.calls >= w.failAt {
+		return 0, errors.New("broken pipe")
+	}
+	return len(p), nil
+}
+
+func (w *countingFailWriter) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.calls
+}
+
+// A failed write to stdout cancels a running scan at once, while stdin is
+// still open, and no write is tried after it.
+func TestWriteFailureCancelsScanBeforeInputEnds(t *testing.T) {
+	cancelled := make(chan struct{})
+	started := make(chan struct{}, 1)
+	scan := func(ctx context.Context, _ []string, emit func(scanner.Item)) (*scanner.Session, error) {
+		emit(item(1)) // the second write of the server: it fails
+		started <- struct{}{}
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	}
+	s := testServer(&fakeEngine{scan: scan})
+	w := &countingFailWriter{failAt: 2} // hello is written, the item is not
+	s.out = w
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- s.run(context.Background(), pr) }()
+	io.WriteString(pw, `{"type":"hello","request_id":"h","protocol":1}`+"\n")
+	io.WriteString(pw, `{"type":"scan","request_id":"s","modules":["cleanup"]}`+"\n")
+	<-started
+	select {
+	case <-cancelled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan was not cancelled after the write failed")
+	}
+	pw.Close()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "broken pipe") {
+			t.Errorf("Run = %v, want the write error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if n := w.count(); n != 2 {
+		t.Errorf("%d writes were tried, want 2 (hello and the failed item)", n)
+	}
+}
+
+// Once the first write has failed, requests that follow start no work.
+func TestNoNewJobAfterWriteFailure(t *testing.T) {
+	var executed atomic.Int32
+	exec := func(_ context.Context, _ string, _ bool, _ func(executor.Result)) (executor.Summary, error) {
+		executed.Add(1)
+		return executor.Summary{}, nil
+	}
+	s := testServer(&fakeEngine{execute: exec})
+	w := &countingFailWriter{failAt: 1} // the answer to hello fails
+	s.out = w
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- s.run(context.Background(), pr) }()
+	io.WriteString(pw, `{"type":"hello","request_id":"h","protocol":1}`+"\n")
+	pw.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Run = nil, want the write error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if executed.Load() != 0 || w.count() != 1 {
+		t.Errorf("%d runs started, %d writes tried; want 0 and 1", executed.Load(), w.count())
+	}
+}
+
+func TestHelloAndStatusCarryLogPath(t *testing.T) {
+	st := openStore(t)
+	c := start(t, testServer(&fakeEngine{store: st}))
+	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
+	if got := c.next().str("log_path"); got != st.LogPath() || !filepath.IsAbs(got) {
+		t.Errorf("hello log_path = %q, want %q", got, st.LogPath())
+	}
+	c.send(`{"type":"status","request_id":"2"}`)
+	if got := c.next().str("log_path"); got != st.LogPath() {
+		t.Errorf("status log_path = %q, want %q", got, st.LogPath())
+	}
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+}

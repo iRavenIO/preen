@@ -498,3 +498,20 @@ func TestLogOldLinesWithoutKindStillLoad(t *testing.T) {
 		t.Errorf("unknown kind: err = %v, want ErrDamaged", err)
 	}
 }
+
+func TestLogPathIsAbsoluteAndInTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "operations.jsonl"); st.LogPath() != want {
+		t.Errorf("LogPath = %q, want %q", st.LogPath(), want)
+	}
+	if err := st.Append(Record{Path: "/x", State: Deleted}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.LogPath()); err != nil {
+		t.Errorf("the log is not at LogPath: %v", err)
+	}
+}
