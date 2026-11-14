@@ -382,12 +382,49 @@ type QuitRecord struct {
 	Detail   string    `json:"detail"`
 }
 
+// kindFree marks the line of one emptying of the file cache.
+const kindFree = "free"
+
+// FreeState is the outcome of one emptying of the file cache.
+type FreeState string
+
+const (
+	// FreeAsked is written before the command is run, so that an engine that
+	// dies while it runs still leaves a trace. The outcome follows as a
+	// second line.
+	FreeAsked   FreeState = "asked"
+	FreeDone    FreeState = "done"
+	FreeRefused FreeState = "refused"
+	FreeFailed  FreeState = "failed"
+)
+
+func (s FreeState) valid() bool {
+	switch s {
+	case FreeAsked, FreeDone, FreeRefused, FreeFailed:
+		return true
+	}
+	return false
+}
+
+// FreeRecord is the line written for one emptying of the file cache. Exit is
+// the exit status of the command, or -1 when it did not run or ended by a
+// signal.
+type FreeRecord struct {
+	Time   time.Time `json:"time"`
+	Kind   string    `json:"kind"`
+	State  FreeState `json:"state"`
+	Reason string    `json:"reason"`
+	Detail string    `json:"detail"`
+	Exit   int       `json:"exit"`
+}
+
 // Entry is one line of the log: an item record, a run line when Run is set,
-// or a quit line when Quit is set.
+// a quit line when Quit is set, or a free line when Free is set.
 type Entry struct {
 	Record Record
 	Run    *Run
 	Quit   *QuitRecord
+	Free   *FreeRecord
 }
 
 // MarshalJSON writes the line the way it is stored.
@@ -397,6 +434,9 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	}
 	if e.Quit != nil {
 		return json.Marshal(e.Quit)
+	}
+	if e.Free != nil {
+		return json.Marshal(e.Free)
 	}
 	return json.Marshal(e.Record)
 }
@@ -443,6 +483,19 @@ func (s *Store) AppendQuit(q QuitRecord) error {
 	return s.appendLine(q)
 }
 
+// AppendFree adds the line of one emptying of the file cache. A zero Time is
+// set to now. An unknown state is refused and nothing is written.
+func (s *Store) AppendFree(f FreeRecord) error {
+	if !f.State.valid() {
+		return fmt.Errorf("records: unknown free state %q", f.State)
+	}
+	f.Kind = kindFree
+	if f.Time.IsZero() {
+		f.Time = time.Now().UTC()
+	}
+	return s.appendLine(f)
+}
+
 func (s *Store) appendLine(v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
@@ -470,19 +523,19 @@ func (s *Store) appendLine(v any) error {
 	return nil
 }
 
-// ReadLog calls fn for each item record, oldest first, and passes over run
-// and quit lines. A line that cannot be read stops the walk with ErrDamaged and the
+// ReadLog calls fn for each item record, oldest first, and passes over run,
+// quit and free lines. A line that cannot be read stops the walk with ErrDamaged and the
 // line number. An error from fn stops it and is returned as is.
 func (s *Store) ReadLog(fn func(Record) error) error {
 	return s.ReadEntries(func(e Entry) error {
-		if e.Run != nil || e.Quit != nil {
+		if e.Run != nil || e.Quit != nil || e.Free != nil {
 			return nil
 		}
 		return fn(e.Record)
 	})
 }
 
-// ReadEntries is ReadLog with the run and quit lines included.
+// ReadEntries is ReadLog with the run, quit and free lines included.
 func (s *Store) ReadEntries(fn func(Entry) error) error {
 	f, err := os.Open(filepath.Join(s.dir, logName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -527,6 +580,14 @@ func (s *Store) ReadEntries(fn func(Entry) error) error {
 				}
 				if e.Quit.Name == "" {
 					return s.damaged(logName, "line %d: quit without a name", n)
+				}
+			case kindFree:
+				e.Free = new(FreeRecord)
+				if jerr := json.Unmarshal(line, e.Free); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+				if !e.Free.State.valid() {
+					return s.damaged(logName, "line %d: unknown free state %q", n, e.Free.State)
 				}
 			default:
 				return s.damaged(logName, "line %d: unknown kind %q", n, probe.Kind)

@@ -702,3 +702,122 @@ func TestQuitLinesAmongOthersKeepOrder(t *testing.T) {
 		t.Errorf("order = %v", kinds)
 	}
 }
+
+func freeRec(state FreeState) FreeRecord {
+	return FreeRecord{
+		Time:  time.Date(2026, 11, 14, 9, 30, 0, 0, time.UTC),
+		State: state, Reason: "why", Detail: "detail", Exit: 2,
+	}
+}
+
+func TestFreeLine(t *testing.T) {
+	s, dir := open(t)
+	if err := s.Append(rec(Deleted, "/p/0")); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []FreeState{FreeAsked, FreeDone, FreeRefused, FreeFailed} {
+		if err := s.AppendFree(freeRec(st)); err != nil {
+			t.Fatalf("%s: %v", st, err)
+		}
+	}
+	f := freeRec(FreeDone)
+	f.Time = time.Time{}
+	if err := s.AppendFree(f); err != nil {
+		t.Fatal(err)
+	}
+
+	var entries []Entry
+	if err := s.ReadEntries(func(e Entry) error { entries = append(entries, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 6 || entries[0].Free != nil || entries[0].Quit != nil || entries[0].Run != nil {
+		t.Fatalf("entries = %+v", entries)
+	}
+	got := entries[2].Free
+	if got == nil || got.Kind != "free" || got.State != FreeDone || got.Reason != "why" ||
+		got.Detail != "detail" || got.Exit != 2 || entries[2].Quit != nil ||
+		!got.Time.Equal(time.Date(2026, 11, 14, 9, 30, 0, 0, time.UTC)) {
+		t.Errorf("free = %+v", got)
+	}
+	if z := entries[5].Free; z == nil || z.Time.IsZero() || time.Since(z.Time) > time.Minute {
+		t.Errorf("time not set: %+v", z)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	want := `{"time":"2026-11-14T09:30:00Z","kind":"free","state":"done","reason":"why","detail":"detail","exit":2}`
+	if lines[2] != want {
+		t.Errorf("line = %s\nwant   %s", lines[2], want)
+	}
+	if strings.Contains(lines[0], `"kind"`) {
+		t.Errorf("item line changed: %s", lines[0])
+	}
+	b, err := json.Marshal(entries[2])
+	if err != nil || string(b) != want {
+		t.Errorf("entry JSON = %s, %v", b, err)
+	}
+	if a := entries[1].Free; a == nil || a.State != FreeAsked {
+		t.Errorf("asked line = %+v", a)
+	}
+	if recs := readAll(t, s); len(recs) != 1 || recs[0].Path != "/p/0" {
+		t.Errorf("ReadLog = %+v", recs)
+	}
+}
+
+func TestAppendFreeRefusesBadInput(t *testing.T) {
+	s, dir := open(t)
+	for name, mod := range map[string]func(*FreeRecord){
+		"unknown state": func(f *FreeRecord) { f.State = "exploded" },
+		"empty state":   func(f *FreeRecord) { f.State = "" },
+		"quit state":    func(f *FreeRecord) { f.State = "quit" },
+	} {
+		f := freeRec(FreeDone)
+		mod(&f)
+		if err := s.AppendFree(f); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "operations.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused line created the log: %v", err)
+	}
+}
+
+func TestFreeLineDamagedOnDisk(t *testing.T) {
+	for name, line := range map[string]string{
+		"unknown state": `{"time":"2026-11-14T09:30:00Z","kind":"free","state":"exploded"}`,
+		"empty state":   `{"time":"2026-11-14T09:30:00Z","kind":"free","state":""}`,
+		"bad type":      `{"time":"2026-11-14T09:30:00Z","kind":"free","state":"done","exit":"x"}`,
+	} {
+		s, dir := open(t)
+		os.WriteFile(filepath.Join(dir, "operations.jsonl"), []byte(line+"\n"), 0o600)
+		if err := s.ReadEntries(func(Entry) error { return nil }); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: err = %v, want ErrDamaged", name, err)
+		}
+	}
+}
+
+func TestFreeLinesAmongOthersKeepOrder(t *testing.T) {
+	s, _ := open(t)
+	s.Append(rec(Deleted, "/a"))
+	s.AppendFree(freeRec(FreeRefused))
+	s.AppendQuit(quitRec(QuitGone))
+	s.Append(rec(Failed, "/b"))
+	var kinds []string
+	s.ReadEntries(func(e Entry) error {
+		switch {
+		case e.Free != nil:
+			kinds = append(kinds, "free")
+		case e.Quit != nil:
+			kinds = append(kinds, "quit")
+		default:
+			kinds = append(kinds, e.Record.Path)
+		}
+		return nil
+	})
+	if strings.Join(kinds, ",") != "/a,free,quit,/b" {
+		t.Errorf("order = %v", kinds)
+	}
+}
