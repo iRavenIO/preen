@@ -19,6 +19,9 @@ public final class ModuleModel {
         case done(DoneReport)
         /// The scan is too old for the engine to accept a plan.
         case needsNewScan
+        /// The plan for the applications module is made and nothing has run:
+        /// the person reads what goes to the Trash and what stays behind.
+        case confirmPlan(AppPlanPreview)
         case failed(message: String, logTail: [String])
         /// A run ended without the engine's answer. Nothing is resumed.
         /// `outcomes` are the items the engine reported before that, so the
@@ -30,6 +33,8 @@ public final class ModuleModel {
     public let title: String
     public let summary: String
     public let helloGroups: [HelloModuleGroup]
+    /// True for the applications module, which lists apps and not paths.
+    public var isApplications: Bool { id == "applications" }
 
     public private(set) var state: State = .start
     /// On by default in the first release. It changes only on the start,
@@ -42,7 +47,7 @@ public final class ModuleModel {
     public private(set) var notice: String?
 
     public private(set) var items: [ItemBody] = []
-    public private(set) var selected: Set<String> = []
+    public internal(set) var selected: Set<String> = []
     public private(set) var notes: [NoteBody] = []
     public private(set) var free = FreeBody()
     public private(set) var scanFinishedAt: Date?
@@ -57,7 +62,24 @@ public final class ModuleModel {
     /// The operations log the engine reported, for the Show Log button.
     public internal(set) var logPath: String?
     /// Item ids answered yes. Only these go into the plan's confirmed map.
-    public private(set) var confirmed: [String: Bool] = [:]
+    public internal(set) var confirmed: [String: Bool] = [:]
+    /// The stage an applications scan has reached, as the engine named it.
+    /// Empty until a stage is reported and for a module with none.
+    public private(set) var scanStage = ""
+    /// The filter and sort of the app list, and the apps whose parts are shown.
+    public var appFilter = AppFilter.all
+    public var appSort = AppSort.size
+    public var expandedApps: Set<String> = []
+    /// What the apps of an interrupted run did, from the results so far.
+    public private(set) var interruptedApps: [AppOutcome] = []
+    /// Set when a plan could no longer be used and the review came back with
+    /// the ticks kept. Nil when there is nothing to say.
+    public private(set) var planNotice: String?
+    /// When the confirmation of the applications module came on screen.
+    public private(set) var planShownAt: Date?
+    /// The apps whose bundle the person answered No to in the questions of
+    /// the last clean.
+    @ObservationIgnored private var declinedApps: Set<String> = []
     /// The folders searched for project build folders. Empty for a module
     /// that has no such group, and until `loadSearchFolders()` has answered.
     public private(set) var searchFolders: [String] = []
@@ -66,7 +88,7 @@ public final class ModuleModel {
     public private(set) var searchFolderMessage: String?
 
     @ObservationIgnored private let client: any EngineService
-    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored let now: @Sendable () -> Date
     @ObservationIgnored private var session = ""
     @ObservationIgnored private var lastEventAt: Date?
     @ObservationIgnored private var scanGroups: [GroupBody] = []
@@ -77,7 +99,25 @@ public final class ModuleModel {
     @ObservationIgnored private var executeSent = false
     /// The results of the current run so far.
     @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
+    /// The plan of the applications module that waits for the person's word,
+    /// or runs.
+    @ObservationIgnored private var pending: PendingPlan?
     private var dryRunSetting = true
+
+    private struct PendingPlan {
+        var plan: PlanReadyEvent
+        var requested: [String]
+        var rejections: [Rejection]
+        var byID: [String: ItemBody]
+        var dry: Bool
+        var freeBefore: FreeBody
+        /// Where the Back button of the confirmation leads.
+        var returnTo: State
+        /// True when the plan waited for the person's word in the confirmation.
+        var viaSheet = false
+        /// The keys of apps whose bundle the person answered No to.
+        var declined: Set<String> = []
+    }
 
     public init(id: String, title: String, summary: String = "", groups: [HelloModuleGroup] = [],
                 client: any EngineService, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -137,7 +177,7 @@ public final class ModuleModel {
     /// Ticks every selectable item of the group, or unticks them when all are ticked.
     public func toggleGroup(_ groupID: String) {
         guard selectionOpen else { return }
-        let selectable = items.filter { $0.group == groupID && canSelect($0) }
+        let selectable = groupSelectable(groupID)
         if tick(forGroup: groupID) == .on {
             for i in selectable { selected.remove(i.id); confirmed[i.id] = nil }
         } else {
@@ -146,10 +186,21 @@ public final class ModuleModel {
     }
 
     public func tick(forGroup groupID: String) -> TickState {
-        let selectable = items.filter { $0.group == groupID && canSelect($0) }
+        let selectable = groupSelectable(groupID)
         guard !selectable.isEmpty else { return .off }
         let n = selectable.filter { selected.contains($0.id) }.count
         return n == 0 ? .off : (n == selectable.count ? .on : .mixed)
+    }
+
+    /// The items a tick on the group takes. The applications module has no tick
+    /// for its installed apps, which are chosen one app at a time, and its
+    /// leftovers tick only the ones marked `review`.
+    private func groupSelectable(_ groupID: String) -> [ItemBody] {
+        if items.contains(where: { $0.isAppItem }) {
+            if groupID == "installed-apps" { return [] }
+            if groupID == "leftovers" { return items.filter { AppList.isLeftover($0) && $0.risk == "review" && canSelect($0) } }
+        }
+        return items.filter { $0.group == groupID && canSelect($0) }
     }
 
     public func items(inGroup groupID: String) -> [ItemBody] { items.filter { $0.group == groupID } }
@@ -158,7 +209,7 @@ public final class ModuleModel {
     public var selectedCount: Int { selectedItems.count }
     public var selectedSize: Int64 { selectedItems.reduce(0) { $0 + $1.sizeOnDisk } }
 
-    private var selectionOpen: Bool {
+    var selectionOpen: Bool {
         switch state {
         case .results, .review: pendingConfirmations.isEmpty
         default: false
@@ -176,9 +227,11 @@ public final class ModuleModel {
             case "empty": .empty
             default: g.items == 0 ? .empty : .ok
             }
-            return GroupRow(id: g.id, title: groupTitle(g), size: g.size, itemCount: g.items,
-                            selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
-                            state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g))
+            var row = GroupRow(id: g.id, title: groupTitle(g), size: g.size, itemCount: g.items,
+                               selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
+                               state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g))
+            row.tickable = !(g.id == "installed-apps" && items.contains { $0.isAppItem })
+            return row
         }
     }
 
@@ -211,6 +264,7 @@ public final class ModuleModel {
         switch state {
         case .results, .review:
             guard pendingConfirmations.isEmpty else { return }
+            if isApplications { appFilter = group == "leftovers" ? .leftovers : .all }
             state = .review(group: group)
         default: break
         }
@@ -236,6 +290,8 @@ public final class ModuleModel {
         pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
+        pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
+        appFilter = .all; appSort = .size; expandedApps = []
         lastEventAt = nil; scanLooksStalled = false
     }
 
@@ -281,6 +337,7 @@ public final class ModuleModel {
                 noteScanEvent()
                 switch ev {
                 case .progress(let p):
+                    if !p.stage.isEmpty { scanStage = p.stage }
                     state = .scanning(items: p.items, bytes: p.bytes)
                 case .item(let e):
                     items.append(e.item)
@@ -342,7 +399,7 @@ public final class ModuleModel {
     public var isBusy: Bool {
         if !pendingConfirmations.isEmpty { return true }
         switch state {
-        case .scanning, .running: return true
+        case .scanning, .running, .confirmPlan: return true
         default: return false
         }
     }
@@ -371,6 +428,9 @@ public final class ModuleModel {
         guard pendingConfirmations.isEmpty, !selected.isEmpty else { return }
         if isScanExpired { state = .needsNewScan; return }
         confirmed = [:]
+        planReturnState = state
+        planNotice = nil
+        declinedApps = []
         pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" }.map {
             Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
                          label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool)
@@ -389,7 +449,12 @@ public final class ModuleModel {
         if yes && !canAnswerYes { return }
         pendingConfirmations.removeFirst()
         confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
-        if yes { confirmed[c.itemID] = true } else { selected.remove(c.itemID) }
+        if yes { confirmed[c.itemID] = true } else {
+            selected.remove(c.itemID)
+            if let it = items.first(where: { $0.id == c.itemID }), it.part == "bundle", !it.appKey.isEmpty {
+                declinedApps.insert(it.appKey)
+            }
+        }
         if pendingConfirmations.isEmpty {
             if selected.isEmpty { confirmed = [:]; return }
             if isScanExpired { state = .needsNewScan; confirmed = [:]; return }
@@ -458,9 +523,83 @@ public final class ModuleModel {
             return
         }
 
+        var ready = PendingPlan(plan: plan, requested: ids, rejections: rejections, byID: byID, dry: dry,
+                                freeBefore: freeBefore, returnTo: planReturnState, declined: declinedApps)
+        // An app is never moved on the strength of a tick alone: the person
+        // first reads what goes to the Trash and what stays behind. The
+        // applications module always asks; any other module asks only when
+        // an item of it carries app fields.
+        if isApplications || ids.contains(where: { byID[$0]?.isAppItem == true }) {
+            ready.viaSheet = true
+            pending = ready
+            planShownAt = now()
+            state = .confirmPlan(AppPlan.preview(items: items, requested: ids, accepted: plan.accepted.map(\.item),
+                                                 rejected: plan.rejected, dryRun: dry, declined: ready.declined))
+            return
+        }
+        pending = ready
+        await execute(ready, generation: g)
+    }
+
+    /// Where the Back button of the confirmation leads: the screen the clean
+    /// was started from.
+    @ObservationIgnored private var planReturnState: State = .results
+
+    /// Runs the plan the confirmation showed. Only the confirmation's own
+    /// button calls it.
+    public func confirmPlan() async {
+        guard case .confirmPlan(let preview) = state, preview.canRun, let ready = pending, canConfirmPlan else { return }
+        if isScanExpired {
+            returnToReview(ready, notice: "The plan was too old to run. Nothing was moved. Scan again, or confirm again.")
+            return
+        }
+        generation += 1
+        await execute(ready, generation: generation)
+    }
+
+    /// True once the confirmation has been on screen for `armAfter`, so a double
+    /// click on the Yes before it cannot land on the Run button.
+    public var canConfirmPlan: Bool {
+        _ = armingTick
+        guard case .confirmPlan = state, let t = planShownAt else { return false }
+        return now().timeIntervalSince(t) >= Self.armAfter
+    }
+
+    private func returnToReview(_ ready: PendingPlan, notice: String) {
+        pending = nil
+        planShownAt = nil
+        planNotice = notice
+        state = ready.returnTo
+    }
+
+    /// Leaves the confirmation for the screen it came from. Nothing runs.
+    public func backFromPlan() {
+        guard case .confirmPlan = state else { return }
+        state = pending?.returnTo ?? .results
+        pending = nil
+        planShownAt = nil
+    }
+
+    /// For an app the plan would have left installed: asks for a reset of it
+    /// instead, as the person's own choice, and makes the plan again.
+    public func chooseResetAfterPlan(appKey: String) async {
+        guard case .confirmPlan(let preview) = state, let ready = pending,
+              preview.apps.first(where: { $0.id == appKey })?.resetPossible == true else { return }
+        let back = ready.returnTo
+        pending = nil
+        planReturnState = back
+        state = back
+        applyReset(appKey: appKey)
+        await clean()
+    }
+
+    private func execute(_ ready: PendingPlan, generation g: Int) async {
+        let plan = ready.plan, dry = ready.dry, byID = ready.byID
+        let rejections = ready.rejections, freeBefore = ready.freeBefore
         let total = plan.accepted.count
         state = .running(done: 0, total: total, current: "", dryRun: dry)
         executeSent = true
+        runOutcomes = []
         var runID: String?
         do {
             let runCall = try await client.execute(plan: plan.plan, dryRun: dry)
@@ -492,12 +631,15 @@ public final class ModuleModel {
                                              trashedBytes: s.trashedBytes, dryRun: s.dryRun,
                                              results: runOutcomes, rejections: rejections,
                                              freeBefore: d.freeBefore ?? freeBefore, freeAfter: d.freeAfter,
-                                             error: d.error))
+                                             error: d.error, apps: appOutcomes(ready, results: runOutcomes)))
                     return
                 case .error(let e):
                     // The engine answers execute with error only when nothing
                     // ran. If results came first, that did not hold.
-                    if runOutcomes.isEmpty {
+                    if runOutcomes.isEmpty, ready.viaSheet, ["plan-expired", "unknown-plan", "plan-used"].contains(e.code) {
+                        generation += 1
+                        returnToReview(ready, notice: "The plan was too old to run, or was already used. Nothing was moved. Scan again, or confirm again.")
+                    } else if runOutcomes.isEmpty {
                         await fail(message: Self.text(e), generation: g)
                     } else {
                         await interrupt(message: Self.text(e), runID: runCall.id, dryRun: dry, generation: g)
@@ -523,6 +665,14 @@ public final class ModuleModel {
                                 runID: runID, dryRun: dry, generation: g)
             }
         }
+    }
+
+    /// What each app of a run did, empty for a run with no app item.
+    private func appOutcomes(_ ready: PendingPlan, results: [ItemOutcome]) -> [AppOutcome] {
+        guard ready.viaSheet else { return [] }
+        return AppPlan.outcomes(items: items, requested: ready.requested, accepted: ready.plan.accepted.map(\.item),
+                                rejected: ready.plan.rejected, results: results, dryRun: ready.dry,
+                                declined: ready.declined)
     }
 
     private static func dryRunMismatch(sent dry: Bool) -> String {
@@ -708,6 +858,8 @@ public final class ModuleModel {
             ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. The operations log shows what happened."
             : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."
         let done = runOutcomes
+        // A dry run that never finished says nothing per app.
+        interruptedApps = dryRun ? [] : (pending.map { appOutcomes($0, results: done) } ?? [])
         state = .interrupted(message: text, logTail: [], outcomes: done, dryRun: dryRun)
         if let runID { try? await client.cancel(runID) }
         let tail = Array((await client.recentLog()).suffix(20))

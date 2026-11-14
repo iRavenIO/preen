@@ -59,6 +59,9 @@ public struct DoneReport: Equatable, Sendable {
     public var error: ErrorBody? = nil
     /// Cancel was pressed while the plan was made, so nothing ran.
     public var cancelledBeforeRun = false
+    /// What each app of the applications module went through. Empty for a
+    /// run with no app in it.
+    public var apps: [AppOutcome] = []
 
     /// A line to show as a warning above the results, if any.
     public var warning: String? {
@@ -91,6 +94,8 @@ public struct GroupRow: Equatable, Sendable, Identifiable {
     public var selectedSize: Int64
     public var state: GroupState
     public var tick: TickState
+    /// False for a group with no tick of its own (the installed apps).
+    public var tickable = true
     /// What the scan said about the group, in plain words: a missing tool, a
     /// failed tool, no folders to search.
     public var notes: [String] = []

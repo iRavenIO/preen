@@ -1,0 +1,390 @@
+import Foundation
+
+/// A part of an app, or a leftover, that the plan refused or a run did not
+/// move, with the reason in words.
+public struct StayPart: Equatable, Sendable, Identifiable {
+    public var id: String
+    /// What kind of part it is, in words.
+    public var part: String
+    public var path: String
+    /// The engine's reason code.
+    public var reason: String
+    /// The sentence for the reason, or the engine's remark, or the code.
+    public var text: String
+}
+
+/// What the person asked for one app and what the plan made of it.
+public enum AppMode: Equatable, Sendable {
+    /// The app and the parts asked for go to the Trash.
+    case uninstall
+    /// Only data goes to the Trash; the app stays by the person's choice.
+    case reset
+    /// The person asked for an uninstall and the plan did not accept the app.
+    /// Its parts must not run as an uninstall.
+    case staysInstalled
+}
+
+/// A ticked part that several apps claim. It is never counted under one app.
+public struct SharedPart: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var part: String
+    public var path: String
+    /// The names of the apps that claim it.
+    public var names: [String]
+    public var bytes: Int64
+    public var accepted: Bool
+    /// Why the plan refused it, when it did.
+    public var refusal: StayPart?
+
+    /// "Shared by A and B".
+    public var label: String {
+        let n = names.sorted()
+        switch n.count {
+        case 0: return "Shared by several apps"
+        case 1: return "Shared by \(n[0])"
+        default: return "Shared by " + n.dropLast().joined(separator: ", ") + " and " + n[n.count - 1]
+        }
+    }
+}
+
+/// One app named in the confirmation.
+public struct AppPlanApp: Equatable, Sendable, Identifiable {
+    /// The engine's key for the bundle.
+    public var id: String
+    public var name: String
+    public var appID: String
+    /// The bundle's path, or the path of its first part.
+    public var path: String
+    /// True when another app of the same list has the same shown name, so the
+    /// id and path are shown to tell them apart.
+    public var showsIdentity = false
+    public var mode: AppMode
+    /// The ids of the items of this app that the plan accepted.
+    public var acceptedIDs: [String]
+    public var itemCount: Int
+    public var bytes: Int64
+    /// Why the plan did not accept the app, when `mode` is `.staysInstalled`.
+    public var bundleRefusal: StayPart?
+    /// Parts that were asked for and the plan refused.
+    public var refused: [StayPart]
+    /// Parts of the app that were not asked for.
+    public var notSelectedCount: Int
+    public var notSelectedBytes: Int64
+    /// True when the person said no to moving the app itself, so what is left
+    /// is a reset.
+    public var bundleDeclined = false
+
+    /// True when at least one part would be accepted, so a reset has something
+    /// to do.
+    public var resetPossible: Bool { acceptedIDs.contains { $0 != bundleItemID } }
+    var bundleItemID = ""
+
+    /// The line that names the app once.
+    public var headline: String {
+        switch mode {
+        case .uninstall: "Uninstall \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes)), to the Trash"
+        case .reset:
+            itemCount == 0 ? "Nothing of \(name) goes to the Trash"
+                           : "Reset \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes)), to the Trash"
+        case .staysInstalled: "\(name) would stay installed"
+        }
+    }
+
+    static func itemsText(_ n: Int) -> String { n == 1 ? "1 item" : "\(n) items" }
+    static func size(_ b: Int64) -> String { SizeText.format(b) }
+}
+
+/// What the confirmation says before anything runs.
+public struct AppPlanPreview: Equatable, Sendable {
+    public var apps: [AppPlanApp]
+    /// Ticked parts that several apps claim, each on its own line.
+    public var shared: [SharedPart]
+    /// Accepted leftovers, and accepted items that belong to no listed app.
+    public var leftoverCount: Int
+    public var leftoverBytes: Int64
+    /// Leftovers, and items of no listed app, that the plan refused.
+    public var otherRefused: [StayPart]
+    public var dryRun: Bool
+
+    /// False while any app would stay installed: its parts must not run as an
+    /// uninstall, so the person goes back or chooses Reset for it.
+    public var canRun: Bool { !apps.contains { $0.mode == .staysInstalled } }
+    public var stayingInstalled: [AppPlanApp] { apps.filter { $0.mode == .staysInstalled } }
+
+    public var totalCount: Int {
+        apps.reduce(0) { $0 + $1.itemCount } + leftoverCount + shared.filter(\.accepted).count
+    }
+    public var totalBytes: Int64 {
+        apps.reduce(0) { $0 + $1.bytes } + leftoverBytes + shared.filter(\.accepted).reduce(0) { $0 + $1.bytes }
+    }
+}
+
+/// What a run (or a dry run) did for one app.
+public struct AppOutcome: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var appID: String
+    public var path: String
+    public var showsIdentity = false
+    public var mode: AppMode
+    public var dryRun: Bool
+    /// True when the app was uninstalled (its bundle's result is `trashed`), or
+    /// a reset moved at least one part and every accepted part.
+    public var done: Bool
+    /// The reason code of the bundle (uninstall) or of the first part that did
+    /// not move (reset). Empty when done.
+    public var reason: String
+    /// The sentence for the reason.
+    public var reasonText: String
+    /// How many of its items went to the Trash.
+    public var inTrash: Int
+    /// How many accepted items have no result.
+    public var unreported: Int
+    /// How many items the plan accepted for the app.
+    public var acceptedCount: Int
+    /// True when the bundle was in the plan and has no result.
+    public var bundleUnreported = false
+    /// Parts that stay behind: refused by the plan or not moved by the run.
+    public var stays: [StayPart]
+    public var notSelectedCount: Int
+    public var notSelectedBytes: Int64
+
+    public var headline: String {
+        let would = dryRun
+        switch (mode, done) {
+        case (.uninstall, true):
+            return would ? "\(name) would be uninstalled and go to the Trash" : "\(name) was uninstalled and is in the Trash"
+        case (.reset, true):
+            return would ? "\(name) would be reset: its data would go to the Trash" : "\(name) was reset: its data is in the Trash"
+        case (.uninstall, false):
+            if bundleUnreported {
+                return "\(name) may not be uninstalled; no result was received for the app. The operations log has what was done"
+            }
+            return (would ? "\(name) would not be uninstalled; " : "\(name) was not uninstalled; ") + movedPhrase
+        default:
+            if acceptedCount == 0 { return would ? "Nothing of \(name) would be moved" : "\(name) was not reset; nothing of it was moved" }
+            return (would ? "\(name) would not be fully reset; " : "\(name) was not fully reset; ") + movedPhrase
+        }
+    }
+
+    private var movedPhrase: String {
+        if inTrash > 0 { return unreported > 0 ? "some of its files are in the Trash, and no result was received for others"
+                                              : (dryRun ? "some of its files would go to the Trash" : "its files are in the Trash") }
+        if unreported > 0 { return "no result was received for its items; the operations log has what was done" }
+        return dryRun ? "none of its files would be moved" : "none of its files were moved"
+    }
+}
+
+/// Decimal sizes as the window shows them: three significant digits
+/// (1.84 GB, 48.2 GB, 620 MB), so figures on one screen line up.
+public enum SizeText {
+    public static func format(_ bytes: Int64) -> String {
+        if bytes < 1_000 { return bytes == 1 ? "1 byte" : "\(max(0, bytes)) bytes" }
+        let units = ["KB", "MB", "GB", "TB", "PB"]
+        var value = Double(bytes) / 1_000
+        var i = 0
+        while true {
+            let places = value < 10 ? 2 : (value < 100 ? 1 : 0)
+            let text = String(format: "%.\(places)f", value)
+            if Double(text) ?? 0 < 1_000 || i == units.count - 1 { return "\(text) \(units[i])" }
+            value /= 1_000; i += 1
+        }
+    }
+}
+
+public enum AppPlan {
+    /// The sentence for a reason of the plan or a run: the command line's, then
+    /// the engine's remark, then the code.
+    static func reasonText(_ reason: String, detail: String, isBundle: Bool) -> String {
+        if let s = AppText.reason(reason, isBundle: isBundle) { return s }
+        switch reason {
+        case "no-result", "not-run": return "No result was received for this item; the operations log has what was done."
+        case "gone": return "It was already gone, so nothing was moved for it."
+        case "ignored": return "It is on the ignore list, so it was left alone."
+        default: break
+        }
+        var d = detail
+        if reason == "owner-running", d.hasPrefix("quit "), let r = d.range(of: " (") { d = String(d[..<r.lowerBound]) }
+        return d.isEmpty ? reason : d
+    }
+
+    private struct Parsed {
+        var byID: [String: ItemBody]
+        var keys: [String]            // apps named by items that carry their own key, in first-seen order
+        var bundle: [String: ItemBody]
+        var names: [String: String]   // every app of the scan, by key
+    }
+
+    private static func parse(items: [ItemBody], requested: [String]) -> Parsed {
+        var byID: [String: ItemBody] = [:]
+        for i in items { byID[i.id] = i }
+        var bundle: [String: ItemBody] = [:]
+        var names: [String: String] = [:]
+        for i in items where !i.appKey.isEmpty && i.isAppItem {
+            if i.part == "bundle" { bundle[i.appKey] = i }
+            if names[i.appKey] == nil || i.part == "bundle", !i.appName.isEmpty { names[i.appKey] = AppText.visible(i.appName) }
+        }
+        var keys: [String] = []
+        for id in requested {
+            guard let it = byID[id], it.isAppItem, !AppList.isLeftover(it), !it.appKey.isEmpty else { continue }
+            if !keys.contains(it.appKey) { keys.append(it.appKey) }
+        }
+        return Parsed(byID: byID, keys: keys, bundle: bundle, names: names)
+    }
+
+    /// The items of an app that the plan or the run covers: its own parts and
+    /// the parts it shares. The bundle is not among them.
+    private static func partsOf(_ key: String, in items: [ItemBody]) -> [ItemBody] {
+        items.filter { $0.isAppItem && $0.part != "bundle" && !AppList.isLeftover($0)
+            && ($0.appKey == key || ($0.appKey.isEmpty && $0.appKeys.contains(key))) }
+    }
+
+    /// The confirmation's view of a plan. `declined` holds the keys of apps
+    /// whose bundle the person answered No to.
+    public static func preview(items: [ItemBody], requested: [String], accepted: [String],
+                               rejected: [RejectedBody], dryRun: Bool, declined: Set<String> = []) -> AppPlanPreview {
+        let p = parse(items: items, requested: requested)
+        let asked = Set(requested), ok = Set(accepted)
+        var no: [String: RejectedBody] = [:]
+        for r in rejected { no[r.item] = r }
+        func stay(_ it: ItemBody, _ r: RejectedBody) -> StayPart {
+            StayPart(id: it.id, part: AppText.part(it.part), path: it.path, reason: r.reason,
+                     text: reasonText(r.reason, detail: r.detail, isBundle: it.part == "bundle"))
+        }
+
+        var handled = Set<String>()
+        var apps: [AppPlanApp] = []
+        for key in p.keys {
+            let b = p.bundle[key]
+            let wantsBundle = b.map { asked.contains($0.id) } ?? false
+            var ids: [String] = []
+            var bytes: Int64 = 0
+            var refused: [StayPart] = []
+            var notCount = 0
+            var notBytes: Int64 = 0
+            var refusal: StayPart?
+            if let b, wantsBundle {
+                handled.insert(b.id)
+                if ok.contains(b.id) { ids.append(b.id); bytes += b.sizeOnDisk }
+                else if let r = no[b.id] { refusal = stay(b, r) }
+                else {
+                    refusal = StayPart(id: b.id, part: AppText.part(b.part), path: b.path, reason: "not-in-plan",
+                                       text: "The plan did not include the app.")
+                }
+            }
+            let mine = partsOf(key, in: items)
+            for it in mine {
+                if !it.appKey.isEmpty {
+                    handled.insert(it.id)
+                    if ok.contains(it.id) { ids.append(it.id); bytes += it.sizeOnDisk }
+                    else if let r = no[it.id] { refused.append(stay(it, r)) }
+                    else if !asked.contains(it.id) { notCount += 1; notBytes += it.sizeOnDisk }
+                } else if !asked.contains(it.id) {
+                    notCount += 1; notBytes += it.sizeOnDisk
+                }
+            }
+            refused.sort { $0.path < $1.path }
+            let first = b ?? mine.first { !$0.appKey.isEmpty }
+            let name = AppText.visible(first?.appName ?? "")
+            let mode: AppMode = wantsBundle ? (refusal == nil ? .uninstall : .staysInstalled) : .reset
+            var app = AppPlanApp(id: key, name: name.isEmpty ? "Unnamed app" : name,
+                                 appID: AppText.visible(first?.app ?? ""), path: first?.path ?? "", mode: mode,
+                                 acceptedIDs: ids, itemCount: ids.count, bytes: bytes, bundleRefusal: refusal,
+                                 refused: refused, notSelectedCount: notCount, notSelectedBytes: notBytes)
+            app.bundleItemID = b?.id ?? ""
+            app.bundleDeclined = mode == .reset && declined.contains(key)
+            apps.append(app)
+        }
+        apps.sort { a, b in
+            let c = a.name.localizedCaseInsensitiveCompare(b.name)
+            return c == .orderedSame ? a.id < b.id : c == .orderedAscending
+        }
+        let count = Dictionary(apps.map { ($0.name.lowercased(), 1) }, uniquingKeysWith: +)
+        for i in apps.indices where (count[apps[i].name.lowercased()] ?? 0) > 1 { apps[i].showsIdentity = true }
+
+        // Ticked parts that several apps claim, then leftovers and anything
+        // else of the module that belongs to no listed app.
+        var shared: [SharedPart] = []
+        var other = 0
+        var otherBytes: Int64 = 0
+        var otherRefused: [StayPart] = []
+        for id in requested where !handled.contains(id) {
+            guard let it = p.byID[id], it.isAppItem || AppList.isLeftover(it) else { continue }
+            let names = it.appKeys.compactMap { p.names[$0] }
+            if it.appKey.isEmpty, !names.isEmpty, !AppList.isLeftover(it) {
+                shared.append(SharedPart(id: id, part: AppText.part(it.part), path: it.path, names: names,
+                                         bytes: it.sizeOnDisk, accepted: ok.contains(id), refusal: no[id].map { stay(it, $0) }))
+            } else if ok.contains(id) {
+                other += 1; otherBytes += it.sizeOnDisk
+            } else if let r = no[id] {
+                otherRefused.append(stay(it, r))
+            }
+        }
+        shared.sort { $0.path < $1.path }
+        otherRefused.sort { $0.path < $1.path }
+        return AppPlanPreview(apps: apps, shared: shared, leftoverCount: other, leftoverBytes: otherBytes,
+                              otherRefused: otherRefused, dryRun: dryRun)
+    }
+
+    /// What a run or a dry run did, app by app, from the `result` events. An
+    /// app is uninstalled only when its bundle's result is `trashed`. A reset is
+    /// done only when it had an accepted part and every accepted part ended
+    /// `trashed`. An item with no result is said to have none: after an
+    /// interrupted run the app cannot know what happened to it.
+    public static func outcomes(items: [ItemBody], requested: [String], accepted: [String],
+                                rejected: [RejectedBody], results: [ItemOutcome], dryRun: Bool,
+                                declined: Set<String> = []) -> [AppOutcome] {
+        let pv = preview(items: items, requested: requested, accepted: accepted, rejected: rejected,
+                         dryRun: dryRun, declined: declined)
+        var by: [String: ItemOutcome] = [:]
+        for r in results { by[r.itemID] = r }
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [AppOutcome] = []
+        for app in pv.apps where app.mode != .staysInstalled {
+            var stays = app.refused
+            var inTrash = 0, unreported = 0
+            var bundleMoved = false, bundleUnreported = false
+            var bundleWhy = "", partWhy = "", partWords = "", bundleWords = ""
+            var allPartsTrashed = true
+            for id in app.acceptedIDs {
+                guard let it = byID[id] else { continue }
+                let isBundle = it.part == "bundle"
+                guard let r = by[id] else {
+                    unreported += 1
+                    if isBundle { bundleUnreported = true; bundleWhy = "no-result"; bundleWords = reasonText("no-result", detail: "", isBundle: true) }
+                    else {
+                        allPartsTrashed = false
+                        if partWhy.isEmpty { partWhy = "no-result"; partWords = reasonText("no-result", detail: "", isBundle: false) }
+                        stays.append(StayPart(id: id, part: AppText.part(it.part), path: it.path, reason: "no-result",
+                                              text: reasonText("no-result", detail: "", isBundle: false)))
+                    }
+                    continue
+                }
+                if r.state == "trashed" && r.reason.isEmpty {
+                    inTrash += 1
+                    if isBundle { bundleMoved = true }
+                    continue
+                }
+                let why = r.reason.isEmpty ? r.state : r.reason
+                let words = reasonText(why, detail: r.detail, isBundle: isBundle)
+                if isBundle { bundleWhy = why; bundleWords = words; continue }
+                allPartsTrashed = false
+                if partWhy.isEmpty { partWhy = why; partWords = words }
+                let fine = r.state == "skipped" && (r.reason == "gone" || r.reason == "ignored")
+                if !fine { stays.append(StayPart(id: id, part: AppText.part(it.part), path: it.path, reason: why, text: words)) }
+            }
+            stays.sort { $0.path < $1.path }
+            let done = app.mode == .uninstall ? bundleMoved : (app.itemCount > 0 && allPartsTrashed && unreported == 0)
+            let reason = done ? "" : (app.mode == .uninstall ? bundleWhy : partWhy)
+            let words = done ? "" : (app.mode == .uninstall ? bundleWords : partWords)
+            var o = AppOutcome(id: app.id, name: app.name, appID: app.appID, path: app.path, mode: app.mode,
+                               dryRun: dryRun, done: done, reason: reason, reasonText: words, inTrash: inTrash,
+                               unreported: unreported, acceptedCount: app.itemCount, stays: stays,
+                               notSelectedCount: app.notSelectedCount, notSelectedBytes: app.notSelectedBytes)
+            o.showsIdentity = app.showsIdentity
+            o.bundleUnreported = bundleUnreported && app.mode == .uninstall
+            out.append(o)
+        }
+        return out
+    }
+}

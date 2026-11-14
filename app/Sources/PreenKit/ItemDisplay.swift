@@ -10,6 +10,9 @@ extension ItemBody {
         return n.isEmpty ? path : n
     }
 
+    /// True for an item of the applications module.
+    public var isAppItem: Bool { !part.isEmpty || rule.hasPrefix("apps.") }
+
     /// True when the item is removed by running its owner's command, whether
     /// or not the engine sent the argument list.
     public var isCommandItem: Bool { remove == "command" }
@@ -112,11 +115,12 @@ public enum NoteText {
 
     /// The sentence for any note: unread, tile or information.
     public static func line(_ n: NoteBody, size: (Int64) -> String) -> String {
-        unread(n) ?? tile(n) ?? info(n, size: size)
+        AppText.note(n) ?? unread(n) ?? tile(n) ?? info(n, size: size)
     }
 
     /// A line for a note that is information, not a failure to read.
     public static func info(_ n: NoteBody, size: (Int64) -> String) -> String {
+        if let t = AppText.note(n) { return t }
         func said(_ rest: String) -> String { n.path.isEmpty ? rest : n.path + ": " + rest }
         switch n.reason {
         case "shared-blobs": return n.detail + " (" + size(n.bytes) + " on disk, counted once)"

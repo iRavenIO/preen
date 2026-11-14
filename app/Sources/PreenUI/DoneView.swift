@@ -18,6 +18,7 @@ struct DoneView: View {
                     }
                     if let w = report.warning { Banner(kind: .warning, text: w) }
                     if let n = model.notice { Banner(kind: .bad, text: n) }
+                    if !report.apps.isEmpty { AppOutcomesView(apps: report.apps) }
                     counts
                     space
                     ForEach(report.resultsByState, id: \.state) { g in outcomeSection(g) }
