@@ -1,0 +1,298 @@
+//go:build !preentest
+
+package memory
+
+/*
+#cgo CFLAGS: -x objective-c
+#cgo LDFLAGS: -framework CoreFoundation -framework AppKit
+#include <AppKit/AppKit.h>
+#include <errno.h>
+#include <libproc.h>
+#include <mach/mach.h>
+#include <mach/mach_host.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/proc_info.h>
+#include <sys/resource.h>
+#include <sys/sysctl.h>
+#include <CoreFoundation/CoreFoundation.h>
+
+typedef struct {
+	uint64_t page_size, installed, internal, purgeable, wired, compressor, external, free_count;
+	uint64_t swap_used, swap_total;
+	int level;
+} preen_vm;
+
+// preen_read_vm fills out from one host_statistics64 call and three sysctls.
+// It returns 0 on success, else a small code naming the call that failed.
+static int preen_read_vm(preen_vm *out) {
+	memset(out, 0, sizeof *out);
+	mach_port_t host = mach_host_self();
+	vm_size_t ps = 0;
+	if (host_page_size(host, &ps) != KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), host);
+		return 1;
+	}
+	vm_statistics64_data_t vm;
+	mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+	kern_return_t kr = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count);
+	mach_port_deallocate(mach_task_self(), host);
+	if (kr != KERN_SUCCESS) {
+		return 2;
+	}
+	out->page_size = ps;
+	out->internal = vm.internal_page_count;
+	out->purgeable = vm.purgeable_count;
+	out->wired = vm.wire_count;
+	out->compressor = vm.compressor_page_count;
+	out->external = vm.external_page_count;
+	out->free_count = vm.free_count;
+
+	uint64_t mem = 0;
+	size_t len = sizeof mem;
+	if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) != 0 || len != sizeof mem) {
+		return 3;
+	}
+	out->installed = mem;
+
+	struct xsw_usage sw;
+	len = sizeof sw;
+	if (sysctlbyname("vm.swapusage", &sw, &len, NULL, 0) != 0 || len != sizeof sw) {
+		return 4;
+	}
+	out->swap_used = sw.xsu_used;
+	out->swap_total = sw.xsu_total;
+
+	int level = 0;
+	len = sizeof level;
+	if (sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &len, NULL, 0) != 0 || len != sizeof level) {
+		level = -1;
+	}
+	out->level = level;
+	return 0;
+}
+
+static int preen_list(int *buf, int bytes) {
+	return proc_listallpids(buf, bytes);
+}
+
+// preen_info stores the real uid, whether the process is a zombie and its
+// start time. It returns 0 on success, else errno.
+static int preen_info(int pid, unsigned int *uid, int *zombie, int64_t *sec, int64_t *usec) {
+	struct proc_bsdinfo info;
+	memset(&info, 0, sizeof info);
+	errno = 0;
+	int n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info);
+	if (n < (int)sizeof info) {
+		return errno != 0 ? errno : ESRCH;
+	}
+	*uid = info.pbi_ruid;
+	*zombie = info.pbi_status == 5; // SZOMB
+	*sec = (int64_t)info.pbi_start_tvsec;
+	*usec = (int64_t)info.pbi_start_tvusec;
+	return 0;
+}
+
+// preen_footprint stores ri_phys_footprint. It returns 0 on success, else errno.
+static int preen_footprint(int pid, uint64_t *out) {
+	struct rusage_info_v4 ri;
+	memset(&ri, 0, sizeof ri);
+	errno = 0;
+	if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ri) != 0) {
+		return errno != 0 ? errno : EINVAL;
+	}
+	*out = ri.ri_phys_footprint;
+	return 0;
+}
+
+// preen_path copies the executable path into buf and returns its length, or
+// 0 on failure with errno in *err.
+static int preen_path(int pid, char *buf, int size, int *err) {
+	errno = 0;
+	int n = proc_pidpath(pid, buf, size);
+	*err = n > 0 ? 0 : errno;
+	return n;
+}
+
+// preen_bundle_id copies the identifier of the bundle at path into buf.
+// It returns 1 when the bundle has one, else 0.
+static int preen_bundle_id(const char *path, char *buf, int size) {
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+		kCFAllocatorDefault, (const UInt8 *)path, strlen(path), true);
+	if (url == NULL) {
+		return 0;
+	}
+	int ok = 0;
+	CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, url);
+	if (bundle != NULL) {
+		CFStringRef id = CFBundleGetIdentifier(bundle);
+		if (id != NULL && CFStringGetCString(id, buf, size, kCFStringEncodingUTF8)) {
+			ok = 1;
+		}
+		CFRelease(bundle);
+	}
+	CFRelease(url);
+	return ok;
+}
+
+// preen_app_kind asks the system about the running application with pid:
+// 1 for a regular app, 0 for an accessory or background one, -1 when the
+// system does not know the process as an application.
+static int preen_app_kind(int pid) {
+	@autoreleasepool {
+		NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
+		if (a == nil) {
+			return -1;
+		}
+		return a.activationPolicy == NSApplicationActivationPolicyRegular ? 1 : 0;
+	}
+}
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+// readKernel reads the memory figures from the kernel.
+func readKernel() (Raw, error) {
+	var v C.preen_vm
+	if rc := C.preen_read_vm(&v); rc != 0 {
+		return Raw{}, fmt.Errorf("memory: cannot read the memory figures (step %d)", int(rc))
+	}
+	return Raw{
+		PageSize:   uint64(v.page_size),
+		Installed:  uint64(v.installed),
+		Internal:   uint64(v.internal),
+		Purgeable:  uint64(v.purgeable),
+		Wired:      uint64(v.wired),
+		Compressor: uint64(v.compressor),
+		External:   uint64(v.external),
+		Free:       uint64(v.free_count),
+		SwapUsed:   uint64(v.swap_used),
+		SwapTotal:  uint64(v.swap_total),
+		Level:      int(v.level),
+	}, nil
+}
+
+const pathMax = 4096
+
+// listProcesses lists every process whose footprint and executable could be
+// read, and counts the ones that could not (other users, root). A process that
+// exits while it is read, and a zombie, is not counted.
+func listProcesses() ([]Process, int, error) {
+	pids, got, err := listPIDs()
+	if err != nil {
+		return nil, 0, err
+	}
+	var out []Process
+	unread := 0
+	for _, p := range pids[:got] {
+		pid := int(p)
+		if pid <= 0 {
+			continue
+		}
+		var uid C.uint
+		var zombie C.int
+		var sec, usec C.int64_t
+		if rc := C.preen_info(C.int(pid), &uid, &zombie, &sec, &usec); rc != 0 {
+			if syscall.Errno(rc) != syscall.ESRCH {
+				unread++
+			}
+			continue
+		}
+		if zombie != 0 {
+			continue
+		}
+		var fp C.uint64_t
+		if rc := C.preen_footprint(C.int(pid), &fp); rc != 0 {
+			if syscall.Errno(rc) != syscall.ESRCH {
+				unread++
+			}
+			continue
+		}
+		buf := make([]byte, pathMax)
+		var e C.int
+		l := int(C.preen_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+		if l <= 0 {
+			if syscall.Errno(e) != syscall.ESRCH {
+				unread++
+			}
+			continue
+		}
+		out = append(out, Process{
+			PID:       pid,
+			Start:     time.Unix(int64(sec), int64(usec)*1000),
+			UID:       uint32(uid),
+			Exe:       filepath.Clean(string(buf[:l])),
+			Footprint: uint64(fp),
+		})
+	}
+	return out, unread, nil
+}
+
+// listPIDs returns a buffer and the number of valid entries, growing the
+// buffer until the list fits with room to spare.
+func listPIDs() ([]C.int, int, error) {
+	n := int(C.preen_list(nil, 0))
+	if n <= 0 {
+		return nil, 0, errors.New("memory: cannot list processes")
+	}
+	size := n + n/2 + 64
+	for attempt := 0; attempt < 4; attempt++ {
+		pids := make([]C.int, size)
+		got := int(C.preen_list(&pids[0], C.int(size*int(unsafe.Sizeof(pids[0])))))
+		if got <= 0 {
+			return nil, 0, errors.New("memory: cannot list processes")
+		}
+		if got < size {
+			return pids, got, nil
+		}
+		size *= 2
+	}
+	return nil, 0, errors.New("memory: process list did not fit the buffer")
+}
+
+// bundleID returns the identifier of the bundle at path, or empty.
+func bundleID(path string) string {
+	cp := C.CString(path)
+	defer C.free(unsafe.Pointer(cp))
+	buf := make([]byte, 1024)
+	if C.preen_bundle_id(cp, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
+}
+
+// appKind asks the system whether pid is a regular app (one with a place in
+// the Dock). known is false when the system does not know the process as an
+// application.
+func appKind(pid int) (regular, known bool) {
+	switch C.preen_app_kind(C.int(pid)) {
+	case 1:
+		return true, true
+	case 0:
+		return false, true
+	}
+	return false, false
+}
+
+// selfIdentity returns the engine's own pid, its parent's pid and the
+// resolved path of its executable.
+func selfIdentity() (pid, ppid int, exe string, err error) {
+	exe, err = os.Executable()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	if r, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = r
+	}
+	return os.Getpid(), os.Getppid(), filepath.Clean(exe), nil
+}
