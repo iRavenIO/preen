@@ -177,13 +177,14 @@ struct ProgressBar: View {
 /// A turning arc for work of unknown length.
 struct Spinner: View {
     @State private var turn = false
+    @Environment(\.staticRender) private var staticRender
     var body: some View {
         Circle().trim(from: 0.05, to: 0.7)
             .stroke(Palette.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
             .frame(width: 44, height: 44)
-            .rotationEffect(.degrees(turn ? 360 : 0))
-            .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: turn)
-            .onAppear { turn = true }
+            .rotationEffect(.degrees(turn && !staticRender ? 360 : 0))
+            .animation(staticRender ? nil : .linear(duration: 1).repeatForever(autoreverses: false), value: turn)
+            .onAppear { if !staticRender { turn = true } }
             .accessibilityLabel("Working")
     }
 }
@@ -212,6 +213,16 @@ extension EnvironmentValues {
     var staticRender: Bool {
         get { self[StaticRenderKey.self] }
         set { self[StaticRenderKey.self] = newValue }
+    }
+}
+
+private struct RenderNowKey: EnvironmentKey { static let defaultValue: Date? = nil }
+
+extension EnvironmentValues {
+    /// A fixed "now" for relative dates. Only tests set it, so pictures repeat.
+    var renderNow: Date? {
+        get { self[RenderNowKey.self] }
+        set { self[RenderNowKey.self] = newValue }
     }
 }
 

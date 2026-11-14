@@ -4,9 +4,11 @@ import Foundation
 /// Recorded data for the screens: a made-up home, never the real one.
 enum Recorded {
     static let home = "/Users/someone"
+    /// The one reference time for every picture: nothing reads the real clock.
+    static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     static func ago(_ days: Double) -> String {
-        ISO8601DateFormatter().string(from: Date().addingTimeInterval(-days * 86_400))
+        ISO8601DateFormatter().string(from: now.addingTimeInterval(-days * 86_400))
     }
 
     static func item(_ id: String, _ path: String, group: String, mb: Int64, days: Double? = nil,

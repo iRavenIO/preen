@@ -46,6 +46,9 @@ public final class ModuleModel {
     public private(set) var notes: [NoteBody] = []
     public private(set) var free = FreeBody()
     public private(set) var scanFinishedAt: Date?
+    /// True when a scan has shown no event for a while, for example because
+    /// macOS is asking the person about a folder. Driven by `refreshStall()`.
+    public private(set) var scanLooksStalled = false
     public private(set) var pendingConfirmations: [Confirmation] = []
     /// Item ids answered yes. Only these go into the plan's confirmed map.
     public private(set) var confirmed: [String: Bool] = [:]
@@ -53,6 +56,7 @@ public final class ModuleModel {
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var session = ""
+    @ObservationIgnored private var lastEventAt: Date?
     @ObservationIgnored private var scanGroups: [GroupBody] = []
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var currentCallID: String?
@@ -199,9 +203,28 @@ public final class ModuleModel {
         pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
+        lastEventAt = nil; scanLooksStalled = false
     }
 
     // MARK: Scan
+
+    /// Seconds without a scan event before the screen mentions a system prompt.
+    public static let stallAfter: TimeInterval = 5
+
+    /// Recomputes `scanLooksStalled` from the clock. The view calls it every second.
+    public func refreshStall() {
+        guard case .scanning = state, let t = lastEventAt else {
+            if scanLooksStalled { scanLooksStalled = false }
+            return
+        }
+        let stalled = now().timeIntervalSince(t) >= Self.stallAfter
+        if stalled != scanLooksStalled { scanLooksStalled = stalled }
+    }
+
+    private func noteScanEvent() {
+        lastEventAt = now()
+        if scanLooksStalled { scanLooksStalled = false }
+    }
 
     public func scan() async {
         switch state {
@@ -212,6 +235,7 @@ public final class ModuleModel {
         let g = generation
         reset()
         state = .scanning(items: 0, bytes: 0)
+        noteScanEvent()
         var found = 0, bytes: Int64 = 0
         do {
             let call = try await client.scan(modules: [id])
@@ -221,6 +245,7 @@ public final class ModuleModel {
             var finished = false
             for try await ev in call.events {
                 guard g == generation else { return }
+                noteScanEvent()
                 switch ev {
                 case .progress(let p):
                     state = .scanning(items: p.items, bytes: p.bytes)

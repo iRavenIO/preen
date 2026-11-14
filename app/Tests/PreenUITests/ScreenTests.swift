@@ -7,7 +7,7 @@ import Testing
 
 final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var t = Date()
+    private var t = Recorded.now
     var date: Date { lock.withLock { t } }
     func advance(_ s: TimeInterval) { lock.withLock { t = t.addingTimeInterval(s) } }
 }
@@ -29,7 +29,7 @@ private struct Failure: Error, CustomStringConvertible {
 /// Renders a screen at 1100 wide and 720 high (taller when `tall`, so the whole content shows), scale 1, checks it is not empty and, when
 /// PREEN_SCREENS_DIR is set, writes the PNG there.
 @MainActor
-private func snapshot(_ name: String, _ view: some View, tall: Bool = false) throws {
+private func drawOnce(_ name: String, _ view: some View, tall: Bool) throws -> Data {
     let framed: AnyView = tall
         ? AnyView(view.environment(\.staticFullHeight, true).frame(width: 1100).fixedSize(horizontal: false, vertical: true))
         : AnyView(view.frame(width: 1100, height: 720))
@@ -38,7 +38,32 @@ private func snapshot(_ name: String, _ view: some View, tall: Bool = false) thr
     let cg = try #require(r.cgImage, "no image for \(name)")
     #expect(cg.width == 1100)
     #expect(tall ? cg.height >= 720 : cg.height == 720)
-    let png = try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+    return try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+}
+
+/// SwiftUI loads symbols and fonts lazily, so the first renders of a screen in
+/// a process differ by a few bytes. Draw, with a short pause between draws,
+/// until three in a row are identical and return that one, so the bytes do not
+/// depend on what ran before.
+@MainActor
+private func render(_ name: String, _ view: some View, tall: Bool = false) async throws -> Data {
+    var last = try drawOnce(name, view, tall: tall)
+    var run = 1
+    for _ in 0..<30 {
+        try await Task.sleep(for: .milliseconds(20))
+        let next = try drawOnce(name, view, tall: tall)
+        let same = next == last   // never `#expect(a == b)` on PNG data: a failure would diff the bytes, very slowly
+        run = same ? run + 1 : 1
+        last = next
+        if run >= 3 { return last }
+    }
+    Issue.record("\(name) never rendered the same three times in a row")
+    return last
+}
+
+@MainActor
+private func snapshot(_ name: String, _ view: some View, tall: Bool = false) async throws {
+    let png = try await render(name, view, tall: tall)
     #expect(png.count > 10_000, "\(name) looks empty (\(png.count) bytes)")
     if let dir = ProcessInfo.processInfo.environment["PREEN_SCREENS_DIR"], !dir.isEmpty {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -49,7 +74,7 @@ private func snapshot(_ name: String, _ view: some View, tall: Bool = false) thr
 /// The window around one module. The sidebar is a flat colour here, because
 /// materials do not render in ImageRenderer.
 @MainActor
-private func window(_ app: AppModel) -> some View { RootView(app: app, autoStart: false, plainSidebar: true) }
+private func window(_ app: AppModel) -> some View { RootView(app: app, autoStart: false, plainSidebar: true).environment(\.renderNow, Recorded.now) }
 
 @MainActor
 private func ready(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
@@ -71,7 +96,7 @@ private func scanned(noAccess: Bool = false, clock: TestClock = TestClock()) asy
 struct ScreenTests {
     @Test func start() async throws {
         let (app, _) = await ready(ScreenEngine())
-        try snapshot("01-start", window(app))
+        try await snapshot("01-start", window(app))
     }
 
     @Test func scanning() async throws {
@@ -80,26 +105,62 @@ struct ScreenTests {
         let (app, m) = await ready(e)
         let task = Task { await m.scan() }
         try await waitUntil("scanning items") { if case .scanning(let n, _) = m.state { n == Recorded.items.count } else { false } }
-        try snapshot("02-scanning", window(app))
+        try await snapshot("02-scanning", window(app))
         e.finishHeld(); await task.value
+    }
+
+    @Test func scanningWaiting() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        e.script("scan", Array(Recorded.scanSteps().dropLast()) + [.hold])
+        let (app, m) = await ready(e, clock: clock)
+        let task = Task { await m.scan() }
+        try await waitUntil("scanning items") { if case .scanning(let n, _) = m.state { n == Recorded.items.count } else { false } }
+        clock.advance(6)
+        m.refreshStall()
+        #expect(m.scanLooksStalled)
+        try await snapshot("02b-scanning-waiting", window(app))
+        e.finishHeld(); await task.value
+    }
+
+    @Test func scanningRendersAreRepeatable() async throws {
+        // The spinner is the time-based part of this screen.
+        let e = ScreenEngine()
+        e.script("scan", Array(Recorded.scanSteps().dropLast()) + [.hold])
+        let (app, m) = await ready(e)
+        let task = Task { await m.scan() }
+        try await waitUntil("scanning items") { if case .scanning(let n, _) = m.state { n == Recorded.items.count } else { false } }
+        let a = try await render("a", window(app)), b = try await render("b", window(app))
+        let same = a == b   // not `#expect(a == b)`: a failure would diff the PNG bytes, which is very slow
+        #expect(same)
+        e.finishHeld(); await task.value
+    }
+
+    @Test func reviewRendersAreRepeatable() async throws {
+        // Relative dates are the time-based part of this screen.
+        let (_, app, m) = await scanned()
+        m.openReview(group: "caches")
+        let a = try await render("a", window(app)), b = try await render("b", window(app))
+        let same = a == b   // not `#expect(a == b)`: a failure would diff the PNG bytes, which is very slow
+        #expect(same)
     }
 
     @Test func results() async throws {
         let (_, app, m) = await scanned()
         #expect(m.state == .results)
-        try snapshot("03-results", window(app))
+        try await snapshot("03-results", window(app))
     }
 
     @Test func resultsNoAccess() async throws {
         let (_, app, m) = await scanned(noAccess: true)
         #expect(m.groupRows.contains { $0.state == .noAccess })
-        try snapshot("04-results-no-access", window(app))
+        try await snapshot("04-results-no-access", window(app))
     }
 
     @Test func review() async throws {
         let (_, app, m) = await scanned()
         m.openReview(group: "caches")
-        try snapshot("05-review", window(app))
+        try await snapshot("05-review", window(app))
     }
 
     @Test func confirm() async throws {
@@ -108,7 +169,7 @@ struct ScreenTests {
         m.toggle(big)
         await m.clean()
         #expect(m.currentConfirmation != nil)
-        try snapshot("06-confirm", window(app))
+        try await snapshot("06-confirm", window(app))
     }
 
     @Test func confirmReal() async throws {
@@ -117,7 +178,7 @@ struct ScreenTests {
         m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
         await m.clean()
         #expect(m.currentConfirmation != nil)
-        try snapshot("06b-confirm-real", window(app))
+        try await snapshot("06b-confirm-real", window(app))
     }
 
     @Test func running() async throws {
@@ -133,7 +194,7 @@ struct ScreenTests {
         m.dryRun = false
         let task = Task { await m.clean() }
         try await waitUntil("three results") { if case .running(let d, _, _, _) = m.state { d == 3 } else { false } }
-        try snapshot("07-running", window(app))
+        try await snapshot("07-running", window(app))
         e.finishHeld(); await task.value
     }
 
@@ -167,13 +228,13 @@ struct ScreenTests {
     @Test func doneDryRun() async throws {
         let (app, m) = try await finished(dry: true)
         guard case .done = m.state else { Issue.record("not done: \(m.state)"); return }
-        try snapshot("08-done-dry-run", window(app), tall: true)
+        try await snapshot("08-done-dry-run", window(app), tall: true)
     }
 
     @Test func doneReal() async throws {
         let (app, m) = try await finished(dry: false)
         guard case .done = m.state else { Issue.record("not done: \(m.state)"); return }
-        try snapshot("09-done-real", window(app), tall: true)
+        try await snapshot("09-done-real", window(app), tall: true)
     }
 
     @Test func failed() async throws {
@@ -186,7 +247,7 @@ struct ScreenTests {
         await m.scan()
         guard case .failed(_, let tail) = m.state else { Issue.record("not failed: \(m.state)"); return }
         #expect(tail.count == 3)
-        try snapshot("10-failed", window(app))
+        try await snapshot("10-failed", window(app))
     }
 
     @Test func needsNewScan() async throws {
@@ -195,18 +256,30 @@ struct ScreenTests {
         clock.advance(16 * 60)
         await m.clean()
         #expect(m.state == .needsNewScan)
-        try snapshot("11-needs-new-scan", window(app))
+        try await snapshot("11-needs-new-scan", window(app))
     }
 
-    @Test func launching() throws {
+    @Test func launching() async throws {
         let app = AppModel(client: ScreenEngine())
         #expect(app.state == .launching)
-        try snapshot("12-launching", window(app))
+        try await snapshot("12-launching", window(app))
     }
 
-    @Test func launchFailure() throws {
+    @Test func launchFailure() async throws {
         // Same view the app shows when the engine will not start.
-        try snapshot("13-launch-failed", LaunchFailedView(message: "Preen could not start its engine. It exited with status 1.", retry: {})
+        try await snapshot("13-launch-failed", LaunchFailedView(message: "Preen could not start its engine. It exited with status 1.", retry: {})
             .background(Backdrop()))
+    }
+
+    @Test func firstLaunch() async throws {
+        let e = ScreenEngine()
+        e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "denied", locations: [
+            StatusLocation(id: "trash", title: "Trash", state: "not readable"),
+            StatusLocation(id: "mail-downloads", title: "Mail downloads", state: "not readable"),
+            StatusLocation(id: "ios-backups", title: "iOS device backups", state: "readable"),
+        ])))])
+        let (app, _) = await ready(e)
+        #expect(app.accessScreen == .firstLaunch(unreadable: ["Trash", "Mail downloads"]))
+        try await snapshot("14-first-launch", window(app))
     }
 }
