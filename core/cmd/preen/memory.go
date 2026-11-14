@@ -75,6 +75,8 @@ func whyNotText(why string) string {
 		return "part of Preen or what runs it"
 	case memory.WhyOtherUser:
 		return "belongs to another user"
+	case memory.WhyHelperOnly:
+		return "the app itself is not running; only a helper of it is"
 	case memory.WhyUnknown, "":
 		return "cannot be checked"
 	}
@@ -423,7 +425,7 @@ func (a *app) newMemoryFreeCmd() *cobra.Command {
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !a.isRoot() {
-				return &exitCode{exitFailed, fmt.Errorf("emptying the file cache needs root: run sudo preen memory free; nothing was run")}
+				return &exitCode{exitUsage, fmt.Errorf("emptying the file cache needs root: run sudo preen memory free; nothing was run")}
 			}
 			e, err := a.engine()
 			if err != nil {

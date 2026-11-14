@@ -57,7 +57,7 @@ public enum MemoryText {
         }
     }
 
-    /// Why a row has no Quit, in words. The first five are the command line's.
+    /// Why a row has no Quit, in words. The command line says the same.
     public static func whyNot(_ why: String) -> String {
         switch why {
         case "not-an-app": "not an app"
@@ -65,6 +65,7 @@ public enum MemoryText {
         case "system": "system app"
         case "preen": "part of Preen or what runs it"
         case "other-user": "belongs to another user"
+        case "helper-only": "the app itself is not running; only a helper of it is"
         case "unknown", "": "cannot be checked"
         default: why
         }

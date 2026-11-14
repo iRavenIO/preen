@@ -1,7 +1,8 @@
 # Part 6 design: Memory
 
 Date: 2026-11-14
-Status: design, nothing built
+Status: built. A quit of an app started by the check, and `purge`, have not yet been run on the
+reference Mac
 Builds on: [foundation](2026-11-11-foundation.md) sections 4, 7 and 9
 Research: [../research/part6-memory-behaviour.md](../research/part6-memory-behaviour.md)
 
@@ -80,6 +81,10 @@ As built:
   app. It never stands for the yes of Force Quit, which is always typed at a terminal.
 - The engine keeps the last eight snapshots for two minutes. A quit that names an older one is
   answered with `unknown-snapshot` and the window shows a fresh list.
+- A row whose app itself does not run, while a helper or widget inside its bundle does, has no Quit
+  and says so (`helper-only`); the other causes that stop the engine from checking a row stay
+  `unknown`.
+- `preen memory free` run without root exits with the usage code (2) and runs nothing.
 - Under `sudo` the engine's home is the administrator's, so the lines of `sudo preen memory free`
   go to the administrator's operations log and the command prints that log's path. Nothing is
   written into the person's home as root. The helper of part 5 is what puts these lines into the

@@ -165,6 +165,12 @@ public enum AppText {
             return said("could not be read, so it is not offered: " + detail)
         case "no-id":
             return detail
+        case "index-incomplete":
+            return "no leftovers are offered, because the list of installed apps could not be trusted: " + detail
+        case "offered-elsewhere":
+            return detail + ", so it is not offered a second time here"
+        case "too-recent":
+            return said(detail + ". Preen offers them once nothing in them has changed for that long")
         default:
             return nil
         }

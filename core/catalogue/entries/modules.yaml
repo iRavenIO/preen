@@ -17,7 +17,7 @@ modules:
   - id: applications
     title: Applications
     summary: Installed apps with the files they keep, and the files left behind by apps that are gone, each removed only after a yes.
-    ready: false
+    ready: true
 
 groups:
   - id: user-caches

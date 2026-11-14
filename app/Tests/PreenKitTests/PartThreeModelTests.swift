@@ -221,7 +221,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         let o = r.results[0]
         #expect(o.detail == "exit status 1; the item is still there" && o.label == "iPhone 15 Pro")
-        #expect(o.reasonText == "command-failed: exit status 1; the item is still there")
+        #expect(o.reasonText == "The tool's command failed (exit status 1; the item is still there)")
     }
 
     @Test func aRunThatStopsKeepsTheRemarksOfTheItemsBeforeIt() async {
@@ -235,7 +235,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
                                                         reason: "command-failed", dryRun: false, detail: "exit status 1; the item is still there")))])
         await m.clean()
         guard case .interrupted(_, _, let outcomes, _) = m.state else { Issue.record("not interrupted: \(m.state)"); return }
-        #expect(outcomes.first?.reasonText == "command-failed: exit status 1; the item is still there")
+        #expect(outcomes.first?.reasonText == "The tool's command failed (exit status 1; the item is still there)")
     }
 
     @Test func outcomeTextHandlesEachCombination() {
@@ -414,4 +414,35 @@ private let scannerReasons = [
     #expect(NoteText.line(NoteBody(rule: "r", reason: "future-reason")) { "\($0)" }.contains("future-reason"))
     #expect(NoteText.unread(NoteBody(reason: "depth-limit", detail: "8 levels")) == "the search stopped at its depth limit: 8 levels")
     #expect(NoteText.unread(NoteBody(path: "/Volumes/X/.Trash", reason: "other-volume")) == "Trash on /Volumes/X/.Trash is not covered in this version")
+}
+
+private func serveTestdata(from file: String = #filePath) -> URL? {
+    var dir = URL(fileURLWithPath: file).deletingLastPathComponent()
+    for _ in 0..<10 {
+        let d = dir.appendingPathComponent("core/serve/testdata")
+        if FileManager.default.fileExists(atPath: d.path) { return d }
+        dir.deleteLastPathComponent()
+    }
+    return nil
+}
+
+@Test func everyReasonOfTheExecutorHasASentence() throws {
+    let dir = try #require(serveTestdata(), "core/serve/testdata not found")
+    let text = try String(contentsOf: dir.appendingPathComponent("executor-reasons.txt"), encoding: .utf8)
+    let reasons = text.split(separator: "\n").map(String.init)
+    #expect(reasons.count >= 25)
+    for r in reasons {
+        let s = ResultText.sentence(r)
+        #expect(s != nil && s != r && !s!.isEmpty, "\(r) has no sentence")
+        #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: r, bytes: 0, trashedTo: "").reasonText == s)
+    }
+    // A reason the table lacks falls back to its code.
+    #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: "brand-new", bytes: 0, trashedTo: "").reasonText == "brand-new")
+    #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: "trash-failed", bytes: 0, trashedTo: "", detail: "no space").reasonText
+        == "Moving it to the Trash failed, so it stays where it was. Preen never deletes an item instead (no space)")
+}
+
+@Test func theWindowSaysTheSameAsTheCommandLineForHelperOnly() {
+    #expect(MemoryText.whyNot("helper-only") == "the app itself is not running; only a helper of it is")
+    #expect(MemoryText.whyNot("unknown") == "cannot be checked")
 }

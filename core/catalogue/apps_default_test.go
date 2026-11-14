@@ -22,8 +22,8 @@ func TestDefaultLoadsAppTables(t *testing.T) {
 			continue
 		}
 		found = true
-		if m.Ready || c.ModuleReady("applications") {
-			t.Error("applications is ready")
+		if !m.Ready || !c.ModuleReady("applications") {
+			t.Error("applications is not ready")
 		}
 		if len(m.Groups) != 2 || m.Groups[0].ID != "installed-apps" || m.Groups[1].ID != "leftovers" {
 			t.Errorf("groups %+v", m.Groups)
@@ -35,10 +35,12 @@ func TestDefaultLoadsAppTables(t *testing.T) {
 	if !found {
 		t.Fatal("applications is not described")
 	}
+	offered := false
 	for _, m := range c.Modules() {
-		if m.ID == "applications" {
-			t.Error("applications is offered")
-		}
+		offered = offered || m.ID == "applications"
+	}
+	if !offered {
+		t.Error("applications is not offered")
 	}
 	locs := c.AppLocations()
 	if len(locs) != 10 {

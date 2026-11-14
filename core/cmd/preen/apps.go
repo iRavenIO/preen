@@ -102,6 +102,12 @@ func appNoteText(n scanner.RuleNote) (string, bool) {
 		return said("could not be read, so it is not offered: " + n.Detail), true
 	case scanner.ReasonNoID:
 		return n.Detail, true
+	case scanner.ReasonIndexIncomplete:
+		return "no leftovers are offered, because the list of installed apps could not be trusted: " + n.Detail, true
+	case scanner.ReasonOfferedElsewhere:
+		return n.Detail + ", so it is not offered a second time here", true
+	case scanner.ReasonTooRecent:
+		return said(n.Detail + ". Preen offers them once nothing in them has changed for that long"), true
 	}
 	return "", false
 }
@@ -240,9 +246,10 @@ type leftBehind struct {
 	// NotSelected are the parts of the app that were not asked for.
 	NotSelectedCount int
 	NotSelectedBytes int64
-	// Outcome is "would-move" for a dry run. After a run it is "moved" or
-	// "not-uninstalled", with the Reason of the bundle's result, and InTrash
-	// counts the parts that went to the Trash.
+	// Outcome is "would-move" or "would-not-uninstall" for a dry run and
+	// "moved" or "not-uninstalled" after a run, with the Reason of the
+	// bundle's result. InTrash counts the parts that went (or would go) to the
+	// Trash.
 	Outcome string
 	Reason  string
 	InTrash int
@@ -305,10 +312,15 @@ func staysBehind(sess *scanner.Session, ids []string, p *plan.Plan) []leftBehind
 	return out
 }
 
-// settle turns the plan's view of each app into what a real run did. The
-// bundle's result says whether the app was moved; a part counts as staying
-// unless its result is the Trash (or it was already gone or ignored).
-func settle(lbs []leftBehind, results []jsonResult) {
+// settle turns the plan's view of each app into what a run did, or in a dry
+// run what it would do. The bundle's result says whether the app was moved; a
+// part counts as staying unless its result is the Trash (or it was already
+// gone or ignored).
+func settle(lbs []leftBehind, results []jsonResult, dry bool) {
+	moved, notMoved := "moved", "not-uninstalled"
+	if dry {
+		moved, notMoved = "would-move", "would-not-uninstall"
+	}
 	by := map[string]jsonResult{}
 	for _, r := range results {
 		by[r.Item] = r
@@ -318,14 +330,14 @@ func settle(lbs []leftBehind, results []jsonResult) {
 		br, ok := by[lb.BundleID]
 		switch {
 		case ok && br.State == string(executor.Trashed) && br.Reason == "":
-			lb.Outcome = "moved"
+			lb.Outcome = moved
 		case ok:
-			lb.Outcome, lb.Reason = "not-uninstalled", br.Reason
+			lb.Outcome, lb.Reason = notMoved, br.Reason
 			if lb.Reason == "" {
 				lb.Reason = br.State
 			}
 		default:
-			lb.Outcome, lb.Reason = "not-uninstalled", "not-run"
+			lb.Outcome, lb.Reason = notMoved, "not-run"
 		}
 		for _, pt := range lb.Parts {
 			r, ok := by[pt.Item]

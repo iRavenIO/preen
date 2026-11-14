@@ -1,7 +1,8 @@
 # Part 4 design: Applications
 
 Date: 2026-11-14
-Status: design, reviewed once before building (the review's findings are worked in)
+Status: built. The module is ready; a real uninstall and a real reset have not yet been run on the
+reference Mac
 Builds on: [foundation](2026-11-11-foundation.md) sections 5 to 9 and 17, and
 [part 3](2026-11-14-part3-developer-vms-models.md)
 Research: [../research/part4-behaviour.md](../research/part4-behaviour.md)
