@@ -311,9 +311,12 @@ Foundation section 7 stays as it is, with these changes made on purpose:
   that a plan never sees one path under two modules still holds inside one session.
 - The scan reads the content of two kinds of file besides directory listings: an app's
   `Info.plist` and a container's metadata file, both by handle, size-capped, one key each.
-- Open, waiting for the owner: `~/Library/Preferences` is subtree protected, so an app's
-  preference file cannot be removed today. Allowing exactly `~/Library/Preferences/<id>.plist`
-  for an id match would narrow a protected path. It is not built without the owner's yes.
+- Agreed by the owner on 2026-11-14: `~/Library/Preferences` stays subtree protected for every
+  other purpose, and exactly one kind of item inside it is allowed. It is a regular file directly
+  in that folder, named `<id>.plist`, offered by this module as the `preferences` part of an id
+  match or as a leftover, and moved to the Trash. Nothing else in the folder, no folder, no link,
+  nothing under `ByHost`, and never by a pattern of the catalogue. The general path check is not
+  changed: a second, separate check answers for this one shape, as for bundles.
 
 Added rules:
 

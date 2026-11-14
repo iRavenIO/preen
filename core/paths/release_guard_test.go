@@ -399,11 +399,12 @@ func exported(f *ast.File) []string {
 // allowedExports is the whole exported API of a release build. A new
 // exported name fails the test until someone adds it here on purpose.
 var allowedExports = []string{
-	"Check", "CheckBundle", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
+	"Check", "CheckBundle", "CheckPreference", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
 	"Contains", "Equal", "Expand", "Home", "Inside", "NewChecker", "None",
 	"Protected", "ProtectedName", "Reason", "ReasonBundleLink", "ReasonBundleShape",
 	"ReasonBundleSystem", "ReasonGone", "ReasonNone", "ReasonNotAbsolute",
-	"ReasonNotDirectory", "ReasonOtherDevice", "ReasonOutsideAppRoots",
+	"ReasonNotDirectory", "ReasonNotRegular", "ReasonOtherDevice", "ReasonOutsideAppRoots",
+	"ReasonPreferenceLink", "ReasonPreferenceShape",
 	"ReasonOutsideHome", "ReasonRootContains", "ReasonRootEqual",
 	"ReasonSubtreeContains", "ReasonSubtreeEqual", "ReasonSubtreeInside",
 	"ReasonUnresolvable", "Relate", "Relation", "SystemPath", "SystemRoot", "Verdict",
