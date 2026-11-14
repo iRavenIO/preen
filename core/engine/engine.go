@@ -43,6 +43,9 @@ type seams struct {
 	// free returns the raw free space, in bytes, of the volume that holds the
 	// home folder.
 	free func() (int64, error)
+	// list runs a tool's list for the scanner. Nil means the real one, which
+	// is owner.List: a test build finds binaries only below the fake home.
+	list scanner.ListFunc
 }
 
 // Engine is safe for concurrent use.
@@ -137,7 +140,7 @@ func build(o Options, s seams) (*Engine, error) {
 		// A fresh process snapshot on every call.
 		e.execOwners = procs.Running
 	}
-	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
 		Ignored:    store.AllIgnored,

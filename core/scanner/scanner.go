@@ -1,7 +1,9 @@
 // Package scanner finds what the catalogue's rules allow to be removed, and
 // measures it. It is a safety package: when anything is unclear the item is
 // skipped or marked partial, never offered on a guess. It never writes,
-// renames or removes anything and never opens a file's contents.
+// renames or removes anything. It opens no file's contents, with one
+// exception: the small manifest of each listed Ollama model, which it reads
+// without following links to learn which blobs the model uses.
 package scanner
 
 import (
@@ -13,12 +15,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
@@ -45,6 +49,19 @@ type Scanner struct {
 	// Volumes lists the other mounted volumes, as /Volumes/<name>. The
 	// default looks at /Volumes and, in test builds, finds none.
 	Volumes func() []string
+	// List runs a tool's named read-only list. The default is owner.List; a
+	// test replaces it.
+	List ListFunc
+}
+
+// ListFunc runs the named list of a tool and returns its records.
+type ListFunc func(ctx context.Context, t catalogue.Tool, name string) ([]owner.Record, error)
+
+func (sc *Scanner) list(ctx context.Context, t catalogue.Tool, name string) ([]owner.Record, error) {
+	if sc.List != nil {
+		return sc.List(ctx, t, name)
+	}
+	return owner.List(ctx, t, name)
 }
 
 func (sc *Scanner) now() time.Time {
@@ -84,7 +101,8 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 
 	sess := newSession(mods, entries)
 	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, cat: sc.Catalogue,
-		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{}}
+		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},
+		modelDigests: map[string][]string{}}
 	err := r.scan(entries)
 	state := Finished
 	switch {
@@ -117,6 +135,13 @@ type run struct {
 	kept  [][]string      // lower-cased components of this entry's offered items
 	notes map[RuleNote]bool
 	comps map[string]catalogue.Pattern
+
+	hold bool   // the items of the entry being scanned wait until it is done
+	held []Item // the waiting items
+
+	lists        map[listKey]*listResult // one run of each list per scan
+	wg           sync.WaitGroup          // the list runs
+	modelDigests map[string][]string     // item path -> blob digests of an Ollama model
 }
 
 func (r *run) scan(entries []catalogue.Entry) error {
@@ -139,16 +164,26 @@ func (r *run) scan(entries []catalogue.Entry) error {
 			r.ownersErr = errors.New("scanner: no owner check")
 		}
 	}
-	for _, e := range entries {
-		if err := r.ctx.Err(); err != nil {
-			return err
-		}
-		if err := r.scanEntry(e); err != nil {
-			return err
+	// The lists run beside the walks. Walked entries go first, so a slow tool
+	// holds back only the items that come from it.
+	lctx, cancel := context.WithCancel(r.ctx)
+	r.runLists(lctx, entries)
+	defer func() { cancel(); r.wg.Wait() }()
+	for _, listed := range []bool{false, true} {
+		for _, e := range entries {
+			if (e.List != nil) != listed {
+				continue
+			}
+			if err := r.ctx.Err(); err != nil {
+				return err
+			}
+			if err := r.scanEntry(e); err != nil {
+				return err
+			}
 		}
 	}
 	r.noteOtherVolumes(entries)
-	return nil
+	return r.noteStoredTwice()
 }
 
 // noteOtherVolumes says, for each trash rule of the scan, which other
@@ -214,7 +249,11 @@ func (r *run) markBlocked(it *Item) {
 }
 
 func (r *run) note(e catalogue.Entry, rel []string, reason string) {
-	n := RuleNote{RuleID: e.ID, Path: filepath.Join(append([]string{r.plainHome}, rel...)...), Reason: reason}
+	r.addNote(RuleNote{RuleID: e.ID, Path: filepath.Join(append([]string{r.plainHome}, rel...)...), Reason: reason})
+}
+
+// addNote records a note once.
+func (r *run) addNote(n RuleNote) {
 	if r.notes[n] {
 		return
 	}
@@ -226,6 +265,13 @@ func (r *run) note(e catalogue.Entry, rel []string, reason string) {
 // item that covers another one of the same entry is found before the inner one.
 func (r *run) scanEntry(e catalogue.Entry) error {
 	r.kept = nil
+	if e.KeepNewest {
+		r.hold, r.held = true, nil
+		defer r.releaseHeld()
+	}
+	if e.List != nil {
+		return r.scanListed(e)
+	}
 	pats := append([]catalogue.Pattern(nil), e.Paths...)
 	sort.SliceStable(pats, func(i, j int) bool {
 		a, b := pats[i].Components(), pats[j].Components()
@@ -260,35 +306,51 @@ func (r *run) scanPattern(e catalogue.Entry, p catalogue.Pattern) error {
 		return nil // the catalogue never lets this happen; offer nothing
 	}
 	prefix, rest := comps[:n], comps[n:]
+	root, dev, ok := r.openFolder(e, prefix, false)
+	if !ok {
+		return nil
+	}
+	defer root.Close()
+	return r.walk(e, root, dev, append([]string(nil), prefix...), rest)
+}
+
+// openFolder opens the folder named by the components below the home, checks
+// that its rule may look inside, and returns its device. When it cannot, it
+// says why in a note and returns false. A folder that is not there gets a
+// note only when notFound is set.
+func (r *run) openFolder(e catalogue.Entry, prefix []string, notFound bool) (*fsx.Dir, uint64, bool) {
 	root, err := fsx.OpenRoot(filepath.Join(append([]string{r.resolvedHome}, prefix...)...))
 	if err != nil {
 		switch {
 		case errors.Is(err, fsx.ErrLink):
 			r.note(e, prefix, ReasonLink)
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOTDIR):
-			// Nothing there: not worth a note.
+			if notFound {
+				r.note(e, prefix, ReasonNotFound)
+			}
 		default:
 			r.note(e, prefix, openReason(err))
 		}
-		return nil
+		return nil, 0, false
 	}
-	defer root.Close()
-
 	path, err := root.Path()
 	if err != nil {
+		root.Close()
 		r.note(e, prefix, ReasonUnreadable)
-		return nil
+		return nil, 0, false
 	}
 	if !r.ruleFolderAllowed(path) {
+		root.Close()
 		r.note(e, prefix, ReasonProtected)
-		return nil
+		return nil, 0, false
 	}
 	id, err := root.Identity()
 	if err != nil {
+		root.Close()
 		r.note(e, prefix, ReasonUnreadable)
-		return nil
+		return nil, 0, false
 	}
-	return r.walk(e, root, id.Dev, append([]string(nil), prefix...), rest)
+	return root, id.Dev, true
 }
 
 // ruleFolderAllowed accepts a rule folder that is allowed, or that is refused
@@ -482,10 +544,19 @@ func (r *run) coveredByKept(key []string) bool {
 }
 
 func (r *run) item(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id fsx.Identity, st unix.Stat_t) error {
+	return r.itemExt(e, dir, dev, rel, id, st, nil)
+}
+
+// itemExt is item for a thing a tool listed too: ext carries what the list
+// said about it.
+func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id fsx.Identity, st unix.Stat_t, ext *listedExt) error {
 	name := rel[len(rel)-1]
 	key := lowerKey(rel)
 	flat := strings.Join(key, "/")
 	if r.seen[flat] || r.coveredByKept(key) {
+		if ext != nil && r.seen[flat] {
+			r.note(e, rel, ReasonDuplicate)
+		}
 		return nil
 	}
 	full := filepath.Join(append([]string{r.plainHome}, rel...)...)
@@ -516,6 +587,21 @@ func (r *run) item(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id
 	if len(e.Requires) > 0 && !r.hasRequired(dir, name, id, e.Requires) {
 		return nil
 	}
+	if e.Marker != "" && !r.hasMarker(dir, name, id, e.Marker) {
+		return nil // not that kind of folder
+	}
+	var value string
+	var command []string
+	if e.Remove == catalogue.RemoveCommand {
+		if ext != nil {
+			value = ext.value
+		}
+		var err error
+		if command, err = owner.CommandArgs(e, value); err != nil {
+			r.note(e, rel, ReasonBadValue)
+			return nil
+		}
+	}
 
 	use, err := dir.Measure(r.ctx, name, paths.ProtectedName)
 	if err != nil {
@@ -542,10 +628,19 @@ func (r *run) item(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id
 		Owners:   owners(e, name),
 		Identity: id,
 		IsLink:   id.Type == unix.S_IFLNK,
+		Value:    value,
+		Command:  command,
 	}
-	r.markBlocked(&it)
+	if ext != nil {
+		ext.apply(&it)
+	}
+	// A server that must run for its own command is expected to run.
+	if !e.NeedsRunning {
+		r.markBlocked(&it)
+	}
 	// The Trash is never preselected, whatever risk its entry declares.
-	it.Preselected = e.Risk == catalogue.RiskSafe && e.Group != catalogue.GroupTrash && !it.Partial && it.Blocked == ""
+	it.Preselected = e.Risk == catalogue.RiskSafe && e.Group != catalogue.GroupTrash && !e.NoPreselect &&
+		!it.Partial && it.Blocked == "" && !it.ToolRefuses
 	switch id.Type {
 	case unix.S_IFDIR:
 		it.LastUsed = use.Newest
@@ -560,13 +655,30 @@ func (r *run) item(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string, id
 		}
 	}
 
+	if ext != nil && ext.useMtime {
+		it.LastUsed = mtime
+	}
+	if ext != nil && !ext.lastUsed.IsZero() {
+		it.LastUsed = ext.lastUsed
+	}
+
 	r.seen[flat] = true
 	r.kept = append(r.kept, key)
+	r.offerItem(it)
+	return nil
+}
+
+// offerItem adds a finished item to the session and emits it, or holds it
+// back while the entry that found it is still being scanned.
+func (r *run) offerItem(it Item) {
+	if r.hold {
+		r.held = append(r.held, it)
+		return
+	}
 	r.sess.add(it)
 	if r.emit != nil {
 		r.emit(it.clone())
 	}
-	return nil
 }
 
 // hasRequired reports whether every required name exists inside the item,
@@ -586,6 +698,33 @@ func (r *run) hasRequired(dir *fsx.Dir, name string, id fsx.Identity, requires [
 		}
 	}
 	return true
+}
+
+// hasMarker reports whether the folder holds the marker directly inside it:
+// the name itself, or one name that fits a pattern with a *.
+func (r *run) hasMarker(dir *fsx.Dir, name string, id fsx.Identity, marker string) bool {
+	if id.Type != unix.S_IFDIR {
+		return false
+	}
+	sub, err := dir.OpenDir(name)
+	if err != nil {
+		return false
+	}
+	defer sub.Close()
+	if !strings.Contains(marker, "*") {
+		_, _, err := sub.Lstat(marker)
+		return err == nil
+	}
+	names, err := sub.Names()
+	if err != nil {
+		return false
+	}
+	for _, n := range names {
+		if r.match(marker, n) {
+			return true
+		}
+	}
+	return false
 }
 
 func existsBelow(d *fsx.Dir, parts []string) bool {
