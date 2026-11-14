@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
@@ -600,5 +602,48 @@ func TestRunLineOmitsWhatCannotBeMeasured(t *testing.T) {
 	got := runLines(t, e)
 	if len(got) != 1 || got[0].FreeBefore != nil || got[0].FreeAfter != nil {
 		t.Errorf("run lines = %+v", got)
+	}
+}
+
+// The scanner gets its tool lists through the engine's seam. A module that is
+// not ready is refused by Engine.Scan, so the scanner is asked directly.
+func TestListSeamReachesTheScanner(t *testing.T) {
+	fakeHome(t)
+	f := newFakes()
+	var calls []string
+	s := f.seams()
+	s.list = func(_ context.Context, tl catalogue.Tool, name string) ([]owner.Record, error) {
+		calls = append(calls, tl.ID+"/"+name)
+		return nil, errors.New("fake tool is down")
+	}
+	e, err := build(Options{RecordsDir: filepath.Join(t.TempDir(), "records")}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.scanner.Scan(context.Background(), []string{"ai-models"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0] != "ollama/models" {
+		t.Errorf("list calls %v", calls)
+	}
+	failed := false
+	for _, n := range sess.Notes() {
+		failed = failed || (n.RuleID == "ai.ollama.models" && n.Reason == scanner.ReasonToolFailed)
+	}
+	if !failed {
+		t.Errorf("no tool-failed note: %+v", sess.Notes())
+	}
+	if _, err := e.Scan(context.Background(), []string{"ai-models"}, nil); err == nil {
+		t.Error("Engine.Scan offers a module that is not ready")
+	}
+
+	// With no seam the real list is used: nothing is replaced.
+	e2, err := build(Options{RecordsDir: filepath.Join(t.TempDir(), "records2")}, f.seams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e2.scanner.List != nil {
+		t.Error("a list seam appeared without being set")
 	}
 }

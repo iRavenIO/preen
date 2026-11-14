@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 // Each load-time check wraps its own error, so callers and tests can tell
@@ -101,6 +103,13 @@ type Entry struct {
 	// Marker is a file name, or a name with one * such as *.vbox, that must
 	// exist inside a found folder. Only data here; the scanner uses it.
 	Marker string
+	// NoPreselect says the items are never preselected, although the entry is
+	// safe. It is set by `preselect: false`, and only safe entries may use it.
+	NoPreselect bool
+	// OutsideRoot, for a list entry, is the one folder outside the home that
+	// listed items may live below (such as /Library/Developer/CoreSimulator).
+	// Without it a listed path outside the home is refused.
+	OutsideRoot string
 }
 
 // ListRef names one list of a tool and the filter that picks the items.
@@ -203,6 +212,9 @@ type rawEntry struct {
 	} `yaml:"list"`
 	KeepNewest bool   `yaml:"keep_newest"`
 	Marker     string `yaml:"marker"`
+	Preselect  *bool  `yaml:"preselect"`
+
+	OutsideRoot string `yaml:"outside_root"`
 }
 
 // Load reads modules.yaml and every other *.yaml file at the top of fsys, in
@@ -377,6 +389,22 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 		return Entry{}, err
 	}
 
+	if r.Preselect != nil {
+		switch {
+		case *r.Preselect:
+			return Entry{}, field("preselect may only be false; an entry that is safe is preselected by default")
+		case e.Risk != RiskSafe:
+			return Entry{}, field("preselect: false is only for safe entries, which are the only ones preselected")
+		}
+		e.NoPreselect = true
+	}
+	if r.OutsideRoot != "" {
+		if err := checkOutsideRoot(r.OutsideRoot, r.List != nil && e.Remove == RemoveCommand, opts); err != nil {
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: %v", ErrField, file, e.ID, err)
+		}
+		e.OutsideRoot = r.OutsideRoot
+	}
+
 	// Removal policy.
 	switch {
 	case e.Risk == RiskNeverAuto && e.Remove == RemoveDelete:
@@ -395,6 +423,34 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 		}
 	}
 	return e, nil
+}
+
+// checkOutsideRoot vets the folder a list entry's outside-the-home items may
+// live below: a clean absolute folder that is neither the root, nor the
+// home or a folder that holds it, nor anything in the user area.
+func checkOutsideRoot(root string, listCommand bool, opts Options) error {
+	if !listCommand {
+		return errors.New("outside_root is only for list entries that remove by command")
+	}
+	if !strings.HasPrefix(root, "/") || path.Clean(root) != root || strings.ContainsRune(root, 0) {
+		return fmt.Errorf("outside_root %q must be a clean absolute path", root)
+	}
+	if root == "/" {
+		return errors.New("outside_root is the root folder")
+	}
+	for _, bad := range []string{"/Users", "/System/Volumes/Data/Users", "/private/var/root"} {
+		if r := paths.Relate(root, bad); r != paths.None {
+			return fmt.Errorf("outside_root %q is %s, inside it or holds it", root, bad)
+		}
+	}
+	home, err := opts.Expand("~")
+	if err != nil {
+		return err
+	}
+	if r := paths.Relate(root, home); r == paths.Equal || r == paths.Inside || r == paths.Contains {
+		return fmt.Errorf("outside_root %q is the home folder, inside it or holds it", root)
+	}
+	return nil
 }
 
 func validOwner(o string) bool {

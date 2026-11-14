@@ -113,6 +113,7 @@
   args: ["--no-cache", "simctl", "runtime", "delete", "{value}"]
   value_from: identifier
   value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+  outside_root: /Library/Developer/CoreSimulator
   list:
     tool: xcrun
     name: runtimes
@@ -154,8 +155,7 @@
   risk: safe
   remove: delete
 
-# Safe but not preselected (CleanMyMac leaves Gradle out). Part 1's selection
-# rule is risk only, so the scanner step has to carry this one.
+# Safe but not preselected (CleanMyMac leaves Gradle out).
 - id: developer.packages.gradle
   module: developer
   group: package-caches
@@ -163,6 +163,7 @@
   paths: ["~/.gradle/caches"]
   risk: safe
   remove: delete
+  preselect: false
 
 - id: developer.packages.maven
   module: developer

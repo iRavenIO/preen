@@ -512,3 +512,68 @@ func TestGoToolIgnoresTheUserEnvFile(t *testing.T) {
 		t.Errorf("GOFLAGS %q set %v", v, set)
 	}
 }
+
+func TestPreselectLoad(t *testing.T) {
+	entryText := func(risk, remove, extra string) string {
+		return "- id: x.p\n  module: dev\n  group: g\n  title: T\n  paths: [\"~/P/*\"]\n  risk: " + risk +
+			"\n  remove: " + remove + "\n" + extra
+	}
+	tools := readFile(t, "good-tools.yaml")
+
+	c, err := loadWith(entryText("safe", "delete", "  preselect: false\n"), tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := c.Entry("x.p"); !e.NoPreselect {
+		t.Errorf("preselect: false did not set NoPreselect: %+v", e)
+	}
+	c, err = loadWith(entryText("safe", "delete", ""), tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := c.Entry("x.p"); e.NoPreselect {
+		t.Errorf("an entry without the field has NoPreselect: %+v", e)
+	}
+
+	for name, text := range map[string]string{
+		"review":     entryText("review", "trash", "  preselect: false\n"),
+		"never-auto": entryText("never-auto", "trash", "  preselect: false\n"),
+		"true":       entryText("safe", "delete", "  preselect: true\n"),
+	} {
+		c, err := loadWith(text, tools)
+		if c != nil || !errors.Is(err, ErrField) || !strings.Contains(err.Error(), "x.p") {
+			t.Errorf("%s: got %v, %v; want ErrField naming the entry and no catalogue", name, c, err)
+		}
+	}
+}
+
+func TestOutsideRootLoad(t *testing.T) {
+	tools := readFile(t, "good-tools.yaml")
+	c, err := loadWith(goodCommand+"  outside_root: /Library/Developer/CoreSimulator\n", tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := c.Entry("x.cmd"); e.OutsideRoot != "/Library/Developer/CoreSimulator" {
+		t.Errorf("entry %+v", e)
+	}
+	for _, root := range []string{"/", "/Users", "/Users/me/x", "/users/me", "/System/Volumes/Data/Users/me",
+		"/System/Volumes/Data", "/home", "/home/me/x", "/HOME/me", "relative/x", "/a/../b", "/a/", "/private/var/root/x"} {
+		c, err := loadWith(goodCommand+"  outside_root: "+root+"\n", tools)
+		if c != nil || !errors.Is(err, ErrField) || !strings.Contains(err.Error(), "x.cmd") {
+			t.Errorf("%q: got %v, %v; want ErrField naming the entry", root, c, err)
+		}
+	}
+	// Only a list entry that removes by command may have one.
+	text := `- id: x.walk
+  module: dev
+  group: g
+  title: T
+  paths: ["~/a/b"]
+  risk: safe
+  remove: delete
+  outside_root: /Library/Developer
+`
+	if c, err := loadWith(text, tools); c != nil || !errors.Is(err, ErrField) {
+		t.Errorf("walked entry: %v, %v", c, err)
+	}
+}

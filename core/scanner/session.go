@@ -29,6 +29,26 @@ type Item struct {
 	// BlockedBy is the name of the running app when Blocked is
 	// BlockedOwnerRunning.
 	BlockedBy string
+
+	// Label is the name of the listed thing the item stands for: a
+	// simulator's name, a runtime's platform and version, a model's name. It
+	// is empty for items found by walking paths.
+	Label string
+	// SizeFromTool is set when the sizes are what the tool reported, because
+	// the item is outside the home and was not walked.
+	SizeFromTool bool
+	// ToolRefuses is set when the tool says it will not remove the item (a
+	// runtime that is not deletable). The item is listed, and the plan can
+	// refuse it. A note says so too.
+	ToolRefuses bool
+	// Value is the value an owner command takes from the item (a device id, a
+	// runtime id, a model name), checked against the entry's pattern. It is
+	// empty when the command takes none.
+	Value string
+	// Command is the argument list of the owner command that removes the
+	// item, with Value filled in, for display and for the plan. It is nil
+	// for items of entries that do not remove by command.
+	Command []string
 }
 
 // Blocked values.
@@ -39,6 +59,10 @@ const (
 
 func (it Item) clone() Item {
 	it.Owners = append([]string(nil), it.Owners...)
+	it.Command = append([]string(nil), it.Command...)
+	if len(it.Command) == 0 {
+		it.Command = nil
+	}
 	return it
 }
 
@@ -54,11 +78,52 @@ const (
 	// ReasonOtherVolume tells that a rule does not cover another mounted
 	// volume. The note's path is the volume.
 	ReasonOtherVolume = "other-volume"
+
+	// ReasonToolMissing means no binary of the entry's tool passed the checks.
+	ReasonToolMissing = "tool-missing"
+	// ReasonToolFailed means the tool's list failed, timed out or did not
+	// parse. The note's Detail says which.
+	ReasonToolFailed = "tool-failed"
+	// ReasonSharedBlobs reports the model blobs that several models use. Bytes
+	// is their total size on disk, counted once.
+	ReasonSharedBlobs = "shared-blobs"
+	// ReasonStoredTwice says another item of the module holds the same
+	// content: a file with the same content-hash name, or the same file name
+	// and size above StoredTwiceMin.
+	ReasonStoredTwice = "stored-twice"
+	// ReasonSizeFromTool says the item's size is what the tool reported,
+	// because the item lies outside the home folder.
+	ReasonSizeFromTool = "size-from-tool"
+	// ReasonUnexpectedPath means a listed record names a place where the
+	// entry's kind of item does not live.
+	ReasonUnexpectedPath = "unexpected-path"
+	// ReasonBadValue means a listed record's value is refused by the entry's
+	// pattern or would lead out of the folder it belongs in.
+	ReasonBadValue = "bad-value"
+	// ReasonNotFound means a listed thing has no file on disk.
+	ReasonNotFound = "not-found"
+	// ReasonUnsupportedList means the scanner has no reading for that list.
+	ReasonUnsupportedList = "unsupported-list"
+	// ReasonDuplicate means a listed thing leads to a path that another item
+	// already holds, so it is not offered a second time.
+	ReasonDuplicate = "duplicate"
+	// ReasonToolRefuses says the tool reports the item as not removable.
+	ReasonToolRefuses = "tool-refuses"
+	// ReasonCheckIncomplete says the stored-twice check of an item stopped
+	// before it had looked at everything.
+	ReasonCheckIncomplete = "check-incomplete"
 )
 
 // RuleNote tells why a rule offered nothing for a place, so that the absence
 // is not silent.
-type RuleNote struct{ RuleID, Path, Reason string }
+//
+// Detail is a short plain-text remark, and Bytes a size, when the reason has
+// one. Both are empty for most reasons.
+type RuleNote struct {
+	RuleID, Path, Reason string
+	Detail               string
+	Bytes                int64
+}
 
 // State is where a scan session stands.
 type State int
