@@ -16,12 +16,14 @@ test:
 	cd core && go test ./...
 	cd core && go test -tags preentest ./...
 	cd app && swift test
+	app/Tools/check-sources-test.sh
 
 vet:
 	cd core && go vet ./...
 	cd core && go vet -tags preentest ./...
 	@out=$$(cd core && gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	cd app && swift build
+	app/Tools/check-sources.sh
 
 app: build
 	cd app && swift build -c release --arch arm64 --arch x86_64
