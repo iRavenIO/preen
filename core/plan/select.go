@@ -3,6 +3,8 @@ package plan
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/paths"
@@ -21,6 +23,11 @@ type Selection struct {
 	ExceptGroups []string
 	ExceptRules  []string
 	ExceptNamed  []string
+	// Apps and Resets name installed apps, one app each, by name, bundle id or
+	// the path of the bundle as a scan printed it. An app picks its default
+	// items; a reset picks the same without the bundle.
+	Apps   []string
+	Resets []string
 }
 
 // Unmatched is a name in a Selection that picks nothing: a group or rule that
@@ -54,10 +61,61 @@ func (r Refusal) String() string {
 	return fmt.Sprintf("%s %q: %s", r.Kind, r.Name, r.Reason)
 }
 
+// AppChoice is one bundle that a name or id fits.
+type AppChoice struct {
+	Name, ID, Path string
+	// Offered is false for an app of the index whose bundle the scan did not
+	// offer; Why says in a few words why.
+	Offered bool
+	Why     string
+}
+
+// NotOffered is an app selector that fits exactly one app of the index, whose
+// bundle the scan did not offer. It selects nothing.
+type NotOffered struct {
+	Flag, Arg string
+	App       AppChoice
+}
+
+// BlockedApp is an app named with --app whose bundle the scan shows blocked or
+// partial. --app means uninstall, so nothing of the app is selected; --reset
+// takes its data alone.
+type BlockedApp struct {
+	Arg, Name, Path string
+	// Blocked is the scan's reason, BlockedBy its short text, and Partial
+	// says the bundle could not be read in full.
+	Blocked, BlockedBy string
+	Partial            bool
+}
+
+// Ambiguity is an app selector that fits more than one bundle. It selects
+// nothing; the caller lists the candidates with their paths.
+type Ambiguity struct {
+	Flag       string // "app" or "reset"
+	Name       string
+	Candidates []AppChoice
+}
+
 // Selected is the full answer of SelectResult.
 type Selected struct {
 	IDs       []string
 	Unmatched []Unmatched
+	// Ambiguous lists the app selectors that fit several bundles. A caller
+	// stops when it is not empty.
+	Ambiguous []Ambiguity
+	// NotOffered lists the app selectors that fit one app that is not offered.
+	NotOffered []NotOffered
+	// BlockedApps lists the --app selectors refused because the bundle is
+	// blocked or partial.
+	BlockedApps []BlockedApp
+	// ProtectedApps names the apps picked by --app or --reset of which nothing
+	// was taken because their items are never-auto.
+	ProtectedApps []string
+	// Conflicts names the apps picked by both --app and --reset.
+	Conflicts []string
+	// Uninstalls are the ids of the bundles taken because of --app, so that a
+	// caller can tell when the plan then refuses one of them.
+	Uninstalls []string
 	// Refused lists the selectors that would have taken installed apps, and
 	// took nothing from them. A caller stops when it is not empty.
 	Refused []Refusal
@@ -80,6 +138,18 @@ func Select(s *scanner.Session, sel Selection) (ids []string, unmatched []Unmatc
 	unmatched = r.Unmatched
 	for _, f := range r.Refused {
 		unmatched = append(unmatched, Unmatched{Kind: f.Kind, Name: f.Name})
+	}
+	for _, a := range r.Ambiguous {
+		unmatched = append(unmatched, Unmatched{Kind: a.Flag, Name: a.Name})
+	}
+	for _, n := range r.NotOffered {
+		unmatched = append(unmatched, Unmatched{Kind: n.Flag, Name: n.Arg})
+	}
+	for _, b := range r.BlockedApps {
+		unmatched = append(unmatched, Unmatched{Kind: "app", Name: b.Arg})
+	}
+	for _, c := range r.Conflicts {
+		unmatched = append(unmatched, Unmatched{Kind: "app", Name: c})
 	}
 	return r.IDs, unmatched
 }
@@ -157,8 +227,69 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 	if addGroups[scanner.GroupInstalledApps] {
 		res.Refused = append(res.Refused, Refusal{Kind: "group", Name: scanner.GroupInstalledApps, Reason: RefusedInstalledApps})
 	}
-	if addRules[scanner.RulePart] {
-		res.Refused = append(res.Refused, Refusal{Kind: "rule", Name: scanner.RulePart, Reason: RefusedInstalledApps})
+	for _, rule := range []string{scanner.RulePart, RuleBundle} {
+		if addRules[rule] {
+			res.Refused = append(res.Refused, Refusal{Kind: "rule", Name: rule, Reason: RefusedInstalledApps})
+		}
+	}
+	appKeys := map[string]bool{}   // apps picked with their bundle
+	resetKeys := map[string]bool{} // apps picked without it
+	names := map[string]string{}   // app key -> name to show
+	bundleOf := map[string]scanner.Item{}
+	for _, it := range items {
+		if IsBundle(it) && it.AppKey != "" {
+			bundleOf[it.AppKey] = it
+		}
+	}
+	index := s.IndexApps()
+	type picked struct {
+		flag, arg, key string
+	}
+	var pickedApps []picked
+	for _, f := range []struct {
+		flag  string
+		names []string
+	}{{"app", sel.Apps}, {"reset", sel.Resets}} {
+		for _, name := range f.names {
+			found := findApps(index, name)
+			switch len(found) {
+			case 0:
+				unmatched = append(unmatched, Unmatched{Kind: f.flag, Name: name})
+			case 1:
+				if !found[0].Offered || bundleOf[found[0].Key].ID == "" {
+					res.NotOffered = append(res.NotOffered, NotOffered{Flag: f.flag, Arg: name, App: choiceOf(found[0])})
+					continue
+				}
+				pickedApps = append(pickedApps, picked{f.flag, name, found[0].Key})
+			default:
+				amb := Ambiguity{Flag: f.flag, Name: name}
+				for _, ia := range found {
+					amb.Candidates = append(amb.Candidates, choiceOf(ia))
+				}
+				res.Ambiguous = append(res.Ambiguous, amb)
+			}
+		}
+	}
+	for _, p := range pickedApps {
+		b := bundleOf[p.key]
+		names[p.key] = b.AppName
+		if p.flag == "app" {
+			if b.Blocked != "" || b.Partial {
+				res.BlockedApps = append(res.BlockedApps, BlockedApp{Arg: p.arg, Name: b.AppName, Path: b.Path,
+					Blocked: b.Blocked, BlockedBy: b.BlockedBy, Partial: b.Partial})
+				continue
+			}
+			appKeys[p.key] = true
+		} else {
+			resetKeys[p.key] = true
+		}
+	}
+	for k := range appKeys {
+		if resetKeys[k] {
+			res.Conflicts = append(res.Conflicts, names[k])
+			delete(appKeys, k)
+			delete(resetKeys, k)
+		}
 	}
 
 	for _, it := range items {
@@ -172,6 +303,8 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 			}
 		case addNamed[it.ID]:
 			in = true
+		case it.AppKey != "" && (appKeys[it.AppKey] || resetKeys[it.AppKey]) && appDefault(it, appKeys[it.AppKey]):
+			in = true
 		case it.Risk == catalogue.RiskReview && IsLeftover(it) &&
 			(addGroups[scanner.GroupLeftovers] || addRules[scanner.RuleLeftover]):
 			// The leftovers group takes the review leftovers only.
@@ -182,8 +315,76 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 		}
 		if in {
 			ids = append(ids, it.ID)
+			if IsBundle(it) && appKeys[it.AppKey] && !addNamed[it.ID] {
+				res.Uninstalls = append(res.Uninstalls, it.ID)
+			}
 		}
 	}
+	// An app of which nothing was taken because it is a protected kind says so.
+	taken := map[string]bool{}
+	for _, id := range ids {
+		if it, ok := s.Item(id); ok {
+			taken[it.AppKey] = true
+		}
+	}
+	for k := range appKeys {
+		if !taken[k] && bundleOf[k].Risk == catalogue.RiskNeverAuto {
+			res.ProtectedApps = append(res.ProtectedApps, names[k])
+		}
+	}
+	for k := range resetKeys {
+		if !taken[k] && bundleOf[k].Risk == catalogue.RiskNeverAuto {
+			res.ProtectedApps = append(res.ProtectedApps, names[k])
+		}
+	}
+	sort.Strings(res.ProtectedApps)
+	sort.Strings(res.Conflicts)
 	res.IDs, res.Unmatched = ids, unmatched
 	return res
+}
+
+// appDefault says whether an item of an app picked by --app (withBundle) or by
+// --reset is one of the items that selector takes: the items marked as the
+// default ones of the app, and, for --app, the bundle. A bundle that is blocked
+// or partial never gets here (--app refuses the app first), and a bundle of a
+// never-auto app is never taken; it is named with --item.
+func appDefault(it scanner.Item, withBundle bool) bool {
+	if IsBundle(it) {
+		return withBundle && it.Risk == catalogue.RiskReview
+	}
+	return it.AppDefault
+}
+
+// findApps returns the apps of the index an app selector fits: a path equal to
+// the app's path, or a name equal (without case) to the app's file name without
+// .app, its bundle name or its display name, or an id equal (without case) to
+// its bundle id. No part of a name or id is matched.
+func findApps(index []scanner.IndexApp, arg string) []scanner.IndexApp {
+	var out []scanner.IndexApp
+	for _, ia := range index {
+		var fits bool
+		if filepath.IsAbs(arg) {
+			fits = paths.Relate(ia.Path, arg) == paths.Equal
+		} else {
+			fits = strings.EqualFold(ia.FileName, arg) ||
+				(ia.BundleName != "" && strings.EqualFold(ia.BundleName, arg)) ||
+				(ia.DisplayName != "" && strings.EqualFold(ia.DisplayName, arg)) ||
+				(ia.ID != "" && strings.EqualFold(ia.ID, arg))
+		}
+		if fits {
+			out = append(out, ia)
+		}
+	}
+	return out
+}
+
+func choiceOf(ia scanner.IndexApp) AppChoice {
+	name := ia.DisplayName
+	if name == "" {
+		name = ia.BundleName
+	}
+	if name == "" {
+		name = ia.FileName
+	}
+	return AppChoice{Name: name, ID: ia.ID, Path: ia.Path, Offered: ia.Offered, Why: ia.Why}
 }

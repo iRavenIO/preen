@@ -94,6 +94,9 @@ type progressEvent struct {
 	RequestID string `json:"request_id"`
 	Items     int    `json:"items"`
 	Bytes     int64  `json:"bytes"`
+	// Stage names the stage a module's scan has reached (app-index, matching
+	// or measuring). It is left out of the progress events that only count.
+	Stage string `json:"stage,omitempty"`
 }
 
 type itemBody struct {
@@ -126,6 +129,21 @@ type itemBody struct {
 	Label        string `json:"label"`
 	SizeFromTool bool   `json:"size_from_tool"`
 	ToolRefuses  bool   `json:"tool_refuses"`
+
+	// The fields below belong to the applications module and are left out of
+	// every other item. AppKey ties the items of one bundle together for this
+	// scan; a part that several bundles claim has AppKeys instead. App is the
+	// bundle id and AppName the name to show. Part is the kind of part, Match
+	// how it was tied to the app and Holds why it is not ticked with its app.
+	// AppDefault is true for an item that is ticked together with its app.
+	AppKey     string   `json:"app_key,omitempty"`
+	AppKeys    []string `json:"app_keys,omitempty"`
+	App        string   `json:"app,omitempty"`
+	AppName    string   `json:"app_name,omitempty"`
+	Part       string   `json:"part,omitempty"`
+	Match      string   `json:"match,omitempty"`
+	Holds      string   `json:"holds,omitempty"`
+	AppDefault bool     `json:"app_default,omitempty"`
 }
 
 type itemEvent struct {

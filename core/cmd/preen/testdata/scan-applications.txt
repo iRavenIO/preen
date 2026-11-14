@@ -1,0 +1,14 @@
+Installed apps [installed-apps]: 4 items, 16.4 kB (selected: 0 items, 0 B)
+  rules: apps.bundle, apps.part
+  Acme Foo (com.acme.foo)  16.4 kB  last opened DATE
+      bundle        bundle        4.1 kB  $SYS/Applications/Acme Foo.app
+      support       name          4.1 kB  $HOME/Library/Application Support/Acme Foo
+      support       id            4.1 kB  $HOME/Library/Application Support/com.acme.foo
+      caches        id            4.1 kB  $HOME/Library/Caches/com.acme.foo
+
+Leftovers of removed apps [leftovers]: 2 items, 8.2 kB (selected: 0 items, 0 B)
+  rules: apps.leftover
+  [ ]     4.1 kB  last used DATE  review  $HOME/Library/Application Scripts/com.gone.old.app  name: com.gone.old.app  app: com.gone.old.app
+  [ ]     4.1 kB  last used DATE  review  $HOME/Library/Application Support/com.gone.old.app  name: com.gone.old.app  app: com.gone.old.app
+
+Free space: 100.0 GB, 120.0 GB including purgeable

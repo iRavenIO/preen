@@ -205,6 +205,12 @@ func (e *Engine) Session(id string) (*scanner.Session, bool) { return e.sessions
 // Scan scans the named modules and streams the items to emit. It returns
 // ErrBusy if a plan that touches one of the modules is being executed.
 func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error) {
+	return e.ScanStaged(ctx, modules, emit, nil)
+}
+
+// ScanStaged is Scan with a hook that is told when a module reaches a stage of
+// its scan (see scanner.Scanner.Stage). A nil hook is the same as Scan.
+func (e *Engine) ScanStaged(ctx context.Context, modules []string, emit func(scanner.Item), stage func(module, stage string)) (*scanner.Session, error) {
 	set := map[string]bool{}
 	for _, m := range modules {
 		if err := refuseNotReady(e.cat, m); err != nil {
@@ -235,7 +241,7 @@ func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.I
 		e.mu.Unlock()
 	}()
 
-	sess, err := e.scanner.Scan(ctx, modules, emit)
+	sess, err := e.scanner.ScanStaged(ctx, modules, emit, stage)
 	if sess != nil {
 		e.sessions.Add(sess)
 	}

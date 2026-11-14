@@ -40,6 +40,39 @@ type jsonRejection struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
+	// rule is the rule of the rejected item, for the text report only.
+	rule string
+}
+
+// jsonLeftPart is a part of an app that stays behind although it was asked for.
+type jsonLeftPart struct {
+	Item   string `json:"item"`
+	Path   string `json:"path"`
+	Part   string `json:"part"`
+	Reason string `json:"reason"`
+}
+
+// jsonAppLeft says, for an app whose bundle is in the plan, what happened or
+// would happen to it and what stays behind. Outcome is would-move (dry run),
+// moved or not-uninstalled.
+type jsonAppLeft struct {
+	App              string         `json:"app"`
+	Name             string         `json:"name"`
+	Outcome          string         `json:"outcome"`
+	Reason           string         `json:"reason,omitempty"`
+	InTrash          int            `json:"in_trash"`
+	Refused          []jsonLeftPart `json:"refused"`
+	NotSelected      int            `json:"not_selected"`
+	NotSelectedBytes int64          `json:"not_selected_bytes"`
+}
+
+// jsonStayInstalled is an app named with --app whose bundle the plan refused,
+// so that only its data would go to the Trash.
+type jsonStayInstalled struct {
+	App    string `json:"app"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
 }
 
 type jsonSummary struct {
@@ -57,7 +90,12 @@ type jsonClean struct {
 	DryRun     bool            `json:"dry_run"`
 	Results    []jsonResult    `json:"results"`
 	Rejections []jsonRejection `json:"rejections"`
-	Summary    jsonSummary     `json:"summary"`
+	// Apps is left out unless an app's bundle is in the plan.
+	Apps []jsonAppLeft `json:"apps,omitempty"`
+	// StaysInstalled and Notes are left out when empty.
+	StaysInstalled []jsonStayInstalled `json:"stays_installed,omitempty"`
+	Notes          []string            `json:"notes,omitempty"`
+	Summary        jsonSummary         `json:"summary"`
 	// The free space of the volume that holds the home folder, in bytes,
 	// measured around an --apply run. Both are left out in a dry run.
 	FreeBefore *int64 `json:"free_space_before,omitempty"`
@@ -91,6 +129,7 @@ func newCleanCmd(a *app) *cobra.Command {
 	var (
 		apply, asJSON, all, none bool
 		items, groups, rules     []string
+		appNames, resetNames     []string
 		exItems, exGroups        []string
 		exRules                  []string
 		modules                  []string
@@ -107,7 +146,13 @@ func newCleanCmd(a *app) *cobra.Command {
 			"  --group <id>     every item of a group (ids as scan prints them)\n" +
 			"  --rule <id>      every item of a rule\n" +
 			"  --item <id|path> one item, by id or exact path\n" +
+			"  --app <name|id|path>    an installed app: its bundle and its default parts (applications)\n" +
+			"  --reset <name|id|path>  the same without the bundle: its default data parts\n" +
 			"  --except-group, --except-rule, --except-item take items out again\n" +
+			"The applications module has no whole-module selector: --all and --group installed-apps\n" +
+			"select nothing of it and stop the command; name apps with --app or --reset. A name that\n" +
+			"fits several apps selects nothing and lists them; use the path of the bundle then.\n" +
+			"--group leftovers takes the leftovers of apps that are gone.\n" +
 			"All but --all and --none can be repeated. A partial item, one whose app is running,\n" +
 			"an ignored or a protected one is refused with its reason, however it was selected.\n" +
 			"A never-auto item is also confirmed one at a time, which needs --apply and a\n" +
@@ -124,13 +169,38 @@ func newCleanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ids, unmatched := plan.Select(sess, plan.Selection{
+			res := plan.SelectResult(sess, plan.Selection{
 				None: none, All: all, Groups: groups, Rules: rules, Named: items,
 				ExceptGroups: exGroups, ExceptRules: exRules, ExceptNamed: exItems,
+				Apps: appNames, Resets: resetNames,
 			})
-			if len(unmatched) > 0 {
-				for _, u := range unmatched {
+			ids := res.IDs
+			if len(res.Unmatched) > 0 || len(res.Refused) > 0 || len(res.Ambiguous) > 0 ||
+				len(res.NotOffered) > 0 || len(res.BlockedApps) > 0 || len(res.Conflicts) > 0 {
+				for _, u := range res.Unmatched {
+					if isAppFlagKind(u.Kind) && (len(res.Ambiguous)+len(res.NotOffered)+len(res.BlockedApps)+len(res.Conflicts)) > 0 &&
+						appSelectorReported(res, u) {
+						continue
+					}
 					fmt.Fprintf(a.stderr, "preen: %s\n", unmatchedText(u))
+				}
+				for _, r := range res.Refused {
+					fmt.Fprintf(a.stderr, "preen: %s\n", refusedText(r))
+				}
+				for _, am := range res.Ambiguous {
+					for _, line := range ambiguousText(am) {
+						fmt.Fprintf(a.stderr, "preen: %s\n", line)
+					}
+				}
+				for _, n := range res.NotOffered {
+					fmt.Fprintf(a.stderr, "preen: --%s %q fits %s, which Preen does not offer (%s), so nothing is selected\n",
+						n.Flag, n.Arg, appLine(n.App), n.App.Why)
+				}
+				for _, b := range res.BlockedApps {
+					fmt.Fprintf(a.stderr, "preen: %s\n", blockedAppText(b))
+				}
+				for _, c := range res.Conflicts {
+					fmt.Fprintf(a.stderr, "preen: %s is named by both --app and --reset; name it once\n", visible(c))
 				}
 				fmt.Fprintln(a.stderr, "preen: nothing was run")
 				return &exitCode{exitUsage, nil}
@@ -139,6 +209,9 @@ func newCleanCmd(a *app) *cobra.Command {
 			out := jsonClean{Session: sess.ID(), DryRun: !apply,
 				Results: []jsonResult{}, Rejections: []jsonRejection{}, NoAccess: []string{}}
 			out.LeftOut, out.LeftOutBytes = leftOut(sess, ids)
+			for _, n := range res.ProtectedApps {
+				out.Notes = append(out.Notes, fmt.Sprintf("%s is a protected kind of app, so nothing of it is selected. Name its bundle and parts one by one with --item; each is confirmed on its own with --apply in a terminal.", visible(n)))
+			}
 			for _, g := range sess.Groups() {
 				if g.State == scanner.GroupNoAccess {
 					out.NoAccess = append(out.NoAccess, g.ID)
@@ -160,8 +233,35 @@ func newCleanCmd(a *app) *cobra.Command {
 				}
 				out.Plan = p.ID
 				for _, r := range p.Rejected {
-					out.Rejections = append(out.Rejections, jsonRejection{r.ItemID, r.Path, string(r.Reason), r.Detail})
+					rule := ""
+					if it, ok := sess.Item(r.ItemID); ok {
+						rule = it.RuleID
+					}
+					out.Rejections = append(out.Rejections, jsonRejection{r.ItemID, r.Path, string(r.Reason), r.Detail, rule})
 				}
+				// --app means uninstall: a bundle the plan refused must not turn the
+				// run into a reset without a word.
+				rejectedBy := map[string]plan.Rejected{}
+				for _, r := range p.Rejected {
+					rejectedBy[r.ItemID] = r
+				}
+				for _, id := range res.Uninstalls {
+					r, ok := rejectedBy[id]
+					if !ok {
+						continue
+					}
+					it, _ := sess.Item(id)
+					out.StaysInstalled = append(out.StaysInstalled, jsonStayInstalled{App: it.App, Name: it.AppName,
+						Reason: string(r.Reason), Detail: r.Detail})
+				}
+				if apply && len(out.StaysInstalled) > 0 {
+					for _, si := range out.StaysInstalled {
+						fmt.Fprintf(a.stderr, "preen: %s\n", stayInstalledText(si, false))
+					}
+					fmt.Fprintln(a.stderr, "preen: nothing was run; use --reset to remove only the data of an app")
+					return &exitCode{exitUsage, nil}
+				}
+				lbs := staysBehind(sess, ids, p)
 				if !asJSON {
 					a.cleanHeader(apply)
 				}
@@ -170,6 +270,17 @@ func newCleanCmd(a *app) *cobra.Command {
 						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, r.Detail,
 						r.Args, filepath.Base(r.Binary)})
 				})
+				if apply {
+					settle(lbs, out.Results)
+				}
+				for _, lb := range lbs {
+					al := jsonAppLeft{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash,
+						Refused: []jsonLeftPart{}, NotSelected: lb.NotSelectedCount, NotSelectedBytes: lb.NotSelectedBytes}
+					for _, lp := range lb.Refused {
+						al.Refused = append(al.Refused, jsonLeftPart{lp.Item, lp.Path, lp.Part, lp.Reason})
+					}
+					out.Apps = append(out.Apps, al)
+				}
 			} else if !asJSON {
 				a.cleanHeader(apply)
 			}
@@ -205,6 +316,8 @@ func newCleanCmd(a *app) *cobra.Command {
 	f.BoolVar(&none, "none", false, "start from nothing instead of the safe items")
 	f.StringArrayVar(&groups, "group", nil, "also take every item of this group (repeatable)")
 	f.StringArrayVar(&rules, "rule", nil, "also take every item of this rule (repeatable)")
+	f.StringArrayVar(&appNames, "app", nil, "an installed app, by name, bundle id or bundle path: its bundle and default parts (repeatable)")
+	f.StringArrayVar(&resetNames, "reset", nil, "an installed app, by name, bundle id or bundle path: its default data parts, without the bundle (repeatable)")
 	f.StringArrayVar(&items, "item", nil, "also take this item, by id or exact path (repeatable)")
 	f.StringArrayVar(&exGroups, "except-group", nil, "leave out every item of this group (repeatable)")
 	f.StringArrayVar(&exRules, "except-rule", nil, "leave out every item of this rule (repeatable)")
@@ -219,11 +332,37 @@ func unmatchedText(u plan.Unmatched) string {
 		flag = "--except-" + u.Kind
 	}
 	switch u.Kind {
+	case "app", "reset":
+		return fmt.Sprintf("--%s %q names no installed app (preen scan applications prints them; a bundle path must be written as scan prints it)", u.Kind, u.Name)
 	case "item":
 		return fmt.Sprintf("%s %q names no scanned item (use an item path exactly as scan prints it)", flag, u.Name)
 	default:
 		return fmt.Sprintf("%s %q names no %s of the scanned modules (scan prints the ids)", flag, u.Name, u.Kind)
 	}
+}
+
+// refusedText words a whole-module selector that the applications module does
+// not have.
+func refusedText(r plan.Refusal) string {
+	flag := "--" + r.Kind
+	if r.Name != "" {
+		flag += " " + r.Name
+	}
+	return fmt.Sprintf("%s selects nothing of the applications module: %s; name the app with --app <name> or --reset <name>", flag, r.Reason)
+}
+
+// ambiguousText lists the apps an app name or id fits, with their paths, and
+// marks the ones that cannot be offered.
+func ambiguousText(am plan.Ambiguity) []string {
+	lines := []string{fmt.Sprintf("--%s %q fits %d apps, so nothing is selected; name one by its bundle path:", am.Flag, am.Name, len(am.Candidates))}
+	for _, c := range am.Candidates {
+		line := "  " + appLine(c)
+		if !c.Offered {
+			line += "  (not offered: " + c.Why + ")"
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // confirm asks, one item at a time, about the never-auto items among ids.
@@ -281,10 +420,127 @@ func (a *app) cleanHeader(apply bool) {
 	fmt.Fprintln(a.stdout)
 }
 
+// printStaysBehind says, for each app whose bundle is in the plan, whether it
+// moved to the Trash and what stays behind, so that an uninstall that leaves
+// data is never silent. After a real run the lines come from the results.
+func (a *app) printStaysBehind(apps []jsonAppLeft, stays []jsonStayInstalled, apply bool) {
+	if len(apps) == 0 && len(stays) == 0 {
+		return
+	}
+	w := a.stdout
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Apps")
+	for _, si := range stays {
+		fmt.Fprintf(w, "  %s\n", stayInstalledText(si, true))
+	}
+	for _, al := range apps {
+		name := visible(al.Name)
+		var head string
+		switch al.Outcome {
+		case "moved":
+			head = name + " moved to the Trash"
+		case "not-uninstalled":
+			head = fmt.Sprintf("%s was not uninstalled (%s)", name, al.Reason)
+			if al.InTrash > 0 {
+				head += "; its files are in the Trash"
+			} else {
+				head += "; none of its files were moved"
+			}
+		default:
+			head = name + " would move to the Trash"
+		}
+		if len(al.Refused) == 0 && al.NotSelected == 0 {
+			fmt.Fprintf(w, "  %s; nothing else Preen found for it stays behind\n", head)
+			continue
+		}
+		fmt.Fprintf(w, "  %s; these parts stay behind:\n", head)
+		for _, p := range al.Refused {
+			line := fmt.Sprintf("    %-13s %s  (%s)", p.Part, visible(p.Path), p.Reason)
+			if t := appReasonText("apps.part", p.Reason); t != "" {
+				line += "  " + t
+			}
+			fmt.Fprintln(w, line)
+		}
+		if al.NotSelected > 0 {
+			fmt.Fprintf(w, "    %s not selected, %s\n", plural(al.NotSelected, "other part"), formatSize(al.NotSelectedBytes))
+		}
+	}
+}
+
+// stayInstalledText words an app named with --app whose bundle is refused.
+func stayInstalledText(si jsonStayInstalled, dry bool) string {
+	why := si.Reason
+	if t := appReasonText(plan.RuleBundle, si.Reason); t != "" {
+		why += ": " + t
+	} else if si.Detail != "" {
+		why += ": " + si.Detail
+	}
+	verb, data := "stays", "goes"
+	if dry {
+		verb, data = "would stay", "would go"
+	}
+	return fmt.Sprintf("%s %s installed (%s); only its data %s to the Trash", visible(si.Name), verb, why, data)
+}
+
+// isAppFlagKind says whether an unmatched kind is one of the app selectors.
+func isAppFlagKind(k string) bool { return k == "app" || k == "reset" }
+
+// appSelectorReported says whether an app selector that the plan package folds
+// into its unmatched list has a message of its own.
+func appSelectorReported(res plan.Selected, u plan.Unmatched) bool {
+	for _, a := range res.Ambiguous {
+		if a.Flag == u.Kind && a.Name == u.Name {
+			return true
+		}
+	}
+	for _, n := range res.NotOffered {
+		if n.Flag == u.Kind && n.Arg == u.Name {
+			return true
+		}
+	}
+	return false
+}
+
+// appLine words one app of the index for a message.
+func appLine(c plan.AppChoice) string {
+	id := c.ID
+	if id == "" {
+		id = "no bundle id"
+	}
+	return fmt.Sprintf("%s (%s) at %s", visible(c.Name), visible(id), visible(c.Path))
+}
+
+// blockedAppText words an --app that is refused because the bundle is blocked
+// or partial.
+func blockedAppText(b plan.BlockedApp) string {
+	var why string
+	switch {
+	case b.Blocked != "":
+		why = b.Blocked
+		switch b.Blocked {
+		case "owner-running":
+			why += ": quit " + visible(b.BlockedBy)
+		case "owner-unknown":
+			why += ": cannot tell whether it is running"
+		default:
+			if t := appReasonText(plan.RuleBundle, b.Blocked); t != "" {
+				why += ": " + t
+			}
+		}
+	case b.Partial:
+		why = "partial: part of the bundle could not be read"
+	}
+	return fmt.Sprintf("--app %q: %s cannot be uninstalled (%s), so nothing of it is selected; use --reset to remove only its data",
+		b.Arg, visible(b.Name), why)
+}
+
 func (a *app) printClean(o jsonClean, apply, empty bool) {
 	w := a.stdout
 	if empty {
 		fmt.Fprintln(w, "Nothing selected.")
+	}
+	for _, n := range o.Notes {
+		fmt.Fprintln(w, n)
 	}
 	for _, r := range o.Results {
 		state := r.State
@@ -301,6 +557,11 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 			reason = "-"
 		}
 		fmt.Fprintf(w, "  %-13s %-17s %10s  %s\n", state, reason, formatSize(r.Bytes), r.Path)
+		if isAppRule(r.Rule) {
+			if t := appReasonText(r.Rule, r.Reason); t != "" {
+				fmt.Fprintf(w, "      %s\n", t)
+			}
+		}
 		if len(r.Command) > 0 {
 			verb := "ran"
 			if r.DryRun {
@@ -329,8 +590,14 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 				line += "  (" + detail + ")"
 			}
 			fmt.Fprintln(w, line)
+			if isAppRule(r.rule) {
+				if t := appReasonText(r.rule, r.Reason); t != "" {
+					fmt.Fprintf(w, "      %s\n", t)
+				}
+			}
 		}
 	}
+	a.printStaysBehind(o.Apps, o.StaysInstalled, apply)
 	s := o.Summary
 	fmt.Fprintln(w)
 	del, tr := "Deleted", "Moved to the Trash"

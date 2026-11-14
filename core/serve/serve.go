@@ -39,6 +39,12 @@ type Engine interface {
 	Catalogue() *catalogue.Catalogue
 }
 
+// stagedEngine is an Engine that can tell when a module reaches a stage of its
+// scan. *engine.Engine is one; a stand-in that is not simply sends no stages.
+type stagedEngine interface {
+	ScanStaged(ctx context.Context, modules []string, emit func(scanner.Item), stage func(module, stage string)) (*scanner.Session, error)
+}
+
 // progressEvery is the least time between two progress events of one scan.
 const progressEvery = 200 * time.Millisecond
 
@@ -370,7 +376,19 @@ func (s *server) doScan(ctx context.Context, req request) {
 			s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b})
 		}
 	}
-	sess, err := s.eng.Scan(ctx, req.Modules, emit)
+	var sess *scanner.Session
+	var err error
+	if se, ok := s.eng.(stagedEngine); ok {
+		stage := func(_, st string) {
+			mu.Lock()
+			n, b := items, bytesSum
+			mu.Unlock()
+			s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b, Stage: st})
+		}
+		sess, err = se.ScanStaged(ctx, req.Modules, emit, stage)
+	} else {
+		sess, err = s.eng.Scan(ctx, req.Modules, emit)
+	}
 	cancelled := sess != nil && sess.State() == scanner.Cancelled
 	if sess == nil && err != nil && ctx.Err() != nil {
 		cancelled = true
@@ -420,6 +438,11 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 		SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize, Partial: it.Partial,
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
+		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
+		Holds: it.Holds, AppDefault: it.AppDefault,
+	}
+	if len(it.AppKeys) > 0 {
+		b.AppKeys = append([]string{}, it.AppKeys...)
 	}
 	if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
 		b.Command = append([]string{}, it.Command...)

@@ -1,0 +1,17 @@
+Dry run: nothing is removed. Add --apply to clean.
+
+  would trash   -                     4.1 kB  $HOME/Library/Application Support/com.acme.foo
+  would trash   -                     4.1 kB  $HOME/Library/Caches/com.acme.foo
+  would trash   -                     4.1 kB  $SYS/Applications/Acme Foo.app
+
+Apps
+  Acme Foo would move to the Trash; these parts stay behind:
+    1 other part not selected, 4.1 kB
+
+Would delete: 0 items, 0 B freed
+Would move to the Trash: 3 items, 12.3 kB freed when the Trash is emptied
+Skipped: 0
+Failed: 0
+Rejected: 0
+
+Dry run: nothing was removed.
