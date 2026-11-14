@@ -158,13 +158,15 @@ public struct NoteBody: Codable, Sendable, Equatable {
 
 public struct FreeBody: Codable, Sendable, Equatable {
     public var raw: Int64
-    public var withPurgeable: Int64
+    /// Nil when the engine did not send it, as for the free space around a run.
+    /// Then no purgeable figure is shown.
+    public var withPurgeable: Int64?
     enum CodingKeys: String, CodingKey { case raw, withPurgeable = "with_purgeable" }
-    public init(raw: Int64 = 0, withPurgeable: Int64 = 0) { self.raw = raw; self.withPurgeable = withPurgeable }
+    public init(raw: Int64 = 0, withPurgeable: Int64? = nil) { self.raw = raw; self.withPurgeable = withPurgeable }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         raw = try c.value(.raw, 0)
-        withPurgeable = try c.value(.withPurgeable, 0)
+        withPurgeable = try c.decodeIfPresent(Int64.self, forKey: .withPurgeable)
     }
 }
 
@@ -335,15 +337,43 @@ public struct SummaryBody: Codable, Sendable, Equatable {
     }
 }
 
+/// The code and message of a failure reported inside another event.
+public struct ErrorBody: Codable, Sendable, Equatable {
+    public var code: String
+    public var message: String
+    public init(code: String, message: String = "") { self.code = code; self.message = message }
+    enum CodingKeys: String, CodingKey { case code, message }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.value(.code, "")
+        message = try c.value(.message, "")
+    }
+}
+
 public struct RunDoneEvent: Codable, Sendable, Equatable {
     public var requestID: String
     public var summary: SummaryBody
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", summary }
-    public init(requestID: String, summary: SummaryBody) { self.requestID = requestID; self.summary = summary }
+    /// Set when the run failed after items were reported; the summary holds the totals so far.
+    public var error: ErrorBody?
+    /// Free space before and after a real run, raw only. Absent for a dry run
+    /// and when the engine could not measure it.
+    public var freeBefore: FreeBody?
+    public var freeAfter: FreeBody?
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after"
+    }
+    public init(requestID: String, summary: SummaryBody, error: ErrorBody? = nil,
+                freeBefore: FreeBody? = nil, freeAfter: FreeBody? = nil) {
+        self.requestID = requestID; self.summary = summary; self.error = error
+        self.freeBefore = freeBefore; self.freeAfter = freeAfter
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         requestID = try c.value(.requestID, "")
         summary = try c.value(.summary, SummaryBody())
+        error = try c.decodeIfPresent(ErrorBody.self, forKey: .error)
+        freeBefore = try c.decodeIfPresent(FreeBody.self, forKey: .freeBefore)
+        freeAfter = try c.decodeIfPresent(FreeBody.self, forKey: .freeAfter)
     }
 }
 

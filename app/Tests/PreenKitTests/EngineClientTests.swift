@@ -2,18 +2,17 @@ import Foundation
 import Testing
 @testable import PreenKit
 
-@Suite struct EngineClientTests {
+@Suite(.timeLimit(.minutes(2))) struct EngineClientTests {
     @Test func helloSucceedsAndStopClosesStdin() async throws {
         let fake = try FakeEngine(arms: FakeEngine.helloOK)
         defer { fake.cleanup() }
         let client = fake.client()
-        let h = try await client.hello()
+        let h = try await hello(client)
         #expect(h.version == "fake" && h.protocolVersion == 1 && h.modules == nil)
-        await client.stop()
+        try await stop(client)
         let exit = await client.exitStatus
         #expect(exit == EngineExit(status: 0, bySignal: false, requested: true))
-        var seen: [EngineExit] = []
-        for await e in client.exits { seen.append(e) }
+        let seen = try await exits(of: client)
         #expect(seen.count == 1)
     }
 
@@ -21,7 +20,7 @@ import Testing
         let fake = try FakeEngine(arms: #"hello) printf '{"type":"hello","request_id":"%s","protocol":2,"version":"fake"}\n' "$id";;"#)
         defer { fake.cleanup() }
         let client = fake.client()
-        await #expect(throws: EngineError.protocolMismatch(app: 1, engine: 2)) { try await client.hello() }
+        await #expect(throws: EngineError.protocolMismatch(app: 1, engine: 2)) { try await hello(client) }
         #expect(await client.exitStatus != nil)
         await #expect(throws: EngineError.self) { try await client.scan(modules: ["cleanup"]) }
     }
@@ -30,7 +29,7 @@ import Testing
         let fake = try FakeEngine(arms: #"hello) printf '{"type":"error","request_id":"%s","code":"protocol-mismatch","message":"m"}\n' "$id";;"#)
         defer { fake.cleanup() }
         let client = fake.client()
-        await #expect(throws: EngineError.protocolMismatch(app: 1, engine: nil)) { try await client.hello() }
+        await #expect(throws: EngineError.protocolMismatch(app: 1, engine: nil)) { try await hello(client) }
         #expect(await client.exitStatus != nil)
     }
 
@@ -46,7 +45,7 @@ import Testing
 
     @Test func launchFailureIsTyped() async {
         let client = EngineClient(executable: URL(fileURLWithPath: "/nonexistent/preen"))
-        do { _ = try await client.hello(); Issue.record("should throw") } catch EngineError.launchFailed {} catch {
+        do { try await hello(client); Issue.record("should throw") } catch EngineError.launchFailed {} catch {
             Issue.record("wrong error \(error)")
         }
     }
@@ -58,7 +57,7 @@ import Testing
         let fake = try FakeEngine(arms: arms)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
+        try await hello(client)
         let call = try await client.scan(modules: ["cleanup"])
         let events = try await collect(call)
         #expect(events.count == 3)
@@ -68,7 +67,7 @@ import Testing
         #expect(i.requestID == call.id && i.item.sizeOnDisk == 4096 && i.item.lastUsed == nil)
         #expect(p.items == 1)
         #expect(d.groups.first?.title == "Logs" && d.free.withPurgeable == 2000)
-        await client.stop()
+        try await stop(client)
     }
 
     @Test func twoRequestsDoNotMix() async throws {
@@ -79,7 +78,7 @@ import Testing
         let fake = try FakeEngine(arms: arms)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
+        try await hello(client)
         let a = try await client.scan(modules: ["cleanup"])
         let b = try await client.status()
         #expect(a.id != b.id)
@@ -87,7 +86,7 @@ import Testing
         #expect(ea.count == 1 && eb.count == 1)
         guard case .status(let s) = eb[0] else { Issue.record("no status"); return }
         #expect(s.fullDiskAccess == "granted")
-        await client.stop()
+        try await stop(client)
     }
 
     @Test func errorEventEndsStream() async throws {
@@ -97,10 +96,10 @@ import Testing
         let fake = try FakeEngine(arms: arms)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
+        try await hello(client)
         let events = try await collect(try await client.plan(session: "x", items: ["a"]))
         #expect(events == [.error(ErrorEvent(requestID: events[0].requestID, code: "unknown-session", message: "plan: unknown scan session"))])
-        await client.stop()
+        try await stop(client)
     }
 
     @Test func engineExitingMidScanFinishesStreamWithError() async throws {
@@ -110,19 +109,20 @@ import Testing
         let fake = try FakeEngine(arms: arms)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
+        try await hello(client)
         let call = try await client.scan(modules: ["cleanup"])
-        var got = 0
-        do {
-            for try await _ in call.events { got += 1 }
-            Issue.record("stream should end with an error")
-        } catch let EngineError.engineExited(e) {
+        let (got, err) = try await within { () async -> (Int, Error?) in
+            var n = 0
+            do { for try await _ in call.events { n += 1 } } catch { return (n, error) }
+            return (n, nil)
+        }
+        if case EngineError.engineExited(let e)? = err {
             #expect(e.status == 3 && !e.requested && !e.bySignal)
+        } else {
+            Issue.record("stream should end with engineExited, got \(String(describing: err))")
         }
         #expect(got == 1)
-        var exits: [EngineExit] = []
-        for await e in client.exits { exits.append(e) }
-        #expect(exits == [EngineExit(status: 3)])
+        #expect(try await exits(of: client) == [EngineExit(status: 3)])
         await #expect(throws: EngineError.engineExited(EngineExit(status: 3))) { try await client.status() }
     }
 
@@ -133,29 +133,33 @@ import Testing
         let fake = try FakeEngine(arms: arms)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
+        try await hello(client)
         let call = try await client.scan(modules: ["cleanup"])
         let start = ContinuousClock.now
-        var firstAt: Duration?
-        var events: [EngineEvent] = []
-        for try await e in call.events {
-            if firstAt == nil { firstAt = ContinuousClock.now - start }
-            events.append(e)
+        let timed = try await within { () async throws -> [(Duration, EngineEvent)] in
+            var out: [(Duration, EngineEvent)] = []
+            for try await e in call.events { out.append((ContinuousClock.now - start, e)) }
+            return out
         }
+        let events = timed.map(\.1)
+        let firstAt = timed.first?.0
+        let lastAt = timed.last?.0
         #expect(events.count == 2)
-        // The item must arrive before the slow tail, not with it.
-        #expect((firstAt ?? .seconds(9)) < .milliseconds(450))
+        // The item must arrive before the slow tail, not with it. The engine
+        // sleeps 0.3 s between the pieces, so the gap holds under any load;
+        // an absolute deadline would not.
+        #expect((lastAt ?? .zero) - (firstAt ?? .zero) >= .milliseconds(250))
         guard case .scanDone(let d) = events[1] else { Issue.record("no scan_done"); return }
         #expect(d.session == "s")
-        await client.stop()
+        try await stop(client)
     }
 
     @Test func stderrIsCapturedLineByLine() async throws {
         let fake = try FakeEngine(prelude: "echo 'one' >&2; echo 'two' >&2", arms: FakeEngine.helloOK)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
-        await client.stop()
+        try await hello(client)
+        try await stop(client)
         #expect(await client.recentLog() == ["one", "two"])
     }
 
@@ -165,7 +169,7 @@ import Testing
         let fake = try FakeEngine(prelude: #"printf '%s\n' "$@" > "$0.args"; exec /usr/bin/env > "$0.env""#, arms: FakeEngine.helloOK)
         defer { fake.cleanup() }
         let client = fake.client()
-        await #expect(throws: EngineError.self) { try await client.hello() }
+        await #expect(throws: EngineError.self) { try await hello(client) }
         let env = try String(contentsOf: URL(fileURLWithPath: fake.script.path + ".env"), encoding: .utf8)
         let keys = Set(env.split(separator: "\n").compactMap { $0.split(separator: "=", maxSplits: 1).first.map(String.init) })
         // sh itself adds PWD and SHLVL (and _ / OLDPWD) before exec.
@@ -190,13 +194,13 @@ import Testing
         let fake = try FakeEngine(arms: arms)
         defer { fake.cleanup() }
         let client = fake.client()
-        _ = try await client.hello()
+        try await hello(client)
         let call = try await client.scan(modules: ["cleanup"])
         try await client.cancel(call.id)
         let events = try await collect(call)
         guard case .scanDone(let d)? = events.last else { Issue.record("no scan_done"); return }
         #expect(d.state == "cancelled")
-        await client.stop()
+        try await stop(client)
     }
 
     @Test func stopTerminatesAnEngineThatIgnoresClosedStdin() async throws {
@@ -204,8 +208,164 @@ import Testing
         defer { fake.cleanup() }
         let client = fake.client(grace: .milliseconds(300))
         try await client.start()
-        await client.stop()
+        try await stop(client)
         let e = await client.exitStatus
         #expect(e?.requested == true)
+    }
+
+    @Test func exitEndsEveryOpenStream() async throws {
+        let arms = FakeEngine.helloOK + "\n" + """
+        scan) ;;
+        status) exit 4;;
+        """
+        let fake = try FakeEngine(arms: arms)
+        defer { fake.cleanup() }
+        let client = fake.client()
+        try await hello(client)
+        let a = try await client.scan(modules: ["cleanup"])
+        let b = try await client.status()
+        for call in [a, b] {
+            await #expect(throws: EngineError.engineExited(EngineExit(status: 4))) { try await collect(call) }
+        }
+    }
+
+    @Test func errorWithoutRequestIDEndsEveryOpenRequest() async throws {
+        let arms = FakeEngine.helloOK + "\n" + #"""
+        scan) ;;
+        status) printf '{"type":"error","request_id":"","code":"bad-request","message":"cannot read the request"}\n';;
+        ignore) printf '{"type":"ignore","request_id":"%s","module":"cleanup","paths":[]}\n' "$id";;
+        """#
+        let fake = try FakeEngine(arms: arms)
+        defer { fake.cleanup() }
+        let client = fake.client()
+        try await hello(client)
+        let a = try await client.scan(modules: ["cleanup"])
+        let b = try await client.status()
+        for call in [a, b] {
+            await #expect(throws: EngineError.badEvent("engine error without a request: bad-request: cannot read the request")) {
+                try await collect(call)
+            }
+        }
+        #expect(await client.recentLog().contains { $0.contains("engine error without a request: bad-request") })
+        // The engine is still there and later requests work.
+        let ig = try await collect(try await client.ignore(.list, module: "cleanup"))
+        guard case .ignore? = ig.first else { Issue.record("no ignore answer: \(ig)"); return }
+        try await stop(client)
+    }
+
+    @Test func overLongLineEndsItsRequestAndReadingGoesOn() async throws {
+        let arms = FakeEngine.helloOK + "\n" + #"""
+        scan) printf '{"type":"item","request_id":"%s","item":{"path":"' "$id"; head -c 5000 /dev/zero | tr '\0' a; printf '"}}\n'; printf '{"type":"scan_done","request_id":"%s","session":"s","state":"finished"}\n' "$id";;
+        status) printf '{"type":"status","request_id":"%s","version":"fake","full_disk_access":"granted","locations":[]}\n' "$id";;
+        """#
+        let fake = try FakeEngine(arms: arms)
+        defer { fake.cleanup() }
+        let client = fake.client(lineLimit: 1024)
+        try await hello(client)
+        let scan = try await client.scan(modules: ["cleanup"])
+        // Its answer was in the dropped line, so the request ends with an error, not a hang.
+        await #expect(throws: EngineError.self) { try await collect(scan) }
+        let st = try await collect(try await client.status())
+        guard case .status(let s)? = st.first else { Issue.record("no status: \(st)"); return }
+        #expect(s.fullDiskAccess == "granted")
+        let log = await client.recentLog()
+        #expect(log.contains { $0.contains("dropped") && $0.contains("over the 1024 byte limit") }, "\(log)")
+        try await stop(client)
+    }
+
+    @Test func defaultLimitDropsALineOverEightMiB() async throws {
+        let arms = FakeEngine.helloOK + "\n" + #"""
+        status) head -c 9437184 /dev/zero | tr '\0' a; printf '\n'; printf '{"type":"status","request_id":"%s","version":"fake","full_disk_access":"denied","locations":[]}\n' "$id";;
+        """#
+        let fake = try FakeEngine(arms: arms)
+        defer { fake.cleanup() }
+        let client = fake.client()
+        try await hello(client)
+        let st = try await collect(try await client.status())
+        guard case .status(let s)? = st.first else { Issue.record("no status: \(st)"); return }
+        #expect(s.fullDiskAccess == "denied")
+        #expect(await client.recentLog().contains { $0.contains("9437184 bytes dropped") })
+        try await stop(client)
+    }
+}
+
+@Suite struct LineSplitterTests {
+    @Test func linesAcrossChunksAndCRLF() {
+        let s = LineSplitter(limit: 100)
+        #expect(s.feed(Data("on".utf8)) == [])
+        #expect(s.feed(Data("e\r\ntwo\nthr".utf8)) == [.line("one"), .line("two")])
+        #expect(s.feed(Data("ee\n".utf8)) == [.line("three")])
+        #expect(s.finish() == nil)
+        #expect(s.feed(Data("tail".utf8)) == [])
+        #expect(s.finish() == .line("tail"))
+    }
+
+    @Test func atTheLimitIsKeptOverItIsDropped() {
+        let s = LineSplitter(limit: 10)
+        #expect(s.feed(Data("0123456789\n0123456789A\nok\r\n".utf8)) ==
+                [.line("0123456789"), .dropped(size: 11, head: "0123456789A"), .line("ok")])
+        #expect(s.feed(Data("0123456789\r\n".utf8)) == [.line("0123456789")])
+    }
+
+    @Test func finishAppliesTheLimitAndStripsCR() {
+        let s = LineSplitter(limit: 10)
+        // limit + 1 bytes stay buffered (room for a CR), so finish must check.
+        #expect(s.feed(Data("0123456789A".utf8)) == [])
+        #expect(s.finish() == .dropped(size: 11, head: "0123456789A"))
+        #expect(s.feed(Data("0123456789\r".utf8)) == [])
+        #expect(s.finish() == .line("0123456789"))
+        #expect(s.feed(Data("\r".utf8)) == [])
+        #expect(s.finish() == nil)
+        #expect(s.feed(Data((String(repeating: "y", count: 30) + "\r").utf8)) == [])
+        #expect(s.finish() == .dropped(size: 30, head: String(repeating: "y", count: 30)))
+    }
+
+    @Test func skippedLineSizeIgnoresItsCR() {
+        let s = LineSplitter(limit: 10)
+        #expect(s.feed(Data(String(repeating: "z", count: 20).utf8)) == [])
+        #expect(s.feed(Data("\r".utf8)) == [])
+        #expect(s.feed(Data("\nok\n".utf8)) == [.dropped(size: 20, head: String(repeating: "z", count: 20)), .line("ok")])
+    }
+
+    @Test func overLongLineAcrossChunksIsSkippedToItsNewline() {
+        let s = LineSplitter(limit: 10)
+        #expect(s.feed(Data("abc".utf8)) == [])
+        #expect(s.feed(Data("defghijkl".utf8)) == [])
+        #expect(s.feed(Data("mnop\nnext\n".utf8)) == [.dropped(size: 16, head: "abcdefghijklmnop"), .line("next")])
+        #expect(s.finish() == nil)
+        #expect(s.feed(Data(String(repeating: "x", count: 20).utf8)) == [])
+        #expect(s.finish() == .dropped(size: 20, head: String(repeating: "x", count: 20)))
+    }
+
+    @Test func headIsCappedAndChunkingDoesNotMatter() {
+        var text = ""
+        for i in 0..<40 {
+            // Long lines above and below the head size, some ending in CRLF.
+            let long = i % 2 == 0 ? 300 + i : 70 + i
+            text += i % 7 == 3 || i % 5 == 1 ? String(repeating: "L", count: long) : "line \(i)"
+            text += i % 3 == 0 ? "\r\n" : "\n"
+        }
+        text += String(repeating: "T", count: 65) + "\r"
+        let data = Data(text.utf8)
+        let whole = LineSplitter(limit: 64)
+        let expected = whole.feed(data)
+        #expect(expected.count == 40)
+        #expect(expected.contains(.line("line 0")) && !expected.contains { if case .line(let l) = $0 { l.hasSuffix("\r") } else { false } })
+        for case .dropped(let size, let head) in expected {
+            #expect(head.utf8.count == min(size, LineSplitter.headBytes) && !head.hasSuffix("\r"))
+        }
+        let expectedTail = whole.finish()
+        #expect(expectedTail == .dropped(size: 65, head: String(repeating: "T", count: 65)))
+        for size in [1, 2, 3, 64, 65, 66, 1000] {
+            let s = LineSplitter(limit: 64)
+            var got: [LinePiece] = []
+            var i = 0
+            while i < data.count {
+                got += s.feed(data[i..<min(data.count, i + size)])
+                i += size
+            }
+            #expect(got == expected, "chunk size \(size)")
+            #expect(s.finish() == expectedTail, "chunk size \(size)")
+        }
     }
 }

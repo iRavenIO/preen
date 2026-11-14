@@ -1,0 +1,18 @@
+import Foundation
+
+/// What the screen models need from the engine. EngineClient is the real one;
+/// tests use a scripted stand-in.
+public protocol EngineService: Sendable {
+    var exits: AsyncStream<EngineExit> { get }
+    func hello() async throws -> HelloEvent
+    func scan(modules: [String]) async throws -> EngineCall
+    func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall
+    func execute(plan: String, dryRun: Bool) async throws -> EngineCall
+    func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall
+    func status() async throws -> EngineCall
+    func cancel(_ requestID: String) async throws
+    func recentLog() async -> [String]
+    func stop() async
+}
+
+extension EngineClient: EngineService {}

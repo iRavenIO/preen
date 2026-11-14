@@ -92,11 +92,34 @@ private func fill(_ line: String) -> String {
     #expect(p["session"] as? String == "s" && p["items"] as? [String] == ["a", "b"])
     #expect((p["confirmed"] as? [String: Bool]) == ["a": true])
     let e = try obj(.execute(plan: "p", dryRun: true))
-    #expect(e["plan"] as? String == "p" && e["dry_run"] as? Bool == true)
+    #expect(e["plan"] as? String == "p")
+    // A JSON boolean, not 1 or "true": checked on the text itself.
+    let dryText = String(decoding: try EngineRequest.execute(plan: "p", dryRun: true).encoded(id: "7"), as: UTF8.self)
+    let realText = String(decoding: try EngineRequest.execute(plan: "p", dryRun: false).encoded(id: "7"), as: UTF8.self)
+    #expect(dryText.contains(#""dry_run":true"#), "\(dryText)")
+    #expect(realText.contains(#""dry_run":false"#), "\(realText)")
     let i = try obj(.ignore(op: .add, module: "cleanup", path: "/x"))
     #expect(i["op"] as? String == "add" && i["module"] as? String == "cleanup" && i["path"] as? String == "/x")
     let c = try obj(.cancel(target: "2"))
     #expect(c["target"] as? String == "2")
     let s = try obj(.scan(modules: ["cleanup"]))
     #expect(s["modules"] as? [String] == ["cleanup"])
+}
+
+@Test func runDoneDecodesFreeSpaceAndError() throws {
+    let real = #"{"type":"run_done","request_id":"4","summary":{"deleted":1,"trashed":0,"skipped":0,"failed":1,"freed_bytes":4096,"trashed_bytes":0,"dry_run":false},"error":{"code":"io","message":"disk gone"},"free_before":{"raw":1000},"free_after":{"raw":5096}}"#
+    guard case .runDone(let r) = try EngineEvent.decode(line: Data(real.utf8)) else { Issue.record("not run_done"); return }
+    #expect(r.error == ErrorBody(code: "io", message: "disk gone"))
+    #expect(r.freeBefore == FreeBody(raw: 1000) && r.freeBefore?.withPurgeable == nil)
+    #expect(r.freeAfter?.raw == 5096 && r.freeAfter?.withPurgeable == nil)
+    #expect(EngineEvent.runDone(r).isTerminal)
+
+    let dry = #"{"type":"run_done","request_id":"5","summary":{"deleted":1,"dry_run":true}}"#
+    guard case .runDone(let d) = try EngineEvent.decode(line: Data(dry.utf8)) else { Issue.record("not run_done"); return }
+    #expect(d.error == nil && d.freeBefore == nil && d.freeAfter == nil && d.summary.dryRun)
+
+    // The scan's free space keeps its purgeable figure.
+    let scan = #"{"type":"scan_done","request_id":"2","session":"s","state":"finished","free":{"raw":1,"with_purgeable":2}}"#
+    guard case .scanDone(let s) = try EngineEvent.decode(line: Data(scan.utf8)) else { return }
+    #expect(s.free == FreeBody(raw: 1, withPurgeable: 2))
 }

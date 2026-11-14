@@ -31,12 +31,17 @@ public enum EngineError: Error, Sendable, Equatable {
 public struct EngineCall: Sendable {
     public let id: String
     public let events: AsyncThrowingStream<EngineEvent, Error>
+    public init(id: String, events: AsyncThrowingStream<EngineEvent, Error>) {
+        self.id = id; self.events = events
+    }
 }
 
 /// Talks to one `preen serve` process. The only process this client ever
 /// starts is the engine, from the URL it is given.
 public actor EngineClient {
     public static let logCapacity = 500
+    /// The longest line the client takes from the engine. A longer one is dropped.
+    public static let maxLineBytes = 8 << 20
 
     /// Reported once, when the engine process ends for any reason.
     public nonisolated let exits: AsyncStream<EngineExit>
@@ -45,6 +50,7 @@ public actor EngineClient {
 
     private let executable: URL
     private let grace: Duration
+    private let lineLimit: Int
     private let exitContinuation: AsyncStream<EngineExit>.Continuation
     private let logContinuation: AsyncStream<String>.Continuation
 
@@ -64,9 +70,11 @@ public actor EngineClient {
     /// - Parameters:
     ///   - executable: the engine binary. In the app this is `PreenKit.engineURL()`.
     ///   - grace: how long stop() waits after closing stdin before it terminates the engine.
-    public init(executable: URL, grace: Duration = .seconds(10)) {
+    ///   - lineLimit: the longest line taken from the engine, in bytes.
+    public init(executable: URL, grace: Duration = .seconds(10), lineLimit: Int = EngineClient.maxLineBytes) {
         self.executable = executable
         self.grace = grace
+        self.lineLimit = lineLimit
         (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self, bufferingPolicy: .bufferingNewest(1))
         (logLines, logContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(200))
     }
@@ -203,11 +211,22 @@ public actor EngineClient {
 
         let outHandle = outPipe.fileHandleForReading
         let errHandle = errPipe.fileHandleForReading
+        let limit = lineLimit
         let errTask = Task { [weak self] in
-            for await line in Self.lines(of: errHandle) { await self?.appendLog(line) }
+            for await piece in Self.lines(of: errHandle, limit: limit) {
+                switch piece {
+                case .line(let line): await self?.appendLog(line)
+                case .dropped(let size, _): await self?.appendLog("stderr line of \(size) bytes dropped: over the line limit")
+                }
+            }
         }
         monitor = Task { [weak self] in
-            for await line in Self.lines(of: outHandle) { await self?.receive(line) }
+            for await piece in Self.lines(of: outHandle, limit: limit) {
+                switch piece {
+                case .line(let line): await self?.receive(line)
+                case .dropped(let size, let head): await self?.dropped(size: size, head: head)
+                }
+            }
             await errTask.value
             var end: EngineExit?
             for await e in endStream { end = e; break }
@@ -216,9 +235,9 @@ public actor EngineClient {
     }
 
     /// Splits what a pipe delivers into lines as soon as they are complete.
-    private static func lines(of handle: FileHandle) -> AsyncStream<String> {
-        let (stream, cont) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .unbounded)
-        let splitter = LineSplitter()
+    private static func lines(of handle: FileHandle, limit: Int) -> AsyncStream<LinePiece> {
+        let (stream, cont) = AsyncStream.makeStream(of: LinePiece.self, bufferingPolicy: .unbounded)
+        let splitter = LineSplitter(limit: limit)
         handle.readabilityHandler = { fh in
             let data = fh.availableData
             if data.isEmpty {
@@ -227,7 +246,7 @@ public actor EngineClient {
                 cont.finish()
                 return
             }
-            for line in splitter.feed(data) { cont.yield(line) }
+            for piece in splitter.feed(data) { cont.yield(piece) }
         }
         return stream
     }
@@ -311,8 +330,18 @@ public actor EngineClient {
         }
         let id = event.requestID
         guard let c = streams[id] else {
-            if case .error(let e) = event {
+            if case .error(let e) = event, id.isEmpty {
+                // The engine could not tell which request it means, so any of
+                // them may wait for an answer that will not come.
                 appendLog("engine error without a request: \(e.code): \(e.message)")
+                let open = streams
+                streams = [:]
+                if !open.isEmpty { appendLog("ending \(open.count) open request(s) after that error") }
+                for (_, c) in open {
+                    c.finish(throwing: EngineError.badEvent("engine error without a request: \(e.code): \(e.message)"))
+                }
+            } else if case .error(let e) = event {
+                appendLog("engine error for unknown request \"\(id)\": \(e.code): \(e.message)")
             } else {
                 appendLog("event for unknown request \"\(id)\" dropped")
             }
@@ -325,6 +354,22 @@ public actor EngineClient {
         }
     }
 
+    /// An engine line over the limit was dropped. If its first bytes name a
+    /// request in flight, that request ends with an error: its answer is lost.
+    private func dropped(size: Int, head: String) {
+        appendLog("engine line of \(size) bytes dropped: over the \(lineLimit) byte limit")
+        guard let id = Self.requestID(inHead: head), let c = streams.removeValue(forKey: id) else { return }
+        c.finish(throwing: EngineError.badEvent("an engine line of \(size) bytes was over the limit"))
+    }
+
+    /// The request id from the start of a JSON line, if it is there.
+    static func requestID(inHead head: String) -> String? {
+        guard let r = head.range(of: #""request_id":""#) else { return nil }
+        let rest = head[r.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return nil }
+        return String(rest[..<end])
+    }
+
     private func appendLog(_ line: String) {
         ring.append(line)
         if ring.count > Self.logCapacity { ring.removeFirst(ring.count - Self.logCapacity) }
@@ -333,27 +378,100 @@ public actor EngineClient {
 }
 
 
-/// Collects bytes and hands out complete lines. Used from one handler at a time.
-private final class LineSplitter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer = Data()
+/// What the line splitter hands out.
+enum LinePiece: Sendable, Equatable {
+    case line(String)
+    /// A line longer than the limit. Only its size and first bytes are kept.
+    case dropped(size: Int, head: String)
+}
 
-    func feed(_ data: Data) -> [String] {
+/// Collects bytes and hands out complete lines. Used from one handler at a time.
+/// A line longer than `limit` bytes is not kept: its size and first bytes are
+/// reported and reading goes on after its newline.
+final class LineSplitter: @unchecked Sendable {
+    static let headBytes = 256
+
+    private let lock = NSLock()
+    private let limit: Int
+    private var buffer: [UInt8] = []
+    /// Where the next newline search starts; everything before it has none.
+    private var searchFrom = 0
+    /// True while the rest of an over-long line is being skipped.
+    private var skipping = false
+    private var skipped = 0
+    private var skippedHead: [UInt8] = []
+    private var skippedLast: UInt8?
+
+    init(limit: Int) { self.limit = max(1, limit) }
+
+    func feed(_ data: Data) -> [LinePiece] {
         lock.lock(); defer { lock.unlock() }
-        buffer.append(data)
-        var out: [String] = []
-        while let nl = buffer.firstIndex(of: 0x0A) {
-            var line = buffer[buffer.startIndex..<nl]
-            if line.last == 0x0D { line = line.dropLast() }
-            out.append(String(decoding: line, as: UTF8.self))
-            buffer = Data(buffer[buffer.index(after: nl)...])
+        var out: [LinePiece] = []
+        var chunk = data[...]
+        if skipping {
+            let nl = chunk.firstIndex(of: 0x0A)
+            let part = chunk[..<(nl ?? chunk.endIndex)]
+            skippedHead.append(contentsOf: part.prefix(Self.headBytes - skippedHead.count))
+            skipped += part.count
+            if let last = part.last { skippedLast = last }
+            guard let nl else { return out }
+            out.append(takeSkipped())
+            chunk = chunk[chunk.index(after: nl)...]
+        }
+        buffer.append(contentsOf: chunk)
+        var start = 0
+        while let nl = buffer[searchFrom...].firstIndex(of: 0x0A) {
+            var end = nl
+            if end > start, buffer[end - 1] == 0x0D { end -= 1 }
+            if end - start > limit {
+                let head = buffer[start..<min(end, start + Self.headBytes)]
+                out.append(.dropped(size: end - start, head: String(decoding: head, as: UTF8.self)))
+            } else {
+                out.append(.line(String(decoding: buffer[start..<end], as: UTF8.self)))
+            }
+            start = nl + 1
+            searchFrom = start
+        }
+        if buffer.count - start > limit + 1 {
+            // No newline yet and already too long, even if a CR ends it:
+            // keep only the head and skip to the next newline.
+            skipping = true
+            skipped = buffer.count - start
+            skippedHead = Array(buffer[start..<min(buffer.count, start + Self.headBytes)])
+            skippedLast = buffer.last
+            buffer = []
+            searchFrom = 0
+        } else {
+            // One copy of the unfinished rest per chunk, not per line.
+            if start > 0 { buffer.removeFirst(start) }
+            searchFrom = buffer.count
         }
         return out
     }
 
-    func finish() -> String? {
+    /// The skipped line as one piece, without a trailing CR, so its size is
+    /// the same however the bytes arrived. Leaves skip mode.
+    private func takeSkipped() -> LinePiece {
+        if skippedLast == 0x0D {
+            skipped -= 1
+            if skippedHead.count > skipped { skippedHead.removeLast() }
+        }
+        let piece = LinePiece.dropped(size: skipped, head: String(decoding: skippedHead, as: UTF8.self))
+        skipping = false; skipped = 0; skippedHead = []; skippedLast = nil
+        return piece
+    }
+
+    /// The unterminated last line, under the same rules as any other line.
+    func finish() -> LinePiece? {
         lock.lock(); defer { lock.unlock() }
-        defer { buffer = Data() }
-        return buffer.isEmpty ? nil : String(decoding: buffer, as: UTF8.self)
+        defer { buffer = []; searchFrom = 0 }
+        if skipping { return takeSkipped() }
+        var end = buffer.count
+        if end > 0, buffer[end - 1] == 0x0D { end -= 1 }
+        if end == 0 { return nil }
+        if end > limit {
+            return .dropped(size: end, head: String(decoding: buffer[0..<min(end, Self.headBytes)], as: UTF8.self))
+        }
+        return .line(String(decoding: buffer[0..<end], as: UTF8.self))
     }
 }
