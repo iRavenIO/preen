@@ -4,6 +4,9 @@ package engine
 
 import (
 	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -13,6 +16,7 @@ var (
 	hookMu      sync.Mutex
 	hookRunning = map[string]string{} // owner -> display name of the app that runs
 	hookFree    func() (int64, error) // nil: free space is not measured
+	hookExes    []string              // executables declared as running, absolute paths
 )
 
 // SetFreeForTest sets what the free space of the home volume reads, for every
@@ -49,6 +53,42 @@ func SetRunningForTest(running map[string]string) (restore func()) {
 		hookRunning = prev
 		hookMu.Unlock()
 	}
+}
+
+// SetRunningExesForTest declares which executables run, by absolute path, for
+// the question "does something run inside this folder". The default in a
+// test build is that nothing runs. It exists only in test builds. The
+// returned function puts the previous setting back.
+func SetRunningExesForTest(exes []string) (restore func()) {
+	hookMu.Lock()
+	prev := hookExes
+	hookExes = append([]string(nil), exes...)
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookExes = prev
+		hookMu.Unlock()
+	}
+}
+
+// runningInside answers whether a process runs from an executable inside dir
+// and under which name. In a test build it uses the declared executables and
+// never reads the real process list.
+func runningInside(dir string) (who string, running bool, err error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", false, fmt.Errorf("engine: %q is not an absolute clean path", dir)
+	}
+	hookMu.Lock()
+	exes := append([]string(nil), hookExes...)
+	hookMu.Unlock()
+	base := strings.ToLower(dir)
+	for _, e := range exes {
+		l := strings.ToLower(filepath.Clean(e))
+		if l == base || strings.HasPrefix(l, strings.TrimSuffix(base, "/")+"/") {
+			return filepath.Base(e), true, nil
+		}
+	}
+	return "", false, nil
 }
 
 func hookCheck() scanner.OwnerCheck {
