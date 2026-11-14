@@ -67,6 +67,10 @@ struct Sidebar: View {
                         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
                         .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
                             .fill(chosen ? Palette.chip : Color.clear))
+                        // A plain button only takes clicks where something is drawn: without
+                        // this, a click past the end of the title (the row's centre for a
+                        // short title) fell through and the row never opened.
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(chosen ? .isSelected : [])
