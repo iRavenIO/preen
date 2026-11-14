@@ -11,8 +11,11 @@ reports and sends what you select.
 ## Status
 
 Part 1 is done: the engine and the command line, with the Cleanup module. Part 2 adds the
-window app for Cleanup. The Developer, Virtual Machines and AI Models modules are next
-(part 3); the root helper for system folders and the menu bar app come later. The design is in
+window app. Part 3 adds the Developer, Virtual Machines and AI Models modules: Xcode data,
+simulators and their runtimes, package caches, project build folders in the folders you name,
+virtual machine disks and local AI models. Some of these are removed by their own tool's command
+(`xcrun simctl`, `go clean`, `ollama rm`), never by deleting their files. The uninstaller, the
+root helper for system folders and the menu bar app come later. The design is in
 `docs/design/`, the plans in `docs/plans/`, and pictures of every window screen in
 `docs/screens/`.
 
@@ -68,6 +71,8 @@ preen ignore add ~/Library/Caches/keep-me   # never offer this path again
 preen ignore list                # also: preen ignore remove PATH
 preen log -n 20                  # the last 20 lines of the operations log
 preen doctor                     # versions, Full Disk Access, readable folders
+preen scan --module developer    # also virtual-machines, ai-models, or all
+preen roots add ~/Sites          # where to look for project build folders
 preen serve                      # JSON lines on stdin and stdout, for the app
 ```
 

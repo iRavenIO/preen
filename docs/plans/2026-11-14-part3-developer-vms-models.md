@@ -3,7 +3,17 @@
 Date: 2026-11-14
 Design: [../design/2026-11-14-part3-developer-vms-models.md](../design/2026-11-14-part3-developer-vms-models.md),
 and foundation sections 5 to 9 and 17
-Status: plan, nothing built
+Status: built (2026-11-14), steps 1 to 8 committed
+
+Real-machine check (reference Mac, ad hoc build, read-only scans and dry runs only): the command
+line scans all three modules (simulator runtimes 30.1 GB by the tool's own size, Go module cache
+2.2 GB through its command, Docker disk 8.0 GB, Ollama models 7.6 GB and 274 MB matching `ollama
+list`); a Developer dry run passes every plan and executor check, including the real `go env`
+locate, and would free 32.8 GB; never-auto items are refused without their own yes. In the window,
+Developer was scanned, reviewed and dry-run end to end. Two bugs were found this way and fixed:
+Colima's settings folders were offered as machines, and the sidebar rows took clicks only on
+their titles. No owner command has run for real yet; that needs the owner's yes, and the open
+points of step 8 below stay open until then.
 
 ## Outcome
 
