@@ -3,8 +3,11 @@
 package memory
 
 import (
+	"context"
 	"errors"
+	"io/fs"
 	"sync"
+	"time"
 )
 
 var (
@@ -16,6 +19,8 @@ var (
 	selfStub   *self
 	inspStub   func(pid int) (Process, bool, error)
 	askStub    func(t QuitTarget, force bool) (bool, error)
+	statStub   func(path string) (fileMeta, error)
+	purgeStub  func(ctx context.Context) (int, string, error)
 )
 
 // In a test build none of the real readers is ever called. With no stub set,
@@ -197,4 +202,58 @@ func SetRequestQuitForTest(f func(t QuitTarget, force bool) (bool, error)) (rest
 	askStub = f
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); askStub = prev; seamMu.Unlock() }
+}
+
+// statNoFollow and runPurge fail closed with no stub: no file can be looked
+// at, so purge is never trusted, and nothing is ever run.
+
+func statNoFollow(path string) (fileMeta, error) {
+	seamMu.Lock()
+	f := statStub
+	seamMu.Unlock()
+	if f == nil {
+		return fileMeta{}, errors.New("memory: no file lookup in a test build")
+	}
+	return f(path)
+}
+
+func runPurge(ctx context.Context) (int, string, error) {
+	seamMu.Lock()
+	f := purgeStub
+	seamMu.Unlock()
+	if f == nil {
+		return -1, "", errors.New("memory: no command run in a test build")
+	}
+	return f(ctx)
+}
+
+// SetFileMetaForTest sets the lookup of one path without following links:
+// its mode (fs.ModeSymlink for a link) and its owner.
+func SetFileMetaForTest(f func(path string) (mode fs.FileMode, uid uint32, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := statStub
+	statStub = func(path string) (fileMeta, error) {
+		m, u, err := f(path)
+		return fileMeta{Mode: m, UID: u}, err
+	}
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); statStub = prev; seamMu.Unlock() }
+}
+
+// SetPurgeForTest sets the run of the command: its exit status, the end of its
+// stderr and an error. No test build ever runs a real command.
+func SetPurgeForTest(f func(ctx context.Context) (exit int, stderrTail string, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := purgeStub
+	purgeStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); purgeStub = prev; seamMu.Unlock() }
+}
+
+// SetFreePauseForTest sets how long Free waits after the command before it
+// reads the figures again.
+func SetFreePauseForTest(d time.Duration) (restore func()) {
+	prev := freePause
+	freePause = d
+	return func() { freePause = prev }
 }
