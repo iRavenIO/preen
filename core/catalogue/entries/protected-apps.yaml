@@ -1,0 +1,31 @@
+# Apps whose bundle and parts are never-auto: password managers, VPN clients and
+# security tools. Compared by bundle id, ignoring case.
+protected:
+  - {id: com.1password.1password, kind: password-manager}
+  - {id: com.agilebits.onepassword7, kind: password-manager}
+  - {id: com.bitwarden.desktop, kind: password-manager}
+  - {id: org.keepassxc.keepassxc, kind: password-manager}
+  - {id: com.lastpass.lastpass, kind: password-manager}
+  - {id: com.dashlane.dashlanephonefinal, kind: password-manager}
+  - {id: ch.protonvpn.mac, kind: vpn}
+  - {id: com.nordvpn.macos, kind: vpn}
+  - {id: com.expressvpn.ExpressVPN, kind: vpn}
+  - {id: net.mullvad.vpn, kind: vpn}
+  - {id: com.wireguard.macos, kind: vpn}
+  - {id: net.tunnelblick.tunnelblick, kind: vpn}
+  - {id: com.tailscale.ipn.macos, kind: vpn}
+  - {id: com.cisco.anyconnect.gui, kind: vpn}
+  - {id: com.cisco.secureclient.gui, kind: vpn}
+  - {id: at.obdev.LittleSnitchConfiguration, kind: security}
+  - {id: com.objective-see.lulu.app, kind: security}
+
+# Ids that are never offered as leftovers: exact ids, and prefixes that end in
+# a dot. Command line tools and system services keep data under these names
+# without an app bundle.
+never_leftover:
+  ids:
+    - org.swift.swiftpm
+  prefixes:
+    - com.apple.
+    - homebrew.mxcl.
+    - org.swift.

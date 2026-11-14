@@ -1,0 +1,41 @@
+# The places inside the home where an app keeps files, searched one level deep.
+# Each row says which part the files are and which names carry the app's id.
+# The matching rules are code, not data. Preferences is not here on purpose.
+# leftovers is false where Cleanup already offers every entry.
+locations:
+  - location: ~/Library/Application Support
+    part: support
+    forms: [{form: id}, {form: name}]
+    leftovers: true
+  - location: ~/Library/Caches
+    part: caches
+    forms: [{form: id}]
+    leftovers: false
+  - location: ~/Library/Containers
+    part: container
+    forms: [{form: id}, {form: container-metadata}]
+    leftovers: true
+  - location: ~/Library/Application Scripts
+    part: scripts
+    forms: [{form: id}]
+    leftovers: true
+  - location: ~/Library/Saved Application State
+    part: saved-state
+    forms: [{form: id-suffix, suffix: .savedState}]
+    leftovers: true
+  - location: ~/Library/Logs
+    part: logs
+    forms: [{form: id}, {form: name}]
+    leftovers: false
+  - location: ~/Library/HTTPStorages
+    part: web-data
+    forms: [{form: id}, {form: id-suffix, suffix: .binarycookies}]
+    leftovers: true
+  - location: ~/Library/WebKit
+    part: web-data
+    forms: [{form: id}]
+    leftovers: true
+  - location: ~/Library/LaunchAgents
+    part: launch-agent
+    forms: [{form: id-suffix, suffix: .plist}, {form: id-dot-plist-prefix}]
+    leftovers: true

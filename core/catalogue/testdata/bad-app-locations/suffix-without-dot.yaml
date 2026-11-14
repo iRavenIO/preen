@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Saved Application State
+    part: saved-state
+    forms: [{form: id-suffix, suffix: savedState}]

@@ -1,0 +1,63 @@
+//go:build preentest
+
+package catalogue
+
+import (
+	"testing"
+
+	"gitlab.com/koushamad/preen/core/paths"
+)
+
+func TestDefaultLoadsAppTables(t *testing.T) {
+	t.Cleanup(paths.SetRootForTest(t.TempDir()))
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, m := range c.AllModules() {
+		if m.ID != "applications" {
+			continue
+		}
+		found = true
+		if m.Ready || c.ModuleReady("applications") {
+			t.Error("applications is ready")
+		}
+		if len(m.Groups) != 2 || m.Groups[0].ID != "installed-apps" || m.Groups[1].ID != "leftovers" {
+			t.Errorf("groups %+v", m.Groups)
+		}
+		if m.Title == "" || m.Summary == "" {
+			t.Error("applications has no title or summary")
+		}
+	}
+	if !found {
+		t.Fatal("applications is not described")
+	}
+	for _, m := range c.Modules() {
+		if m.ID == "applications" {
+			t.Error("applications is offered")
+		}
+	}
+	locs := c.AppLocations()
+	if len(locs) != 9 {
+		t.Fatalf("got %d locations", len(locs))
+	}
+	for _, l := range locs {
+		if l.Part == "preferences" || l.Location == "~/Library/Preferences" {
+			t.Errorf("Preferences is in the table: %+v", l)
+		}
+		// Caches and Logs stay with Cleanup.
+		if (l.Part == "caches" || l.Part == "logs") == l.Leftovers {
+			t.Errorf("leftovers flag of %s is %v", l.Location, l.Leftovers)
+		}
+	}
+	if !c.NeverLeftover("com.apple.Safari") || c.NeverLeftover("com.example.app") {
+		t.Error("never-leftover list")
+	}
+	if k, ok := c.ProtectedApp("com.1password.1password"); !ok || k != "password-manager" {
+		t.Errorf("1password: %q %v", k, ok)
+	}
+	if _, ok := c.ProtectedApp("com.apple.Safari"); ok {
+		t.Error("Safari is protected")
+	}
+}
