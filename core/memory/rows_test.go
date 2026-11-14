@@ -11,6 +11,9 @@ func p(pid int, exe string, mb uint64) Process {
 }
 
 func testEnv(ids map[string]string, kinds map[int][2]bool, s self) env {
+	if s.UID == 0 && s.EUID == 0 {
+		s.UID, s.EUID = 501, 501 // the processes of p() belong to 501
+	}
 	return env{
 		bundleID: func(path string) string { return ids[path] },
 		appKind: func(pid int) (bool, bool) {
@@ -118,12 +121,12 @@ func TestEmptyProcessList(t *testing.T) {
 func TestNeverListIsCaseInsensitive(t *testing.T) {
 	for _, id := range []string{"com.apple.finder", "COM.APPLE.FINDER", "com.apple.Dock", "com.apple.loginwindow",
 		"com.apple.windowserver", "com.apple.SystemUIServer", "com.apple.controlcenter",
-		"com.apple.NotificationCenterUI", "com.apple.spotlight", "com.apple.windowmanager"} {
+		"com.apple.NotificationCenterUI", "com.apple.spotlight", "com.apple.windowmanager", "DEV.KOUSHAMAD.PREEN"} {
 		if !onNeverList(id) {
 			t.Errorf("%s not on the list", id)
 		}
 	}
-	if len(neverQuit) != 9 {
+	if len(neverQuit) != 10 {
 		t.Errorf("never list has %d entries", len(neverQuit))
 	}
 	for _, id := range []string{"", "com.apple.finder.extra", "com.apple.Safari"} {
@@ -204,7 +207,7 @@ func TestMainProcessIsNotANestedHelper(t *testing.T) {
 		p(5, "/Applications/Fox.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container", 10),
 		p(9, "/Applications/Fox.app/Contents/MacOS/fox", 10),
 	}
-	e := testEnv(nil, map[int][2]bool{5: {false, true}, 9: {true, true}}, self{PID: 1})
+	e := testEnv(map[string]string{"/Applications/Fox.app": "org.example.fox"}, map[int][2]bool{5: {false, true}, 9: {true, true}}, self{PID: 1})
 	rows := buildRows(procs, 1<<30, e)
 	if !rows[0].Quittable {
 		t.Errorf("row = %+v", rows[0])

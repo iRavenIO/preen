@@ -44,7 +44,7 @@ func Take(ctx context.Context) (*Snapshot, error) {
 	if unread < 0 {
 		return nil, errors.New("memory: bad unread count")
 	}
-	pid, ppid, exe, err := selfIdentity()
+	me, err := selfIdentity()
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func Take(ctx context.Context) (*Snapshot, error) {
 			return id
 		},
 		appKind: appKind,
-		self:    self{PID: pid, PPID: ppid, Exe: exe},
+		self:    me,
 	}
 	rows := buildRows(procs, stats.Installed, e)
 	if rows == nil {
@@ -72,11 +72,13 @@ func Take(ctx context.Context) (*Snapshot, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, err
 	}
-	return &Snapshot{
+	snap := &Snapshot{
 		ID:     hex.EncodeToString(b[:]),
 		Taken:  time.Now(),
 		Stats:  stats,
 		Rows:   rows,
 		Unread: unread,
-	}, nil
+	}
+	Keep(snap)
+	return snap, nil
 }

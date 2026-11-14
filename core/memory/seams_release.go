@@ -148,6 +148,65 @@ static int preen_app_kind(int pid) {
 		return a.activationPolicy == NSApplicationActivationPolicyRegular ? 1 : 0;
 	}
 }
+
+// preen_ppid stores the parent pid of pid, read with sysctl, which gives it
+// for the process of any user. It returns 0 on success, else errno.
+static int preen_ppid(int pid, int *ppid) {
+	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+	struct kinfo_proc kp;
+	size_t len = sizeof kp;
+	memset(&kp, 0, sizeof kp);
+	errno = 0;
+	if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) {
+		return errno != 0 ? errno : EINVAL;
+	}
+	if (len < sizeof kp || kp.kp_proc.p_pid != pid) {
+		return ESRCH;
+	}
+	*ppid = (int)kp.kp_eproc.e_ppid;
+	return 0;
+}
+
+// preen_ask_quit asks the running application with pid to quit, the way the
+// Dock's Quit does, or with force the way Force Quit does. Right before the
+// request it checks that the application the system names is the process
+// that was checked: the same pid, the same bundle and executable paths, and,
+// when the system gives a launch date, a launch date within two seconds of
+// the kernel start time (sec, usec). It returns 1 when the system took the
+// request, 0 when it did not (which includes there being no such
+// application), and 2 when the application is not the one described. This is
+// the only place in Preen that ends another program, and it uses nothing but
+// this request of AppKit.
+static int preen_ask_quit(int pid, int force, const char *bundle, const char *exe, int64_t sec, int64_t usec) {
+	@autoreleasepool {
+		NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
+		if (a == nil || a.terminated) {
+			return 0;
+		}
+		if (a.processIdentifier != (pid_t)pid) {
+			return 2;
+		}
+		NSURL *bu = a.bundleURL;
+		NSURL *eu = a.executableURL;
+		if (bu == nil || eu == nil || bu.path == nil || eu.path == nil) {
+			return 2;
+		}
+		if (strcmp([bu.path fileSystemRepresentation], bundle) != 0 ||
+		    strcmp([eu.path fileSystemRepresentation], exe) != 0) {
+			return 2;
+		}
+		NSDate *launched = a.launchDate;
+		if (launched != nil) {
+			double want = (double)sec + (double)usec / 1e6;
+			double got = [launched timeIntervalSince1970];
+			if (got - want > 2.0 || want - got > 2.0) {
+				return 2;
+			}
+		}
+		BOOL ok = force ? [a forceTerminate] : [a terminate];
+		return ok ? 1 : 0;
+	}
+}
 */
 import "C"
 
@@ -284,15 +343,107 @@ func appKind(pid int) (regular, known bool) {
 	return false, false
 }
 
-// selfIdentity returns the engine's own pid, its parent's pid and the
-// resolved path of its executable.
-func selfIdentity() (pid, ppid int, exe string, err error) {
-	exe, err = os.Executable()
+// parentOf gives the parent pid of any process, whoever owns it.
+func parentOf(pid int) (int, error) {
+	var pp C.int
+	if rc := C.preen_ppid(C.int(pid), &pp); rc != 0 {
+		return 0, fmt.Errorf("memory: parent of %d: %w", pid, syscall.Errno(rc))
+	}
+	return int(pp), nil
+}
+
+// programOf gives the path of the program of a process, or "" when it cannot
+// be read, as it often cannot for the processes of root.
+func programOf(pid int) string {
+	buf := make([]byte, pathMax)
+	var e C.int
+	l := int(C.preen_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+	if l <= 0 {
+		return ""
+	}
+	return filepath.Clean(string(buf[:l]))
+}
+
+// selfIdentity returns what the engine knows about itself: its pid, its
+// parent's pid, the resolved path of its executable, its users and its whole
+// parent chain up to pid 1. A chain that cannot be read in full is marked so
+// and nothing is then quittable.
+func selfIdentity() (self, error) {
+	exe, err := os.Executable()
 	if err != nil {
-		return 0, 0, "", err
+		return self{}, err
 	}
 	if r, rerr := filepath.EvalSymlinks(exe); rerr == nil {
 		exe = r
 	}
-	return os.Getpid(), os.Getppid(), filepath.Clean(exe), nil
+	s := self{
+		PID:  os.Getpid(),
+		PPID: os.Getppid(),
+		Exe:  filepath.Clean(exe),
+		UID:  uint32(os.Getuid()),
+		EUID: uint32(os.Geteuid()),
+	}
+	chain, ok := walkAncestors(s.PPID, parentOf, programOf)
+	s.Ancestors, s.AncestorsUnreadable = chain, !ok
+	return s, nil
+}
+
+// inspectPID reads the start time, the user and the executable of pid as they
+// are now. ok is false when there is no such process, or only a zombie.
+func inspectPID(pid int) (p Process, ok bool, err error) {
+	var uid C.uint
+	var zombie C.int
+	var sec, usec C.int64_t
+	if rc := C.preen_info(C.int(pid), &uid, &zombie, &sec, &usec); rc != 0 {
+		if syscall.Errno(rc) == syscall.ESRCH {
+			return Process{}, false, nil
+		}
+		return Process{}, false, fmt.Errorf("memory: process %d: %w", pid, syscall.Errno(rc))
+	}
+	if zombie != 0 {
+		return Process{}, false, nil
+	}
+	buf := make([]byte, pathMax)
+	var e C.int
+	l := int(C.preen_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
+	if l <= 0 {
+		if syscall.Errno(e) == syscall.ESRCH {
+			return Process{}, false, nil
+		}
+		return Process{}, false, fmt.Errorf("memory: process %d: %w", pid, syscall.Errno(e))
+	}
+	return Process{
+		PID:   pid,
+		Start: time.Unix(int64(sec), int64(usec)*1000),
+		UID:   uint32(uid),
+		Exe:   filepath.Clean(string(buf[:l])),
+	}, true, nil
+}
+
+// requestQuit asks the app of the main process t.PID to quit, or with force
+// to be force quit. sent is false when the system took no request, for
+// example because it knows no application with that pid. When the system's
+// application is not the one described by t the request is not made and the
+// error is ErrNotSame.
+func requestQuit(t QuitTarget, force bool) (sent bool, err error) {
+	if t.PID <= 1 {
+		return false, fmt.Errorf("memory: refusing to ask process %d", t.PID)
+	}
+	f := 0
+	if force {
+		f = 1
+	}
+	bp := C.CString(t.BundlePath)
+	defer C.free(unsafe.Pointer(bp))
+	ep := C.CString(t.Exe)
+	defer C.free(unsafe.Pointer(ep))
+	sec := t.Start.Unix()
+	usec := int64(t.Start.Nanosecond() / 1000)
+	switch C.preen_ask_quit(C.int(t.PID), C.int(f), bp, ep, C.int64_t(sec), C.int64_t(usec)) {
+	case 1:
+		return true, nil
+	case 2:
+		return false, ErrNotSame
+	}
+	return false, nil
 }

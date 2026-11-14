@@ -14,6 +14,8 @@ var (
 	idStub     func(path string) string
 	kindStub   func(pid int) (regular, known bool)
 	selfStub   *self
+	inspStub   func(pid int) (Process, bool, error)
+	askStub    func(t QuitTarget, force bool) (bool, error)
 )
 
 // In a test build none of the real readers is ever called. With no stub set,
@@ -61,14 +63,39 @@ func appKind(pid int) (regular, known bool) {
 	return f(pid)
 }
 
-func selfIdentity() (pid, ppid int, exe string, err error) {
+func selfIdentity() (self, error) {
 	seamMu.Lock()
 	s := selfStub
 	seamMu.Unlock()
 	if s == nil {
-		return 0, 0, "", errors.New("memory: no own identity in a test build")
+		return self{}, errors.New("memory: no own identity in a test build")
 	}
-	return s.PID, s.PPID, s.Exe, nil
+	c := *s
+	c.Ancestors = append([]Ancestor(nil), s.Ancestors...)
+	return c, nil
+}
+
+// inspectPID and requestQuit fail closed with no stub: nothing can be read
+// and nothing is ever asked to quit.
+
+func inspectPID(pid int) (Process, bool, error) {
+	seamMu.Lock()
+	f := inspStub
+	seamMu.Unlock()
+	if f == nil {
+		return Process{}, false, errors.New("memory: no process inspection in a test build")
+	}
+	return f(pid)
+}
+
+func requestQuit(t QuitTarget, force bool) (bool, error) {
+	seamMu.Lock()
+	f := askStub
+	seamMu.Unlock()
+	if f == nil {
+		return false, errors.New("memory: no quit request in a test build")
+	}
+	return f(t, force)
 }
 
 // SetKernelForTest sets the kernel figures. It exists only in test builds.
@@ -110,11 +137,64 @@ func SetAppKindForTest(f func(pid int) (regular, known bool)) (restore func()) {
 }
 
 // SetSelfForTest sets the engine's own pid, its parent's pid and the path of
-// its executable.
+// its executable. The engine runs as user 501, its only ancestor is its
+// parent, and the chain is readable; change that with SetUserForTest and
+// SetAncestorsForTest.
 func SetSelfForTest(pid, ppid int, exe string) (restore func()) {
 	seamMu.Lock()
 	prev := selfStub
-	selfStub = &self{PID: pid, PPID: ppid, Exe: exe}
+	s := &self{PID: pid, PPID: ppid, Exe: exe, UID: 501, EUID: 501}
+	if ppid > 0 {
+		s.Ancestors = []Ancestor{{PID: ppid}}
+	}
+	selfStub = s
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); selfStub = prev; seamMu.Unlock() }
+}
+
+func editSelf(f func(*self)) (restore func()) {
+	seamMu.Lock()
+	prev := selfStub
+	var s self
+	if prev != nil {
+		s = *prev
+	}
+	f(&s)
+	selfStub = &s
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); selfStub = prev; seamMu.Unlock() }
+}
+
+// SetUserForTest sets the real and the effective user of the engine.
+func SetUserForTest(uid, euid uint32) (restore func()) {
+	return editSelf(func(s *self) { s.UID, s.EUID = uid, euid })
+}
+
+// SetAncestorsForTest sets the engine's parent chain, nearest first, and
+// whether it could be read in full.
+func SetAncestorsForTest(chain []Ancestor, readable bool) (restore func()) {
+	return editSelf(func(s *self) {
+		s.Ancestors = append([]Ancestor(nil), chain...)
+		s.AncestorsUnreadable = !readable
+	})
+}
+
+// SetInspectForTest sets the lookup of one process by pid: its start time,
+// user and executable as they are now, and whether it exists.
+func SetInspectForTest(f func(pid int) (Process, bool, error)) (restore func()) {
+	seamMu.Lock()
+	prev := inspStub
+	inspStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); inspStub = prev; seamMu.Unlock() }
+}
+
+// SetRequestQuitForTest sets the request to quit. No test build ever asks a
+// real process.
+func SetRequestQuitForTest(f func(t QuitTarget, force bool) (bool, error)) (restore func()) {
+	seamMu.Lock()
+	prev := askStub
+	askStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); askStub = prev; seamMu.Unlock() }
 }

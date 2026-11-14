@@ -2,6 +2,7 @@ package records
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -570,5 +571,134 @@ func TestLogLinesWrittenBeforeCommandFieldsStillRead(t *testing.T) {
 	got := readAll(t, s)
 	if len(got) != 2 || got[0].Path != "/p/old" || got[0].Bytes != 5 || got[0].Binary != "" || got[0].Exit != nil {
 		t.Errorf("%+v", got)
+	}
+}
+
+func quitRec(state QuitState) QuitRecord {
+	return QuitRecord{
+		Time: time.Date(2026, 11, 14, 9, 30, 0, 0, time.UTC),
+		Name: "Notes", BundleID: "com.example.notes", PID: 412, Force: true,
+		State: state, Reason: "why", Detail: "detail",
+	}
+}
+
+func TestQuitLine(t *testing.T) {
+	s, dir := open(t)
+	if err := s.Append(rec(Deleted, "/p/0")); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []QuitState{QuitAsked, QuitDone, QuitStillRunning, QuitGone, QuitRefused, QuitFailed} {
+		if err := s.AppendQuit(quitRec(st)); err != nil {
+			t.Fatalf("%s: %v", st, err)
+		}
+	}
+	if err := s.AppendRun(Run{Plan: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	// A zero time is set to now.
+	q := quitRec(QuitDone)
+	q.Time = time.Time{}
+	if err := s.AppendQuit(q); err != nil {
+		t.Fatal(err)
+	}
+
+	var entries []Entry
+	if err := s.ReadEntries(func(e Entry) error { entries = append(entries, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 9 || entries[0].Quit != nil || entries[0].Run != nil || entries[7].Run == nil {
+		t.Fatalf("entries = %+v", entries)
+	}
+	got := entries[2].Quit
+	if got == nil || got.Kind != "quit" || got.Name != "Notes" || got.BundleID != "com.example.notes" ||
+		got.PID != 412 || !got.Force || got.State != QuitDone || got.Reason != "why" || got.Detail != "detail" ||
+		!got.Time.Equal(time.Date(2026, 11, 14, 9, 30, 0, 0, time.UTC)) {
+		t.Errorf("quit = %+v", got)
+	}
+	if z := entries[8].Quit; z == nil || z.Time.IsZero() || time.Since(z.Time) > time.Minute {
+		t.Errorf("time not set: %+v", z)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	want := `{"time":"2026-11-14T09:30:00Z","kind":"quit","name":"Notes","bundle_id":"com.example.notes","pid":412,"force":true,"state":"quit","reason":"why","detail":"detail"}`
+	if lines[2] != want {
+		t.Errorf("line = %s\nwant   %s", lines[2], want)
+	}
+	if strings.Contains(lines[0], `"kind"`) {
+		t.Errorf("item line changed: %s", lines[0])
+	}
+
+	// An entry marshals the way it is stored.
+	b, err := json.Marshal(entries[2])
+	if err != nil || string(b) != want {
+		t.Errorf("entry JSON = %s, %v", b, err)
+	}
+
+	// The line written before a request has its own state.
+	if a := entries[1].Quit; a == nil || a.State != QuitAsked {
+		t.Errorf("asked line = %+v", a)
+	}
+
+	// ReadLog passes over quit lines and run lines.
+	if recs := readAll(t, s); len(recs) != 1 || recs[0].Path != "/p/0" {
+		t.Errorf("ReadLog = %+v", recs)
+	}
+}
+
+func TestAppendQuitRefusesBadInput(t *testing.T) {
+	s, dir := open(t)
+	for name, mod := range map[string]func(*QuitRecord){
+		"unknown state": func(q *QuitRecord) { q.State = "exploded" },
+		"empty state":   func(q *QuitRecord) { q.State = "" },
+		"empty name":    func(q *QuitRecord) { q.Name = "" },
+	} {
+		q := quitRec(QuitDone)
+		mod(&q)
+		if err := s.AppendQuit(q); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "operations.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused line created the log: %v", err)
+	}
+}
+
+func TestQuitLineDamagedOnDisk(t *testing.T) {
+	for name, line := range map[string]string{
+		"unknown state": `{"time":"2026-11-14T09:30:00Z","kind":"quit","name":"N","state":"exploded"}`,
+		"no name":       `{"time":"2026-11-14T09:30:00Z","kind":"quit","name":"","state":"quit"}`,
+		"bad type":      `{"time":"2026-11-14T09:30:00Z","kind":"quit","name":"N","state":"quit","pid":"x"}`,
+	} {
+		s, dir := open(t)
+		os.WriteFile(filepath.Join(dir, "operations.jsonl"), []byte(line+"\n"), 0o600)
+		if err := s.ReadEntries(func(Entry) error { return nil }); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: err = %v, want ErrDamaged", name, err)
+		}
+	}
+}
+
+func TestQuitLinesAmongOthersKeepOrder(t *testing.T) {
+	s, _ := open(t)
+	s.Append(rec(Deleted, "/a"))
+	s.AppendQuit(quitRec(QuitGone))
+	s.Append(rec(Failed, "/b"))
+	var kinds []string
+	s.ReadEntries(func(e Entry) error {
+		switch {
+		case e.Quit != nil:
+			kinds = append(kinds, "quit")
+		case e.Run != nil:
+			kinds = append(kinds, "run")
+		default:
+			kinds = append(kinds, e.Record.Path)
+		}
+		return nil
+	})
+	if strings.Join(kinds, ",") != "/a,quit,/b" {
+		t.Errorf("order = %v", kinds)
 	}
 }

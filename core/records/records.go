@@ -341,16 +341,62 @@ type Run struct {
 	FreeAfter    *int64    `json:"free_space_after,omitempty"`
 }
 
-// Entry is one line of the log: an item record, or a run line when Run is set.
+// kindQuit marks the line of one quit of an app.
+const kindQuit = "quit"
+
+// QuitState is the outcome of one request to quit an app.
+type QuitState string
+
+const (
+	// QuitAsked is written before the request is made, so that a request
+	// that ends the engine too, or an engine that dies while it waits,
+	// still leaves a trace. The outcome follows as a second line.
+	QuitAsked        QuitState = "asked"
+	QuitDone         QuitState = "quit"
+	QuitStillRunning QuitState = "still-running"
+	QuitGone         QuitState = "gone"
+	QuitRefused      QuitState = "refused"
+	QuitFailed       QuitState = "failed"
+)
+
+func (s QuitState) valid() bool {
+	switch s {
+	case QuitAsked, QuitDone, QuitStillRunning, QuitGone, QuitRefused, QuitFailed:
+		return true
+	}
+	return false
+}
+
+// QuitRecord is the line written for one quit of an app: what was asked, of
+// which app, and what came of it. Force is set for a Force Quit. PID is the
+// app's main process, or 0 when the row had none.
+type QuitRecord struct {
+	Time     time.Time `json:"time"`
+	Kind     string    `json:"kind"`
+	Name     string    `json:"name"`
+	BundleID string    `json:"bundle_id"`
+	PID      int       `json:"pid"`
+	Force    bool      `json:"force"`
+	State    QuitState `json:"state"`
+	Reason   string    `json:"reason"`
+	Detail   string    `json:"detail"`
+}
+
+// Entry is one line of the log: an item record, a run line when Run is set,
+// or a quit line when Quit is set.
 type Entry struct {
 	Record Record
 	Run    *Run
+	Quit   *QuitRecord
 }
 
 // MarshalJSON writes the line the way it is stored.
 func (e Entry) MarshalJSON() ([]byte, error) {
 	if e.Run != nil {
 		return json.Marshal(e.Run)
+	}
+	if e.Quit != nil {
+		return json.Marshal(e.Quit)
 	}
 	return json.Marshal(e.Record)
 }
@@ -381,6 +427,22 @@ func (s *Store) AppendRun(r Run) error {
 	return s.appendLine(r)
 }
 
+// AppendQuit adds the line of one quit. A zero Time is set to now. An unknown
+// state or an empty name is refused and nothing is written.
+func (s *Store) AppendQuit(q QuitRecord) error {
+	if !q.State.valid() {
+		return fmt.Errorf("records: unknown quit state %q", q.State)
+	}
+	if q.Name == "" {
+		return errors.New("records: quit without a name")
+	}
+	q.Kind = kindQuit
+	if q.Time.IsZero() {
+		q.Time = time.Now().UTC()
+	}
+	return s.appendLine(q)
+}
+
 func (s *Store) appendLine(v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
@@ -409,18 +471,18 @@ func (s *Store) appendLine(v any) error {
 }
 
 // ReadLog calls fn for each item record, oldest first, and passes over run
-// lines. A line that cannot be read stops the walk with ErrDamaged and the
+// and quit lines. A line that cannot be read stops the walk with ErrDamaged and the
 // line number. An error from fn stops it and is returned as is.
 func (s *Store) ReadLog(fn func(Record) error) error {
 	return s.ReadEntries(func(e Entry) error {
-		if e.Run != nil {
+		if e.Run != nil || e.Quit != nil {
 			return nil
 		}
 		return fn(e.Record)
 	})
 }
 
-// ReadEntries is ReadLog with the run lines included.
+// ReadEntries is ReadLog with the run and quit lines included.
 func (s *Store) ReadEntries(fn func(Entry) error) error {
 	f, err := os.Open(filepath.Join(s.dir, logName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -454,6 +516,17 @@ func (s *Store) ReadEntries(fn func(Entry) error) error {
 				e.Run = new(Run)
 				if jerr := json.Unmarshal(line, e.Run); jerr != nil {
 					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+			case kindQuit:
+				e.Quit = new(QuitRecord)
+				if jerr := json.Unmarshal(line, e.Quit); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+				if !e.Quit.State.valid() {
+					return s.damaged(logName, "line %d: unknown quit state %q", n, e.Quit.State)
+				}
+				if e.Quit.Name == "" {
+					return s.damaged(logName, "line %d: quit without a name", n)
 				}
 			default:
 				return s.damaged(logName, "line %d: unknown kind %q", n, probe.Kind)
