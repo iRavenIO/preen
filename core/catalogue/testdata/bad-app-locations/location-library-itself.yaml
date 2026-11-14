@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library
+    part: support
+    forms: [{form: id}]

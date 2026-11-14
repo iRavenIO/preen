@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Documents/Apps
+    part: support
+    forms: [{form: id}]

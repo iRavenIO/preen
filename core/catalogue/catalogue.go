@@ -32,6 +32,7 @@ var (
 	ErrDescribe     = errors.New("invalid module or group description")
 	ErrCommand      = errors.New("invalid owner command")
 	ErrTool         = errors.New("invalid tool record")
+	ErrApps         = errors.New("invalid application table")
 )
 
 type (
@@ -223,6 +224,7 @@ type Catalogue struct {
 	byID    map[string]int
 	modules []Module // in modules.yaml order
 	tools   []Tool   // in tools.yaml order
+	apps    appData
 }
 
 //go:embed entries/*.yaml
@@ -292,6 +294,10 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 	if err != nil {
 		return nil, err
 	}
+	apps, err := loadApps(fsys, opts)
+	if err != nil {
+		return nil, err
+	}
 	bc := buildCtx{modules: map[string]bool{}, tools: map[string]Tool{}}
 	for _, m := range mods {
 		bc.modules[m.ID] = true
@@ -322,14 +328,14 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 			entries = append(entries, e)
 		}
 	}
-	if err := checkDesc(mods, entries); err != nil {
+	if err := checkDesc(mods, entries, len(apps.locations) > 0); err != nil {
 		return nil, err
 	}
 	if err := resolveOverlaps(entries); err != nil {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, tools: tools}
+	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, tools: tools, apps: apps}
 	for i, e := range entries {
 		c.byID[e.ID] = i
 	}
@@ -346,7 +352,7 @@ func yamlNames(fsys fs.FS) ([]string, error) {
 	}
 	var names []string
 	for _, it := range items {
-		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile && it.Name() != toolsFile {
+		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile && it.Name() != toolsFile && it.Name() != appLocationsFile && it.Name() != protectedAppsFile {
 			names = append(names, it.Name())
 		}
 	}
