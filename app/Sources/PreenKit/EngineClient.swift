@@ -149,6 +149,11 @@ public actor EngineClient {
         return try open(.ignore(op: op, module: module, path: path))
     }
 
+    public func roots(_ op: RootsOp, module: String, path: String? = nil) throws -> EngineCall {
+        try requireHello()
+        return try open(.roots(op: op, module: module, path: path))
+    }
+
     public func status() throws -> EngineCall {
         try requireHello()
         return try open(.status)

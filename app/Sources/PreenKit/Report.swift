@@ -9,6 +9,20 @@ public struct ItemOutcome: Equatable, Sendable {
     public var reason: String
     public var bytes: Int64
     public var trashedTo: String
+    /// The engine's remark for a command item, such as "exit status 1; the item is still there".
+    public var detail: String = ""
+    /// The name of the listed thing the item stands for, when it has one.
+    public var label: String = ""
+
+    /// What the report says about the result: the reason, then the remark.
+    public var reasonText: String {
+        switch (reason.isEmpty, detail.isEmpty) {
+        case (true, true): ""
+        case (false, true): reason
+        case (true, false): detail
+        case (false, false): "\(reason): \(detail)"
+        }
+    }
 }
 
 /// An item the plan refused, with the engine's reason.
@@ -77,6 +91,9 @@ public struct GroupRow: Equatable, Sendable, Identifiable {
     public var selectedSize: Int64
     public var state: GroupState
     public var tick: TickState
+    /// What the scan said about the group, in plain words: a missing tool, a
+    /// failed tool, no folders to search.
+    public var notes: [String] = []
     /// Text for the tile when the group is not simply ok.
     public var stateText: String? {
         switch state {
@@ -93,4 +110,12 @@ public struct Confirmation: Equatable, Sendable {
     public var title: String
     public var path: String
     public var size: Int64
+    /// The name of the listed thing the item stands for, when it has one.
+    public var label: String = ""
+    /// "delete", "trash" or "command".
+    public var remove: String = ""
+    /// The line that will run for a command item, with its tool's name.
+    public var commandLine: String? = nil
+    /// The tool's id, or "" when the engine did not say.
+    public var tool: String = ""
 }

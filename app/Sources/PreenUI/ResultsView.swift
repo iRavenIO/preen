@@ -4,6 +4,7 @@ import PreenKit
 struct ResultsView: View {
     let model: ModuleModel
     @State private var showNotes = false
+    @State private var showInfo = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,7 +16,8 @@ struct ResultsView: View {
                         Text("Choose what to clean. Nothing is removed until you press the button below.")
                             .font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
                     }
-                    if !model.notes.isEmpty { notes }
+                    if !model.unreadNotes.isEmpty { notes }
+                    if !model.infoNotes.isEmpty { infoNotes }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: Gap.m)], spacing: Gap.m) {
                         ForEach(model.groupRows) { row in GroupTile(model: model, row: row) }
                     }
@@ -27,19 +29,39 @@ struct ResultsView: View {
         }
     }
 
+    private var infoNotes: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            Button { showInfo.toggle() } label: {
+                HStack(spacing: Gap.xs) {
+                    Image(systemName: showInfo ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
+                    Text(Format.count(model.infoNotes.count, "note", "notes"))
+                }
+                .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Palette.secondary)
+            }
+            .buttonStyle(.plain)
+            if showInfo {
+                ForEach(Array(model.infoNotes.enumerated()), id: \.offset) { _, n in
+                    Text(NoteText.info(n, size: Format.size))
+                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.secondary)
+                        .lineLimit(3).truncationMode(.middle)
+                }
+            }
+        }
+    }
+
     private var notes: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
             Button { showNotes.toggle() } label: {
                 HStack(spacing: Gap.xs) {
                     Image(systemName: showNotes ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
-                    Text(Format.count(model.notes.count, "place could not be fully read", "places could not be fully read"))
+                    Text(Format.count(model.unreadNotes.count, "place could not be fully read", "places could not be fully read"))
                 }
                 .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Palette.warn)
             }
             .buttonStyle(.plain)
             if showNotes {
-                ForEach(Array(model.notes.enumerated()), id: \.offset) { _, n in
-                    Text("\(n.path.isEmpty ? n.rule : n.path): \(n.reason)")
+                ForEach(Array(model.unreadNotes.enumerated()), id: \.offset) { _, n in
+                    Text(NoteText.line(n, size: Format.size))
                         .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.secondary)
                         .lineLimit(2).truncationMode(.middle)
                 }
@@ -74,6 +96,10 @@ struct GroupTile: View {
                 Text(Format.count(row.itemCount, "item", "items") + (row.selectedCount > 0
                      ? ", \(row.selectedCount) selected (\(Format.size(row.selectedSize)))" : ""))
                     .font(.system(size: 13, design: .rounded)).foregroundStyle(Palette.secondary).lineLimit(2)
+            }
+            ForEach(row.notes, id: \.self) { n in
+                Text(n).font(.system(size: 12, design: .rounded)).foregroundStyle(Palette.warn)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Gap.xs)
             Button("Review") { model.openReview(group: row.id) }

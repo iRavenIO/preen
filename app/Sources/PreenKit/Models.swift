@@ -104,6 +104,9 @@ public struct ItemBody: Codable, Sendable, Equatable {
     public var blockedBy: String
     /// The argument list of the owner command, only for items removed by command.
     public var command: [String]?
+    /// The id of the tool that owns the command (xcrun, go, ollama). Empty when
+    /// the engine does not say.
+    public var tool: String
     /// The name of the listed thing the item stands for (a simulator, a model).
     public var label: String
     /// True when the sizes are what the owner's tool reported.
@@ -115,18 +118,19 @@ public struct ItemBody: Codable, Sendable, Equatable {
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
         case partial, blocked, blockedBy = "blocked_by"
-        case command, label, sizeFromTool = "size_from_tool", toolRefuses = "tool_refuses"
+        case command, tool, label, sizeFromTool = "size_from_tool", toolRefuses = "tool_refuses"
     }
     public init(id: String, path: String = "", rule: String = "", module: String = "", group: String = "",
                 title: String = "", risk: String = "", remove: String = "", preselected: Bool = false,
                 sizeOnDisk: Int64 = 0, nominalSize: Int64 = 0, lastUsed: String? = nil,
                 partial: Bool = false, blocked: String = "", blockedBy: String = "",
-                command: [String]? = nil, label: String = "", sizeFromTool: Bool = false, toolRefuses: Bool = false) {
+                command: [String]? = nil, tool: String = "", label: String = "", sizeFromTool: Bool = false,
+                toolRefuses: Bool = false) {
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
         self.partial = partial; self.blocked = blocked; self.blockedBy = blockedBy
-        self.command = command; self.label = label; self.sizeFromTool = sizeFromTool; self.toolRefuses = toolRefuses
+        self.command = command; self.tool = tool; self.label = label; self.sizeFromTool = sizeFromTool; self.toolRefuses = toolRefuses
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,6 +150,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         blocked = try c.value(.blocked, "")
         blockedBy = try c.value(.blockedBy, "")
         command = try c.decodeIfPresent([String].self, forKey: .command)
+        tool = try c.value(.tool, "")
         label = try c.value(.label, "")
         sizeFromTool = try c.value(.sizeFromTool, false)
         toolRefuses = try c.value(.toolRefuses, false)
@@ -565,6 +570,9 @@ public enum EngineEvent: Sendable, Equatable {
 
 public enum IgnoreOp: String, Sendable { case add, remove, list }
 
+/// What a roots request does to the list of search folders.
+public enum RootsOp: String, Sendable { case add, remove, list }
+
 /// Every request the engine takes. The client adds the request id.
 public enum EngineRequest: Sendable, Equatable {
     case hello(protocolVersion: Int)
@@ -573,6 +581,7 @@ public enum EngineRequest: Sendable, Equatable {
     case plan(session: String, items: [String], confirmed: [String: Bool])
     case execute(plan: String, dryRun: Bool)
     case ignore(op: IgnoreOp, module: String, path: String?)
+    case roots(op: RootsOp, module: String, path: String?)
     case status
 
     public var type: String {
@@ -583,6 +592,7 @@ public enum EngineRequest: Sendable, Equatable {
         case .plan: "plan"
         case .execute: "execute"
         case .ignore: "ignore"
+        case .roots: "roots"
         case .status: "status"
         }
     }
@@ -598,6 +608,9 @@ public enum EngineRequest: Sendable, Equatable {
             o["session"] = s; o["items"] = items; o["confirmed"] = confirmed
         case .execute(let p, let dry): o["plan"] = p; o["dry_run"] = dry
         case .ignore(let op, let module, let path):
+            o["op"] = op.rawValue; o["module"] = module
+            if let path { o["path"] = path }
+        case .roots(let op, let module, let path):
             o["op"] = op.rawValue; o["module"] = module
             if let path { o["path"] = path }
         case .status: break

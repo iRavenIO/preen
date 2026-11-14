@@ -54,3 +54,58 @@ private func it(_ path: String, _ size: Int64, _ used: String?) -> ItemBody {
     #expect(ReviewList.arrange(all, query: " CACHES ", sort: .size).map(\.path) == [b.path, a.path])
     #expect(ReviewList.arrange(all, query: "nothing", sort: .size).isEmpty)
 }
+
+@Test func itemRowsSayHowAnItemIsRemovedAndSized() {
+    let sim = ItemBody(id: "s", path: "/Users/someone/Library/Developer/CoreSimulator/Devices/U", rule: "developer.simulators.available",
+                       risk: "review", remove: "command", command: ["--no-cache", "simctl", "delete", "U"], tool: "xcrun", label: "iPhone 15")
+    #expect(ItemText.commandNote(sim) == "Removed by running: xcrun --no-cache simctl delete U")
+    #expect(ItemText.commandNote(ItemBody(id: "f", remove: "delete")) == nil)
+
+    // Sizes differ for a sparse disk, and only a never-auto item says so.
+    let disk = ItemBody(id: "d", risk: "never-auto", remove: "trash", sizeOnDisk: 12_400_000_000, nominalSize: 64_000_000_000)
+    #expect(ItemText.sizeNote(disk) == "12.4 GB on disk, 64.0 GB nominal")
+    var same = disk
+    same.nominalSize = same.sizeOnDisk
+    #expect(ItemText.sizeNote(same) == nil)
+    var review = disk
+    review.risk = "review"
+    #expect(ItemText.sizeNote(review) == nil)
+    var unknown = disk
+    unknown.nominalSize = 0
+    #expect(ItemText.sizeNote(unknown) == nil)
+    #expect(ItemText.fromTool == "Size reported by the tool")
+}
+
+@Test func reviewListSortsAndSearchesByLabel() {
+    let a = ItemBody(id: "a", path: "/h/Devices/ZZZ", sizeOnDisk: 10, label: "iPhone 15")
+    let b = ItemBody(id: "b", path: "/h/Devices/AAA", sizeOnDisk: 20, label: "Apple TV")
+    #expect(ReviewList.arrange([a, b], query: "", sort: .name).map(\.id) == ["b", "a"])
+    #expect(ReviewList.arrange([a, b], query: "iphone", sort: .size).map(\.id) == ["a"])
+    #expect(ReviewList.arrange([a, b], query: "AAA", sort: .size).map(\.id) == ["b"])
+}
+
+@Test func confirmationCardTextForACommandItem() {
+    // Real run, with and without the command list.
+    #expect(ConfirmationText.title(dryRun: false, remove: "command", toTrash: true) == "Remove this item with its tool?")
+    #expect(ConfirmationText.detail(dryRun: false, remove: "command", toTrash: true, hasCommand: true)
+            == "It will be removed by running this command, not moved to the Trash. It cannot be put back.")
+    #expect(ConfirmationText.detail(dryRun: false, remove: "command", toTrash: true, hasCommand: false)
+            == "It will be removed by running the command of its tool, not moved to the Trash. It cannot be put back.")
+    // Dry run: the existing question, and nothing is removed.
+    #expect(ConfirmationText.title(dryRun: true, remove: "command", toTrash: true) == "Include this item in the dry run?")
+    #expect(ConfirmationText.detail(dryRun: true, remove: "command", toTrash: true, hasCommand: true)
+            == "Nothing will be removed. A real clean would run this command, only if you say yes.")
+    #expect(ConfirmationText.detail(dryRun: true, remove: "command", toTrash: true, hasCommand: false)
+            == "Nothing will be removed. A real clean would run the command of its tool, only if you say yes.")
+    // A file item keeps its wording.
+    #expect(ConfirmationText.title(dryRun: false, remove: "trash", toTrash: true) == "Move this item to the Trash?")
+    #expect(ConfirmationText.detail(dryRun: false, remove: "delete", toTrash: false, hasCommand: false) == "It will be deleted and cannot be put back.")
+}
+
+@Test func partialCommandRowSaysTheSizeMayBeIncomplete() {
+    let p = ItemBody(id: "p", risk: "review", remove: "command", partial: true, command: ["x"])
+    #expect(ItemText.partialNote(p) == "The size may be incomplete")
+    #expect(ItemText.partialNote(ItemBody(id: "q", remove: "delete", partial: true)) == nil)
+    let noTool = ItemBody(id: "n", remove: "command", command: ["rm", "m"])
+    #expect(ItemText.commandNote(noTool) == "Removed by running the command of its tool: rm m")
+}

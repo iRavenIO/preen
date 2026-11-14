@@ -119,10 +119,13 @@ type itemBody struct {
 	// thing the item stands for (a simulator, a runtime, a model, a project).
 	// SizeFromTool says the sizes are what the tool reported. ToolRefuses
 	// says the tool will not remove the item.
-	Command      []string `json:"command,omitempty"`
-	Label        string   `json:"label"`
-	SizeFromTool bool     `json:"size_from_tool"`
-	ToolRefuses  bool     `json:"tool_refuses"`
+	Command []string `json:"command,omitempty"`
+	// Tool is the id of the tool that owns the command (the catalogue
+	// entry's tool), only for items whose remove is "command".
+	Tool         string `json:"tool,omitempty"`
+	Label        string `json:"label"`
+	SizeFromTool bool   `json:"size_from_tool"`
+	ToolRefuses  bool   `json:"tool_refuses"`
 }
 
 type itemEvent struct {

@@ -46,6 +46,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall { open("plan") }
     func execute(plan: String, dryRun: Bool) async throws -> EngineCall { open("execute") }
     func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall { open("ignore") }
+    func roots(_ op: RootsOp, module: String, path: String?) async throws -> EngineCall { open("roots") }
     func status() async throws -> EngineCall { open("status") }
     func cancel(_ requestID: String) async throws {}
     func recentLog() async -> [String] { log }

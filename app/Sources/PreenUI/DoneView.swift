@@ -94,13 +94,13 @@ struct DoneView: View {
                 ForEach(Array(g.items.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(Format.name(o.path)).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                            Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                             Spacer()
                             if o.bytes > 0 { Text(Format.size(o.bytes)).font(.system(size: 12)).foregroundStyle(Palette.secondary) }
                         }
                         Text(o.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
                             .lineLimit(1).truncationMode(.middle)
-                        if !o.reason.isEmpty { Text(o.reason).font(.system(size: 12)).foregroundStyle(Palette.warn) }
+                        if !o.reasonText.isEmpty { Text(o.reasonText).font(.system(size: 12)).foregroundStyle(Palette.warn) }
                     }
                 }
                 if g.items.count > Metrics.maxListedOutcomes {

@@ -9,6 +9,7 @@ public protocol EngineService: Sendable {
     func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall
     func execute(plan: String, dryRun: Bool) async throws -> EngineCall
     func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall
+    func roots(_ op: RootsOp, module: String, path: String?) async throws -> EngineCall
     func status() async throws -> EngineCall
     func cancel(_ requestID: String) async throws
     func recentLog() async -> [String]

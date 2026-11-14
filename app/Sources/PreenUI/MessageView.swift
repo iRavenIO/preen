@@ -18,7 +18,10 @@ struct MessageView: View {
                 Text(heading).font(.system(size: 28, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
                 Text(message).font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled)
-                if case .interrupted(_, _, let outcomes, let dry) = kind { outcomeSummary(outcomes, dryRun: dry) }
+                if case .interrupted(_, _, let outcomes, let dry) = kind {
+                    outcomeSummary(outcomes, dryRun: dry)
+                    outcomeRemarks(outcomes)
+                }
                 if !tail.isEmpty {
                     VStack(alignment: .leading, spacing: Gap.xs) {
                         Text("Latest engine log").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
@@ -68,6 +71,24 @@ struct MessageView: View {
         case .needsNewScan: []
         case .failed(_, let t): t
         case .interrupted(_, let t, _, _): t
+        }
+    }
+
+    /// The items the engine reported with a reason or a remark, such as a
+    /// command that failed and left its item in place.
+    @ViewBuilder private func outcomeRemarks(_ outcomes: [ItemOutcome]) -> some View {
+        let remarks = outcomes.filter { !$0.reasonText.isEmpty }
+        if !remarks.isEmpty {
+            VStack(alignment: .leading, spacing: Gap.s) {
+                ForEach(Array(remarks.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(o.label.isEmpty ? Format.name(o.path) : o.label)
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                        Text(o.reasonText).font(.system(size: 12)).foregroundStyle(Palette.warn)
+                    }
+                }
+            }
+            .padding(Gap.m).frame(maxWidth: 640, alignment: .leading).tile()
         }
     }
 
