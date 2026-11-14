@@ -30,9 +30,11 @@ public struct RootView: View {
                 } else {
                     HStack(spacing: 0) {
                         Sidebar(app: app, plain: plainSidebar)
+                            .disabled(app.anyBusy)
                         ModuleHost(app: app)
                     }
                 }
+                if app.quitting { QuittingNotice() }
             }
         }
         .frame(minWidth: Metrics.minWidth, minHeight: Metrics.minHeight)
@@ -130,5 +132,23 @@ struct AlertMark: View {
         }
         .frame(width: 72, height: 72)
         .accessibilityHidden(true)
+    }
+}
+
+/// Shown while a quit waits for a real run to finish its current item.
+struct QuittingNotice: View {
+    var body: some View {
+        ZStack {
+            Palette.scrim.contentShape(Rectangle()).onTapGesture {}
+            VStack(spacing: Gap.m) {
+                Spinner()
+                Text("Finishing the current item").font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Palette.text)
+                Text("Preen quits as soon as the engine has stopped.").font(.system(size: 13))
+                    .foregroundStyle(Palette.secondary)
+            }
+            .padding(Gap.l)
+            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.sidebarFallback))
+        }
     }
 }

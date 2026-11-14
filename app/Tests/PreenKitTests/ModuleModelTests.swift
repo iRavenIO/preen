@@ -236,7 +236,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     }
 
     @Test func neverAutoQueueYesAndNo() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         e.script("scan", scanSteps([item("a"), item("n1", group: "g2", risk: "never-auto", size: 500, pre: false),
                                     item("n2", group: "g2", risk: "never-auto", size: 700, pre: false)],
                                    groups: [group("g1", items: 1, size: 100), group("g2", items: 2, size: 1200)]))
@@ -250,10 +250,11 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         #expect(!e.requests.contains { $0.type == "plan" })
         #expect(m.pendingConfirmations.map(\.itemID) == ["n1", "n2"])
         #expect(m.currentConfirmation?.size == 500)
-        await m.answerConfirmation(yes: true)
+        clock.advance(1)
+        await m.answerConfirmation(itemID: "n1", yes: true)
         #expect(m.currentConfirmation?.itemID == "n2")
         #expect(!e.requests.contains { $0.type == "plan" })
-        await m.answerConfirmation(yes: false)
+        await m.answerConfirmation(itemID: "n2", yes: false)
         #expect(m.confirmed == ["n1": true])
         #expect(!m.selected.contains("n2"))
         #expect(e.requests.contains(.plan(session: "s1", items: ["a", "n1"], confirmed: ["n1": true])))
@@ -267,7 +268,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         m.toggleGroup("g2")
         await m.clean()
         #expect(m.pendingConfirmations.count == 1)
-        await m.answerConfirmation(yes: false)
+        await m.answerConfirmation(itemID: "n", yes: false)
         #expect(m.state == .results)
         #expect(m.selected.isEmpty)
         #expect(!e.requests.contains { $0.type == "plan" })
@@ -278,7 +279,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         m.toggleGroup("g2")
         await m.clean()
         clock.advance(16 * 60)
-        await m.answerConfirmation(yes: true)
+        await m.answerConfirmation(itemID: "n", yes: true)
         #expect(m.state == .needsNewScan)
         #expect(!e.requests.contains { $0.type == "plan" })
     }
@@ -396,7 +397,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         await m.engineDidExit(EngineExit(status: 1))
         e.exitEngine(EngineExit(status: 1))
         await finish(t)
-        guard case .interrupted(let msg, let tail, let outcomes) = m.state else { Issue.record("\(m.state)"); return }
+        guard case .interrupted(let msg, let tail, let outcomes, _) = m.state else { Issue.record("\(m.state)"); return }
         #expect(msg.contains("interrupted"))
         #expect(msg.contains("log"))
         #expect(tail == ["panic: x"])
@@ -607,11 +608,16 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
 
     private func expectInterrupted(_ m: ModuleModel, _ e: ScriptedEngine, cancel: Bool, outcomes: [String] = [],
                                    sourceLocation: SourceLocation = #_sourceLocation) {
-        guard case .interrupted(let msg, _, let done) = m.state else {
+        guard case .interrupted(let msg, _, let done, let dry) = m.state else {
             Issue.record("not interrupted: \(m.state)", sourceLocation: sourceLocation); return
         }
         #expect(done.map(\.itemID) == outcomes, sourceLocation: sourceLocation)
-        #expect(msg.contains("may already have been removed"), sourceLocation: sourceLocation)
+        if dry {
+            #expect(msg.contains("Nothing was removed."), sourceLocation: sourceLocation)
+            #expect(!msg.contains("may already have been removed"), sourceLocation: sourceLocation)
+        } else {
+            #expect(msg.contains("may already have been removed"), sourceLocation: sourceLocation)
+        }
         #expect(msg.contains("operations log"), sourceLocation: sourceLocation)
         #expect(e.requests.contains(.cancel(target: runID)) == cancel, sourceLocation: sourceLocation)
     }
@@ -654,7 +660,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.script("execute", [result("a", "deleted"), result("b", "trashed"), errorStep("disk gone")])
         await m.clean()
         expectInterrupted(m, e, cancel: true, outcomes: ["a", "b"])
-        guard case .interrupted(let msg, _, let done) = m.state else { return }
+        guard case .interrupted(let msg, _, let done, let dry) = m.state else { return }
         #expect(msg.hasPrefix("disk gone"))
         #expect(done.map(\.state) == ["deleted", "trashed"])
     }
@@ -732,7 +738,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.script("execute", [result("a", "deleted", dry: false), .hold])
         await m.clean()
         expectInterrupted(m, e, cancel: true)
-        guard case .interrupted(let msg, _, _) = m.state else { return }
+        guard case .interrupted(let msg, _, _, _) = m.state else { return }
         #expect(msg.contains("A dry run was asked for"))
     }
 
@@ -744,7 +750,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         await m.clean()
         // The real result that came first stays visible.
         expectInterrupted(m, e, cancel: true, outcomes: ["a"])
-        guard case .interrupted(let msg, _, _) = m.state else { return }
+        guard case .interrupted(let msg, _, _, _) = m.state else { return }
         #expect(msg.contains("A real run was asked for"))
     }
 

@@ -3,6 +3,13 @@ import Observation
 
 public enum FullDiskAccess: Equatable, Sendable { case granted, denied, unknown }
 
+/// What quitting needs: nothing, or the person's word that a real run may be stopped.
+public enum QuitDecision: Equatable, Sendable {
+    case quitNow, askToStop
+    /// A quit is already under way; a second one must not ask or reply again.
+    case alreadyQuitting
+}
+
 /// The app's one model: the engine client, the modules and the sidebar choice.
 @MainActor
 @Observable
@@ -20,6 +27,13 @@ public final class AppModel {
     /// Unknown until the engine answers, and when it cannot.
     public private(set) var access: FullDiskAccess = .unknown
     public private(set) var accessLocations: [StatusLocation] = []
+    /// The operations log the engine reported; nil from an older engine.
+    public private(set) var logPath: String?
+    /// True while a quit waits for a real run to finish its current item.
+    public private(set) var quitting = false
+    /// Set once a quit was accepted, so a second quit changes nothing.
+    public private(set) var quitRequested = false
+    @ObservationIgnored private var started = false
 
     /// The person chose to go on without Full Disk Access. Kept in memory only.
     public private(set) var continuedWithoutAccess = false
@@ -36,7 +50,46 @@ public final class AppModel {
 
     /// The screen the access state calls for. The view only reads it.
     public var accessScreen: AccessScreen {
-        AccessGate.screen(access: access, locations: accessLocations, continued: continuedWithoutAccess)
+        // Never over a scan, a run, a question or a report: only when every module is at Start.
+        if modules.contains(where: { $0.state != .start }) { return .none }
+        return AccessGate.screen(access: access, locations: accessLocations, continued: continuedWithoutAccess)
+    }
+
+    /// True when any module is scanning, running or asking a question.
+    public var anyBusy: Bool { modules.contains { $0.isBusy } }
+
+    /// A real run (not a dry run) needs the person's word before the app quits.
+    /// A dry run or a scan is stopped without asking.
+    public var quitDecision: QuitDecision {
+        if quitRequested { return .alreadyQuitting }
+        let real = modules.contains { m in
+            if case .running(_, _, _, let dry) = m.state { return !dry }
+            return false
+        }
+        return real ? .askToStop : .quitNow
+    }
+
+    /// Records that a quit was accepted. Later quits then see `.alreadyQuitting`.
+    public func beginQuit() { quitRequested = true }
+
+    /// Closing the last window ends the app only when no real run is going;
+    /// a run keeps the app open so the person can come back to it.
+    public var closingLastWindowQuits: Bool {
+        if quitRequested { return true }
+        if case .askToStop = quitDecision { return false }
+        return true
+    }
+
+    /// Asks every real run to stop after its current item, then waits until
+    /// none is running any more (the engine answered or exited), at most `limit`.
+    public func stopForQuit(limit: Duration = .seconds(120)) async {
+        quitting = true
+        for m in modules { await m.cancel() }
+        let end = ContinuousClock.now + limit
+        while modules.contains(where: { if case .running = $0.state { true } else { false } }),
+              ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
     }
 
     /// Hides the first-launch screen until the app is started again.
@@ -44,10 +97,14 @@ public final class AppModel {
 
     /// Runs hello, builds the modules and asks for the access state.
     public func start() async {
+        // A window opened again must not start over: that would drop the modules and any run.
+        guard !started else { return }
+        started = true
         state = .launching
         do {
             let h = try await client.hello()
             engineVersion = h.version
+            if !h.logPath.isEmpty { logPath = h.logPath }
             let offered = (h.modules ?? []).filter { !$0.id.isEmpty }
             let list = offered.isEmpty
                 ? [HelloModule(id: "cleanup", title: "Cleanup", summary: "Clear out files that are safe to remove.")]
@@ -56,17 +113,21 @@ public final class AppModel {
                 ModuleModel(id: $0.id, title: $0.title.isEmpty ? $0.id : $0.title, summary: $0.summary,
                             groups: $0.groups, client: client, now: now)
             }
+            for m in modules { m.logPath = logPath }
             if selectedModule == nil { selectedModuleID = modules.first?.id }
             watchExits()
             state = .ready
             await recheckAccess()
         } catch let e as EngineError {
             if case .protocolMismatch = e {
+                started = false
                 state = .failed(message: "This app and its engine do not match. Reinstall Preen to fix this.")
             } else {
+                started = false
                 state = .failed(message: "Preen could not start its engine. \(Self.describe(e))")
             }
         } catch {
+            started = false
             state = .failed(message: "Preen could not start its engine. \(error.localizedDescription)")
         }
     }
@@ -83,6 +144,7 @@ public final class AppModel {
                     default: .unknown
                     }
                     accessLocations = s.locations
+                    if !s.logPath.isEmpty { logPath = s.logPath; for m in modules { m.logPath = s.logPath } }
                     return
                 }
             }

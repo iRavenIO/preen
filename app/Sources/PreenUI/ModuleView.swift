@@ -11,7 +11,7 @@ struct ModuleView: View {
             screen
                 .disabled(model.currentConfirmation != nil)
             if let c = model.currentConfirmation {
-                ConfirmationOverlay(model: model, confirmation: c)
+                ConfirmationOverlay(model: model, confirmation: c).id(c.itemID)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -35,8 +35,8 @@ struct ModuleView: View {
             MessageView(model: model, kind: .needsNewScan)
         case .failed(let message, let tail):
             MessageView(model: model, kind: .failed(message: message, tail: tail))
-        case .interrupted(let message, let tail, let outcomes):
-            MessageView(model: model, kind: .interrupted(message: message, tail: tail, outcomes: outcomes))
+        case .interrupted(let message, let tail, let outcomes, let dryRun):
+            MessageView(model: model, kind: .interrupted(message: message, tail: tail, outcomes: outcomes, dryRun: dryRun))
         }
     }
 }
@@ -193,10 +193,11 @@ struct ConfirmationOverlay: View {
                     Button("Cancel all") { model.cancelConfirmations() }
                         .buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button("No") { Task { await model.answerConfirmation(yes: false) } }
+                    Button("No") { Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: false) } }
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.defaultAction)
-                    Button("Yes") { Task { await model.answerConfirmation(yes: true) } }
+                    Button("Yes") { Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: true) } }
                         .buttonStyle(PillButtonStyle())
+                        .disabled(!model.canAnswerYes)
                 }
             }
             .padding(Gap.l)
@@ -206,6 +207,11 @@ struct ConfirmationOverlay: View {
                 .strokeBorder(Palette.tileStroke, lineWidth: 1))
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
+        }
+        .task {
+            // Yes works once the question has been on screen for a moment.
+            try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
+            model.refreshArming()
         }
     }
 }

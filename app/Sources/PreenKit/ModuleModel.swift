@@ -23,7 +23,7 @@ public final class ModuleModel {
         /// A run ended without the engine's answer. Nothing is resumed.
         /// `outcomes` are the items the engine reported before that, so the
         /// person sees what was already removed or moved to the Trash.
-        case interrupted(message: String, logTail: [String], outcomes: [ItemOutcome])
+        case interrupted(message: String, logTail: [String], outcomes: [ItemOutcome], dryRun: Bool)
     }
 
     public let id: String
@@ -50,6 +50,12 @@ public final class ModuleModel {
     /// macOS is asking the person about a folder. Driven by `refreshStall()`.
     public private(set) var scanLooksStalled = false
     public private(set) var pendingConfirmations: [Confirmation] = []
+    /// When the question at the front appeared. Yes is armed a moment later.
+    public private(set) var confirmationShownAt: Date?
+    /// Touched by `refreshArming()` so a view reading `canAnswerYes` redraws.
+    public private(set) var armingTick = 0
+    /// The operations log the engine reported, for the Show Log button.
+    public internal(set) var logPath: String?
     /// Item ids answered yes. Only these go into the plan's confirmed map.
     public private(set) var confirmed: [String: Bool] = [:]
 
@@ -301,6 +307,29 @@ public final class ModuleModel {
 
     // MARK: Clean
 
+    /// How long a new question waits before Yes works, so a double click
+    /// cannot answer the next question too.
+    public static let armAfter: TimeInterval = 0.5
+
+    /// True while a scan or a run is going, or a question is waiting.
+    public var isBusy: Bool {
+        if !pendingConfirmations.isEmpty { return true }
+        switch state {
+        case .scanning, .running: return true
+        default: return false
+        }
+    }
+
+    /// True once the question at the front has been shown for `armAfter`.
+    public var canAnswerYes: Bool {
+        _ = armingTick
+        guard pendingConfirmations.first != nil, let t = confirmationShownAt else { return false }
+        return now().timeIntervalSince(t) >= Self.armAfter
+    }
+
+    /// The view calls this when the arming time is over.
+    public func refreshArming() { armingTick += 1 }
+
     public var isScanExpired: Bool {
         guard let t = scanFinishedAt else { return true }
         return now().timeIntervalSince(t) > enginePlanLimit
@@ -318,15 +347,20 @@ public final class ModuleModel {
         pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" }.map {
             Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk)
         }
+        confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
         if pendingConfirmations.isEmpty { await runPlan() }
     }
 
     public var currentConfirmation: Confirmation? { pendingConfirmations.first }
 
     /// Answers the confirmation at the front of the queue. A no unticks the item.
-    public func answerConfirmation(yes: Bool) async {
-        guard let c = pendingConfirmations.first else { return }
+    /// An answer for any other item is refused, and so is a yes that comes
+    /// before the question has been shown for `armAfter`.
+    public func answerConfirmation(itemID: String, yes: Bool) async {
+        guard let c = pendingConfirmations.first, c.itemID == itemID else { return }
+        if yes && !canAnswerYes { return }
         pendingConfirmations.removeFirst()
+        confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
         if yes { confirmed[c.itemID] = true } else { selected.remove(c.itemID) }
         if pendingConfirmations.isEmpty {
             if selected.isEmpty { confirmed = [:]; return }
@@ -338,6 +372,7 @@ public final class ModuleModel {
     /// Drops the questions and the answers so far; nothing is sent.
     public func cancelConfirmations() {
         pendingConfirmations = []
+        confirmationShownAt = nil
         confirmed = [:]
     }
 
@@ -410,7 +445,7 @@ public final class ModuleModel {
                 switch ev {
                 case .result(let r):
                     if r.dryRun != dry {
-                        await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, generation: g)
+                        await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, dryRun: dry, generation: g)
                         return
                     }
                     let path = r.path.isEmpty ? (byID[r.item]?.path ?? "") : r.path
@@ -420,7 +455,7 @@ public final class ModuleModel {
                 case .runDone(let d):
                     let s = d.summary
                     if s.dryRun != dry {
-                        await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, generation: g)
+                        await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, dryRun: dry, generation: g)
                         return
                     }
                     state = .done(DoneReport(deleted: s.deleted, trashed: s.trashed, skipped: s.skipped,
@@ -436,27 +471,27 @@ public final class ModuleModel {
                     if runOutcomes.isEmpty {
                         await fail(message: Self.text(e), generation: g)
                     } else {
-                        await interrupt(message: Self.text(e), runID: runCall.id, generation: g)
+                        await interrupt(message: Self.text(e), runID: runCall.id, dryRun: dry, generation: g)
                     }
                     return
                 default: break
                 }
             }
             guard g == generation else { return }
-            await interrupt(message: "The engine ended the run without a summary.", runID: runCall.id, generation: g)
+            await interrupt(message: "The engine ended the run without a summary.", runID: runCall.id, dryRun: dry, generation: g)
         } catch {
             guard g == generation else { return }
             switch error as? EngineError {
             case .engineExited(let e)?:
-                await interrupt(message: Self.exitMessage(e), runID: nil, generation: g)
+                await interrupt(message: Self.exitMessage(e), runID: nil, dryRun: dry, generation: g)
             case .helloRequired?, .notStarted?:
                 // Refused before anything was written: the engine never saw the run.
                 await fail(message: "The engine could not be reached (\(error)).", generation: g)
             case .some(let e):
-                await interrupt(message: "The connection to the engine failed (\(e)).", runID: runID, generation: g)
+                await interrupt(message: "The connection to the engine failed (\(e)).", runID: runID, dryRun: dry, generation: g)
             case nil:
                 await interrupt(message: "The connection to the engine failed (\(error.localizedDescription)).",
-                                runID: runID, generation: g)
+                                runID: runID, dryRun: dry, generation: g)
             }
         }
     }
@@ -478,6 +513,7 @@ public final class ModuleModel {
         case .results, .review: break
         default: return
         }
+        guard pendingConfirmations.isEmpty else { return }
         let g = generation
         do {
             let call = try await client.ignore(.add, module: id, path: item.path)
@@ -524,9 +560,9 @@ public final class ModuleModel {
         case .done:
             notice = "\(Self.exitMessage(exit)) This report is complete. A new scan needs Preen to be opened again."
             return
-        case .running where executeSent:
+        case .running(_, _, _, let dry) where executeSent:
             generation += 1
-            await interrupt(message: Self.exitMessage(exit), runID: nil, generation: generation)
+            await interrupt(message: Self.exitMessage(exit), runID: nil, dryRun: dry, generation: generation)
         default:
             generation += 1
             await fail(message: Self.exitMessage(exit), generation: generation)
@@ -564,18 +600,20 @@ public final class ModuleModel {
 
     /// A run ended without the engine's answer. If the engine may still be
     /// working, it is asked to stop after its current item.
-    private func interrupt(message: String, runID: String?, generation g: Int) async {
+    private func interrupt(message: String, runID: String?, dryRun: Bool, generation g: Int) async {
         guard g == generation else { return }
         generation += 1
         let mine = generation
         pendingConfirmations = []
-        let text = "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."
+        let text = dryRun
+            ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. The operations log shows what happened."
+            : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."
         let done = runOutcomes
-        state = .interrupted(message: text, logTail: [], outcomes: done)
+        state = .interrupted(message: text, logTail: [], outcomes: done, dryRun: dryRun)
         if let runID { try? await client.cancel(runID) }
         let tail = Array((await client.recentLog()).suffix(20))
         // The state is set before any wait, so a late event cannot slip in;
         // the log tail follows unless something else happened meanwhile.
-        if mine == generation { state = .interrupted(message: text, logTail: tail, outcomes: done) }
+        if mine == generation { state = .interrupted(message: text, logTail: tail, outcomes: done, dryRun: dryRun) }
     }
 }

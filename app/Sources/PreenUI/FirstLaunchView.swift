@@ -28,7 +28,7 @@ struct FirstLaunchView: View {
                     Text(unreadable.joined(separator: ", ")).font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(Palette.warn)
                 }
-                Text("Preen only reads these folders to measure them. It lists nothing it cannot see, and it removes nothing without your say.")
+                Text("Preen only reads these folders to measure them. Without access it shows those groups as not readable instead of guessing, and it removes nothing without your say.")
                 Text("To allow it, turn Preen on in System Settings, under Privacy and Security, Full Disk Access. Without it, macOS may also ask about single folders such as Downloads while Preen scans.")
             }
             .font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
