@@ -198,7 +198,7 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun}
 
 	var logErr error
-	for _, a := range partsFirst(p.Accepted) {
+	for _, a := range plan.RunOrder(p.Accepted) {
 		var res Result
 		var panicked bool
 		var pv any
@@ -232,25 +232,6 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		}
 	}
 	return sum, logErr
-}
-
-// partsFirst returns the accepted items with every bundle after every other
-// item, each in its own order. The plan already orders them so; this makes the
-// bundle rule hold for a plan that was built or changed by other means. A list
-// with no bundle is returned as it is.
-func partsFirst(in []plan.Accepted) []plan.Accepted {
-	var first, last []plan.Accepted
-	for _, a := range in {
-		if plan.IsBundle(a.Item) {
-			last = append(last, a)
-		} else {
-			first = append(first, a)
-		}
-	}
-	if len(last) == 0 {
-		return in
-	}
-	return append(first, last...)
 }
 
 // guarded runs one item. A panic inside it becomes a failed result, so that
@@ -292,8 +273,17 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	// An item of the applications module only ever goes to the Trash, and a
 	// bundle goes only when every part of its app that was in the plan went.
 	if plan.IsAppItem(it) {
-		if it.Remove != catalogue.RemoveTrash || a.Action != plan.ActionTrash {
+		if it.Remove != catalogue.RemoveTrash || a.Action != plan.ActionTrash || it.Risk == catalogue.RiskSafe {
 			return r.fail(it, ReasonPolicy)
+		}
+		// A part that several apps share goes only when none of its apps has a
+		// part that did not go: once it is in the Trash the other app is hurt.
+		if plan.IsShared(it) {
+			for _, k := range it.AppKeys {
+				if r.incomplete[k] {
+					return r.skip(it, ReasonAppIncomplete)
+				}
+			}
 		}
 		if plan.IsBundle(it) {
 			switch {

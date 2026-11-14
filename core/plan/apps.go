@@ -26,6 +26,12 @@ func IsLeftover(it scanner.Item) bool {
 	return IsAppItem(it) && (it.RuleID == scanner.RuleLeftover || it.Group == scanner.GroupLeftovers)
 }
 
+// IsShared reports whether an item is a part that several apps claim: it carries
+// more than one app key. A bundle is never shared.
+func IsShared(it scanner.Item) bool {
+	return IsAppItem(it) && !IsBundle(it) && len(it.AppKeys) > 1
+}
+
 // IsBundle reports whether an item is an app bundle.
 func IsBundle(it scanner.Item) bool { return IsAppItem(it) && it.Part == PartBundle }
 
@@ -35,6 +41,10 @@ func appPolicy(it scanner.Item, act Action) string {
 	switch {
 	case it.Remove != catalogue.RemoveTrash || act != ActionTrash:
 		return "an item of the applications module is only moved to the Trash"
+	case it.Risk == catalogue.RiskSafe:
+		return "nothing in the applications module is safe to remove without being asked"
+	case !IsBundle(it) && !IsLeftover(it) && it.AppKey == "" && len(it.AppKeys) == 0:
+		return "a part of an app that carries no app key cannot be tied to its app"
 	case IsBundle(it) && it.AppKey == "":
 		return "a bundle without an app key cannot be tied to its parts"
 	}
@@ -108,19 +118,26 @@ func dropShared(pl *Plan) {
 	pl.Accepted = kept
 }
 
-// bundlesLast puts every bundle after every other item, each group in its
-// existing order. A plan with no bundle is not changed.
-func bundlesLast(pl *Plan) {
-	var first, last []Accepted
-	for _, a := range pl.Accepted {
-		if IsBundle(a.Item) {
+// RunOrder returns the accepted items in the order they must run: first the items
+// that belong to one app or to none (parts with an app key, leftovers, items of
+// other modules), then the parts that several apps share, then the bundles, each
+// group in its existing order. A shared part runs after every single-app part
+// of its apps has had its turn, and every bundle runs last. A list with no
+// shared part and no bundle is returned as it is.
+func RunOrder(in []Accepted) []Accepted {
+	var first, shared, last []Accepted
+	for _, a := range in {
+		switch {
+		case IsBundle(a.Item):
 			last = append(last, a)
-		} else {
+		case IsShared(a.Item):
+			shared = append(shared, a)
+		default:
 			first = append(first, a)
 		}
 	}
-	if len(last) == 0 {
-		return
+	if len(shared) == 0 && len(last) == 0 {
+		return in
 	}
-	pl.Accepted = append(first, last...)
+	return append(append(first, shared...), last...)
 }

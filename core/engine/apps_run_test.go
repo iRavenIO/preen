@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
@@ -109,6 +110,19 @@ func newAppRun(t *testing.T) *appRun {
 		t.Fatalf("fixture: default parts %v, name part %q, leftovers %v", r.def, r.name, r.left)
 	}
 	return r
+}
+
+// lsKnows says what the Launch Services stand-in of package apps knows, for the
+// rest of the test. The scan, the plan and the run all ask it, unless a test
+// overrides the engine's own answer with SetAppKnownForTest.
+func lsKnows(t *testing.T, known map[string]bool, err error) {
+	t.Helper()
+	t.Cleanup(apps.SetLaunchServicesForTest(func(id string) (bool, error) {
+		if err != nil {
+			return false, err
+		}
+		return id == "com.apple.finder" || known[id], nil
+	}))
 }
 
 func (r *appRun) ids() []string {
@@ -211,6 +225,7 @@ func TestEngineUninstallsOneAppsPartsEndToEnd(t *testing.T) {
 func TestEngineLeftoverIsCheckedAgainWithLaunchServices(t *testing.T) {
 	r := newAppRun(t)
 	one := r.left["Library/Application Support/com.gone.old.app"]
+	lsKnows(t, nil, nil) // Launch Services knows no app but Finder
 
 	// Known when the plan is made: refused as app-installed.
 	restore := SetAppKnownForTest(func(id string) (bool, error) { return id == "com.gone.old.app", nil })
@@ -238,6 +253,7 @@ func TestEngineLeftoverIsCheckedAgainWithLaunchServices(t *testing.T) {
 func TestEngineLeftoverFailsClosedWhenLaunchServicesFails(t *testing.T) {
 	r := newAppRun(t)
 	one := r.left["Library/Application Support/com.gone.old.app"]
+	lsKnows(t, nil, nil)
 	defer SetAppKnownForTest(func(string) (bool, error) { return false, context.DeadlineExceeded })()
 	p := r.plan(one)
 	if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonAppUnknown {
@@ -249,6 +265,7 @@ func TestEngineLeftoverFailsClosedWhenLaunchServicesFails(t *testing.T) {
 // leftovers does.
 func TestEngineMovesALeftoverWhenItsAppIsGone(t *testing.T) {
 	r := newAppRun(t)
+	lsKnows(t, nil, nil) // Launch Services knows no app but Finder
 	one := r.left["Library/Application Support/com.gone.old.app"]
 	res, sum := r.run(r.plan(one), false)
 	if sum.Trashed != 1 || len(res) != 1 || res[0].State != executor.Trashed {
@@ -320,6 +337,73 @@ func TestEngineRunningAppKeepsItsParts(t *testing.T) {
 		}
 		if !exists(support) {
 			t.Error("the part of a running app was moved")
+		}
+	})
+}
+
+// With only the stand-in of package apps set, the scan, the plan and the run
+// give one answer: an app that Launch Services knows from the start is never
+// offered as a leftover, one that appears after the scan is refused by the plan,
+// one that appears after the plan is skipped by the run, and a failing Launch
+// Services refuses at both places.
+func TestEngineAppsStubIsTheOnlyAnswerForLeftovers(t *testing.T) {
+	const id = "com.gone.old.app"
+	leftover := func(r *appRun) string { return r.left["Library/Application Support/"+id] }
+
+	t.Run("known before the scan", func(t *testing.T) {
+		home := appsHome(t)
+		_ = home
+		t.Cleanup(SetAllowNotReadyForTest(true))
+		lsKnows(t, map[string]bool{id: true}, nil)
+		e := appRunEngine(t)
+		sess, err := e.Scan(context.Background(), []string{"applications"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range sess.Items() {
+			if it.RuleID == scanner.RuleLeftover && it.App == id {
+				t.Errorf("a leftover of an app that Launch Services knows was offered: %s", it.Path)
+			}
+		}
+	})
+	t.Run("known after the scan", func(t *testing.T) {
+		r := newAppRun(t)
+		lsKnows(t, map[string]bool{id: true}, nil)
+		p := r.plan(leftover(r))
+		if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonAppInstalled {
+			t.Fatalf("%+v", p)
+		}
+	})
+	t.Run("known after the plan", func(t *testing.T) {
+		r := newAppRun(t)
+		known := map[string]bool{}
+		lsKnows(t, known, nil)
+		p := r.plan(leftover(r))
+		if len(p.Accepted) != 1 {
+			t.Fatalf("%+v", p.Rejected)
+		}
+		known[id] = true
+		before := tree(t, r.home)
+		res, _ := r.run(p, false)
+		if len(res) != 1 || res[0].State != executor.Skipped || res[0].Reason != executor.ReasonAppInstalled {
+			t.Fatalf("%+v", res)
+		}
+		sameTree(t, before, tree(t, r.home))
+	})
+	t.Run("cannot be asked", func(t *testing.T) {
+		r := newAppRun(t)
+		lsKnows(t, nil, context.DeadlineExceeded)
+		p := r.plan(leftover(r))
+		if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonAppUnknown {
+			t.Fatalf("%+v", p)
+		}
+	})
+	t.Run("the override wins", func(t *testing.T) {
+		r := newAppRun(t)
+		lsKnows(t, map[string]bool{id: true}, nil)
+		defer SetAppKnownForTest(func(string) (bool, error) { return false, nil })()
+		if p := r.plan(leftover(r)); len(p.Accepted) != 1 {
+			t.Fatalf("%+v", p.Rejected)
 		}
 	})
 }

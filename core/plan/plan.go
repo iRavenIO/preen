@@ -274,7 +274,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act})
 	}
 	dropShared(pl)
-	bundlesLast(pl)
+	pl.Accepted = RunOrder(pl.Accepted)
 
 	p.mu.Lock()
 	p.plans[pl.ID] = &stored{plan: clonePlan(pl)}

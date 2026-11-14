@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -98,7 +99,8 @@ func SetRunningExesForTest(exes []string) (restore func()) {
 
 // SetAppKnownForTest replaces the answer to "is an app with this bundle id
 // installed", which the plan and the executor ask for a leftover. The default in
-// a test build is that no app is known, and Launch Services is never asked. It
+// a test build is apps.KnownToLaunchServices over the stand-in of package apps
+// (see apps.SetLaunchServicesForTest); Launch Services is never asked. It
 // exists only in test builds. The returned function puts the previous setting
 // back.
 func SetAppKnownForTest(f func(id string) (bool, error)) (restore func()) {
@@ -113,13 +115,16 @@ func SetAppKnownForTest(f func(id string) (bool, error)) (restore func()) {
 	}
 }
 
-// appKnown answers from the test setting; with none set, no app is known.
+// appKnown answers from the test setting. With none set it asks
+// apps.KnownToLaunchServices, which in a test build uses the stand-in of package
+// apps and never the real Launch Services, so that the scan, the plan and the
+// run give one answer to a test that sets only that stand-in.
 func appKnown(id string) (bool, error) {
 	hookMu.Lock()
 	f := hookAppKnown
 	hookMu.Unlock()
 	if f == nil {
-		return false, nil
+		return apps.KnownToLaunchServices(id)
 	}
 	return f(id)
 }
