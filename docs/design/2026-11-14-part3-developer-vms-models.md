@@ -105,18 +105,24 @@ For a `command` item the plan checks, in addition to everything in foundation se
 - the tool's `locate` answer, run again now, still contains the folder the item was found under;
 - the value taken from the item matches the entry's pattern.
 
+A `command` item that is partial is not refused for that alone: partial there means its size
+could not be read in full (a missing Ollama blob, a runtime the tool gave no size for), while the
+tool removes it by its own index. Its size is shown as found. A `never-auto` item may use
+`command` as well as `trash`; it still needs its own confirmation.
+
 The running-owner rule applies with one change: for a `command` item the owner is the tool's
 helper process when it must run for the command to work (the Ollama server). Then a running
-owner is expected, not a block. The entry says which it is (`needs_running: true`).
+owner is expected, not a block, and an owner that is not running refuses the item with "start
+<app> to remove it". The entry says which it is (`needs_running: true`).
 
 ### 3.4 Execute
 
 Immediately before the command: the identity check of the item's path as for any item, the
 `locate` check again, the binary check again. Then the command runs once.
 
-- Exit status 0 and the item's path is gone or smaller: `deleted`, with the space measured as the
-  size on disk before minus after.
-- Exit status 0 but the path is unchanged: `failed`, reason `command-no-effect`.
+- Exit status 0 and the item's path is gone: `deleted`, with the item's scanned size as the space
+  freed (for a runtime, the size the tool reported).
+- Exit status 0 but the path is still there: `failed`, reason `command-no-effect`.
 - Any other exit, a timeout, or a signal: `failed`, reason `command-failed`, with the end of
   stderr in the log.
 - A command that ran and failed is never followed by a delete or a move to the Trash.
