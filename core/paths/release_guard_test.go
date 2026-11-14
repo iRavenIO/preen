@@ -23,8 +23,16 @@ import (
 
 // TestMain lets the test binary act as a child process that prints Home().
 func TestMain(m *testing.M) {
-	if os.Getenv("PREEN_PATHS_TEST_CHILD") == "1" {
+	switch os.Getenv("PREEN_PATHS_TEST_CHILD") {
+	case "1":
 		fmt.Print(Home())
+		os.Exit(0)
+	case "system":
+		root, err := SystemRoot()
+		fmt.Print(root)
+		if err != nil {
+			fmt.Print(" error: " + err.Error())
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -93,6 +101,35 @@ var bannedCalls = map[string]bool{
 // homeVars are the variables that hold the root.
 var homeVars = map[string]bool{"homePlain": true, "homeResolved": true}
 
+// testOnlyNames are the variables of the preentest file that hold the fake
+// home and the fake system root. No file of a release build may mention one.
+var testOnlyNames = map[string]bool{
+	"rootMu": true, "overridden": true, "overridePlain": true, "overrideRes": true,
+	"sysOverridden": true, "sysOverridePlain": true, "sysOverrideRes": true,
+}
+
+// isConstantSysRoot reports whether fd is exactly
+//
+//	func sysRoot() (plain, resolved string) { return "/", "/" }
+//
+// with no variable behind either value.
+func isConstantSysRoot(fd *ast.FuncDecl) bool {
+	if fd.Body == nil || len(fd.Body.List) != 1 {
+		return false
+	}
+	ret, ok := fd.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 2 {
+		return false
+	}
+	for _, r := range ret.Results {
+		lit, ok := r.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING || lit.Value != `"/"` {
+			return false
+		}
+	}
+	return true
+}
+
 func isHomeVar(e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	return ok && homeVars[id.Name]
@@ -155,12 +192,22 @@ func violations(name string, f *ast.File) []string {
 			if fd.Recv == nil && strings.HasSuffix(fn, "ForTest") {
 				add("declares " + fn)
 			}
+			if fd.Recv == nil && fn == "sysRoot" {
+				if name != "root_release.go" {
+					add("declares sysRoot outside root_release.go")
+				} else if !isConstantSysRoot(fd) {
+					add("sysRoot is not the constant \"/\"")
+				}
+			}
 		}
 		ast.Inspect(d, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.Ident:
 				if homeVars[x.Name] && !allowedIdents {
 					add("mentions " + x.Name)
+				}
+				if testOnlyNames[x.Name] {
+					add("mentions the test-only " + x.Name)
 				}
 			case *ast.SelectorExpr:
 				if id, ok := x.X.(*ast.Ident); ok {
@@ -180,12 +227,28 @@ func violations(name string, f *ast.File) []string {
 					if homeVars[id.Name] && len(x.Values) > 0 {
 						add("initialises " + id.Name)
 					}
+					if id.Name == "sysRoot" {
+						add("declares a variable named sysRoot")
+					}
 				}
 			case *ast.UnaryExpr:
 				if x.Op == token.AND && isHomeVar(x.X) {
 					add("takes the address of a home variable")
 				}
+			case *ast.Field:
+				for _, id := range x.Names {
+					if id.Name == "sysRoot" {
+						add("declares a parameter or field named sysRoot")
+					}
+				}
 			case *ast.AssignStmt:
+				if x.Tok == token.DEFINE {
+					for _, l := range x.Lhs {
+						if id, ok := l.(*ast.Ident); ok && id.Name == "sysRoot" {
+							add("declares a variable named sysRoot")
+						}
+					}
+				}
 				if fn == "loadHome" {
 					return true
 				}
@@ -234,6 +297,16 @@ func TestViolationsDetectsEachRule(t *testing.T) {
 		"init only":                 `package p; func init() {}`,
 		"func lit call":             `package p; var v = (func() int { return 1 })()`,
 		"flag use":                  `package p; import "flag"; var _ = flag.Args`,
+		"system setter":             `package p; func SetSystemRootForTest(d string) {}`,
+		"system var":                `package p; var sysOverridePlain string`,
+		"system var read":           `package p; func f() string { return sysOverridePlain }`,
+		"system lock":               `package p; func f() { rootMu.Lock() }`,
+		"sysRoot variable":          `package p; var sysRoot = func() (string, string) { return "/", "/" }`,
+		"sysRoot short declaration": `package p; func f() { sysRoot := func() (string, string) { return "/tmp", "/tmp" }; _ = sysRoot }`,
+		"sysRoot parameter":         `package p; func f(sysRoot func() string) {}`,
+		"sysRoot result":            `package p; func f() (sysRoot string) { return }`,
+		"sysRoot struct field":      `package p; type t struct{ sysRoot string }`,
+		"sysRoot elsewhere":         `package p; func sysRoot() (string, string) { return "/", "/" }`,
 	}
 	for name, src := range cases {
 		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
@@ -251,6 +324,34 @@ func TestViolationsDetectsEachRule(t *testing.T) {
 		f, _ := parser.ParseFile(token.NewFileSet(), "home.go", src, 0)
 		if v := violations("home.go", f); len(v) != 0 {
 			t.Errorf("clean source reported: %v", v)
+		}
+	}
+	// The one allowed spelling of sysRoot, in its own file.
+	f, _ := parser.ParseFile(token.NewFileSet(), "root_release.go",
+		`package p; func sysRoot() (plain, resolved string) { return "/", "/" }`, 0)
+	if v := violations("root_release.go", f); len(v) != 0 {
+		t.Errorf("the constant sysRoot reported: %v", v)
+	}
+}
+
+// TestSysRootMustBeTheConstant: in its own file, sysRoot is accepted only
+// as the one constant return.
+func TestSysRootMustBeTheConstant(t *testing.T) {
+	for name, body := range map[string]string{
+		"variable":    `var where = "/"; func sysRoot() (string, string) { return where, where }`,
+		"statement":   `func sysRoot() (string, string) { _ = 1; return "/", "/" }`,
+		"other value": `func sysRoot() (string, string) { return "/tmp", "/tmp" }`,
+		"one value":   `func sysRoot() (string, string) { return "/", "/tmp" }`,
+		"call":        `func sysRoot() (string, string) { return f(), "/" }; func f() string { return "/" }`,
+		"empty":       `func sysRoot() (string, string) { return }`,
+		"no body":     `func sysRoot() (string, string)`,
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "root_release.go", "package p; "+body, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(violations("root_release.go", f)) == 0 {
+			t.Errorf("%s: not detected", name)
 		}
 	}
 }
@@ -298,12 +399,14 @@ func exported(f *ast.File) []string {
 // allowedExports is the whole exported API of a release build. A new
 // exported name fails the test until someone adds it here on purpose.
 var allowedExports = []string{
-	"Check", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
+	"Check", "CheckBundle", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
 	"Contains", "Equal", "Expand", "Home", "Inside", "NewChecker", "None",
-	"Protected", "ProtectedName", "Reason", "ReasonNone", "ReasonNotAbsolute",
+	"Protected", "ProtectedName", "Reason", "ReasonBundleLink", "ReasonBundleShape",
+	"ReasonBundleSystem", "ReasonGone", "ReasonNone", "ReasonNotAbsolute",
+	"ReasonNotDirectory", "ReasonOtherDevice", "ReasonOutsideAppRoots",
 	"ReasonOutsideHome", "ReasonRootContains", "ReasonRootEqual",
 	"ReasonSubtreeContains", "ReasonSubtreeEqual", "ReasonSubtreeInside",
-	"ReasonUnresolvable", "Relate", "Relation", "Verdict",
+	"ReasonUnresolvable", "Relate", "Relation", "SystemPath", "SystemRoot", "Verdict",
 }
 
 // buildExpr returns the //go:build expression of a file, or nil.
@@ -391,6 +494,33 @@ func TestReleaseBuildCannotChangeRoot(t *testing.T) {
 	sort.Strings(want)
 	if strings.Join(api, " ") != strings.Join(want, " ") {
 		t.Errorf("exported API changed:\n got  %v\n want %v", api, want)
+	}
+	// The constant must be where the guard looks for it, so it is not vacuous.
+	rf, err := parser.ParseFile(token.NewFileSet(), "root_release.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range rf.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "sysRoot" {
+			found = isConstantSysRoot(fd)
+		}
+	}
+	if !found {
+		t.Error("root_release.go has no constant sysRoot")
+	}
+	// The setters must be in the tagged file, so the guard is not vacuous.
+	tf, _ := parser.ParseFile(token.NewFileSet(), "root_test_tag.go", nil, 0)
+	for _, want := range []string{"SetRootForTest", "SetSystemRootForTest", "sysRoot"} {
+		has := false
+		for _, d := range tf.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == want {
+				has = true
+			}
+		}
+		if !has {
+			t.Errorf("root_test_tag.go does not declare %s", want)
+		}
 	}
 	// The setter must be in the tagged file, so the guard is not vacuous.
 	f, _ := parser.ParseFile(token.NewFileSet(), "root_test_tag.go", nil, 0)

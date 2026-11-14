@@ -79,4 +79,10 @@ var rootProtected = []string{
 	"~/Movies",
 	"~/Music",
 	"~/.Trash",
+	"~/Applications",
+	"~/Library/LaunchAgents",
+	"~/Library/Saved Application State",
+	"~/Library/HTTPStorages",
+	"~/Library/WebKit",
+	"~/Library/Application Scripts",
 }

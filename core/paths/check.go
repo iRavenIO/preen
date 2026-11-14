@@ -24,6 +24,15 @@ const (
 	ReasonRootEqual       Reason = "root-equal"
 	ReasonRootContains    Reason = "root-contains"
 	ReasonUnresolvable    Reason = "unresolvable"
+
+	// Reasons of CheckBundle.
+	ReasonOutsideAppRoots Reason = "outside-app-roots"
+	ReasonBundleShape     Reason = "bundle-shape"
+	ReasonBundleLink      Reason = "bundle-link"
+	ReasonBundleSystem    Reason = "bundle-system"
+	ReasonNotDirectory    Reason = "not-directory"
+	ReasonGone            Reason = "gone"
+	ReasonOtherDevice     Reason = "other-device"
 )
 
 // Verdict is the answer of Check. Protected names the list entry that
