@@ -21,11 +21,14 @@ type Process struct {
 	Footprint uint64 `json:"footprint"`
 }
 
-// ProcRef names one process of a row. The start time is what later tells
-// a reused pid from the original.
+// ProcRef names one process of a row. The start time, the executable and the
+// user are what later tell a reused pid, or a process that was replaced, from
+// the original.
 type ProcRef struct {
 	PID   int       `json:"pid"`
 	Start time.Time `json:"start"`
+	Exe   string    `json:"exe"`
+	UID   uint32    `json:"uid"`
 }
 
 // Why a row cannot be quit.
@@ -35,6 +38,7 @@ const (
 	WhySystem        = "system"
 	WhyPreen         = "preen"
 	WhyUnknown       = "unknown"
+	WhyOtherUser     = "other-user"
 	whyQuittableNone = ""
 )
 
@@ -47,7 +51,10 @@ type Row struct {
 	BundleID   string    `json:"bundle_id,omitempty"`
 	BundlePath string    `json:"bundle_path,omitempty"`
 	PIDs       []ProcRef `json:"pids"`
-	Footprint  uint64    `json:"footprint"`
+	// Main is the process of the app itself, the only one a quit asks. Its
+	// PID is zero when the row has none, and then the row cannot be quit.
+	Main      ProcRef `json:"main"`
+	Footprint uint64  `json:"footprint"`
 	// Share is Footprint over installed memory, 0 to 1.
 	Share     float64 `json:"share"`
 	Quittable bool    `json:"quittable"`
@@ -67,6 +74,7 @@ var neverQuit = []string{
 	"com.apple.notificationcenterui",
 	"com.apple.Spotlight",
 	"com.apple.WindowManager",
+	"dev.koushamad.preen", // Preen's own app
 }
 
 func onNeverList(id string) bool {
@@ -78,10 +86,56 @@ func onNeverList(id string) bool {
 	return false
 }
 
-// self is what the engine knows about its own place in the process tree.
+// Ancestor is one process on the engine's parent chain.
+type Ancestor struct {
+	PID int
+	Exe string
+}
+
+// self is what the engine knows about itself: its place in the process tree
+// and the user it runs as.
 type self struct {
 	PID, PPID int
 	Exe       string
+	// UID and EUID are the real and the effective user of the engine.
+	UID, EUID uint32
+	// Ancestors is the parent chain, nearest first, up to and including
+	// pid 1. Every process on it is Preen's own for the quit rules: a
+	// terminal that runs the engine must not be quit from it.
+	Ancestors []Ancestor
+	// AncestorsUnreadable is set when the chain could not be read in full.
+	// Then nothing is quittable.
+	AncestorsUnreadable bool
+}
+
+// ownPID reports whether pid is the engine or one of its ancestors.
+func (s self) ownPID(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if pid == s.PID || pid == s.PPID {
+		return true
+	}
+	for _, a := range s.Ancestors {
+		if a.PID == pid {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsOwnExe reports whether the engine's executable, or one of its
+// ancestors', lies inside the bundle at dir.
+func (s self) holdsOwnExe(dir string) bool {
+	if s.Exe != "" && insideBundle(s.Exe, dir) {
+		return true
+	}
+	for _, a := range s.Ancestors {
+		if a.Exe != "" && insideBundle(a.Exe, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // env holds the lookups grouping needs, so tests can supply them.
@@ -117,7 +171,7 @@ func insideBundle(exe, dir string) bool {
 // which rows can be quit. It does not sort for display beyond a fixed order.
 func buildRows(procs []Process, installed uint64, e env) []Row {
 	byKey := map[string]*Row{}
-	main := map[string]int{} // bundle key -> pid of the main process
+	main := map[string]ProcRef{} // bundle key -> the main process
 	var order []string
 	for _, p := range procs {
 		bp, name := outerBundle(p.Exe)
@@ -132,14 +186,14 @@ func buildRows(procs []Process, installed uint64, e env) []Row {
 			byKey[key] = r
 			order = append(order, key)
 		}
-		r.PIDs = append(r.PIDs, ProcRef{PID: p.PID, Start: p.Start})
+		r.PIDs = append(r.PIDs, ProcRef{PID: p.PID, Start: p.Start, Exe: p.Exe, UID: p.UID})
 		r.Footprint += p.Footprint
 		// The main process is one run directly from Contents/MacOS of the
 		// bundle itself, not from a bundle nested inside it. With several,
 		// the lowest pid is the main one.
 		if bp != "" && strings.EqualFold(filepath.Dir(p.Exe), bp+"/Contents/MacOS") {
-			if cur, ok := main[key]; !ok || p.PID < cur {
-				main[key] = p.PID
+			if cur, ok := main[key]; !ok || p.PID < cur.PID {
+				main[key] = ProcRef{PID: p.PID, Start: p.Start, Exe: p.Exe, UID: p.UID}
 			}
 		}
 	}
@@ -153,7 +207,8 @@ func buildRows(procs []Process, installed uint64, e env) []Row {
 		if r.BundlePath != "" {
 			r.BundleID = e.bundleID(r.BundlePath)
 		}
-		r.Quittable, r.WhyNot = decide(r, main[key], e)
+		r.Main = main[key]
+		r.Quittable, r.WhyNot = decide(r, r.Main.PID, e)
 		rows = append(rows, *r)
 	}
 	sortRows(rows)
@@ -162,15 +217,8 @@ func buildRows(procs []Process, installed uint64, e env) []Row {
 
 // decide applies the quit rules of the design, section 3.
 func decide(r *Row, mainPID int, e env) (bool, string) {
-	if r.containsPID(e.self.PID) || r.containsPID(e.self.PPID) ||
-		(r.BundlePath != "" && e.self.Exe != "" && insideBundle(e.self.Exe, r.BundlePath)) {
-		return false, WhyPreen
-	}
-	if r.BundlePath == "" {
-		return false, WhyNotApp
-	}
-	if r.BundleID != "" && onNeverList(r.BundleID) {
-		return false, WhySystem
+	if ok, why := decideStatic(r, e); !ok {
+		return false, why
 	}
 	if mainPID == 0 {
 		return false, WhyUnknown
@@ -185,16 +233,42 @@ func decide(r *Row, mainPID int, e env) (bool, string) {
 	return true, whyQuittableNone
 }
 
-func (r *Row) containsPID(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
+// decideStatic is the part of decide that needs no running process: the row
+// is not Preen's own (the engine, any process above it in the process tree,
+// or a bundle holding one of their programs), it is an app bundle whose
+// identifier could be read and is not on the never list, and all its
+// processes belong to the user the engine runs as.
+func decideStatic(r *Row, e env) (bool, string) {
 	for _, p := range r.PIDs {
-		if p.PID == pid {
-			return true
+		if e.self.ownPID(p.PID) {
+			return false, WhyPreen
 		}
 	}
-	return false
+	if r.BundlePath != "" && e.self.holdsOwnExe(r.BundlePath) {
+		return false, WhyPreen
+	}
+	if r.BundlePath == "" {
+		return false, WhyNotApp
+	}
+	if r.BundleID != "" && onNeverList(r.BundleID) {
+		return false, WhySystem
+	}
+	// A bundle whose identifier cannot be read cannot be checked against
+	// the never list.
+	if r.BundleID == "" {
+		return false, WhyUnknown
+	}
+	// If the engine's ancestry is not known, nothing can be said to be
+	// outside it.
+	if e.self.AncestorsUnreadable {
+		return false, WhyUnknown
+	}
+	for _, p := range r.PIDs {
+		if p.UID != e.self.UID {
+			return false, WhyOtherUser
+		}
+	}
+	return true, whyQuittableNone
 }
 
 // sortRows orders by footprint, largest first, then by name and key, so the

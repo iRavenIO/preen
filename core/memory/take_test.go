@@ -13,8 +13,11 @@ func setupStubs(t *testing.T, procs []Process, unread int) {
 	t.Cleanup(SetKernelForTest(func() (Raw, error) { return recorded(), nil }))
 	t.Cleanup(SetProcessesForTest(func() ([]Process, int, error) { return procs, unread, nil }))
 	t.Cleanup(SetBundleIDForTest(func(path string) string {
-		if path == "/Applications/A.app" {
+		switch path {
+		case "/Applications/A.app":
 			return "org.example.a"
+		case "/Applications/B.app":
+			return "org.example.b"
 		}
 		return ""
 	}))
