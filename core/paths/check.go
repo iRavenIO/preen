@@ -33,6 +33,11 @@ const (
 	ReasonNotDirectory    Reason = "not-directory"
 	ReasonGone            Reason = "gone"
 	ReasonOtherDevice     Reason = "other-device"
+
+	// Reasons of CheckPreference.
+	ReasonPreferenceShape Reason = "preference-shape"
+	ReasonPreferenceLink  Reason = "preference-link"
+	ReasonNotRegular      Reason = "not-regular"
 )
 
 // Verdict is the answer of Check. Protected names the list entry that
