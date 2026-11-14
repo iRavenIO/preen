@@ -3,26 +3,27 @@
 tools:
   - id: go
     binaries: ["/opt/homebrew/bin/go", "/usr/local/go/bin/go", "/usr/local/bin/go"]
-    env: {GOFLAGS: "", GOTOOLCHAIN: "local"}
+    env: {GOENV: "off", GOFLAGS: "", GOTOOLCHAIN: "local"}
     locate:
       args: ["env", "GOMODCACHE"]
       parse: line
     timeout: 10m
 
-  # simctl runs through the xcrun shim. The two lists are JSON.
+  # simctl runs through the xcrun shim. --no-cache is a leading xcrun option
+  # (xcrun --help): the lookup of simctl is not taken from a cache. The two lists are JSON.
   # devices: an object whose values are arrays of devices, one array per runtime.
   # runtimes: an object whose values are the runtimes, keyed by identifier.
   - id: xcrun
     binaries: ["/usr/bin/xcrun"]
     lists:
       - name: devices
-        args: ["simctl", "list", "-j", "devices"]
+        args: ["--no-cache", "simctl", "list", "-j", "devices"]
         parse: json
         field: devices
         fields: [udid, name, state, isAvailable, dataPath, lastBootedAt, deviceTypeIdentifier]
         path_field: dataPath
       - name: runtimes
-        args: ["simctl", "runtime", "list", "-j"]
+        args: ["--no-cache", "simctl", "runtime", "list", "-j"]
         parse: json
         fields: [identifier, build, version, runtimeIdentifier, kind, state, sizeBytes, mountPath, path, deletable, lastUsedAt, platformIdentifier]
         path_field: mountPath

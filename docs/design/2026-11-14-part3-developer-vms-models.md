@@ -62,8 +62,14 @@ tools:
   and what the log records.
 - `env`: the process gets only `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `PATH=/usr/bin:/bin`,
   `LANG=C`, plus the tool's own fixed keys. Nothing from the engine's environment passes through.
+  `TMPDIR` is the per-user temporary folder the system reports (`confstr`), checked to be the
+  user's own with mode 0700, so the engine needs cgo on macOS. A tool may not set the reserved
+  keys or any `DYLD_` or `LD_` key. Go runs with `GOENV=off`, so the user's go settings file cannot
+  move its module cache, and xcrun runs with `--no-cache`.
 - `locate`: a read-only command that tells where the tool keeps its data. `parse` is `line` (one
-  path per line), or `json` with a field path.
+  path per line), or `json` with a field path. A located folder is refused when it is `/`, the
+  home, a folder that holds the home, or outside the protected-path rules (so a Go module cache
+  outside the home is not offered).
 - `list`: optional, a read-only command that lists the things the tool can remove, parsed as JSON
   (simulator runtimes and devices) or by a strict text format (Ollama models). Used by the scanner.
 - `remove`: the removing command. Arguments are fixed strings plus at most one value taken from the
@@ -81,8 +87,9 @@ The scanner walks paths as before. For entries with a `list`, it also runs the t
 stat: the model's manifest file, the runtime's folder, the device's folder. The item's id, size on
 disk, last used and identity come from that path, as for any other item.
 
-A tool whose binary is not found, whose list command fails or times out, or whose output does not
-parse gives a note (`tool-missing`, `tool-failed`) and no items from that list. Items found by walking
+A record whose path is not a clean absolute path makes its whole list fail rather than be
+trusted. A tool whose binary is not found, whose list command fails or times out, or whose output
+does not parse gives a note (`tool-missing`, `tool-failed`) and no items from that list. Items found by walking
 paths are not affected.
 
 ### 3.3 Plan

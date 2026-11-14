@@ -103,7 +103,7 @@ func TestBadToolFiles(t *testing.T) {
 	entries := entry("x.del", "~/a/b")
 	entries = strings.Replace(entries, "module: cleanup", "module: dev", 1)
 	files, err := filepath.Glob("testdata/bad-tools/*.yaml")
-	if err != nil || len(files) != 24 {
+	if err != nil || len(files) != 26 {
 		t.Fatalf("%d files (%v)", len(files), err)
 	}
 	for _, f := range files {
@@ -484,4 +484,31 @@ func container(m map[string]any) bool {
 		}
 	}
 	return len(m) > 0
+}
+
+// Every key the engine sets itself, and every loader-changing prefix, is
+// refused as an env key of a tool.
+func TestToolEnvKeysRefused(t *testing.T) {
+	entries := strings.Replace(entry("x.del", "~/a/b"), "module: cleanup", "module: dev", 1)
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "LD_X"} {
+		tools := strings.Replace(readFile(t, "bad-tools/env-reserved-key.yaml"), `PATH: "/bin"`, k+`: "/x"`, 1)
+		if c, err := loadWith(entries, tools); c != nil || !errors.Is(err, ErrTool) {
+			t.Errorf("%s: got %v, %v", k, c, err)
+		}
+	}
+	tools := strings.Replace(readFile(t, "bad-tools/env-reserved-key.yaml"), `PATH: "/bin"`, `GOENV: "off"`, 1)
+	if _, err := loadWith(entries, tools); err != nil {
+		t.Errorf("an ordinary key is refused: %v", err)
+	}
+}
+
+// The go tool must not read the user's own go env file.
+func TestGoToolIgnoresTheUserEnvFile(t *testing.T) {
+	g, ok := builtin(t).Tool("go")
+	if !ok || g.Env["GOENV"] != "off" || g.Env["GOTOOLCHAIN"] != "local" {
+		t.Fatalf("%+v", g.Env)
+	}
+	if v, set := g.Env["GOFLAGS"]; !set || v != "" {
+		t.Errorf("GOFLAGS %q set %v", v, set)
+	}
 }

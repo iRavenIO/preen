@@ -80,7 +80,7 @@
   risk: safe
   remove: command
   tool: xcrun
-  args: ["simctl", "delete", "{value}"]
+  args: ["--no-cache", "simctl", "delete", "{value}"]
   value_from: udid
   value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
   list:
@@ -95,7 +95,7 @@
   risk: review
   remove: command
   tool: xcrun
-  args: ["simctl", "delete", "{value}"]
+  args: ["--no-cache", "simctl", "delete", "{value}"]
   value_from: udid
   value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
   list:
@@ -110,7 +110,7 @@
   risk: review
   remove: command
   tool: xcrun
-  args: ["simctl", "runtime", "delete", "{value}"]
+  args: ["--no-cache", "simctl", "runtime", "delete", "{value}"]
   value_from: identifier
   value_pattern: "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
   list:
