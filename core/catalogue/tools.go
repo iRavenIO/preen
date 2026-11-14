@@ -183,6 +183,8 @@ func buildTool(r rawTool) (Tool, error) {
 			return Tool{}, bad("env key %q must be upper case letters, digits and _", k)
 		case reservedEnv[k]:
 			return Tool{}, bad("env key %q is set by the engine itself", k)
+		case strings.HasPrefix(k, "DYLD_") || strings.HasPrefix(k, "LD_"):
+			return Tool{}, bad("env key %q changes how programs are loaded", k)
 		case strings.ContainsRune(v, 0):
 			return Tool{}, bad("env %s holds a NUL", k)
 		}
