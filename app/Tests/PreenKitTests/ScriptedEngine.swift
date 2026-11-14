@@ -1,0 +1,150 @@
+import Foundation
+@testable import PreenKit
+
+/// One step of a scripted answer.
+enum Step {
+    case event(EngineEvent)
+    case fail(EngineError)
+    /// Keep the stream open until the test pushes more or cancel arrives.
+    case hold
+}
+
+/// A stand-in for the engine client. Each request kind has a script; the
+/// requests it receives are recorded. Like EngineClient, an engine exit
+/// (exitEngine) ends every stream still open, so nothing waits on a stream
+/// that no one will finish.
+final class ScriptedEngine: EngineService, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _requests: [EngineRequest] = []
+    private var scripts: [String: [Step]] = [:]
+    private var held: AsyncThrowingStream<EngineEvent, Error>.Continuation?
+    private var open: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = []
+    private var exited: EngineExit?
+    private var openError: EngineError?
+    private var openErrors: [String: EngineError] = [:]
+    private var counter = 0
+
+    let exits: AsyncStream<EngineExit>
+    let exitContinuation: AsyncStream<EngineExit>.Continuation
+    var helloResult: Result<HelloEvent, EngineError> =
+        .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t"))
+    var log: [String] = []
+    /// Events sent to a held stream when cancel arrives.
+    var onCancel: [EngineEvent] = []
+
+    init() {
+        (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self)
+    }
+
+    var requests: [EngineRequest] { lock.withLock { _requests } }
+
+    func script(_ type: String, _ steps: [Step]) { lock.withLock { scripts[type] = steps } }
+    func failOpen(_ e: EngineError?) { lock.withLock { openError = e } }
+    /// Makes opening one kind of request throw, as EngineClient does when it
+    /// cannot send it. The request is still recorded as attempted.
+    func failOpen(_ type: String, _ e: EngineError?) { lock.withLock { openErrors[type] = e } }
+
+    /// What EngineClient does when the process ends: every open stream ends
+    /// with engineExited, later requests fail, and the exit is reported once.
+    func exitEngine(_ e: EngineExit) {
+        let streams: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = lock.withLock {
+            guard exited == nil else { return [] }
+            exited = e
+            defer { open = []; held = nil }
+            return open
+        }
+        for c in streams { c.finish(throwing: EngineError.engineExited(e)) }
+        exitContinuation.yield(e)
+        exitContinuation.finish()
+    }
+
+    /// Pushes an event into the held stream.
+    func push(_ e: EngineEvent) { lock.withLock { held }?.yield(e) }
+    func finishHeld() { lock.withLock { held }?.finish() }
+    func failHeld(_ e: EngineError) { lock.withLock { held }?.finish(throwing: e) }
+
+    private func open(_ req: EngineRequest) throws -> EngineCall {
+        let steps: [Step] = try lock.withLock {
+            if let e = exited { throw EngineError.engineExited(e) }
+            if let e = openError { throw e }
+            _requests.append(req)
+            if let e = openErrors[req.type] { throw e }
+            counter += 1
+            return scripts[req.type] ?? []
+        }
+        let (stream, cont) = AsyncThrowingStream<EngineEvent, Error>.makeStream()
+        var hold = false
+        for s in steps {
+            switch s {
+            case .event(let e): cont.yield(e)
+            case .fail(let e): cont.finish(throwing: e); return EngineCall(id: "c\(counter)", events: stream)
+            case .hold: hold = true
+            }
+        }
+        if hold { lock.withLock { held = cont; open.append(cont) } } else { cont.finish() }
+        return EngineCall(id: "c\(counter)", events: stream)
+    }
+
+    func hello() async throws -> HelloEvent { try helloResult.get() }
+    func scan(modules: [String]) async throws -> EngineCall { try open(.scan(modules: modules)) }
+    func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall {
+        try open(.plan(session: session, items: items, confirmed: confirmed))
+    }
+    func execute(plan: String, dryRun: Bool) async throws -> EngineCall { try open(.execute(plan: plan, dryRun: dryRun)) }
+    func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall {
+        try open(.ignore(op: op, module: module, path: path))
+    }
+    func status() async throws -> EngineCall { try open(.status) }
+    func cancel(_ requestID: String) async throws {
+        if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
+        let (c, evs): (AsyncThrowingStream<EngineEvent, Error>.Continuation?, [EngineEvent]) = lock.withLock {
+            _requests.append(.cancel(target: requestID)); return (held, onCancel)
+        }
+        for e in evs { c?.yield(e) }
+        if !evs.isEmpty { c?.finish() }
+    }
+    func recentLog() async -> [String] { log }
+    func stop() async {}
+}
+
+// MARK: Event builders
+
+func item(_ id: String, group: String = "g1", risk: String = "safe", size: Int64 = 100, pre: Bool = true,
+          partial: Bool = false, blocked: String = "", by: String = "") -> ItemBody {
+    ItemBody(id: id, path: "/Users/t/\(id)", rule: "r", module: "cleanup", group: group, title: "T \(id)",
+             risk: risk, remove: "delete", preselected: pre, sizeOnDisk: size, nominalSize: size,
+             partial: partial, blocked: blocked, blockedBy: by)
+}
+
+func scanSteps(_ items: [ItemBody], groups: [GroupBody], state: String = "finished") -> [Step] {
+    items.map { Step.event(.item(ItemEvent(requestID: "x", item: $0))) } + [
+        .event(.scanDone(ScanDoneEvent(requestID: "x", session: "s1", state: state, groups: groups,
+                                       free: FreeBody(raw: 1000, withPurgeable: 2000))))
+    ]
+}
+
+func group(_ id: String, title: String? = "Group", items: Int, size: Int64, state: String = "ok") -> GroupBody {
+    GroupBody(id: id, title: title, items: items, size: size, state: state)
+}
+
+func scanDone(state: String = "cancelled") -> EngineEvent {
+    .scanDone(ScanDoneEvent(requestID: "x", session: "s1", state: state))
+}
+
+func planReady(accepted: [String], rejected: [RejectedBody] = []) -> Step {
+    .event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1",
+                                     accepted: accepted.map { AcceptedBody(item: $0, action: "delete") },
+                                     rejected: rejected)))
+}
+
+/// A result as the engine sends it; dry run by default, as the model starts.
+func result(_ id: String, _ state: String, reason: String = "", bytes: Int64 = 0, dry: Bool = true) -> Step {
+    .event(.result(ResultEvent(requestID: "x", item: id, path: "/Users/t/\(id)", state: state, reason: reason,
+                               bytes: bytes, dryRun: dry)))
+}
+
+func runDone(_ s: SummaryBody, before: FreeBody? = nil, after: FreeBody? = nil, error: ErrorBody? = nil) -> Step {
+    .event(.runDone(RunDoneEvent(requestID: "x", summary: s, error: error, freeBefore: before, freeAfter: after)))
+}
+
+func errorStep(_ msg: String) -> Step { .event(.error(ErrorEvent(requestID: "x", code: "bad", message: msg))) }

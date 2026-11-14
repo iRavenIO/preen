@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import PreenKit
 
 /// A shell script that stands in for the engine. It reads one request per
@@ -42,15 +43,38 @@ struct FakeEngine {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     }
 
-    func client(grace: Duration = .seconds(5)) -> EngineClient {
-        EngineClient(executable: script, grace: grace)
+    func client(grace: Duration = .seconds(60), lineLimit: Int = EngineClient.maxLineBytes) -> EngineClient {
+        EngineClient(executable: script, grace: grace, lineLimit: lineLimit)
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: dir) }
 }
 
-func collect(_ call: EngineCall) async throws -> [EngineEvent] {
-    var out: [EngineEvent] = []
-    for try await e in call.events { out.append(e) }
-    return out
+/// Every event of a call, waiting at most the test wait limit.
+func collect(_ call: EngineCall, sourceLocation: SourceLocation = #_sourceLocation) async throws -> [EngineEvent] {
+    try await within(testWaitLimit, "the events of request \(call.id)", sourceLocation: sourceLocation) {
+        var out: [EngineEvent] = []
+        for try await e in call.events { out.append(e) }
+        return out
+    }
+}
+
+/// Every exit the client reports, waiting at most the test wait limit.
+func exits(of client: EngineClient, sourceLocation: SourceLocation = #_sourceLocation) async throws -> [EngineExit] {
+    try await within(testWaitLimit, "the engine exit", sourceLocation: sourceLocation) {
+        var out: [EngineExit] = []
+        for await e in client.exits { out.append(e) }
+        return out
+    }
+}
+
+/// hello(), waiting at most the test wait limit.
+@discardableResult
+func hello(_ client: EngineClient, sourceLocation: SourceLocation = #_sourceLocation) async throws -> HelloEvent {
+    try await within(testWaitLimit, "hello", sourceLocation: sourceLocation) { try await client.hello() }
+}
+
+/// stop(), waiting at most the test wait limit.
+func stop(_ client: EngineClient, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    try await within(testWaitLimit, "stop", sourceLocation: sourceLocation) { await client.stop() }
 }

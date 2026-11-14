@@ -1,0 +1,556 @@
+import Foundation
+import Observation
+
+/// How long the engine accepts a plan after a scan ended (design section 6).
+let enginePlanLimit: TimeInterval = 15 * 60
+
+/// Screen logic for one module. It sends requests and keeps what the engine
+/// says; it never touches a file.
+@MainActor
+@Observable
+public final class ModuleModel {
+    public enum State: Equatable, Sendable {
+        case start
+        case scanning(items: Int, bytes: Int64)
+        case results
+        case review(group: String)
+        /// A plan is being made or run. `dryRun` is the value sent with execute.
+        case running(done: Int, total: Int, current: String, dryRun: Bool)
+        case done(DoneReport)
+        /// The scan is too old for the engine to accept a plan.
+        case needsNewScan
+        case failed(message: String, logTail: [String])
+        /// A run ended without the engine's answer. Nothing is resumed.
+        /// `outcomes` are the items the engine reported before that, so the
+        /// person sees what was already removed or moved to the Trash.
+        case interrupted(message: String, logTail: [String], outcomes: [ItemOutcome])
+    }
+
+    public let id: String
+    public let title: String
+    public let summary: String
+    public let helloGroups: [HelloModuleGroup]
+
+    public private(set) var state: State = .start
+    /// On by default in the first release. It changes only on the start,
+    /// results and review screens; anywhere else a new value is ignored.
+    public var dryRun: Bool {
+        get { dryRunSetting }
+        set { setDryRun(newValue) }
+    }
+    /// Set when the engine stopped while the Done screen was shown.
+    public private(set) var notice: String?
+
+    public private(set) var items: [ItemBody] = []
+    public private(set) var selected: Set<String> = []
+    public private(set) var notes: [NoteBody] = []
+    public private(set) var free = FreeBody()
+    public private(set) var scanFinishedAt: Date?
+    public private(set) var pendingConfirmations: [Confirmation] = []
+    /// Item ids answered yes. Only these go into the plan's confirmed map.
+    public private(set) var confirmed: [String: Bool] = [:]
+
+    @ObservationIgnored private let client: any EngineService
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private var session = ""
+    @ObservationIgnored private var scanGroups: [GroupBody] = []
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var currentCallID: String?
+    @ObservationIgnored private var cancelRequested = false
+    /// True once execute was sent for the current run.
+    @ObservationIgnored private var executeSent = false
+    /// The results of the current run so far.
+    @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
+    private var dryRunSetting = true
+
+    public init(id: String, title: String, summary: String = "", groups: [HelloModuleGroup] = [],
+                client: any EngineService, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.id = id; self.title = title; self.summary = summary; self.helloGroups = groups
+        self.client = client; self.now = now
+    }
+
+    // MARK: Dry run
+
+    public var canChangeDryRun: Bool {
+        switch state {
+        case .start: true
+        case .results, .review: pendingConfirmations.isEmpty
+        default: false
+        }
+    }
+
+    /// Sets the dry-run switch. Returns false when it cannot change now.
+    @discardableResult
+    public func setDryRun(_ on: Bool) -> Bool {
+        guard canChangeDryRun else { return false }
+        dryRunSetting = on
+        return true
+    }
+
+    // MARK: Selection
+
+    public func canSelect(_ item: ItemBody) -> Bool {
+        !item.partial && item.blocked.isEmpty
+    }
+
+    /// Why an item cannot be ticked, in our own words. Nil when it can.
+    public func unselectableReason(_ item: ItemBody) -> String? {
+        switch item.blocked {
+        case "owner-running":
+            return item.blockedBy.isEmpty ? "Quit its app to clean" : "Quit \(item.blockedBy) to clean"
+        case "owner-unknown":
+            return "Cannot tell whether its app is running"
+        case "":
+            return item.partial ? "Part of this could not be read" : nil
+        default:
+            return "Cannot be cleaned right now"
+        }
+    }
+
+    public func isSelected(_ item: ItemBody) -> Bool { selected.contains(item.id) }
+
+    public func toggle(_ item: ItemBody) {
+        guard selectionOpen, canSelect(item) else { return }
+        if selected.contains(item.id) { selected.remove(item.id); confirmed[item.id] = nil } else { selected.insert(item.id) }
+    }
+
+    /// Ticks every selectable item of the group, or unticks them when all are ticked.
+    public func toggleGroup(_ groupID: String) {
+        guard selectionOpen else { return }
+        let selectable = items.filter { $0.group == groupID && canSelect($0) }
+        if tick(forGroup: groupID) == .on {
+            for i in selectable { selected.remove(i.id); confirmed[i.id] = nil }
+        } else {
+            for i in selectable { selected.insert(i.id) }
+        }
+    }
+
+    public func tick(forGroup groupID: String) -> TickState {
+        let selectable = items.filter { $0.group == groupID && canSelect($0) }
+        guard !selectable.isEmpty else { return .off }
+        let n = selectable.filter { selected.contains($0.id) }.count
+        return n == 0 ? .off : (n == selectable.count ? .on : .mixed)
+    }
+
+    public func items(inGroup groupID: String) -> [ItemBody] { items.filter { $0.group == groupID } }
+
+    public var selectedItems: [ItemBody] { items.filter { selected.contains($0.id) } }
+    public var selectedCount: Int { selectedItems.count }
+    public var selectedSize: Int64 { selectedItems.reduce(0) { $0 + $1.sizeOnDisk } }
+
+    private var selectionOpen: Bool {
+        switch state {
+        case .results, .review: pendingConfirmations.isEmpty
+        default: false
+        }
+    }
+
+    // MARK: Results data
+
+    public var groupRows: [GroupRow] {
+        scanGroups.map { g in
+            let inGroup = items.filter { $0.group == g.id }
+            let sel = inGroup.filter { selected.contains($0.id) }
+            let state: GroupState = switch g.state {
+            case "no-access": .noAccess
+            case "empty": .empty
+            default: g.items == 0 ? .empty : .ok
+            }
+            return GroupRow(id: g.id, title: groupTitle(g), size: g.size, itemCount: g.items,
+                            selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
+                            state: state, tick: tick(forGroup: g.id))
+        }
+    }
+
+    private func groupTitle(_ g: GroupBody) -> String {
+        if let t = g.title, !t.isEmpty { return t }
+        if let h = helloGroups.first(where: { $0.id == g.id }), !h.title.isEmpty { return h.title }
+        return g.id
+    }
+
+    // MARK: Navigation
+
+    public func openReview(group: String) {
+        switch state {
+        case .results, .review:
+            guard pendingConfirmations.isEmpty else { return }
+            state = .review(group: group)
+        default: break
+        }
+    }
+
+    public func closeReview() {
+        if case .review = state, pendingConfirmations.isEmpty { state = .results }
+    }
+
+    /// Back to the start screen, dropping everything from the last scan.
+    public func startOver() {
+        switch state {
+        case .scanning, .running: return
+        default: break
+        }
+        generation += 1
+        reset()
+        state = .start
+    }
+
+    private func reset() {
+        items = []; selected = []; notes = []; free = FreeBody(); scanFinishedAt = nil
+        pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
+        currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
+        runOutcomes = []
+    }
+
+    // MARK: Scan
+
+    public func scan() async {
+        switch state {
+        case .scanning, .running: return
+        default: break
+        }
+        generation += 1
+        let g = generation
+        reset()
+        state = .scanning(items: 0, bytes: 0)
+        var found = 0, bytes: Int64 = 0
+        do {
+            let call = try await client.scan(modules: [id])
+            guard g == generation else { return }
+            currentCallID = call.id
+            if cancelRequested { try? await client.cancel(call.id) }
+            var finished = false
+            for try await ev in call.events {
+                guard g == generation else { return }
+                switch ev {
+                case .progress(let p):
+                    state = .scanning(items: p.items, bytes: p.bytes)
+                case .item(let e):
+                    items.append(e.item)
+                    found += 1; bytes += e.item.sizeOnDisk
+                    state = .scanning(items: found, bytes: bytes)
+                case .scanDone(let d):
+                    finished = true
+                    finishScan(d)
+                case .error(let e):
+                    await fail(message: Self.text(e), generation: g)
+                    return
+                default: break
+                }
+            }
+            guard g == generation else { return }
+            if !finished {
+                await fail(message: "The engine ended the scan without an answer.", generation: g)
+            }
+        } catch {
+            await handle(error, generation: g)
+        }
+    }
+
+    private func finishScan(_ d: ScanDoneEvent) {
+        if d.state == "cancelled" || cancelRequested {
+            // A plan cannot be made from a cancelled scan.
+            generation += 1
+            reset()
+            state = .start
+            return
+        }
+        session = d.session
+        notes = d.notes
+        free = d.free
+        scanGroups = d.groups
+        scanFinishedAt = now()
+        selected = Set(items.filter { $0.preselected && canSelect($0) }.map(\.id))
+        state = .results
+    }
+
+    /// Stops a scan at once, or a run after its current item. While the plan
+    /// is being made nothing is sent: the run is simply not started.
+    public func cancel() async {
+        switch state {
+        case .scanning, .running: break
+        default: return
+        }
+        cancelRequested = true
+        if let id = currentCallID { try? await client.cancel(id) }
+    }
+
+    // MARK: Clean
+
+    public var isScanExpired: Bool {
+        guard let t = scanFinishedAt else { return true }
+        return now().timeIntervalSince(t) > enginePlanLimit
+    }
+
+    /// Starts the clean. Never-auto items are asked about first, one by one.
+    public func clean() async {
+        switch state {
+        case .results, .review: break
+        default: return
+        }
+        guard pendingConfirmations.isEmpty, !selected.isEmpty else { return }
+        if isScanExpired { state = .needsNewScan; return }
+        confirmed = [:]
+        pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" }.map {
+            Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk)
+        }
+        if pendingConfirmations.isEmpty { await runPlan() }
+    }
+
+    public var currentConfirmation: Confirmation? { pendingConfirmations.first }
+
+    /// Answers the confirmation at the front of the queue. A no unticks the item.
+    public func answerConfirmation(yes: Bool) async {
+        guard let c = pendingConfirmations.first else { return }
+        pendingConfirmations.removeFirst()
+        if yes { confirmed[c.itemID] = true } else { selected.remove(c.itemID) }
+        if pendingConfirmations.isEmpty {
+            if selected.isEmpty { confirmed = [:]; return }
+            if isScanExpired { state = .needsNewScan; confirmed = [:]; return }
+            await runPlan()
+        }
+    }
+
+    /// Drops the questions and the answers so far; nothing is sent.
+    public func cancelConfirmations() {
+        pendingConfirmations = []
+        confirmed = [:]
+    }
+
+    private func runPlan() async {
+        generation += 1
+        let g = generation
+        let ids = selectedItems.map(\.id)
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let yes = confirmed.filter { ids.contains($0.key) }
+        let dry = dryRunSetting
+        let freeBefore = free
+        state = .running(done: 0, total: ids.count, current: "", dryRun: dry)
+        cancelRequested = false
+        executeSent = false
+        runOutcomes = []
+        // The plan request cannot be cancelled; a cancel now is acted on below.
+        currentCallID = nil
+
+        let plan: PlanReadyEvent
+        do {
+            let planCall = try await client.plan(session: session, items: ids, confirmed: yes)
+            guard g == generation else { return }
+            var got: PlanReadyEvent?
+            for try await ev in planCall.events {
+                guard g == generation else { return }
+                switch ev {
+                case .planReady(let p): got = p
+                case .error(let e):
+                    await fail(message: Self.text(e), generation: g)
+                    return
+                default: break
+                }
+            }
+            guard g == generation else { return }
+            guard let got else {
+                await fail(message: "The engine ended the plan without an answer.", generation: g)
+                return
+            }
+            plan = got
+        } catch {
+            // Nothing was sent to run, so nothing can have been removed.
+            await handle(error, generation: g)
+            return
+        }
+
+        let rejections = plan.rejected.map { r in
+            Rejection(itemID: r.item, path: byID[r.item]?.path ?? "", title: byID[r.item]?.title ?? "",
+                      reason: r.reason, detail: r.detail)
+        }
+        if plan.accepted.isEmpty || cancelRequested {
+            state = .done(DoneReport(deleted: 0, trashed: 0, skipped: 0, failed: 0, freedBytes: 0,
+                                     trashedBytes: 0, dryRun: dry, results: [], rejections: rejections,
+                                     freeBefore: freeBefore, freeAfter: nil,
+                                     cancelledBeforeRun: cancelRequested))
+            return
+        }
+
+        let total = plan.accepted.count
+        state = .running(done: 0, total: total, current: "", dryRun: dry)
+        executeSent = true
+        var runID: String?
+        do {
+            let runCall = try await client.execute(plan: plan.plan, dryRun: dry)
+            guard g == generation else { return }
+            runID = runCall.id
+            currentCallID = runCall.id
+            if cancelRequested { try? await client.cancel(runCall.id) }
+            for try await ev in runCall.events {
+                guard g == generation else { return }
+                switch ev {
+                case .result(let r):
+                    if r.dryRun != dry {
+                        await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, generation: g)
+                        return
+                    }
+                    let path = r.path.isEmpty ? (byID[r.item]?.path ?? "") : r.path
+                    runOutcomes.append(ItemOutcome(itemID: r.item, path: path, state: r.state, reason: r.reason,
+                                                   bytes: r.bytes, trashedTo: r.trashedTo))
+                    state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
+                case .runDone(let d):
+                    let s = d.summary
+                    if s.dryRun != dry {
+                        await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, generation: g)
+                        return
+                    }
+                    state = .done(DoneReport(deleted: s.deleted, trashed: s.trashed, skipped: s.skipped,
+                                             failed: s.failed, freedBytes: s.freedBytes,
+                                             trashedBytes: s.trashedBytes, dryRun: s.dryRun,
+                                             results: runOutcomes, rejections: rejections,
+                                             freeBefore: d.freeBefore ?? freeBefore, freeAfter: d.freeAfter,
+                                             error: d.error))
+                    return
+                case .error(let e):
+                    // The engine answers execute with error only when nothing
+                    // ran. If results came first, that did not hold.
+                    if runOutcomes.isEmpty {
+                        await fail(message: Self.text(e), generation: g)
+                    } else {
+                        await interrupt(message: Self.text(e), runID: runCall.id, generation: g)
+                    }
+                    return
+                default: break
+                }
+            }
+            guard g == generation else { return }
+            await interrupt(message: "The engine ended the run without a summary.", runID: runCall.id, generation: g)
+        } catch {
+            guard g == generation else { return }
+            switch error as? EngineError {
+            case .engineExited(let e)?:
+                await interrupt(message: Self.exitMessage(e), runID: nil, generation: g)
+            case .helloRequired?, .notStarted?:
+                // Refused before anything was written: the engine never saw the run.
+                await fail(message: "The engine could not be reached (\(error)).", generation: g)
+            case .some(let e):
+                await interrupt(message: "The connection to the engine failed (\(e)).", runID: runID, generation: g)
+            case nil:
+                await interrupt(message: "The connection to the engine failed (\(error.localizedDescription)).",
+                                runID: runID, generation: g)
+            }
+        }
+    }
+
+    private static func dryRunMismatch(sent dry: Bool) -> String {
+        dry ? "A dry run was asked for, but the engine reported a real run."
+            : "A real run was asked for, but the engine reported a dry run."
+    }
+
+    private static func text(_ e: ErrorEvent) -> String {
+        e.message.isEmpty ? "The engine reported an error." : e.message
+    }
+
+    // MARK: Ignore
+
+    /// Asks the engine to ignore the item's path. On success the item leaves the results.
+    public func addToIgnore(_ item: ItemBody) async {
+        switch state {
+        case .results, .review: break
+        default: return
+        }
+        let g = generation
+        do {
+            let call = try await client.ignore(.add, module: id, path: item.path)
+            var ok = false
+            for try await ev in call.events {
+                guard g == generation else { return }
+                switch ev {
+                case .ignore: ok = true
+                case .error(let e):
+                    await fail(message: Self.text(e), generation: g)
+                    return
+                default: break
+                }
+            }
+            guard g == generation else { return }
+            if ok { remove(item) }
+            else { await fail(message: "The engine ended the request without an answer.", generation: g) }
+        } catch {
+            await handle(error, generation: g)
+        }
+    }
+
+    private func remove(_ item: ItemBody) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let gone = items.remove(at: idx)
+        selected.remove(gone.id)
+        confirmed[gone.id] = nil
+        pendingConfirmations.removeAll { $0.itemID == gone.id }
+        if let gi = scanGroups.firstIndex(where: { $0.id == gone.group }) {
+            scanGroups[gi].items = max(0, scanGroups[gi].items - 1)
+            scanGroups[gi].size = max(0, scanGroups[gi].size - gone.sizeOnDisk)
+        }
+    }
+
+    // MARK: Failure
+
+    /// The engine process ended. During a run that is an interruption; after
+    /// a run the report stays on screen with a notice.
+    public func engineDidExit(_ exit: EngineExit) async {
+        if exit.requested { return }
+        switch state {
+        case .failed, .interrupted:
+            return
+        case .done:
+            notice = "\(Self.exitMessage(exit)) This report is complete. A new scan needs Preen to be opened again."
+            return
+        case .running where executeSent:
+            generation += 1
+            await interrupt(message: Self.exitMessage(exit), runID: nil, generation: generation)
+        default:
+            generation += 1
+            await fail(message: Self.exitMessage(exit), generation: generation)
+        }
+    }
+
+    private static func exitMessage(_ e: EngineExit) -> String {
+        e.bySignal ? "The engine was stopped by the system." : "The engine stopped unexpectedly (exit status \(e.status))."
+    }
+
+    private func handle(_ error: Error, generation g: Int) async {
+        guard g == generation else { return }
+        switch error as? EngineError {
+        case .engineExited(let e)?:
+            await fail(message: Self.exitMessage(e), generation: g)
+        case .engine(_, let m)?:
+            await fail(message: m.isEmpty ? "The engine reported an error." : m, generation: g)
+        case .protocolMismatch?:
+            await fail(message: "The app and the engine do not match.", generation: g)
+        case .some(let e):
+            await fail(message: "The engine could not be reached (\(e)).", generation: g)
+        case nil:
+            await fail(message: error.localizedDescription, generation: g)
+        }
+    }
+
+    private func fail(message: String, generation g: Int) async {
+        guard g == generation else { return }
+        let tail = Array((await client.recentLog()).suffix(20))
+        guard g == generation else { return }
+        generation += 1
+        pendingConfirmations = []
+        state = .failed(message: message, logTail: tail)
+    }
+
+    /// A run ended without the engine's answer. If the engine may still be
+    /// working, it is asked to stop after its current item.
+    private func interrupt(message: String, runID: String?, generation g: Int) async {
+        guard g == generation else { return }
+        generation += 1
+        let mine = generation
+        pendingConfirmations = []
+        let text = "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."
+        let done = runOutcomes
+        state = .interrupted(message: text, logTail: [], outcomes: done)
+        if let runID { try? await client.cancel(runID) }
+        let tail = Array((await client.recentLog()).suffix(20))
+        // The state is set before any wait, so a late event cannot slip in;
+        // the log tail follows unless something else happened meanwhile.
+        if mine == generation { state = .interrupted(message: text, logTail: tail, outcomes: done) }
+    }
+}
