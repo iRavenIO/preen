@@ -8,4 +8,10 @@ public enum PreenKit {
         bundle.bundleURL
             .appendingPathComponent("Contents/Helpers/preen")
     }
+
+    /// Where the engine keeps its operations log. The engine does not report
+    /// the path, so this mirrors its default records folder.
+    public static func operationsLogURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Library/Application Support/preen/operations.jsonl")
+    }
 }

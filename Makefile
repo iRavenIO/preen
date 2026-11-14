@@ -1,7 +1,7 @@
 VERSION := $(shell git describe --tags --always --dirty)
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build test vet clean app app-test app-check
+.PHONY: build test vet clean app app-test app-check screens
 
 APP := build/Preen.app
 
@@ -50,6 +50,9 @@ app: build
 
 app-test:
 	cd app && swift test
+
+screens:
+	cd app && PREEN_SCREENS_DIR=$(CURDIR)/docs/screens swift test --filter ScreenTests
 
 app-check:
 	app/Tools/check-bundle.sh $(APP)

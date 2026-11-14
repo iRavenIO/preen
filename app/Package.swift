@@ -10,7 +10,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "PreenKit"),
-        .executableTarget(name: "Preen", dependencies: ["PreenKit"]),
+        .target(name: "PreenUI", dependencies: ["PreenKit"]),
+        .executableTarget(name: "Preen", dependencies: ["PreenKit", "PreenUI"]),
         .testTarget(name: "PreenKitTests", dependencies: ["PreenKit"]),
+        .testTarget(name: "PreenUITests", dependencies: ["PreenUI", "PreenKit"]),
     ]
 )
