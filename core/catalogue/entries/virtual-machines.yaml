@@ -37,12 +37,15 @@
   remove: trash
   owners: ["/opt/homebrew/bin/limactl"]
 
+# Colima keeps each machine as a Lima instance under ~/.colima/_lima; the
+# profile folders next to it hold only settings.
 - id: vm.linux.colima
   module: virtual-machines
   group: linux-vms
   title: Colima instances
-  paths: ["~/.colima/*"]
+  paths: ["~/.colima/_lima/*"]
   kind: dir
+  marker: lima.yaml
   risk: never-auto
   remove: trash
   owners: ["/opt/homebrew/bin/colima"]

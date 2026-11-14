@@ -914,6 +914,10 @@ func TestVMBundlesNeedTheirMarker(t *testing.T) {
 	mkfile(t, filepath.Join(home, "VirtualBox VMs/vm2/notes.txt"), 10)
 	mkfile(t, filepath.Join(home, "VirtualBox VMs/vm3.vbox"), 10) // a file, and no folder
 	mkfile(t, filepath.Join(home, ".colima/default/colima.yaml"), 10)
+	mkfile(t, filepath.Join(home, ".colima/_lima/colima/lima.yaml"), 10)
+	mkfile(t, filepath.Join(home, ".colima/_lima/colima/diffdisk"), 1000)
+	mkfile(t, filepath.Join(home, ".colima/_lima/_config/user"), 10)
+	mkfile(t, filepath.Join(home, ".colima/_store/x"), 10)
 
 	s := scanModules(t, &Scanner{Catalogue: builtin(t)}, "virtual-machines")
 	if got := rels(home, itemsOf(s, "vm.linux.lima")); !reflect.DeepEqual(got, []string{".lima/default"}) {
@@ -922,8 +926,9 @@ func TestVMBundlesNeedTheirMarker(t *testing.T) {
 	if got := rels(home, itemsOf(s, "vm.other.virtualbox")); !reflect.DeepEqual(got, []string{"VirtualBox VMs/vm1"}) {
 		t.Errorf("virtualbox %v", got)
 	}
-	// An entry without a marker is unchanged.
-	if got := rels(home, itemsOf(s, "vm.linux.colima")); !reflect.DeepEqual(got, []string{".colima/default"}) {
+	// Colima's machines are the Lima instances under _lima; its profile
+	// folder and its own _config and _store folders are not machines.
+	if got := rels(home, itemsOf(s, "vm.linux.colima")); !reflect.DeepEqual(got, []string{".colima/_lima/colima"}) {
 		t.Errorf("colima %v", got)
 	}
 	for _, it := range s.Items() {
