@@ -549,6 +549,176 @@ public struct ErrorEvent: Codable, Sendable, Equatable {
     }
 }
 
+// MARK: Memory
+
+/// The memory figures of one moment. All sizes are bytes.
+public struct MemoryStats: Codable, Sendable, Equatable {
+    public var installed: UInt64
+    public var app: UInt64
+    public var wired: UInt64
+    public var compressed: UInt64
+    public var cached: UInt64
+    public var free: UInt64
+    public var used: UInt64
+    public var swapUsed: UInt64
+    public var swapTotal: UInt64
+    /// "normal", "warning" or "critical".
+    public var pressure: String
+
+    enum CodingKeys: String, CodingKey {
+        case installed, app, wired, compressed, cached, free, used
+        case swapUsed = "swap_used", swapTotal = "swap_total", pressure
+    }
+    public init(installed: UInt64 = 0, app: UInt64 = 0, wired: UInt64 = 0, compressed: UInt64 = 0, cached: UInt64 = 0,
+                free: UInt64 = 0, used: UInt64 = 0, swapUsed: UInt64 = 0, swapTotal: UInt64 = 0, pressure: String = "") {
+        self.installed = installed; self.app = app; self.wired = wired; self.compressed = compressed
+        self.cached = cached; self.free = free; self.used = used
+        self.swapUsed = swapUsed; self.swapTotal = swapTotal; self.pressure = pressure
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        installed = try c.value(.installed, 0)
+        app = try c.value(.app, 0)
+        wired = try c.value(.wired, 0)
+        compressed = try c.value(.compressed, 0)
+        cached = try c.value(.cached, 0)
+        free = try c.value(.free, 0)
+        used = try c.value(.used, 0)
+        swapUsed = try c.value(.swapUsed, 0)
+        swapTotal = try c.value(.swapTotal, 0)
+        pressure = try c.value(.pressure, "")
+    }
+}
+
+/// One consumer of a memory snapshot: an app with all its processes, or one
+/// lone process. `id` is the engine's name for the row; a request names it
+/// together with its snapshot. The processes and the bundle's path stay with
+/// the engine: the app neither keeps nor sends them.
+public struct MemoryRow: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var bundleID: String
+    public var footprint: UInt64
+    /// The footprint as a fraction of installed memory, 0 to 1.
+    public var share: Double
+    public var quittable: Bool
+    /// Why the row has no Quit, as the engine says it. Empty for a quittable row.
+    public var whyNot: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, bundleID = "bundle_id", footprint, share, quittable, whyNot = "why_not"
+    }
+    public init(id: String, name: String = "", bundleID: String = "", footprint: UInt64 = 0, share: Double = 0,
+                quittable: Bool = false, whyNot: String = "") {
+        self.id = id; self.name = name; self.bundleID = bundleID; self.footprint = footprint
+        self.share = share; self.quittable = quittable; self.whyNot = whyNot
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.value(.id, "")
+        name = try c.value(.name, "")
+        bundleID = try c.value(.bundleID, "")
+        footprint = try c.value(.footprint, 0)
+        share = try c.value(.share, 0)
+        quittable = try c.value(.quittable, false)
+        whyNot = try c.value(.whyNot, "")
+    }
+}
+
+/// The answer to a memory request.
+public struct MemoryEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    /// The name of the snapshot; a quit names it.
+    public var snapshot: String
+    /// RFC 3339 text.
+    public var taken: String
+    public var stats: MemoryStats
+    public var rows: [MemoryRow]
+    /// How many processes could not be read, so are not listed.
+    public var unread: Int
+
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", snapshot, taken, stats, rows, unread }
+    public init(requestID: String, snapshot: String = "", taken: String = "", stats: MemoryStats = MemoryStats(),
+                rows: [MemoryRow] = [], unread: Int = 0) {
+        self.requestID = requestID; self.snapshot = snapshot; self.taken = taken
+        self.stats = stats; self.rows = rows; self.unread = unread
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        snapshot = try c.value(.snapshot, "")
+        taken = try c.value(.taken, "")
+        stats = try c.value(.stats, MemoryStats())
+        rows = try c.value(.rows, [])
+        unread = try c.value(.unread, 0)
+    }
+}
+
+/// The end of a quit. `state` is quit, still-running, gone, refused or failed.
+/// `before` and `after` are the figures around the request, absent when no
+/// request was sent.
+public struct QuitDoneEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var state: String
+    public var reason: String
+    public var detail: String
+    public var name: String
+    public var bundleID: String
+    public var force: Bool
+    public var before: MemoryStats?
+    public var after: MemoryStats?
+
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", state, reason, detail, name, bundleID = "bundle_id", force, before, after
+    }
+    public init(requestID: String, state: String = "", reason: String = "", detail: String = "", name: String = "",
+                bundleID: String = "", force: Bool = false, before: MemoryStats? = nil, after: MemoryStats? = nil) {
+        self.requestID = requestID; self.state = state; self.reason = reason; self.detail = detail
+        self.name = name; self.bundleID = bundleID; self.force = force; self.before = before; self.after = after
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        state = try c.value(.state, "")
+        reason = try c.value(.reason, "")
+        detail = try c.value(.detail, "")
+        name = try c.value(.name, "")
+        bundleID = try c.value(.bundleID, "")
+        force = try c.value(.force, false)
+        before = try c.decodeIfPresent(MemoryStats.self, forKey: .before)
+        after = try c.decodeIfPresent(MemoryStats.self, forKey: .after)
+    }
+}
+
+/// The end of a free. `state` is done, refused or failed; `exit` is the exit
+/// status of the command, or -1 when it did not run.
+public struct FreeDoneEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var state: String
+    public var reason: String
+    public var detail: String
+    public var exit: Int
+    public var before: MemoryStats?
+    public var after: MemoryStats?
+
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", state, reason, detail, exit, before, after }
+    public init(requestID: String, state: String = "", reason: String = "", detail: String = "", exit: Int = -1,
+                before: MemoryStats? = nil, after: MemoryStats? = nil) {
+        self.requestID = requestID; self.state = state; self.reason = reason; self.detail = detail
+        self.exit = exit; self.before = before; self.after = after
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        state = try c.value(.state, "")
+        reason = try c.value(.reason, "")
+        detail = try c.value(.detail, "")
+        exit = try c.value(.exit, -1)
+        before = try c.decodeIfPresent(MemoryStats.self, forKey: .before)
+        after = try c.decodeIfPresent(MemoryStats.self, forKey: .after)
+    }
+}
+
 /// One line from the engine.
 public enum EngineEvent: Sendable, Equatable {
     case hello(HelloEvent)
@@ -561,6 +731,9 @@ public enum EngineEvent: Sendable, Equatable {
     case ignore(IgnoreEvent)
     case roots(RootsEvent)
     case status(StatusEvent)
+    case memory(MemoryEvent)
+    case quitDone(QuitDoneEvent)
+    case freeDone(FreeDoneEvent)
     case error(ErrorEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
@@ -577,6 +750,9 @@ public enum EngineEvent: Sendable, Equatable {
         case .ignore(let e): e.requestID
         case .roots(let e): e.requestID
         case .status(let e): e.requestID
+        case .memory(let e): e.requestID
+        case .quitDone(let e): e.requestID
+        case .freeDone(let e): e.requestID
         case .error(let e): e.requestID
         case .unknown(_, let id): id
         }
@@ -585,7 +761,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// True for the event that ends a request's stream.
     public var isTerminal: Bool {
         switch self {
-        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .error: true
+        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .error: true
         case .progress, .item, .result, .unknown: false
         }
     }
@@ -605,6 +781,9 @@ public enum EngineEvent: Sendable, Equatable {
         case "ignore": return .ignore(try decoder.decode(IgnoreEvent.self, from: line))
         case "roots": return .roots(try decoder.decode(RootsEvent.self, from: line))
         case "status": return .status(try decoder.decode(StatusEvent.self, from: line))
+        case "memory": return .memory(try decoder.decode(MemoryEvent.self, from: line))
+        case "quit_done": return .quitDone(try decoder.decode(QuitDoneEvent.self, from: line))
+        case "free_done": return .freeDone(try decoder.decode(FreeDoneEvent.self, from: line))
         case "error": return .error(try decoder.decode(ErrorEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
@@ -628,6 +807,14 @@ public enum EngineRequest: Sendable, Equatable {
     case ignore(op: IgnoreOp, module: String, path: String?)
     case roots(op: RootsOp, module: String, path: String?)
     case status
+    /// One memory snapshot.
+    case memory
+    /// Ask the app of one row of a snapshot to quit. A request names the
+    /// snapshot and the row the engine gave; it never names a pid or a path
+    /// of its own.
+    case quit(snapshot: String, row: String, force: Bool)
+    /// Empty the file cache.
+    case free
 
     public var type: String {
         switch self {
@@ -639,6 +826,9 @@ public enum EngineRequest: Sendable, Equatable {
         case .ignore: "ignore"
         case .roots: "roots"
         case .status: "status"
+        case .memory: "memory"
+        case .quit: "quit"
+        case .free: "free"
         }
     }
 
@@ -658,7 +848,9 @@ public enum EngineRequest: Sendable, Equatable {
         case .roots(let op, let module, let path):
             o["op"] = op.rawValue; o["module"] = module
             if let path { o["path"] = path }
-        case .status: break
+        case .status, .memory, .free: break
+        case .quit(let snapshot, let row, let force):
+            o["snapshot"] = snapshot; o["row"] = row; o["force"] = force
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

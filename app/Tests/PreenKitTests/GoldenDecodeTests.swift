@@ -178,3 +178,52 @@ private func fill(_ line: String) -> String {
     }
     #expect(h.capabilities == ["memory"])
 }
+
+@Test func theMemoryRecordingsDecodeWithTheirFields() throws {
+    let root = try #require(repoRoot(), "repo root not found")
+    let dir = root.appendingPathComponent("core/serve/testdata/memory")
+    let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        .filter { $0.hasSuffix(".out.jsonl") }.sorted()
+    #expect(files.count == 7)
+    var events: [EngineEvent] = []
+    for f in files {
+        let text = try String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)
+        for line in text.split(separator: "\n") where !line.isEmpty {
+            let ev = try EngineEvent.decode(line: Data(fill(String(line)).utf8))
+            if case .unknown(let t, _) = ev { Issue.record("\(f): unknown type \(t)") }
+            events.append(ev)
+        }
+    }
+    for ev in events {
+        if case .hello(let h) = ev { #expect(h.capabilities == ["memory"]) }
+    }
+    let snapshots = events.compactMap { if case .memory(let m) = $0 { m } else { nil } }
+    #expect(snapshots.count == 5)
+    let first = try #require(snapshots.first)
+    #expect(first.snapshot == "$SNAP" && first.taken == "2026-11-13T10:00:00Z" && first.unread == 3)
+    #expect(first.stats.installed == 17_179_869_184 && first.stats.pressure == "normal" && first.stats.swapTotal == 2_147_483_648)
+    #expect(first.rows.map(\.name) == ["Notes", "Other", "Finder", "Terminal", "preen-engine", "Agent", "lone"])
+    #expect(first.rows[0].id == "/Applications/Notes.app" && first.rows[0].bundleID == "org.example.notes")
+    #expect(first.rows[0].quittable && first.rows[0].whyNot == "" && first.rows[0].footprint == 419_430_400)
+    #expect(first.rows.dropFirst(2).map(\.whyNot) == ["system", "preen", "preen", "background", "not-an-app"])
+    #expect(first.rows[4].bundleID == "" && first.rows[4].id == "pid:180")
+
+    let quits = events.compactMap { if case .quitDone(let q) = $0 { q } else { nil } }
+    #expect(Set(quits.map(\.state)) == ["quit", "still-running", "gone", "refused"])
+    let done = try #require(quits.first { $0.state == "quit" && !$0.force })
+    #expect(done.before?.free == 360_448_000 && done.after?.free == 376_832_000 && done.bundleID == "org.example.notes")
+    let forced = try #require(quits.first { $0.force && $0.state == "quit" })
+    #expect(forced.name == "Other")
+    let refused = quits.filter { $0.state == "refused" }
+    #expect(refused.map(\.reason).contains("force-not-allowed") && refused.map(\.reason).contains("changed"))
+    #expect(refused.allSatisfy { $0.before == nil && $0.after == nil })
+
+    let frees = events.compactMap { if case .freeDone(let f) = $0 { f } else { nil } }
+    #expect(frees.map(\.state).sorted() == ["done", "refused"])
+    #expect(frees.first { $0.reason == "needs-root" }?.exit == -1)
+    #expect(frees.first { $0.state == "done" }?.after?.free == 360_448_000)
+
+    let errors = events.compactMap { if case .error(let e) = $0 { e } else { nil } }
+    #expect(Set(errors.map(\.code)) == ["unknown-snapshot", "unknown-row", "bad-request"])
+    for ev in events { if case .memory = ev { #expect(ev.isTerminal) }; if case .quitDone = ev { #expect(ev.isTerminal) } }
+}
