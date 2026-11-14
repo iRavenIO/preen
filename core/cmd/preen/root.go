@@ -1,0 +1,243 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"gitlab.com/koushamad/preen/core/memory"
+	rootengine "gitlab.com/koushamad/preen/core/root"
+)
+
+func init() { commands = append(commands, newRootCmd) }
+
+// rootNothingDeleted is said in the help of every action.
+const rootNothingDeleted = "Nothing is ever deleted: a file or folder is only renamed into your Trash, on the same volume."
+
+func newRootCmd(a *app) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "root",
+		Short: "Work that needs an administrator, one named action at a time",
+		Long: "The actions that need root, each of a fixed kind. None takes a command or a free path, and every\n" +
+			"argument is checked again by the root engine itself. Run them with sudo; the engine then acts for\n" +
+			"the user that ran sudo. " + rootNothingDeleted + "\n\n" +
+			"  sudo preen root free                          empty the file cache (the same as sudo preen memory free)\n" +
+			"  sudo preen root remove-system-file ID PATH    move one file an app left under /Library to your Trash\n" +
+			"  sudo preen root stop-daemon ID LABEL          stop one launch daemon of an app\n\n" +
+			"Each has --dry-run: it makes every check, says what it would do, and changes nothing. A dry run\n" +
+			"needs no root.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fmt.Fprint(a.stderr, cmd.UsageString())
+			return &exitCode{exitUsage, nil}
+		},
+	}
+	cmd.AddCommand(a.newRootFreeCmd(), a.newRootRemoveCmd(), a.newRootStopCmd())
+	return cmd
+}
+
+// exactArgs wants n arguments and calls anything else a usage error.
+func exactArgs(n int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) != n {
+			return usageErr("%q takes exactly %d arguments", cmd.CommandPath(), n)
+		}
+		return nil
+	}
+}
+
+// needsSudo is the usage error of an action that was started without root and
+// without --dry-run. Nothing was done.
+func needsSudo(cmd *cobra.Command, line string) error {
+	return &exitCode{exitUsage, fmt.Errorf("%s needs root: run sudo %s; nothing was done", cmd.CommandPath(), line)}
+}
+
+// rootStart opens the engine's log for a real run. A dry run opens nothing:
+// it must not even create the log folder.
+func rootStart(dry bool) (rootengine.Logger, string, error) {
+	if dry {
+		return nil, "", nil
+	}
+	l, err := rootengine.OpenLog()
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot open the operations log, so nothing was done: %w", err)
+	}
+	return l, l.LogPath(), nil
+}
+
+// rootErr is the error a command ends with: a log failure that comes with a
+// result is not one, the outcome is printed with its note.
+func rootErr(err error, res rootengine.Result) error {
+	if err == nil || (errors.Is(err, rootengine.ErrLog) && res.State != "") || (errors.Is(err, memory.ErrLog) && res.State != "") {
+		return nil
+	}
+	return err
+}
+
+// printRootEnd says where the lines of a real run are, and that they are the
+// administrator's.
+func (a *app) printRootEnd(logPath string) {
+	if logPath == "" {
+		return
+	}
+	fmt.Fprintf(a.stdout, "Recorded in %s.\nThis is the administrator's log, not yours: preen log run as yourself does not show it.\n", logPath)
+}
+
+// printRootResult prints the outcome of a file action and returns its exit.
+func (a *app) printRootResult(res rootengine.Result, what string) error {
+	w := a.stdout
+	switch res.State {
+	case rootengine.StateWould:
+		fmt.Fprintln(w, "Dry run: every check passed. Nothing was changed. It would:")
+		for _, s := range res.Steps {
+			fmt.Fprintf(w, "  - %s\n", s)
+		}
+		return nil
+	case rootengine.StateDone:
+		switch res.Action {
+		case rootengine.ActionStopDaemon:
+			if res.Stopped {
+				fmt.Fprintf(w, "The launch daemon %s was stopped.\n", res.Label)
+			} else {
+				fmt.Fprintf(w, "The launch daemon %s is not loaded, so there was nothing to stop.\n", res.Label)
+			}
+		default:
+			fmt.Fprintf(w, "%s was moved to your Trash: %s\n", res.Path, res.TrashedTo)
+			if res.Stopped {
+				fmt.Fprintf(w, "The launch daemon %s was stopped first.\n", res.Label)
+			}
+			if res.Detail != "" {
+				fmt.Fprintln(w, res.Detail+".")
+			}
+			fmt.Fprintln(w, "It cannot be put back from the Trash with Put Back; the log has the place it came from. "+rootNothingDeleted)
+		}
+		return nil
+	case rootengine.StateRefused:
+		fmt.Fprintf(w, "%s was refused (%s): %s\nNothing was changed.\n", what, res.Reason, res.Detail)
+	default:
+		fmt.Fprintf(w, "%s failed (%s): %s\n", what, res.Reason, res.Detail)
+		if res.TrashedTo != "" {
+			fmt.Fprintf(w, "The item is in your Trash: %s\n", res.TrashedTo)
+		}
+	}
+	return &exitCode{exitFailed, nil}
+}
+
+func (a *app) newRootFreeCmd() *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   "free",
+		Short: "Empty the file cache (needs root)",
+		Long: "Empty the system's file cache with /usr/sbin/purge, as sudo preen memory free does, and show the free\n" +
+			"memory and the cached files before and after. The effect is temporary. With --dry-run it only says\n" +
+			"what it would do. " + rootNothingDeleted,
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !dry && !a.isRoot() {
+				return needsSudo(cmd, "preen root free")
+			}
+			log, path, err := rootStart(dry)
+			if err != nil {
+				return err
+			}
+			res, err := rootengine.Free(a.context(), log, rootengine.Options{DryRun: dry})
+			if err := rootErr(err, res); err != nil {
+				return err
+			}
+			if res.State == rootengine.StateWould {
+				return a.printRootResult(res, "emptying the file cache")
+			}
+			var perr error
+			if res.Free != nil && res.Free.State != "" {
+				perr = a.printFreeResult(*res.Free)
+			} else {
+				perr = a.printRootResult(res, "emptying the file cache")
+			}
+			a.printRootEnd(path)
+			return perr
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "make every check and say what would happen; change nothing")
+	return cmd
+}
+
+func (a *app) newRootRemoveCmd() *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   "remove-system-file ID PATH",
+		Short: "Move one file an app left under /Library to your Trash (needs root)",
+		Long: "Move one file or folder that the app with the bundle id ID left behind to your Trash. PATH must be exactly\n" +
+			"one entry of one of these folders, named by ID:\n" +
+			"  /Library/LaunchDaemons          ID.plist, or ID.MORE.plist when the plist's Label is its file name\n" +
+			"  /Library/LaunchAgents           ID.plist\n" +
+			"  /Library/PrivilegedHelperTools  ID, or ID.MORE\n" +
+			"  /Library/Application Support    ID\n\n" +
+			"ID has at least three parts, is not Apple's or a shared id, and no installed app has it: this is for\n" +
+			"an app that is already gone. Preen builds the list of installed apps itself and asks Launch Services. It also\n" +
+			"refuses while a program that a plist names is still there, while a launch daemon uses the helper, or while\n" +
+			"anything in the support folder changed in the last 30 days.\n" +
+			"A launch daemon is stopped first if it is loaded. " + rootNothingDeleted + " The Trash has no Put Back for it;\n" +
+			"the log keeps the place it came from. Run it as sudo preen root remove-system-file ID PATH.\n" +
+			"With --dry-run it makes every check and changes nothing; it needs no root.",
+		Args: exactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !dry && !a.isRoot() {
+				return needsSudo(cmd, "preen root remove-system-file "+args[0]+" "+shellWord(args[1]))
+			}
+			log, path, err := rootStart(dry)
+			if err != nil {
+				return err
+			}
+			res, err := rootengine.RemoveSystemFile(a.context(), log, args[0], args[1], rootengine.Options{DryRun: dry})
+			if err := rootErr(err, res); err != nil {
+				return err
+			}
+			perr := a.printRootResult(res, "moving "+visible(args[1]))
+			a.printRootEnd(path)
+			return perr
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "make every check and say what would happen; change nothing")
+	return cmd
+}
+
+func (a *app) newRootStopCmd() *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   "stop-daemon ID LABEL",
+		Short: "Stop one launch daemon of an app (needs root)",
+		Long: "Stop the launch daemon LABEL of the app with the bundle id ID, with launchctl bootout system/LABEL. LABEL\n" +
+			"must be the Label of a plist in /Library/LaunchDaemons that passes every check of remove-system-file for\n" +
+			"ID, so this is for an app that is already gone. Nothing is removed. Run it as sudo preen root stop-daemon ID\n" +
+			"LABEL. With --dry-run it makes every check and changes nothing; it needs no root.",
+		Args: exactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !dry && !a.isRoot() {
+				return needsSudo(cmd, "preen root stop-daemon "+args[0]+" "+shellWord(args[1]))
+			}
+			log, path, err := rootStart(dry)
+			if err != nil {
+				return err
+			}
+			res, err := rootengine.StopDaemon(a.context(), log, args[0], args[1], rootengine.Options{DryRun: dry})
+			if err := rootErr(err, res); err != nil {
+				return err
+			}
+			perr := a.printRootResult(res, "stopping "+visible(args[1]))
+			a.printRootEnd(path)
+			return perr
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "make every check and say what would happen; change nothing")
+	return cmd
+}
+
+// shellWord quotes an argument for the line that tells the person what to run.
+func shellWord(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

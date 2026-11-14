@@ -796,3 +796,10 @@ func (m *matcher) holdBack(lo Leftover, containerID string) (Held, bool) {
 	}
 	return Held{}, false
 }
+
+// IsAppleID reports whether id is one of Apple's: it starts with "com.apple.",
+// compared without regard to case.
+func IsAppleID(id string) bool { return isApple(id) }
+
+// IDParts is how many dot-separated parts id has, and 0 when one is empty.
+func IDParts(id string) int { return idParts(id) }

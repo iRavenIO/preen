@@ -15,6 +15,8 @@ var (
 	lsStub      func(id string) (bool, error)
 	openStub    func(path string) (time.Time, bool)
 	runStub     func() ([]string, bool, error)
+	runUIDStub  func(uids []uint32) ([]string, bool, error)
+	runAllStub  func() ([]string, bool, error)
 	writeStub   func(dir string) bool
 	uidOverride *uint32
 )
@@ -42,6 +44,61 @@ func runningIDs() ([]string, bool, error) {
 		return nil, true, nil
 	}
 	return f()
+}
+
+// runningIDsFor is the test stand-in for the process list of given users.
+// With no stub of its own it answers as runningIDs does, so a test that set
+// only that one still works.
+func runningIDsFor(uids []uint32) ([]string, bool, error) {
+	seamMu.Lock()
+	f := runUIDStub
+	seamMu.Unlock()
+	if f == nil {
+		return runningIDs()
+	}
+	return f(uids)
+}
+
+// SetRunningIDsForUsersForTest replaces the list of running programs' bundle
+// ids for given users, and shows which users were asked for. It exists only
+// in test builds. The returned function puts the previous one back.
+func SetRunningIDsForUsersForTest(f func(uids []uint32) (ids []string, complete bool, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := runUIDStub
+	runUIDStub = f
+	seamMu.Unlock()
+	return func() {
+		seamMu.Lock()
+		runUIDStub = prev
+		seamMu.Unlock()
+	}
+}
+
+// runningIDsAll is the test stand-in for the process list of every user.
+// With no stub of its own it answers as runningIDs does.
+func runningIDsAll() ([]string, bool, error) {
+	seamMu.Lock()
+	f := runAllStub
+	seamMu.Unlock()
+	if f == nil {
+		return runningIDs()
+	}
+	return f()
+}
+
+// SetRunningIDsForEveryoneForTest replaces the list of the bundle ids that
+// the programs of every user run. It exists only in test builds. The returned
+// function puts the previous one back.
+func SetRunningIDsForEveryoneForTest(f func() (ids []string, complete bool, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := runAllStub
+	runAllStub = f
+	seamMu.Unlock()
+	return func() {
+		seamMu.Lock()
+		runAllStub = prev
+		seamMu.Unlock()
+	}
 }
 
 // currentUID is the user id that ownership is measured against.

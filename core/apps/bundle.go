@@ -131,6 +131,111 @@ static int preen_parse_string_key(const UInt8 *bytes, long n, const char *key, c
 	CFRelease(plist);
 	return rc;
 }
+
+// preen_parse_programs parses the bytes of a launchd property list in memory
+// and copies the program it names: Program, the first entry of
+// ProgramArguments and BundleProgram, each NULL when missing or not usable
+// (not a string, a NUL, an empty array). It returns 0 for a dictionary and 1
+// for bytes that are not a property list or not a dictionary.
+static int preen_parse_programs(const UInt8 *bytes, long n, char **program, char **arg0, char **bundle) {
+	*program = NULL;
+	*arg0 = NULL;
+	*bundle = NULL;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)n);
+	if (data == NULL) {
+		return 1;
+	}
+	CFErrorRef err = NULL;
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+		kCFPropertyListImmutable, NULL, &err);
+	CFRelease(data);
+	if (err != NULL) {
+		CFRelease(err);
+	}
+	if (plist == NULL) {
+		return 1;
+	}
+	if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 1;
+	}
+	CFDictionaryRef dict = (CFDictionaryRef)plist;
+	preen_copy_string(CFDictionaryGetValue(dict, CFSTR("Program")), program);
+	preen_copy_string(CFDictionaryGetValue(dict, CFSTR("BundleProgram")), bundle);
+	CFTypeRef args = CFDictionaryGetValue(dict, CFSTR("ProgramArguments"));
+	if (args != NULL && CFGetTypeID(args) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)args) > 0) {
+		preen_copy_string(CFArrayGetValueAtIndex((CFArrayRef)args, 0), arg0);
+	}
+	CFRelease(plist);
+	return 0;
+}
+
+// preen_free_args frees an array that preen_parse_args made.
+static void preen_free_args(char **args, long count) {
+	if (args == NULL) {
+		return;
+	}
+	for (long i = 0; i < count; i++) {
+		free(args[i]);
+	}
+	free(args);
+}
+
+// preen_parse_args parses the bytes of a launchd property list in memory and
+// copies every entry of ProgramArguments, in order, into a malloc'd array of
+// malloc'd strings. It returns
+//   0 a dictionary; *args holds *count strings, none when the key is missing
+//   1 the bytes are not a property list, or not a dictionary
+//   2 ProgramArguments is not an array, has more than max entries, or has an
+//     entry that is not a string, holds a NUL or cannot be converted
+static int preen_parse_args(const UInt8 *bytes, long n, long max, char ***args, long *count) {
+	*args = NULL;
+	*count = 0;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)n);
+	if (data == NULL) {
+		return 1;
+	}
+	CFErrorRef err = NULL;
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+		kCFPropertyListImmutable, NULL, &err);
+	CFRelease(data);
+	if (err != NULL) {
+		CFRelease(err);
+	}
+	if (plist == NULL) {
+		return 1;
+	}
+	if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 1;
+	}
+	CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)plist, CFSTR("ProgramArguments"));
+	if (v == NULL) {
+		CFRelease(plist);
+		return 0;
+	}
+	if (CFGetTypeID(v) != CFArrayGetTypeID() || CFArrayGetCount((CFArrayRef)v) > max) {
+		CFRelease(plist);
+		return 2;
+	}
+	CFIndex m = CFArrayGetCount((CFArrayRef)v);
+	char **out = calloc(m > 0 ? (size_t)m : 1, sizeof(char *));
+	if (out == NULL) {
+		CFRelease(plist);
+		return 2;
+	}
+	for (CFIndex i = 0; i < m; i++) {
+		if (preen_copy_string(CFArrayGetValueAtIndex((CFArrayRef)v, i), &out[i]) != 0) {
+			preen_free_args(out, (long)m);
+			CFRelease(plist);
+			return 2;
+		}
+	}
+	CFRelease(plist);
+	*args = out;
+	*count = (long)m;
+	return 0;
+}
 */
 import "C"
 
@@ -382,4 +487,67 @@ func parseInfo(data []byte, where string) (Info, error) {
 		return Info{}, fmt.Errorf("%s: CFBundleIdentifier cannot be used", where)
 	}
 	return Info{}, fmt.Errorf("%s cannot be parsed", where)
+}
+
+// ParseStringKey parses the bytes of a property list that was read from where
+// (a name for messages) and returns the string value of one top-level key. A
+// missing key, a value that is not a string and bytes that are not a
+// dictionary are errors. Nothing is read from disk.
+func ParseStringKey(data []byte, key, where string) (string, error) {
+	return parseStringKey(data, key, where)
+}
+
+// ParsePrograms parses the bytes of a launchd property list read from where
+// and returns the programs it names, in this order and without the ones that
+// are missing: Program, the first entry of ProgramArguments, BundleProgram.
+// Nothing is read from disk, and nothing is checked about the paths.
+func ParsePrograms(data []byte, where string) ([]string, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("%s is empty", where)
+	}
+	var prog, arg0, bundle *C.char
+	rc := C.preen_parse_programs((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), &prog, &arg0, &bundle)
+	var out []string
+	for _, p := range []*C.char{prog, arg0, bundle} {
+		if p != nil {
+			out = append(out, C.GoString(p))
+			C.free(unsafe.Pointer(p))
+		}
+	}
+	if rc != 0 {
+		return nil, fmt.Errorf("%s cannot be parsed", where)
+	}
+	return out, nil
+}
+
+// maxProgramArguments is the most entries of ProgramArguments that are read.
+const maxProgramArguments = 4096
+
+// ParseProgramArguments parses the bytes of a launchd property list read from
+// where and returns every entry of ProgramArguments, in order; none when the
+// key is missing. ProgramArguments that is not an array of strings, or has
+// more than 4096 entries, is an error, as are bytes that are not a
+// dictionary. Nothing is read from disk.
+func ParseProgramArguments(data []byte, where string) ([]string, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("%s is empty", where)
+	}
+	var args **C.char
+	var count C.long
+	rc := C.preen_parse_args((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), C.long(maxProgramArguments), &args, &count)
+	switch rc {
+	case 0:
+	case 2:
+		return nil, fmt.Errorf("%s: ProgramArguments is not a list of strings", where)
+	default:
+		return nil, fmt.Errorf("%s cannot be parsed", where)
+	}
+	defer C.preen_free_args(args, count)
+	var out []string
+	if args != nil {
+		for _, p := range unsafe.Slice(args, int(count)) {
+			out = append(out, C.GoString(p))
+		}
+	}
+	return out, nil
 }

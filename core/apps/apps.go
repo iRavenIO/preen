@@ -6,6 +6,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -173,6 +174,48 @@ func Build(ctx context.Context) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
+	return buildFrom(ctx, roots, runningIDs)
+}
+
+// BuildFor is Build for the home folder of a named person, see RootsFor.
+func BuildFor(ctx context.Context, plainHome string) (*Index, error) {
+	roots, err := RootsFor(plainHome)
+	if err != nil {
+		return nil, err
+	}
+	return buildFrom(ctx, roots, runningIDs)
+}
+
+// BuildForUsers is BuildFor for an engine that runs as root: the running
+// programs that count as installed ids are those of the given users, not of
+// the engine's own user. A process of those users that cannot be inspected
+// makes the index incomplete.
+func BuildForUsers(ctx context.Context, plainHome string, uids []uint32) (*Index, error) {
+	if len(uids) == 0 {
+		return nil, errors.New("apps: no user whose running programs count")
+	}
+	roots, err := RootsFor(plainHome)
+	if err != nil {
+		return nil, err
+	}
+	return buildFrom(ctx, roots, func() ([]string, bool, error) { return runningIDsFor(uids) })
+}
+
+// BuildForEveryone is BuildFor for an engine that runs as root and acts on
+// files that belong to the whole Mac: the running programs that count as
+// installed ids are those of every user, another logged-in person and a
+// service user included. A process that cannot be inspected, or whose user
+// cannot be read, makes the index incomplete.
+func BuildForEveryone(ctx context.Context, plainHome string) (*Index, error) {
+	roots, err := RootsFor(plainHome)
+	if err != nil {
+		return nil, err
+	}
+	return buildFrom(ctx, roots, runningIDsAll)
+}
+
+// buildFrom reads the roots and takes the running programs' ids from running.
+func buildFrom(ctx context.Context, roots []Root, running func() ([]string, bool, error)) (*Index, error) {
 	b := &builder{ctx: ctx, roots: roots}
 	for _, r := range roots {
 		if r.Home {
@@ -211,7 +254,7 @@ func Build(ctx context.Context) (*Index, error) {
 		return nil, err
 	}
 	// The ids of what runs now are installed ids too.
-	ids, complete, err := runningIDs()
+	ids, complete, err := running()
 	switch {
 	case err != nil:
 		ix.incomplete = append(ix.incomplete, fmt.Sprintf("the running programs could not be listed: %v", err))
