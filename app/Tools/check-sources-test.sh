@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Plants each banned call in a copy of the app's sources and checks that
 # check-sources.sh refuses it, and that it accepts the sources as they are.
 set -eu
@@ -57,11 +57,52 @@ plant 'func q() { _ = try? NSUserUnixTask(url: u) }'
 plant 'func r() { _ = dlsym(h, "unlink") }'
 plant 'func r2() { _ = NSSelectorFromString("removeItemAtPath:error:") }'
 
+plant 'func s1() { _ = remove(p) }'
+plant 'func s2() { _ = removefile(p, nil, 0) }'
+plant 'func s3() { _ = symlink(a, b) }'
+plant 'func s4() { _ = link(a, b) }'
+plant 'func s5() { _ = freopen(p, "w", stdout) }'
+plant 'func s6() { _ = open(p, 0x601) }'
+plant 'func s7() { try? FileManager.default.setUbiquitous(true, itemAt: u, destinationURL: v) }'
+plant 'func s8() { try? FileManager.default.evictUbiquitousItem(at: u) }'
+plant 'func s9() { _ = NSClassFromString("NS" + "Task") }'
+plant 'func s10() { _ = sel_registerName("x") }'
+plant 'func s11() { _ = Bundle(path: p)?.load() }'
+plant 'func s12() { _ = NSAppleEventDescriptor() }'
+plant 'func s13() { _ = Darwin.remove(p) }'
+
 rm -rf "$tmp/s"
 cp -R "$src" "$tmp/s"
 sed -i '' 's/let p = Process()/let p = Placeholder()/' "$tmp/s/PreenKit/EngineClient.swift"
 if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
 	echo "check-sources-test: a missing engine start was not noticed" >&2
+	bad=1
+fi
+
+# A write split over two lines is refused.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+printf 'func t() {\n    try? data.write(\n        to: u)\n}\n' >> "$tmp/s/PreenUI/Theme.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: a write split over lines was not refused" >&2
+	bad=1
+fi
+
+# A file whose name has a space in it is still checked.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+echo 'func u() { try? FileManager.default.removeItem(at: u) }' > "$tmp/s/PreenUI/Odd Name.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: a file with a space in its name was not checked" >&2
+	bad=1
+fi
+
+# The System Settings call may open only the Full Disk Access page.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+sed -i '' 's#x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles#file:///tmp/run.command#' "$tmp/s/PreenUI/FirstLaunchView.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: another URL for the settings call was not refused" >&2
 	bad=1
 fi
 
