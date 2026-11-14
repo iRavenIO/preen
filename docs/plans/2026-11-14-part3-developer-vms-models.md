@@ -95,7 +95,11 @@ Done means:
   `simctl runtime delete` does not ask for an administrator password, by reading its documentation
   and its help output only; if it would, mark the entry `needs_admin`.
 - Open the app, look at each module, screenshots.
-- A real removal through an owner command waits for the owner's yes.
+- A real removal through an owner command waits for the owner's yes. Open points only a real run
+  answers: whether `simctl runtime delete` frees the space at once or only unmounts the runtime
+  (then a runtime may be reported deleted before its space comes back), whether `go clean
+  -modcache` removes the folder itself, and whether the Ollama server keeps its models somewhere
+  other than `~/.ollama/models` (`OLLAMA_MODELS`), which no locate command can tell.
 
 ## Order
 

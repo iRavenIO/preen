@@ -515,3 +515,60 @@ func TestLogPathIsAbsoluteAndInTheFolder(t *testing.T) {
 		t.Errorf("the log is not at LogPath: %v", err)
 	}
 }
+
+func TestLogCommandFieldsRoundTripAndAreOmittedForOthers(t *testing.T) {
+	s, dir := open(t)
+	exit := 1
+	cmd := rec(Failed, "/p/cmd")
+	cmd.Reason = "command-failed"
+	cmd.Binary, cmd.Args, cmd.Exit = "/opt/tool/bin/tool", []string{"rm", "x"}, &exit
+	cmd.Stderr, cmd.Detail = "boom\n", "exit status 1"
+	zero := 0
+	ok := rec(Deleted, "/p/ok")
+	ok.Binary, ok.Args, ok.Exit = "/opt/tool/bin/tool", []string{"rm", "y"}, &zero
+	plain := rec(Deleted, "/p/plain")
+	for _, r := range []Record{cmd, ok, plain} {
+		if err := s.Append(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := readAll(t, s)
+	if len(got) != 3 {
+		t.Fatalf("%d records", len(got))
+	}
+	if got[0].Binary != cmd.Binary || !reflect.DeepEqual(got[0].Args, cmd.Args) || got[0].Exit == nil || *got[0].Exit != 1 ||
+		got[0].Stderr != "boom\n" || got[0].Detail != "exit status 1" {
+		t.Errorf("%+v", got[0])
+	}
+	if got[1].Exit == nil || *got[1].Exit != 0 {
+		t.Errorf("an exit status of 0 was lost: %+v", got[1])
+	}
+	if got[2].Binary != "" || got[2].Args != nil || got[2].Exit != nil || got[2].Stderr != "" || got[2].Detail != "" {
+		t.Errorf("%+v", got[2])
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	for _, k := range []string{`"binary"`, `"args"`, `"exit"`, `"stderr"`, `"detail"`} {
+		if strings.Contains(lines[2], k) {
+			t.Errorf("the line of a plain item holds %s: %s", k, lines[2])
+		}
+		if !strings.Contains(lines[0], k) {
+			t.Errorf("the line of a command item lacks %s: %s", k, lines[0])
+		}
+	}
+}
+
+func TestLogLinesWrittenBeforeCommandFieldsStillRead(t *testing.T) {
+	s, dir := open(t)
+	old := `{"time":"2026-11-13T12:00:00Z","session":"s","plan":"p","item":"i","rule":"r","path":"/p/old","state":"deleted","reason":"","bytes":5,"dry_run":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "operations.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(rec(Deleted, "/p/new")); err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, s)
+	if len(got) != 2 || got[0].Path != "/p/old" || got[0].Bytes != 5 || got[0].Binary != "" || got[0].Exit != nil {
+		t.Errorf("%+v", got)
+	}
+}

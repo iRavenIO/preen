@@ -16,6 +16,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
@@ -65,6 +66,16 @@ type Result struct {
 	Bytes                int64
 	DryRun               bool
 	TrashedTo            string
+
+	// Fields of command items; empty for the others. Binary is the resolved
+	// path that ran (or would run), Args the argument list, Exit the exit
+	// status (-1 when signalled; nil when nothing ran), Stderr the end of its
+	// stderr and Detail a plain word on why it failed.
+	Binary string
+	Args   []string
+	Exit   *int
+	Stderr string
+	Detail string
 }
 
 // Summary totals a run. In a dry run the counts and bytes are those the
@@ -85,6 +96,17 @@ type Deps struct {
 	Ignored    func() ([]string, error)
 	NewChecker func() (*paths.Checker, error)
 	Now        func() time.Time
+
+	// Entry and Tool look up the catalogue entry of an item by rule id and a
+	// tool by id. Without them no command item runs.
+	Entry func(ruleID string) (catalogue.Entry, bool)
+	Tool  func(id string) (catalogue.Tool, bool)
+	// The seams of the command branch. Nil means the real function of
+	// package owner (Resolve, Locate, Env, Run); tests replace them.
+	Resolve func(catalogue.Tool) (owner.Binary, error)
+	Locate  func(context.Context, catalogue.Tool) ([]string, error)
+	Env     func(catalogue.Tool) ([]string, error)
+	Start   func(ctx context.Context, b owner.Binary, args, env []string, timeout time.Duration, limit int) (owner.Output, error)
 }
 
 // Executor runs plans. It holds no state between runs.
@@ -178,6 +200,7 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 				Time: e.d.Now(), Session: a.Item.Session, Plan: p.ID, Item: res.ItemID,
 				Rule: res.RuleID, Path: res.Path, State: records.State(res.State),
 				Reason: res.Reason, Bytes: res.Bytes, DryRun: res.DryRun, TrashedTo: res.TrashedTo,
+				Binary: res.Binary, Args: res.Args, Exit: res.Exit, Stderr: res.Stderr, Detail: res.Detail,
 			}
 			if err := e.d.Log(rec); err != nil {
 				logErr = fmt.Errorf("executor: log: %w", err)
@@ -230,6 +253,14 @@ func (r *run) fail(it scanner.Item, reason string) Result { return r.result(it, 
 // item runs the checks and the removal for one accepted item.
 func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	it := a.Item
+	if a.Action == plan.ActionCommand {
+		return r.command(ctx, a)
+	}
+	// An item that its tool removes never goes down the delete or the Trash
+	// way, whatever the plan says.
+	if it.Remove == catalogue.RemoveCommand {
+		return r.fail(it, ReasonPolicy)
+	}
 
 	// The parent folder, opened through a resolved path with no link in it.
 	// The scan wrote paths with the plain home; the resolved home replaces it.

@@ -5,6 +5,7 @@ package scanner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1223,5 +1224,61 @@ func TestStoredTwiceCheckSaysWhenItStopsEarly(t *testing.T) {
 	n := notesOf(s, "ai.huggingface.repositories", ReasonCheckIncomplete)
 	if len(n) != 1 || !strings.HasSuffix(n[0].Path, "models--a--deep") || !strings.Contains(n[0].Detail, "deeper") {
 		t.Errorf("notes %+v", s.Notes())
+	}
+}
+
+// A scan cancelled while a tool's list runs ends cancelled, with no items and
+// no wait for the list: the list's context is the scan's own.
+func TestScanCancelledWhileAToolListRuns(t *testing.T) {
+	fakeHome(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{}, 4)
+	var sawCancel atomic.Int32
+	sc := &Scanner{Catalogue: builtin(t), List: func(lctx context.Context, tl catalogue.Tool, name string) ([]owner.Record, error) {
+		started <- struct{}{}
+		select {
+		case <-lctx.Done():
+			sawCancel.Add(1)
+			return nil, lctx.Err()
+		case <-time.After(30 * time.Second):
+			return nil, errors.New("the list was never cancelled")
+		}
+	}}
+	go func() {
+		<-started
+		cancel()
+	}()
+	begin := time.Now()
+	s, err := sc.Scan(ctx, []string{"developer"}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	if d := time.Since(begin); d > 10*time.Second {
+		t.Errorf("the scan waited %s for the list", d)
+	}
+	if s.State() != Cancelled {
+		t.Errorf("state %v", s.State())
+	}
+	if sawCancel.Load() == 0 {
+		t.Error("no list saw the cancel")
+	}
+}
+
+// An entry that needs its owner running names it: a folder name that looks
+// like a bundle id is never taken as the owner for it, as that would turn a
+// block into a pass.
+func TestOwnersAreNeverInferredForNeedsRunning(t *testing.T) {
+	plain := catalogue.Entry{}
+	if got := owners(plain, "com.example.app"); len(got) != 1 || got[0] != "com.example.app" {
+		t.Errorf("part 1 inference changed: %v", got)
+	}
+	needs := catalogue.Entry{NeedsRunning: true}
+	if got := owners(needs, "com.example.app"); len(got) != 0 {
+		t.Errorf("owners inferred for a needs_running entry: %v", got)
+	}
+	named := catalogue.Entry{NeedsRunning: true, Owners: []string{"com.example.srv"}}
+	if got := owners(named, "com.example.app"); len(got) != 1 || got[0] != "com.example.srv" {
+		t.Errorf("%v", got)
 	}
 }

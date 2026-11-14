@@ -66,6 +66,9 @@ func buildCommand(file string, r rawEntry, e *Entry, bc buildCtx) error {
 	}
 	e.Tool = r.Tool
 	e.Args = append([]string(nil), r.Args...)
+	if r.NeedsRunning && len(r.Owners) == 0 {
+		return fmt.Errorf("%w: %s: entry %q: needs_running needs explicit owners: the owner is what must run", ErrOwners, file, e.ID)
+	}
 	e.NeedsRunning = r.NeedsRunning
 
 	var list ToolList

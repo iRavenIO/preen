@@ -60,6 +60,16 @@ type Record struct {
 	Bytes     int64     `json:"bytes"`
 	DryRun    bool      `json:"dry_run"`
 	TrashedTo string    `json:"trashed_to,omitempty"`
+
+	// Fields of items removed by an owner's command; omitted for the others.
+	// Binary is the resolved path of the tool, Args its argument list, Exit
+	// the exit status (-1 when it was signalled), Stderr the end of its
+	// stderr and Detail a plain word on why it failed.
+	Binary string   `json:"binary,omitempty"`
+	Args   []string `json:"args,omitempty"`
+	Exit   *int     `json:"exit,omitempty"`
+	Stderr string   `json:"stderr,omitempty"`
+	Detail string   `json:"detail,omitempty"`
 }
 
 // Store reads and writes the records in one folder. It is safe for use

@@ -150,6 +150,7 @@ type harness struct {
 	owners   int // calls to the owner check
 	mover    trash.Mover
 	now      time.Time
+	tweak    func(*Deps) // for tests of command items: catalogue lookups and seams
 }
 
 func newHarness(t *testing.T) *harness {
@@ -158,7 +159,7 @@ func newHarness(t *testing.T) *harness {
 }
 
 func (h *harness) executor() *Executor {
-	e, err := New(Deps{
+	d := Deps{
 		Trash: h.mover,
 		Log: func(r records.Record) error {
 			if h.logErr != nil {
@@ -184,7 +185,11 @@ func (h *harness) executor() *Executor {
 		Ignored:    func() ([]string, error) { return h.ignored, h.ignErr },
 		NewChecker: paths.NewChecker,
 		Now:        func() time.Time { return h.now },
-	})
+	}
+	if h.tweak != nil {
+		h.tweak(&d)
+	}
+	e, err := New(d)
 	if err != nil {
 		h.t.Fatal(err)
 	}

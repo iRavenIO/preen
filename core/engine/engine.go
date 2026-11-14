@@ -15,6 +15,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/procs"
@@ -46,6 +47,13 @@ type seams struct {
 	// list runs a tool's list for the scanner. Nil means the real one, which
 	// is owner.List: a test build finds binaries only below the fake home.
 	list scanner.ListFunc
+	// The owner functions the plan and the executor use for command items.
+	// Nil means the real ones of package owner: a test build finds binaries
+	// only below the fake home.
+	resolve func(catalogue.Tool) (owner.Binary, error)
+	locate  func(context.Context, catalogue.Tool) ([]string, error)
+	env     func(catalogue.Tool) ([]string, error)
+	start   func(ctx context.Context, b owner.Binary, args, env []string, timeout time.Duration, limit int) (owner.Output, error)
 }
 
 // Engine is safe for concurrent use.
@@ -61,6 +69,7 @@ type Engine struct {
 
 	execOwners func([]string) (bool, string, error)
 	planOwners func() (scanner.OwnerCheck, error)
+	seams      seams
 
 	// planMu serialises Plan calls, because each one has its own process
 	// snapshot, kept in snapOwners and snapName while Make runs.
@@ -118,7 +127,7 @@ func build(o Options, s seams) (*Engine, error) {
 	e := &Engine{
 		cat: cat, store: store, sessions: &scanner.Registry{},
 		trash: s.trash, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners, free: s.free,
-		scanning: map[string]int{},
+		scanning: map[string]int{}, seams: s,
 	}
 	scanOwners := s.scanOwners
 	if e.trash == nil {
@@ -148,6 +157,10 @@ func build(o Options, s seams) (*Engine, error) {
 		OwnerName:  e.ownerName,
 		NewChecker: paths.NewChecker,
 		Now:        e.now,
+		Entry:      cat.Entry,
+		Tool:       cat.Tool,
+		Resolve:    s.resolve,
+		Locate:     s.locate,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
@@ -319,6 +332,12 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 		Ignored:    e.store.AllIgnored,
 		NewChecker: paths.NewChecker,
 		Now:        e.now,
+		Entry:      e.cat.Entry,
+		Tool:       e.cat.Tool,
+		Resolve:    e.seams.resolve,
+		Locate:     e.seams.locate,
+		Env:        e.seams.env,
+		Start:      e.seams.start,
 	})
 	if err != nil {
 		return Outcome{}, err
