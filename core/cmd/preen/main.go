@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ const (
 	exitError  = 1
 	exitUsage  = 2 // wrong usage, or an --item that names nothing
 	exitFailed = 3 // a clean --apply run had failed items
+	// exitDeclined is the answer "no" to the typed count of a permanent delete.
+	exitDeclined = 3
 )
 
 // Full Disk Access answers of the probe.
@@ -46,8 +49,11 @@ const (
 
 // app is what every command works with. Tests replace the fields they need.
 type app struct {
-	newEngine  func() (*engine.Engine, error)
-	stdin      io.Reader
+	newEngine func() (*engine.Engine, error)
+	stdin     io.Reader
+	// rd is the one buffered reader of stdin, made when the first answer is
+	// read, so that no two questions each take part of the input.
+	rd         *bufio.Reader
 	stdout     io.Writer
 	stderr     io.Writer
 	version    string
@@ -60,6 +66,9 @@ type app struct {
 	// probeLocation reports locReadable, locNotReadable or locNotPresent for
 	// a folder, by opening it for listing.
 	probeLocation func(path string) string
+	// flushInput throws away what was typed and not yet read from the terminal
+	// that r is, so that a count typed ahead cannot answer a later question.
+	flushInput func(r io.Reader)
 	// isRoot reports whether the process runs as root, which emptying the file
 	// cache needs.
 	isRoot func() bool
@@ -108,10 +117,22 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 		isTerminalOut: writerIsTerminal,
 		probeFDA:      access.ProbeFDA,
 		probeLocation: access.ProbeLocation,
+		flushInput:    flushTerminalInput,
 		isRoot:        func() bool { return os.Geteuid() == 0 },
 		freeSpace:     disk.Free,
 		ctx:           context.Background(),
 	}
+}
+
+// flushTerminalInput discards the pending input of a terminal (tcflush with
+// TCIFLUSH). It does nothing for anything that is not one.
+func flushTerminalInput(r io.Reader) {
+	f, ok := r.(*os.File)
+	if !ok {
+		return
+	}
+	// TIOCFLUSH takes the queues to flush; FREAD is the input queue.
+	_ = unix.IoctlSetPointerInt(int(f.Fd()), unix.TIOCFLUSH, 1 /* FREAD */)
 }
 
 func stdinIsTerminal(r io.Reader) bool {

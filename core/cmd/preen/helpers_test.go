@@ -110,6 +110,9 @@ type opts struct {
 	// root makes the command line think it runs as root. The default is that
 	// it does not, whoever runs the test.
 	root bool
+	// reader replaces the input; flush replaces the flush of pending input.
+	reader io.Reader
+	flush  func(io.Reader)
 }
 
 // runCmd runs preen with a fake home already set, free space and the Full Disk
@@ -117,7 +120,14 @@ type opts struct {
 func runCmd(t *testing.T, o opts, args ...string) result {
 	t.Helper()
 	var out, errb bytes.Buffer
-	a := newApp(strings.NewReader(o.stdin), &out, &errb)
+	var in io.Reader = strings.NewReader(o.stdin)
+	if o.reader != nil {
+		in = o.reader
+	}
+	a := newApp(in, &out, &errb)
+	if o.flush != nil {
+		a.flushInput = o.flush
+	}
 	a.version = "v0.0.0-test"
 	a.isTerminal = func(io.Reader) bool { return o.terminal }
 	a.freeSpace = func(string) (int64, int64, error) { return 100_000_000_000, 120_000_000_000, nil }

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ import (
 type Engine interface {
 	Scan(ctx context.Context, modules []string, emit func(scanner.Item)) (*scanner.Session, error)
 	Plan(req plan.Request) (*plan.Plan, error)
-	ExecuteMeasured(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (engine.Outcome, error)
+	ExecuteWith(ctx context.Context, planID string, dryRun bool, opts engine.ExecuteOptions, emit func(executor.Result)) (engine.Outcome, error)
 	Records() *records.Store
 	Catalogue() *catalogue.Catalogue
 	MemorySnapshot(ctx context.Context) (*memory.Snapshot, error)
@@ -288,7 +289,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup"}
+	caps := []string{"memory", "startup", "delete-permanently"}
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 
@@ -458,6 +459,7 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
 		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
 		Holds: it.Holds, AppDefault: it.AppDefault,
+		CanDeletePermanently: s.canDeletePermanently(it),
 	}
 	if len(it.AppKeys) > 0 {
 		b.AppKeys = append([]string{}, it.AppKeys...)
@@ -477,13 +479,28 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 	return b
 }
 
+// canDeletePermanently is the display flag: the item is of a kind the design may
+// delete for good. For a bundle it is false when only the Finder can move it or
+// something blocks it. The plan decides again.
+func (s *server) canDeletePermanently(it scanner.Item) bool {
+	if !plan.PermanentAllowed(it, s.eng.Catalogue().Entry) {
+		return false
+	}
+	return !plan.IsBundle(it) || !it.ViaFinder && it.Blocked == ""
+}
+
 func (s *server) plan(req request) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
-		p, err := s.eng.Plan(plan.Request{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed})
+		p, err := s.eng.Plan(plan.Request{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed,
+			Removal: plan.Removal(req.Removal)})
 		switch {
+		case errors.Is(err, plan.ErrUnknownRemoval):
+			s.sendError(id, codeBadRequest, err.Error())
+		case errors.Is(err, plan.ErrPermanentAsRoot):
+			s.sendError(id, codePermanentAsRoot, err.Error())
 		case errors.Is(err, plan.ErrUnknownSession):
 			s.sendError(id, codeUnknownSession, err.Error())
 		case errors.Is(err, plan.ErrScanNotFinished):
@@ -502,9 +519,28 @@ func (s *server) plan(req request) {
 			for _, r := range p.Rejected {
 				ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
 			}
+			if p.Removal.Permanent() {
+				ev.Removal = string(p.Removal)
+				ev.Totals = totalsOf(p)
+				for _, t := range p.AppTotals() {
+					ev.Apps = append(ev.Apps, appTotalBody{Key: t.Key, Name: t.Name, Shared: t.Shared,
+						DeleteItems: t.DeleteItems, DeleteBytes: t.DeleteBytes, TrashItems: t.TrashItems, TrashBytes: t.TrashBytes})
+				}
+			}
 			s.send(ev)
 		}
 	}()
+}
+
+// totalsOf lists the plan's totals per action, sorted by action.
+func totalsOf(p *plan.Plan) []totalBody {
+	m := p.Totals()
+	out := make([]totalBody, 0, len(m))
+	for a, t := range m {
+		out = append(out, totalBody{Action: string(a), Items: t.Items, Bytes: t.Bytes})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Action < out[j].Action })
+	return out
 }
 
 // runFree turns a measurement of the engine into its event form.
@@ -530,13 +566,19 @@ func (s *server) execute(req request) {
 		defer s.wg.Done()
 		id := req.RequestID
 		results := 0
-		out, err := s.eng.ExecuteMeasured(ctx, req.Plan, dry, func(r executor.Result) {
-			results++
-			s.send(resultEvent{
-				Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
-				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo, Detail: r.Detail,
+		out, err := s.eng.ExecuteWith(ctx, req.Plan, dry,
+			engine.ExecuteOptions{Removal: plan.Removal(req.Removal), ConfirmedPermanent: req.ConfirmedPermanent},
+			func(r executor.Result) {
+				results++
+				ev := resultEvent{
+					Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
+					Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo, Detail: r.Detail,
+				}
+				if r.Action == plan.ActionDeletePermanently {
+					ev.Action = string(r.Action)
+				}
+				s.send(ev)
 			})
-		})
 		sum := out.Summary
 		s.finish(id)
 		switch {
@@ -552,6 +594,12 @@ func (s *server) execute(req request) {
 		case errors.Is(err, engine.ErrBusy):
 			s.sendError(id, codeBusy, err.Error())
 			return
+		case errors.Is(err, engine.ErrRemovalMismatch):
+			s.sendError(id, codeRemovalMismatch, err.Error())
+			return
+		case errors.Is(err, engine.ErrConfirmMismatch):
+			s.sendError(id, codeConfirmMismatch, err.Error())
+			return
 		case err != nil && results == 0:
 			s.sendError(id, codeRunFailed, err.Error())
 			return
@@ -561,6 +609,7 @@ func (s *server) execute(req request) {
 		done := runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
 			Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
 			FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: sum.DryRun,
+			DeletedPermanently: sum.DeletedPermanently, DeletedPermanentlyBytes: sum.DeletedPermanentlyBytes,
 		}}
 		if err != nil {
 			done.Error = &errorBody{Code: codeRunFailed, Message: err.Error()}

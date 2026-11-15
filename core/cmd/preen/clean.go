@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -33,6 +36,9 @@ type jsonResult struct {
 	Command []string `json:"command,omitempty"`
 	// tool is the name of the program of Command, for the text report only.
 	tool string
+	// Action is "delete-permanently" for an item that is deleted for good, and
+	// left out for every other item.
+	Action string `json:"action,omitempty"`
 }
 
 type jsonRejection struct {
@@ -56,11 +62,13 @@ type jsonLeftPart struct {
 // would happen to it and what stays behind. Outcome is would-move or
 // would-not-uninstall (dry run), moved or not-uninstalled.
 type jsonAppLeft struct {
-	App              string         `json:"app"`
-	Name             string         `json:"name"`
-	Outcome          string         `json:"outcome"`
-	Reason           string         `json:"reason,omitempty"`
-	InTrash          int            `json:"in_trash"`
+	App     string `json:"app"`
+	Name    string `json:"name"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	InTrash int    `json:"in_trash"`
+	// Deleted counts the parts deleted (or that would be) permanently.
+	Deleted          int            `json:"deleted_permanently,omitempty"`
 	Refused          []jsonLeftPart `json:"refused"`
 	NotSelected      int            `json:"not_selected"`
 	NotSelectedBytes int64          `json:"not_selected_bytes"`
@@ -85,12 +93,19 @@ type jsonSummary struct {
 	Failed       int   `json:"failed"`
 	FreedBytes   int64 `json:"freed_bytes"`
 	TrashedBytes int64 `json:"trashed_bytes"`
+	// DeletedPermanently and its bytes are a part of Deleted and FreedBytes,
+	// left out unless the run deleted something permanently.
+	DeletedPermanently      int   `json:"deleted_permanently,omitempty"`
+	DeletedPermanentlyBytes int64 `json:"deleted_permanently_bytes,omitempty"`
 }
 
 type jsonClean struct {
-	Plan       string          `json:"plan"`
-	Session    string          `json:"session"`
-	DryRun     bool            `json:"dry_run"`
+	Plan    string `json:"plan"`
+	Session string `json:"session"`
+	DryRun  bool   `json:"dry_run"`
+	// Removal is "delete-permanently" when the run was asked to delete
+	// permanently, and left out otherwise.
+	Removal    string          `json:"removal,omitempty"`
 	Results    []jsonResult    `json:"results"`
 	Rejections []jsonRejection `json:"rejections"`
 	// Apps is left out unless an app's bundle is in the plan.
@@ -136,6 +151,7 @@ func newCleanCmd(a *app) *cobra.Command {
 		exItems, exGroups        []string
 		exRules                  []string
 		modules                  []string
+		deletePermanently        bool
 	)
 	cmd := &cobra.Command{
 		Use:   "clean [module...]",
@@ -160,10 +176,34 @@ func newCleanCmd(a *app) *cobra.Command {
 			"an ignored or a protected one is refused with its reason, however it was selected.\n" +
 			"A never-auto item is also confirmed one at a time, which needs --apply and a\n" +
 			"terminal; no flag confirms it. The Trash group is part of a clean and is ticked; it is emptied for good, with its count\n" +
-			"and size said first. Take it out with --except-group trash.",
+			"and size said first. Take it out with --except-group trash.\n\n" +
+			"--delete-permanently deletes, instead of moving to the Trash, only what Preen may delete directly:\n" +
+			"some caches that tools fetch again (Xcode module and documentation caches, Maven, pnpm,\n" +
+			"CocoaPods, Playwright), old installers, and an app, its exact-matched data and its\n" +
+			"leftovers. Everything else in the same run still goes to the Trash. Without --apply it\n" +
+			"is a dry run that says what would be deleted permanently. With --apply you type the\n" +
+			"number of items at a terminal; no flag stands for it. It cannot be undone and the Trash\n" +
+			"keeps no copy. It is never done as root.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all && none {
 				return usageErr("--all and --none cannot be used together")
+			}
+			removal := plan.Removal("")
+			if deletePermanently {
+				removal = plan.RemovalDeletePermanently
+				switch {
+				case a.isRoot():
+					fmt.Fprintln(a.stderr, "preen: deleting permanently is never done as root; run preen as yourself; nothing was run")
+					return &exitCode{exitUsage, nil}
+				// The list and the question go to stderr, so stderr must be a
+				// terminal too. A pseudo-terminal can always stand in for both, and
+				// that cannot be prevented: this is a guard against a slip, such as
+				// a pipe or a script that feeds the answer, not against a person who
+				// wants to get around it.
+				case apply && (!a.isTerminal(a.stdin) || a.isTerminalOut == nil || !a.isTerminalOut(a.stderr)):
+					fmt.Fprintln(a.stderr, "preen: deleting permanently asks you to type the number of items at a terminal, and shows the list there; no flag stands for it; nothing was run")
+					return &exitCode{exitUsage, nil}
+				}
 			}
 			e, err := a.engine()
 			if err != nil {
@@ -210,7 +250,7 @@ func newCleanCmd(a *app) *cobra.Command {
 				return &exitCode{exitUsage, nil}
 			}
 
-			out := jsonClean{Session: sess.ID(), DryRun: !apply,
+			out := jsonClean{Session: sess.ID(), DryRun: !apply, Removal: string(removal),
 				Results: []jsonResult{}, Rejections: []jsonRejection{}, NoAccess: []string{}}
 			out.LeftOut, out.LeftOutBytes = leftOut(sess, ids)
 			for _, n := range res.ProtectedApps {
@@ -231,7 +271,7 @@ func newCleanCmd(a *app) *cobra.Command {
 			var execErr error
 			if len(ids) > 0 {
 				confirmed := a.confirm(sess.Item, ids, apply)
-				p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids, Confirmed: confirmed})
+				p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids, Confirmed: confirmed, Removal: removal})
 				if err != nil {
 					return fmt.Errorf("plan: %w", err)
 				}
@@ -284,14 +324,42 @@ func newCleanCmd(a *app) *cobra.Command {
 						fmt.Fprintln(a.stdout)
 					}
 				}
-				sum, execErr = e.Execute(cmd.Context(), p.ID, !apply, func(r executor.Result) {
+				// The typed count of a permanent delete, before anything runs. It is the
+				// engine's own count; a plain Enter, another number or a closed input
+				// stops everything and leaves the plan unused.
+				opts := engine.ExecuteOptions{Removal: removal}
+				if removal.Permanent() {
+					n := p.Totals()[plan.ActionDeletePermanently].Items
+					opts.ConfirmedPermanent = &n
+					if apply && n > 0 && !a.askPermanent(p, n) {
+						// With --json stdout stays one JSON object, or nothing.
+						if asJSON {
+							fmt.Fprintln(a.stderr, "Nothing was deleted.")
+						} else {
+							fmt.Fprintln(a.stdout, "Nothing was deleted.")
+						}
+						return &exitCode{exitDeclined, nil}
+					}
+				}
+				emit := func(r executor.Result) {
+					act := ""
+					if r.Action == plan.ActionDeletePermanently {
+						act = string(r.Action)
+					}
 					out.Results = append(out.Results, jsonResult{r.ItemID, r.Path, r.RuleID,
 						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, r.Detail,
-						r.Args, filepath.Base(r.Binary)})
-				})
+						r.Args, filepath.Base(r.Binary), act})
+				}
+				if removal.Permanent() {
+					var o engine.Outcome
+					o, execErr = e.ExecuteWith(cmd.Context(), p.ID, !apply, opts, emit)
+					sum = o.Summary
+				} else {
+					sum, execErr = e.Execute(cmd.Context(), p.ID, !apply, emit)
+				}
 				settle(lbs, out.Results, !apply)
 				for _, lb := range lbs {
-					al := jsonAppLeft{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash,
+					al := jsonAppLeft{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash, Deleted: lb.Deleted,
 						Refused: []jsonLeftPart{}, NotSelected: lb.NotSelectedCount, NotSelectedBytes: lb.NotSelectedBytes}
 					for _, lp := range lb.Refused {
 						al.Refused = append(al.Refused, jsonLeftPart{lp.Item, lp.Path, lp.Part, lp.Reason})
@@ -307,7 +375,7 @@ func newCleanCmd(a *app) *cobra.Command {
 				}
 			}
 			out.Summary = jsonSummary{sum.Deleted, sum.Trashed, sum.Skipped, sum.Failed,
-				sum.FreedBytes, sum.TrashedBytes}
+				sum.FreedBytes, sum.TrashedBytes, sum.DeletedPermanently, sum.DeletedPermanentlyBytes}
 
 			if asJSON {
 				if err := writeJSON(a.stdout, out); err != nil {
@@ -329,6 +397,7 @@ func newCleanCmd(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
 	f := cmd.Flags()
 	f.StringArrayVar(&modules, "module", nil, moduleFlagHelp)
+	f.BoolVar(&deletePermanently, "delete-permanently", false, "delete what may be deleted directly instead of moving it to the Trash (with --apply the item count is typed at a terminal)")
 	f.BoolVar(&all, "all", false, "take every item listed")
 	f.BoolVar(&none, "none", false, "start from nothing instead of the safe items")
 	f.StringArrayVar(&groups, "group", nil, "also take every item of this group (repeatable)")
@@ -402,7 +471,7 @@ func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, ap
 			continue
 		}
 		if in == nil {
-			in = bufio.NewReader(a.stdin)
+			in = a.reader()
 		}
 		fmt.Fprint(a.stderr, a.confirmPrompt(it))
 		line, _ := in.ReadString('\n')
@@ -480,12 +549,18 @@ func (a *app) printStaysBehind(apps []jsonAppLeft, stays []jsonStayInstalled, ap
 		name := visible(al.Name)
 		var head string
 		switch al.Outcome {
+		case "deleted":
+			head = name + " deleted permanently"
+		case "would-delete":
+			head = name + " would be deleted permanently"
 		case "moved":
 			head = name + " moved to the Trash"
 		case "not-uninstalled":
 			head = fmt.Sprintf("%s was not uninstalled (%s)", name, al.Reason)
 			if al.InTrash > 0 {
 				head += "; its files are in the Trash"
+			} else if al.Deleted > 0 {
+				head += "; its data was deleted permanently"
 			} else {
 				head += "; none of its files were moved"
 			}
@@ -624,6 +699,10 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 	for _, n := range o.Notes {
 		fmt.Fprintln(w, n)
 	}
+	stateWidth := 13
+	if o.Removal != "" {
+		stateWidth = 24
+	}
 	for _, r := range o.Results {
 		state := r.State
 		if r.DryRun {
@@ -634,11 +713,17 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 				state = "would trash"
 			}
 		}
+		if r.Action == string(plan.ActionDeletePermanently) && r.State == "deleted" {
+			state = "deleted permanently"
+			if r.DryRun {
+				state = "would delete permanently"
+			}
+		}
 		reason := r.Reason
 		if reason == "" {
 			reason = "-"
 		}
-		fmt.Fprintf(w, "  %-13s %-17s %10s  %s\n", state, reason, formatSize(r.Bytes), r.Path)
+		fmt.Fprintf(w, "  %-*s %-17s %10s  %s\n", stateWidth, state, reason, formatSize(r.Bytes), r.Path)
 		if isAppRule(r.Rule) {
 			if t := appRejectText(r.Rule, r.Reason); t != "" {
 				fmt.Fprintf(w, "      %s\n", t)
@@ -654,6 +739,8 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 		switch {
 		case r.Reason == executor.ReasonRecycleFailed:
 			fmt.Fprintf(w, "      %s\n", recycleFailedText(r.Detail))
+		case r.Detail == executor.DetailPermanentDryRun && r.Reason == "":
+			// The state column already says it.
 		case r.Detail != "" && r.Reason == "":
 			fmt.Fprintf(w, "      %s\n", r.Detail)
 		case r.Detail != "":
@@ -691,7 +778,18 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 	if !apply {
 		del, tr = "Would delete", "Would move to the Trash"
 	}
-	fmt.Fprintf(w, "%s: %s, %s freed\n", del, plural(s.Deleted, "item"), formatSize(s.FreedBytes))
+	if o.Removal != "" {
+		// Caches and the Trash group are deleted as always; the rest of the
+		// deletes are the ones the person chose.
+		perm := "Deleted permanently"
+		if !apply {
+			perm = "Would delete permanently"
+		}
+		fmt.Fprintf(w, "%s: %s, %s freed\n", del, plural(s.Deleted-s.DeletedPermanently, "item"), formatSize(s.FreedBytes-s.DeletedPermanentlyBytes))
+		fmt.Fprintf(w, "%s: %s, %s freed\n", perm, plural(s.DeletedPermanently, "item"), formatSize(s.DeletedPermanentlyBytes))
+	} else {
+		fmt.Fprintf(w, "%s: %s, %s freed\n", del, plural(s.Deleted, "item"), formatSize(s.FreedBytes))
+	}
 	fmt.Fprintf(w, "%s: %s, %s freed when the Trash is emptied\n", tr, plural(s.Trashed, "item"), formatSize(s.TrashedBytes))
 	fmt.Fprintf(w, "Skipped: %d\n", s.Skipped)
 	fmt.Fprintf(w, "Failed: %d\n", s.Failed)
@@ -713,5 +811,139 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 	if !apply {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Dry run: nothing was removed.")
+	}
+}
+
+// reader is the one buffered reader of stdin.
+func (a *app) reader() *bufio.Reader {
+	if a.rd == nil {
+		a.rd = bufio.NewReader(a.stdin)
+	}
+	return a.rd
+}
+
+// askPermanent shows what a permanent run will do and asks for the number of
+// items to be typed. It reports whether the exact number was typed. The text
+// goes to stderr, so that --json output stays clean. It names the apps, says
+// what is refused and what goes to the Trash or elsewhere and why, and says
+// that nothing can be undone.
+func (a *app) askPermanent(p *plan.Plan, n int) bool {
+	w := a.stderr
+	tot := p.Totals()
+	perm := tot[plan.ActionDeletePermanently]
+	fmt.Fprintln(w)
+	for _, t := range p.AppTotals() {
+		if t.DeleteItems == 0 && t.TrashItems == 0 || t.Shared {
+			continue
+		}
+		if t.DeleteItems == 0 {
+			fmt.Fprintf(w, "  %s: goes to the Trash with its data (%s, %s)\n", visible(t.Name), plural(t.TrashItems, "item"), formatSize(t.TrashBytes))
+			continue
+		}
+		line := fmt.Sprintf("  %s: %s, %s deleted permanently", visible(t.Name), plural(t.DeleteItems, "item"), formatSize(t.DeleteBytes))
+		if t.TrashItems > 0 {
+			line += fmt.Sprintf("; %s, %s goes to the Trash", plural(t.TrashItems, "item"), formatSize(t.TrashBytes))
+		}
+		fmt.Fprintln(w, line)
+	}
+	var other []plan.Accepted
+	for _, ac := range p.Accepted {
+		if ac.Action == plan.ActionDeletePermanently && !plan.IsAppItem(ac.Item) {
+			other = append(other, ac)
+		}
+	}
+	if len(other) > 0 {
+		fmt.Fprintln(w, "  Also deleted permanently:")
+		for _, ac := range other {
+			fmt.Fprintf(w, "    %10s  %s\n", formatSize(ac.Item.SizeOnDisk), visible(ac.Item.Path))
+		}
+	}
+	a.trashReasons(w, p)
+	if t := tot[plan.ActionRecycle]; t.Items > 0 {
+		fmt.Fprintf(w, "  %s, %s go through the Finder, which asks for an administrator password.\n", plural(t.Items, "item"), formatSize(t.Bytes))
+	}
+	if t := tot[plan.ActionCommand]; t.Items > 0 {
+		fmt.Fprintf(w, "  %s, %s are removed by their tool's own command.\n", plural(t.Items, "item"), formatSize(t.Bytes))
+	}
+	if t := tot[plan.ActionDelete]; t.Items > 0 {
+		fmt.Fprintf(w, "  %s, %s are deleted as caches, as always.\n", plural(t.Items, "item"), formatSize(t.Bytes))
+	}
+	// What stays, before the count is typed.
+	if len(p.Rejected) > 0 {
+		fmt.Fprintln(w, "  Not included:")
+		for _, r := range p.Rejected {
+			path := r.Path
+			if path == "" {
+				path = r.ItemID
+			}
+			line := fmt.Sprintf("    %s  (%s", visible(path), r.Reason)
+			if r.Detail != "" {
+				line += ": " + visible(r.Detail)
+			}
+			fmt.Fprintln(w, line+")")
+		}
+	}
+	fmt.Fprintf(w, "These %s, %s, will be deleted permanently. This cannot be undone and the Trash will not keep a copy.\nType %d to delete them, anything else to stop: ",
+		plural(n, "item"), formatSize(perm.Bytes), n)
+	// Input typed during the scan must not answer this question: drop what is
+	// pending in the terminal right before reading. A terminal hands over one
+	// line per read, so the reader holds nothing typed ahead.
+	if a.flushInput != nil {
+		a.flushInput(a.stdin)
+	}
+	line, _ := a.reader().ReadString('\n')
+	fmt.Fprintln(w)
+	return strings.TrimSpace(line) == strconv.Itoa(n)
+}
+
+// trashReasons says which items go to the Trash in a permanent run, one line for
+// each reason: a kind that is never deleted directly, data that follows an app
+// that is not deleted for good, an app that could not be checked as removable.
+func (a *app) trashReasons(w io.Writer, p *plan.Plan) {
+	permBundle, anyBundle := map[string]bool{}, map[string]bool{}
+	for _, ac := range p.Accepted {
+		if plan.IsBundle(ac.Item) {
+			anyBundle[ac.Item.AppKey] = true
+			if ac.Action == plan.ActionDeletePermanently {
+				permBundle[ac.Item.AppKey] = true
+			}
+		}
+	}
+	var kinds, follows, apps struct {
+		n int
+		b int64
+	}
+	for _, ac := range p.Accepted {
+		if ac.Action != plan.ActionTrash {
+			continue
+		}
+		it := ac.Item
+		keys := append([]string{it.AppKey}, it.AppKeys...)
+		followed := false
+		for _, k := range keys {
+			if k != "" && anyBundle[k] && !permBundle[k] {
+				followed = true
+			}
+		}
+		switch {
+		case plan.IsBundle(it):
+			apps.n++
+			apps.b += it.SizeOnDisk
+		case plan.IsAppItem(it) && followed:
+			follows.n++
+			follows.b += it.SizeOnDisk
+		default:
+			kinds.n++
+			kinds.b += it.SizeOnDisk
+		}
+	}
+	if kinds.n > 0 {
+		fmt.Fprintf(w, "  %s, %s go to the Trash, because these kinds are never deleted directly.\n", plural(kinds.n, "item"), formatSize(kinds.b))
+	}
+	if follows.n > 0 {
+		fmt.Fprintf(w, "  %s, %s go to the Trash, because the app they belong to is not deleted for good.\n", plural(follows.n, "item"), formatSize(follows.b))
+	}
+	if apps.n > 0 {
+		fmt.Fprintf(w, "  %s, %s go to the Trash, because they could not be checked as removable whole.\n", plural(apps.n, "app"), formatSize(apps.b))
 	}
 }
