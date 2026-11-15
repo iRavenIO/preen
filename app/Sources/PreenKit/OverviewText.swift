@@ -1,0 +1,671 @@
+import Foundation
+
+/// All the words of the Overview. They are made from the engine's figures and
+/// rules (design sections 3.3, 4 and 5); the window words them and never
+/// computes them. No engine code, job argument or environment is ever shown:
+/// a reason that has no sentence is shown through the engine's own plain
+/// message, or a general sentence. Sizes use `SizeText`, memory uses
+/// `MemoryText`, and module names come from `ModuleNames`.
+public enum OverviewText {
+    // MARK: Screen
+
+    public static let title = "Overview"
+    public static let subtitle = "Looks at the whole Mac, step by step, and says what can be freed."
+    public static let scanButton = "Scan"
+    public static let stopButton = "Stop"
+    public static let skipButton = "Skip"
+    public static let startOverButton = "Start Over"
+    public static let backToSummaryButton = "Back to Summary"
+    public static let scanAgainButton = "Scan Again"
+    public static let scanning = "Looking at your Mac"
+    public static let stalled = "This is taking a while. macOS may be asking whether Preen can read a folder: look for a message from macOS."
+
+    /// The line under the title of the Start screen when Full Disk Access is missing.
+    public static let noAccessLine = "Without Full Disk Access, Preen cannot read the Trash, Mail downloads and iOS backups. Scan still works for the rest."
+
+    /// The list of steps the Start screen shows before a scan: the names only.
+    public static func startSteps(ids: [String], titles: [String: String]) -> [String] {
+        ids.map { stepName($0, fallback: titles[$0] ?? $0) }
+    }
+
+    /// The name of a step: a module's shown name, Memory or Startup.
+    public static func stepName(_ id: String, fallback: String) -> String {
+        ModuleNames.name(for: id, fallback: fallback)
+    }
+
+    // MARK: Plurals
+
+    public static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String {
+        n == 1 ? "1 \(one)" : "\(n) \(many ?? one + "s")"
+    }
+
+    static func size(_ b: Int64) -> String { SizeText.format(b) }
+
+    static func items(_ c: OverviewCount) -> String { "\(count(c.items, "item")) (\(size(c.size)))" }
+
+    /// The unused period in words: "six months".
+    public static func months(_ n: Int) -> String {
+        let words = [1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
+                     9: "nine", 10: "ten", 11: "eleven", 12: "twelve"]
+        let w = words[n] ?? "\(n)"
+        return n == 1 ? "\(w) month" : "\(w) months"
+    }
+
+    // MARK: Steps (design sections 3.3 and 3.4)
+
+    /// How long a step may take, as the design's limits say it.
+    public static func limit(of step: String) -> String {
+        switch step {
+        case "memory": "1 minute"
+        case "startup": "5 minutes"
+        default: "15 minutes"
+        }
+    }
+
+    /// The line of one step: live counts while it runs, the result line when
+    /// it is done, the reason when it is not.
+    public static func stepLine(_ row: OverviewStepRow, rules: OverviewRules = OverviewRules()) -> String {
+        switch row.state {
+        case .waiting: return "Waiting"
+        case .running:
+            if row.id == "memory" || row.id == "startup" { return "Reading" }
+            return row.items > 0 ? "Found \(count(row.items, "item")), \(size(row.bytes))" : "Looking"
+        case .done:
+            return resultLine(row, rules: rules)
+        case .failed:
+            let why = row.errorMessage.isEmpty ? "" : ": \(StartupText.visible(row.errorMessage))"
+            return "Could not finish\(why). What it found before is kept; what it had not reached is not listed."
+        case .timedOut:
+            return "Stopped after \(limit(of: row.id)). What it found is kept; what it had not reached is not listed."
+        case .skipped: return "Skipped"
+        case .busy: return "Busy: a clean of this module is running"
+        case .cancelled: return "Cancelled"
+        }
+    }
+
+    /// The result line of a step that is done.
+    public static func resultLine(_ row: OverviewStepRow, rules: OverviewRules = OverviewRules()) -> String {
+        guard let f = row.figures else { return "Done" }
+        if let s = f.storage { return storageLine(s) }
+        if let a = f.apps { return appsLine(a, rules: rules) }
+        if let m = f.memory { return memoryLine(m, rules: rules) }
+        if let s = f.startup { return startupLine(s) }
+        return "Done"
+    }
+
+    static func storageLine(_ s: OverviewStorageFigures) -> String {
+        var parts: [String] = []
+        if s.ready.items > 0 { parts.append("\(items(s.ready)) ready to clean") }
+        if s.look.items > 0 { parts.append("\(items(s.look)) to look at") }
+        if s.blocked.items > 0 { parts.append("\(items(s.blocked)) held by a running app") }
+        if s.unreadable.items > 0 { parts.append("\(count(s.unreadable.items, "item")) not read in full") }
+        if s.unremovable.items > 0 { parts.append("\(count(s.unremovable.items, "item")) that cannot be ticked") }
+        if s.noAccessGroups > 0 {
+            parts.append(s.noAccessGroups == 1 ? "1 group needs Full Disk Access" : "\(s.noAccessGroups) groups need Full Disk Access")
+        }
+        return parts.isEmpty ? "Nothing found" : parts.joined(separator: "; ")
+    }
+
+    static func appsLine(_ a: OverviewAppsFigures, rules: OverviewRules) -> String {
+        var parts = ["\(count(a.installed, "app")) installed"]
+        if a.unused.items > 0 {
+            parts.append("\(count(a.unused.items, "app")) not opened for \(months(rules.unusedMonths)) (\(size(a.unused.size)))")
+        }
+        if a.leftovers.items > 0 { parts.append("\(count(a.leftovers.items, "leftover")) of removed apps (\(size(a.leftovers.size)))") }
+        if !a.indexIncomplete.isEmpty {
+            parts.append("the list of installed apps was not complete: \(StartupText.visible(a.indexIncomplete))")
+        }
+        return parts.joined(separator: "; ")
+    }
+
+    static func memoryLine(_ m: OverviewMemoryFigures, rules: OverviewRules) -> String {
+        var parts: [String] = []
+        if !m.pressure.isEmpty { parts.append("Pressure \(MemoryText.pressure(m.pressure).lowercased())") }
+        if m.apps > 0 {
+            parts.append("about \(MemoryText.size(m.estimate)) held by \(count(m.apps, "app")) you could quit")
+        } else {
+            parts.append("no app you could quit holds more than \(share(rules.memoryMinShare)) of memory")
+        }
+        if m.unread > 0 { parts.append("\(count(m.unread, "process", "processes")) of other users were not read") }
+        return parts.joined(separator: "; ")
+    }
+
+    static func startupLine(_ s: OverviewStartupFigures) -> String {
+        var line = "\(count(s.rows, "item")), \(s.on) on"
+        if s.broken == 0 {
+            line += "; nothing broken"
+        } else {
+            line += "; \(s.broken) broken"
+            line += s.removable > 0 ? ", \(s.removable) can be removed here" : ", none can be removed here"
+        }
+        return line
+    }
+
+    /// "a tenth" for 0.10, "a fifth" for 0.20, else a percentage.
+    static func share(_ s: Double) -> String {
+        if abs(s - 0.10) < 0.0001 { return "a tenth" }
+        if abs(s - 0.20) < 0.0001 { return "a fifth" }
+        return "\(Int((s * 100).rounded()))%"
+    }
+
+    // MARK: Cards (design sections 4.2 and 5)
+
+    /// Why a card has no figures: its step did not end well.
+    public static func stateText(_ state: String, error: String, step: String) -> String {
+        switch OverviewStepState(rawValue: state) {
+        case .failed?:
+            let why = error.isEmpty ? "" : ": \(StartupText.visible(error))"
+            return "Could not finish\(why). What it had not reached is not listed."
+        case .timedOut?: return "Stopped after \(limit(of: step)). What it had not reached is not listed."
+        case .skipped?: return "Skipped"
+        case .busy?: return "Busy: a clean of this module is running"
+        case .cancelled?: return "Cancelled"
+        case .waiting?, .running?: return "Not finished"
+        case .done?, nil: return ""
+        }
+    }
+
+    public static func lastOpened(_ iso: String) -> String {
+        guard let d = AppList.date(iso) else { return "last opening unknown" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "MMM yyyy"
+        return "last opened \(f.string(from: d))"
+    }
+
+    /// The words for where a group's items go and how much they ask.
+    static func lookGroupLine(_ g: OverviewLookGroup, title: String) -> String {
+        var parts = ["\(title): \(size(g.size))"]
+        if g.risk == "never-auto" { parts.append("each needs a yes") }
+        if g.group == "trash" {
+            parts.append("emptying deletes for good")
+        } else if g.toTrash {
+            parts.append("goes to the Trash")
+        } else if g.remove == "command" {
+            parts.append("removed by its own tool")
+        } else if g.remove == "delete" {
+            parts.append("deleted, not moved to the Trash")
+        } else {
+            parts.append("some go to the Trash, some are deleted")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The cards of the summary, in the order of design section 4.2. `title`
+    /// gives the shown name of a group id.
+    public static func cards(_ s: OverviewSummary, groupTitle: (String) -> String,
+                             moduleTitle: (String) -> String = { ModuleNames.name(for: $0, fallback: $0) }) -> [OverviewCard] {
+        [readyCard(s, moduleTitle: moduleTitle), lookCard(s, groupTitle: groupTitle, moduleTitle: moduleTitle),
+         appsCard(s), leftoversCard(s), memoryCard(s), startupCard(s)]
+    }
+
+    static func readyCard(_ s: OverviewSummary, moduleTitle: (String) -> String) -> OverviewCard {
+        let st = s.storage
+        var c = OverviewCard(kind: .ready, title: "Ready to clean")
+        c.headline = st.ready.items == 0 ? "Nothing is ready to clean"
+            : "\(st.ready.about ? "About " : "")\(size(st.ready.size)) can be freed now"
+        c.detail = st.ready.items == 0 ? nil : count(st.ready.items, "item")
+        for m in st.ready.modules where m.items > 0 {
+            c.lines.append(OverviewCardLine(text: "\(moduleTitle(m.module)): \(size(m.size)) (\(count(m.items, "item")))",
+                                            review: OverviewReview(screen: m.module)))
+        }
+        // A step that did not end well says so instead of showing nothing for it.
+        for m in st.modules where m.state != "done" {
+            let text = stateText(m.state, error: m.error, step: m.module)
+            c.lines.append(OverviewCardLine(text: "\(moduleTitle(m.module)): \(text)", style: .warning,
+                                            review: OverviewReview(screen: m.module, adopt: false)))
+        }
+        for b in st.blocked.by {
+            c.lines.append(OverviewCardLine(text: "\(size(b.size)) more after you quit \(StartupText.visible(b.name))", style: .dim))
+        }
+        if st.blocked.background.items > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(items(st.blocked.background)) held by background processes of macOS", style: .dim))
+        }
+        if st.blocked.unknownItems > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(count(st.blocked.unknownItems, "item")) (\(size(st.blocked.unknownSize))) whose app Preen could not check",
+                style: .dim))
+        }
+        if st.unreadable.items > 0 {
+            c.lines.append(OverviewCardLine(text: "\(count(st.unreadable.items, "item")) not read in full, so not offered", style: .dim))
+        }
+        if st.unremovable.items > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(count(st.unremovable.items, "item")) listed that cannot be removed from here", style: .dim))
+        }
+        return c
+    }
+
+    static func lookCard(_ s: OverviewSummary, groupTitle: (String) -> String,
+                         moduleTitle: (String) -> String) -> OverviewCard {
+        let st = s.storage
+        var c = OverviewCard(kind: .look, title: "Worth a look")
+        c.headline = st.look.items == 0 ? "Nothing more to look at"
+            : "\(st.look.about ? "About " : "")\(size(st.look.size)) to look at"
+        c.detail = st.look.items == 0 ? nil : count(st.look.items, "item")
+        for g in st.look.groups {
+            c.lines.append(OverviewCardLine(text: lookGroupLine(g, title: groupTitle(g.group)),
+                                            review: OverviewReview(screen: g.module, group: g.group)))
+        }
+        for id in st.noAccess {
+            c.lines.append(OverviewCardLine(text: "\(groupTitle(id)): needs Full Disk Access", style: .warning))
+        }
+        return c
+    }
+
+    static func appsCard(_ s: OverviewSummary) -> OverviewCard {
+        let a = s.apps
+        let period = months(s.rules.unusedMonths)
+        var c = OverviewCard(kind: .apps, title: "Apps you may not need")
+        if let failed = unavailable(a.state, error: "", step: "applications") {
+            c.headline = "Apps were not looked at"
+            c.state = .unavailable(failed)
+            c.review = OverviewReview(screen: "applications", adopt: false)
+            return c
+        }
+        c.headline = a.unusedCount == 0 ? "No app unused for \(period)"
+            : "\(count(a.unusedCount, "app")) not opened for \(period), \(size(a.unusedSize))"
+        for u in a.unused {
+            var line = "\(StartupText.visible(u.name)): \(size(u.size)), \(lastOpened(u.lastOpened))"
+            if u.viaFinder { line += ", asks for an administrator password" }
+            c.lines.append(OverviewCardLine(text: line, review: OverviewReview(screen: "applications", group: "unused", appKey: u.appKey)))
+        }
+        if a.unusedCount > a.unused.count {
+            c.lines.append(OverviewCardLine(text: "and \(a.unusedCount - a.unused.count) more", style: .dim,
+                                            review: OverviewReview(screen: "applications", group: "unused")))
+        }
+        if a.noDateCount > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(count(a.noDateCount, "app")) \(a.noDateCount == 1 ? "has" : "have") no last-opened date and \(a.noDateCount == 1 ? "was" : "were") not judged",
+                style: .dim))
+        }
+        if !a.indexIncomplete.isEmpty {
+            c.lines.append(OverviewCardLine(
+                text: "The list of installed apps was not complete: \(StartupText.visible(a.indexIncomplete))", style: .warning))
+        }
+        c.note = "An app's size here leaves out its caches and logs, which Junk Files counts. Uninstalling an app is done on the Apps screen, with its own question."
+        c.review = OverviewReview(screen: "applications", group: "unused")
+        return c
+    }
+
+    static func leftoversCard(_ s: OverviewSummary) -> OverviewCard {
+        let a = s.apps
+        var c = OverviewCard(kind: .leftovers, title: "Leftovers of removed apps")
+        if let failed = unavailable(a.state, error: "", step: "applications") {
+            c.headline = "Leftovers were not looked at"
+            c.state = .unavailable(failed)
+            c.review = OverviewReview(screen: "applications", adopt: false)
+            return c
+        }
+        c.headline = a.leftovers.items == 0 ? "No leftovers of removed apps"
+            : "\(count(a.leftovers.items, "leftover")), \(size(a.leftovers.size))"
+        if a.leftovers.items > 0 { c.review = OverviewReview(screen: "applications", group: "leftovers") }
+        return c
+    }
+
+    static func memoryCard(_ s: OverviewSummary) -> OverviewCard {
+        let m = s.memory
+        var c = OverviewCard(kind: .memory, title: "Memory")
+        c.review = OverviewReview(screen: "memory", adopt: false)
+        if m.state != "done" {
+            let why = m.error.isEmpty ? stateText(m.state, error: "", step: "memory") : ""
+            c.headline = m.error.isEmpty ? "Memory was not read" : "Memory could not be read: \(StartupText.visible(m.error))"
+            c.state = .unavailable(m.error.isEmpty ? why : c.headline)
+            return c
+        }
+        c.headline = m.fine ? "Memory is fine"
+            : (m.apps.isEmpty ? "No app you could quit holds much memory"
+               : "About \(MemoryText.size(m.estimate)) held by \(count(m.over > 0 ? m.over : m.apps.count, "app")) you could quit")
+        if m.apps.isEmpty {
+            c.lines.append(OverviewCardLine(
+                text: "No app you could quit holds more than \(share(s.rules.memoryMinShare)) of memory.", style: .dim))
+        } else {
+            c.detail = m.fine ? "Biggest apps" : nil
+        }
+        for a in m.apps {
+            let heavy = a.heavy ? ", heavy" : ""
+            c.lines.append(OverviewCardLine(text: "\(StartupText.visible(a.name)): \(MemoryText.size(a.footprint))\(heavy)"))
+        }
+        c.lines.append(OverviewCardLine(text: "Pressure: \(MemoryText.pressure(m.pressure))", style: .dim))
+        if m.swapUsed > 0 { c.lines.append(OverviewCardLine(text: "Swap used: \(MemoryText.size(m.swapUsed))", style: .dim)) }
+        if m.cached > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(MemoryText.size(m.cached)) is cached files, which macOS gives back by itself when apps need memory.", style: .dim))
+        }
+        if m.unread > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(count(m.unread, "process", "processes")) of other users were not read", style: .dim))
+        }
+        c.note = "Quitting an app gives back up to about its share. Part of it may be compressed and take less room now. The Memory screen measures free memory before and after each quit."
+        return c
+    }
+
+    static func startupCard(_ s: OverviewSummary) -> OverviewCard {
+        let st = s.startup
+        var c = OverviewCard(kind: .startup, title: "Startup")
+        c.review = OverviewReview(screen: "startup", group: "broken")
+        if st.state != "done" {
+            c.headline = st.error.isEmpty ? "Startup items were not read" : "Startup items could not be read: \(StartupText.visible(st.error))"
+            c.state = .unavailable(st.error.isEmpty ? stateText(st.state, error: "", step: "startup") : c.headline)
+            return c
+        }
+        c.headline = st.brokenCount == 0 ? "Nothing broken" : "\(count(st.brokenCount, "broken startup item"))"
+        if st.brokenCount > 0 {
+            var detail: [String] = []
+            if st.removableCount > 0 { detail.append("\(st.removableCount) can be removed here") }
+            if st.needsAdminCount > 0 { detail.append("\(st.needsAdminCount) need an administrator") }
+            if st.cannotCount > 0 { detail.append("\(st.cannotCount) can only be listed") }
+            c.detail = detail.joined(separator: "; ")
+        }
+        return c
+    }
+
+    /// The reason a step's card has no figures, or nil when the step is done.
+    static func unavailable(_ state: String, error: String, step: String) -> String? {
+        let t = stateText(state, error: error, step: step)
+        return t.isEmpty ? nil : t
+    }
+
+    // MARK: Startup rows
+
+    /// What the card says of one broken startup row.
+    public static func startupRowStatus(_ r: OverviewBrokenRow, ticked: Bool) -> String {
+        switch r.rowOutcome {
+        case .removable:
+            return ticked ? "Will be moved to your Trash and stopped" : "Left as it is"
+        case .needsAdmin:
+            return r.command.isEmpty ? "An administrator removes it" : "An administrator removes it: \(r.command)"
+        case .cannotRemove:
+            return r.cannotWhy.isEmpty ? "Preen cannot remove it from here" : StartupText.capitalised(r.cannotWhy)
+        }
+    }
+
+    /// Why a broken row is broken, in the engine's words.
+    public static func startupRowWhy(_ r: OverviewBrokenRow) -> String {
+        r.brokenWhy.isEmpty ? "It is broken" : StartupText.capitalised(StartupText.visible(r.brokenWhy))
+    }
+
+    /// The program of a row, as the Startup list shows it.
+    public static func program(_ r: OverviewBrokenRow) -> String {
+        r.program.isEmpty ? "no program" : StartupText.visible(r.program)
+    }
+
+    // MARK: The main button
+
+    /// The label of the main button: what it does, with the figures.
+    public static func mainButton(storageCount: Int, storageBytes: Int64, startupRows: Int, dryRun: Bool) -> String {
+        var parts: [String] = []
+        if storageCount > 0 { parts.append(size(storageBytes)) }
+        if startupRows > 0 { parts.append(count(startupRows, "Startup Item")) }
+        if parts.isEmpty { return "Nothing Selected" }
+        if dryRun { return "Dry Run: " + parts.joined(separator: " and ") }
+        if startupRows == 0 { return "Clean \(parts[0])" }
+        if storageCount == 0 { return "Remove \(count(startupRows, "Broken Startup Item"))" }
+        return "Clean \(parts[0]) and Remove \(count(startupRows, "Startup Item"))"
+    }
+
+    /// The line under the main button that says what is selected.
+    public static func selectionLine(storageCount: Int, storageBytes: Int64, startupRows: Int) -> String {
+        var parts: [String] = []
+        if storageCount > 0 { parts.append("\(count(storageCount, "item")) (\(size(storageBytes)))") }
+        if startupRows > 0 { parts.append(count(startupRows, "broken startup item")) }
+        return parts.isEmpty ? "Nothing is selected" : parts.joined(separator: " and ") + " selected"
+    }
+
+    /// The line at the top of a summary after a clean.
+    public static let afterCleaning = "After cleaning: what was removed is taken out of these figures. Scan again for a new reading."
+
+    // MARK: The one confirmation
+
+    public static func confirmTitle(_ c: OverviewConfirmation) -> String {
+        let rows = c.startup.count
+        switch (c.storage, rows) {
+        case (let p?, 0): return p.title
+        case (let p?, _): return "Clean \(size(p.bytes)) and remove \(count(rows, "startup item"))?"
+        case (nil, _): return "Remove \(count(rows, "broken startup item"))?"
+        }
+    }
+
+    public static func confirmButton(_ c: OverviewConfirmation) -> String {
+        mainButton(storageCount: c.storage?.count ?? 0, storageBytes: c.storage?.bytes ?? 0,
+                   startupRows: c.startup.count, dryRun: false)
+    }
+
+    /// The lines of the confirmation: what happens to the storage items, then
+    /// each startup item by name and program, then what was left out.
+    public static func confirmLines(_ c: OverviewConfirmation) -> [String] {
+        var out: [String] = []
+        if let p = c.storage {
+            out.append("\(p.summary)")
+            out.append(contentsOf: p.kindLines)
+        }
+        if !c.startup.isEmpty {
+            out.append(c.startup.count == 1
+                ? "This broken startup item is stopped and its file goes to your Trash:"
+                : "These \(c.startup.count) broken startup items are stopped and their files go to your Trash:")
+            for r in c.startup {
+                let name = StartupText.visible(r.name.isEmpty ? r.label : r.name)
+                out.append(r.program.isEmpty ? name : "\(name): \(StartupText.visible(r.program))")
+            }
+            out.append("Put Back in Finder restores a file. Each item is checked again right before it is removed; one that changed is left alone.")
+        }
+        out.append("An item whose app is running, or that changed since the scan, is left alone.")
+        return out
+    }
+
+    /// The items the plan left out, one line each, with the reason.
+    public static func rejectionLines(_ c: OverviewConfirmation) -> [String] {
+        var out: [String] = []
+        for r in c.rejectedStorage {
+            let name = r.title.isEmpty ? r.path : r.title
+            out.append("\(name.isEmpty ? "An item" : name): \(rejectionText(reason: r.reason, detail: r.detail))")
+        }
+        for r in c.rejectedStartup { out.append("\(r.name): \(r.text)") }
+        return out
+    }
+
+    // MARK: Refusals and reasons
+
+    /// A plan's reason for leaving a storage item out, in words.
+    public static func rejectionText(reason: String, detail: String) -> String {
+        switch reason {
+        case "not-in-scope": return "It belongs to a part that the Overview does not clean. Clean it on its own screen."
+        case "needs-confirmation": return "It needs a yes of its own, which was not given."
+        case "unknown-item": return "It is not part of this scan any more."
+        case "partial": return "Part of it could not be read, so it is left alone."
+        case "policy": return "The rules do not allow it to be removed this way."
+        case "protected": return "It is protected, so Preen never touches it."
+        case "ignored": return "It is on the ignore list."
+        case "owner-running": return "Its app is running. Quit the app, then clean again."
+        case "owner-unknown": return "Preen could not tell whether its app is running, so it is left alone."
+        case "shared": return "Other apps share it, so it stays."
+        case "tool-missing": return "The tool that removes it was not found."
+        case "owner-not-running": return "The app that owns it must be running for its tool to work."
+        case "locate-mismatch", "command-mismatch": return "Preen could not check what its tool would remove, so nothing was run."
+        default:
+            if let s = AppText.reason(reason, detail: detail, isBundle: false) { return s }
+            if let s = ResultText.sentence(reason) { return s }
+            return detail.isEmpty ? "It was left out of the plan." : ResultText.sentence(fromDetail: detail)
+        }
+    }
+
+    /// Why a startup row is left out of the plan.
+    public static func startupRejectionText(reason: String, detail: String) -> String {
+        switch reason {
+        case "unknown-row": return "It is no longer in the list, so it was left out."
+        case "not-broken": return "It is not broken, so it was left out."
+        case "not-removable":
+            return detail.isEmpty ? "You cannot remove it alone, so it was left out." : ResultText.sentence(fromDetail: detail)
+        default: return detail.isEmpty ? "It was left out of the plan." : ResultText.sentence(fromDetail: detail)
+        }
+    }
+
+    /// An error of the engine as one plain sentence. The code is never shown.
+    public static func errorText(code: String, message: String) -> String {
+        let said = message.isEmpty ? "" : " \(ResultText.sentence(fromDetail: message))"
+        switch code {
+        case "unsupported": return "This engine does not offer the Overview."
+        case "busy": return "Something else is running in Preen. Wait until it is finished, then try again."
+        case "unknown-session", "scan-not-finished", "scan-expired": return "This scan is too old to clean from. Scan again."
+        case "not-overview-session": return "This scan was not made by the Overview. Scan again."
+        case "unknown-target": return "That step has already ended, so there was nothing to skip."
+        case "empty": return "Nothing is selected, so there is nothing to clean."
+        case "confirm-mismatch":
+            return "The number of startup items did not match the number you were shown, so nothing was changed. Scan again."
+        case "unknown-snapshot": return "The startup list is out of date, so nothing was changed. Scan again."
+        case "plan-used": return "This plan was already used, so nothing more was changed. Scan again."
+        case "plan-expired": return planExpired
+        case "unknown-plan": return "The engine no longer knows this plan, so nothing was changed. Scan again."
+        case "removal-mismatch": return "The Overview always moves items to the Trash, so nothing was changed."
+        case "cancelled": return "The request was cancelled before anything was changed."
+        case "bad-request": return "The engine did not accept the request." + said
+        case "scan-failed": return "The scan could not run." + said
+        case "plan-failed": return "The plan could not be made." + said
+        case "run-failed": return "The clean could not run." + said
+        default: return said.isEmpty ? "The engine reported a problem." : "The engine reported a problem." + said
+        }
+    }
+
+    /// "From the Overview scan at 10:42", over a module screen opened from the Overview.
+    public static func fromOverview(at date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return "From the Overview scan at \(f.string(from: date))"
+    }
+
+    public static let tooOld = "This scan is too old to clean from. Scan again."
+    public static let planExpired = "The plan was too old to run, so nothing was changed. Scan again."
+
+    public static func newScanText(_ reason: OverviewModel.NewScanReason) -> String {
+        switch reason {
+        case .scanTooOld: tooOld
+        case .planExpired: planExpired
+        case .startupListOld: errorText(code: "unknown-snapshot", message: "")
+        }
+    }
+
+    // MARK: Results
+
+    /// The line of one startup row of a run.
+    public static func startupOutcomeText(name: String, state: String, reason: String, detail: String) -> String {
+        switch state {
+        case "done": return "\(name) was moved to your Trash."
+        case "would": return "\(name) would be moved to your Trash and stopped."
+        case "refused":
+            return "\(name) was not changed. \(reasonText(reason, detail: detail))"
+        case "failed":
+            return "\(name) was not changed: \(reasonText(reason, detail: detail))"
+        case "not-run":
+            return "\(name) was not reached. \(reasonText(reason, detail: detail))"
+        default:
+            return "\(name): no result was received."
+        }
+    }
+
+    static func reasonText(_ reason: String, detail: String) -> String {
+        switch reason {
+        case "error": return detail.isEmpty ? "The run could not reach its outcome." : ResultText.sentence(fromDetail: detail)
+        case "cancelled": return "The run was stopped before it reached this item."
+        case "log-failed": return "The operations log could not be written, so this item and the ones after it were not run."
+        case "": return detail.isEmpty ? "" : ResultText.sentence(fromDetail: detail)
+        default: return StartupText.reason(reason)
+        }
+    }
+
+    /// The headline of the Done screen.
+    public static func doneTitle(_ r: OverviewReport) -> String {
+        if r.isPartial { return r.dryRun ? "The dry run stopped early" : "The clean stopped early" }
+        if r.cancelledBeforeRun { return "Nothing ran" }
+        return r.dryRun ? "Dry run finished" : "Clean finished"
+    }
+
+    /// The lines of the Done screen: one line for storage, one for startup,
+    /// and a warning when the run did not finish.
+    public static func doneLines(_ r: OverviewReport) -> [String] {
+        var out: [String] = []
+        if let w = r.warning { out.append(w) }
+        let s = r.storage
+        if r.dryRun {
+            out.append("Dry run: nothing was changed.")
+            if s.deleted + s.trashed > 0 {
+                out.append("A real clean would free about \(size(s.freedBytes)) and move \(size(s.trashedBytes)) to the Trash (\(count(s.deleted + s.trashed, "item"))).")
+            }
+            if let t = r.startupTotals, t.wouldRemove > 0 {
+                out.append("A real clean would move \(count(t.wouldRemove, "startup item")) to the Trash.")
+            }
+        } else {
+            if s.deleted + s.trashed > 0 {
+                var bits: [String] = []
+                if s.deleted > 0 { bits.append("deleted \(count(s.deleted, "item")) (\(size(s.freedBytes)))") }
+                if s.trashed > 0 { bits.append("moved \(count(s.trashed, "item")) (\(size(s.trashedBytes))) to the Trash") }
+                out.append(StartupText.capitalised(bits.joined(separator: ", ")) + ".")
+            }
+            if let t = r.startupTotals, t.removed > 0 {
+                out.append("\(count(t.removed, "startup item")) \(t.removed == 1 ? "was" : "were") moved to your Trash.")
+            }
+        }
+        if s.skipped > 0 { out.append("\(count(s.skipped, "item")) skipped.") }
+        if s.failed > 0 { out.append("\(count(s.failed, "item")) failed.") }
+        if let t = r.startupTotals {
+            if t.refused > 0 { out.append("\(count(t.refused, "startup item")) not changed because \(t.refused == 1 ? "it" : "they") changed or \(t.refused == 1 ? "is" : "are") locked.") }
+            if t.failed > 0 { out.append("\(count(t.failed, "startup item")) could not be changed.") }
+            if t.notRun > 0 { out.append("\(count(t.notRun, "startup item")) \(t.notRun == 1 ? "was" : "were") not reached.") }
+        }
+        if let a = s.freeBefore, let b = s.freeAfter, !r.dryRun {
+            out.append("Free space: \(size(a.raw)) before, \(size(b.raw)) after.")
+        }
+        if out.isEmpty || (out.count == 1 && r.warning != nil) { out.append("Nothing was removed.") }
+        return out
+    }
+}
+
+/// One card of the summary.
+public struct OverviewCard: Identifiable, Equatable, Sendable {
+    public enum Kind: String, Sendable { case ready, look, apps, leftovers, memory, startup }
+    public enum State: Equatable, Sendable {
+        case normal
+        /// The card's step did not end well: this says why, in place of figures.
+        case unavailable(String)
+    }
+    public var id: String { kind.rawValue }
+    public var kind: Kind
+    public var title: String
+    public var headline = ""
+    public var detail: String?
+    public var lines: [OverviewCardLine] = []
+    /// Small print under the lines.
+    public var note: String?
+    public var state: State = .normal
+    /// Where the card's Review leads, or nil when it leads nowhere.
+    public var review: OverviewReview?
+
+    public init(kind: Kind, title: String) { self.kind = kind; self.title = title }
+}
+
+public struct OverviewCardLine: Equatable, Sendable {
+    public enum Style: Equatable, Sendable { case normal, dim, warning }
+    public var text: String
+    public var style: Style = .normal
+    public var review: OverviewReview?
+    public init(text: String, style: Style = .normal, review: OverviewReview? = nil) {
+        self.text = text; self.style = style; self.review = review
+    }
+}
+
+/// Where a card or a line leads. `screen` is a module id, "memory" or
+/// "startup". `group` is a group of a storage module, or "unused" or
+/// "leftovers" for Applications, or "broken" for Startup. `adopt` is false
+/// when the module should open on its own Start screen, as for a step that did
+/// not finish.
+public struct OverviewReview: Equatable, Sendable {
+    public var screen: String
+    public var group: String?
+    public var appKey: String?
+    public var adopt: Bool
+    public init(screen: String, group: String? = nil, appKey: String? = nil, adopt: Bool = true) {
+        self.screen = screen; self.group = group; self.appKey = appKey; self.adopt = adopt
+    }
+}

@@ -194,6 +194,43 @@ public actor EngineClient {
         try write(try EngineRequest.cancel(target: requestID).encoded(id: "c\(counter)"))
     }
 
+    // MARK: The Overview
+
+    // These are `async` like the protocol's, so a call on the client itself never
+    // picks the protocol's default (which refuses) over this one.
+
+    /// The Overview requests go out only when the engine's hello listed the
+    /// `overview` capability. Without it nothing is written.
+    private func requireOverview() throws {
+        try requireHello()
+        guard helloInfo?.capabilities.contains(overviewCapability) == true else {
+            throw EngineError.engine(code: "unsupported", message: "This engine does not offer the Overview.")
+        }
+    }
+
+    public func scanOverview(skip: [String] = []) async throws -> EngineCall {
+        try requireOverview()
+        return try open(.overviewScan(skip: skip))
+    }
+
+    /// Skips one step of the running Overview that `requestID` names.
+    public func cancel(_ requestID: String, step: String) async throws {
+        try requireOverview()
+        counter += 1
+        try write(try EngineRequest.cancelStep(target: requestID, step: step).encoded(id: "c\(counter)"))
+    }
+
+    public func planOverview(session: String, items: [String], confirmed: [String: Bool] = [:],
+                             startup: OverviewStartupRequest? = nil) async throws -> EngineCall {
+        try requireOverview()
+        return try open(.overviewPlan(session: session, items: items, confirmed: confirmed, startup: startup))
+    }
+
+    public func executeOverview(plan: String, dryRun: Bool, startupCount: Int? = nil) async throws -> EngineCall {
+        try requireOverview()
+        return try open(.overviewExecute(plan: plan, dryRun: dryRun, startupCount: startupCount))
+    }
+
     /// Closes stdin so the engine finishes its work and exits, and waits for
     /// it. After the grace period the engine is terminated.
     public func stop() async {

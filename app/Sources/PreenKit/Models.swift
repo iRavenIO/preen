@@ -78,10 +78,19 @@ public struct ProgressEvent: Codable, Sendable, Equatable {
     /// The stage a module's scan has reached (app-index, matching or
     /// measuring). Empty in the events that only count.
     public var stage: String
+    /// During an Overview: the running step and its own counts. Empty and nil
+    /// in every other progress event.
+    public var step: String
+    public var stepItems: Int?
+    public var stepBytes: Int64?
 
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", items, bytes, stage }
-    public init(requestID: String, items: Int, bytes: Int64, stage: String = "") {
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", items, bytes, stage, step, stepItems = "step_items", stepBytes = "step_bytes"
+    }
+    public init(requestID: String, items: Int, bytes: Int64, stage: String = "", step: String = "",
+                stepItems: Int? = nil, stepBytes: Int64? = nil) {
         self.requestID = requestID; self.items = items; self.bytes = bytes; self.stage = stage
+        self.step = step; self.stepItems = stepItems; self.stepBytes = stepBytes
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -89,6 +98,9 @@ public struct ProgressEvent: Codable, Sendable, Equatable {
         items = try c.value(.items, 0)
         bytes = try c.value(.bytes, 0)
         stage = try c.value(.stage, "")
+        step = try c.value(.step, "")
+        stepItems = try c.decodeIfPresent(Int.self, forKey: .stepItems)
+        stepBytes = try c.decodeIfPresent(Int64.self, forKey: .stepBytes)
     }
 }
 
@@ -152,9 +164,12 @@ public struct ItemBody: Codable, Sendable, Equatable {
     /// True when the engine says the item may be deleted for good if the person
     /// chooses so. For display only: the plan decides again.
     public var canDeletePermanently: Bool
+    /// True on an app bundle not opened for the engine's unused period (six
+    /// months). The engine decides it; the Unused filter reads it.
+    public var unused: Bool
 
     enum CodingKeys: String, CodingKey {
-        case canDeletePermanently = "can_delete_permanently"
+        case canDeletePermanently = "can_delete_permanently", unused
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
         case partial, blocked, blockedBy = "blocked_by"
@@ -170,7 +185,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
                 appName: String = "", part: String = "", match: String = "", holds: String = "",
                 appDefault: Bool = false, viaFinder: Bool = false, note: String = "",
-                canDeletePermanently: Bool = false) {
+                canDeletePermanently: Bool = false, unused: Bool = false) {
+        self.unused = unused
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
@@ -213,6 +229,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         viaFinder = try c.value(.viaFinder, false)
         note = try c.value(.note, "")
         canDeletePermanently = try c.value(.canDeletePermanently, false)
+        unused = try c.value(.unused, false)
     }
 }
 
@@ -300,12 +317,14 @@ public struct ScanDoneEvent: Codable, Sendable, Equatable {
     public var notes: [NoteBody]
     public var groups: [GroupBody]
     public var free: FreeBody
+    /// Set for a finished Overview: the final steps, the summary and the startup list.
+    public var overview: OverviewDoneBody?
 
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", session, state, notes, groups, free }
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", session, state, notes, groups, free, overview }
     public init(requestID: String, session: String = "", state: String = "finished", notes: [NoteBody] = [],
-                groups: [GroupBody] = [], free: FreeBody = FreeBody()) {
+                groups: [GroupBody] = [], free: FreeBody = FreeBody(), overview: OverviewDoneBody? = nil) {
         self.requestID = requestID; self.session = session; self.state = state
-        self.notes = notes; self.groups = groups; self.free = free
+        self.notes = notes; self.groups = groups; self.free = free; self.overview = overview
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -315,6 +334,7 @@ public struct ScanDoneEvent: Codable, Sendable, Equatable {
         notes = try c.value(.notes, [])
         groups = try c.value(.groups, [])
         free = try c.value(.free, FreeBody())
+        overview = try c.decodeIfPresent(OverviewDoneBody.self, forKey: .overview)
     }
 }
 
@@ -404,11 +424,20 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
     public var totals: [PlanTotal]
     /// Per app, only for a permanent plan.
     public var apps: [PlanAppTotal]
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", plan, accepted, rejected, removal, totals, apps }
+    /// Set for an Overview plan: the startup rows it holds and the ones it left out.
+    public var startup: PlanStartupBody?
+    /// Set for an Overview plan: the seconds left to run it, counted from this event.
+    public var expiresInSeconds: Int?
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", plan, accepted, rejected, removal, totals, apps, startup
+        case expiresInSeconds = "expires_in_seconds"
+    }
     public init(requestID: String, plan: String, accepted: [AcceptedBody] = [], rejected: [RejectedBody] = [],
-                removal: String = "", totals: [PlanTotal] = [], apps: [PlanAppTotal] = []) {
+                removal: String = "", totals: [PlanTotal] = [], apps: [PlanAppTotal] = [],
+                startup: PlanStartupBody? = nil, expiresInSeconds: Int? = nil) {
         self.requestID = requestID; self.plan = plan; self.accepted = accepted; self.rejected = rejected
         self.removal = removal; self.totals = totals; self.apps = apps
+        self.startup = startup; self.expiresInSeconds = expiresInSeconds
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -419,6 +448,8 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
         removal = try c.value(.removal, "")
         totals = try c.value(.totals, [])
         apps = try c.value(.apps, [])
+        startup = try c.decodeIfPresent(PlanStartupBody.self, forKey: .startup)
+        expiresInSeconds = try c.decodeIfPresent(Int.self, forKey: .expiresInSeconds)
     }
 
     /// The action name of an item the plan deletes for good.
@@ -538,13 +569,15 @@ public struct RunDoneEvent: Codable, Sendable, Equatable {
     /// and when the engine could not measure it.
     public var freeBefore: FreeBody?
     public var freeAfter: FreeBody?
+    /// Set for an Overview plan: how its startup rows ended.
+    public var startup: StartupTotals?
     enum CodingKeys: String, CodingKey {
-        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after"
+        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after", startup
     }
     public init(requestID: String, summary: SummaryBody, error: ErrorBody? = nil,
-                freeBefore: FreeBody? = nil, freeAfter: FreeBody? = nil) {
+                freeBefore: FreeBody? = nil, freeAfter: FreeBody? = nil, startup: StartupTotals? = nil) {
         self.requestID = requestID; self.summary = summary; self.error = error
-        self.freeBefore = freeBefore; self.freeAfter = freeAfter
+        self.freeBefore = freeBefore; self.freeAfter = freeAfter; self.startup = startup
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -553,6 +586,7 @@ public struct RunDoneEvent: Codable, Sendable, Equatable {
         error = try c.decodeIfPresent(ErrorBody.self, forKey: .error)
         freeBefore = try c.decodeIfPresent(FreeBody.self, forKey: .freeBefore)
         freeAfter = try c.decodeIfPresent(FreeBody.self, forKey: .freeAfter)
+        startup = try c.decodeIfPresent(StartupTotals.self, forKey: .startup)
     }
 }
 
@@ -1066,6 +1100,10 @@ public enum EngineEvent: Sendable, Equatable {
     case freeDone(FreeDoneEvent)
     case startup(StartupEvent)
     case startupDone(StartupDoneEvent)
+    /// A step of the Overview (not terminal).
+    case step(StepEvent)
+    /// The outcome of one startup row of an Overview run (not terminal).
+    case startupResult(StartupResultEvent)
     case error(ErrorEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
@@ -1087,6 +1125,8 @@ public enum EngineEvent: Sendable, Equatable {
         case .freeDone(let e): e.requestID
         case .startup(let e): e.requestID
         case .startupDone(let e): e.requestID
+        case .step(let e): e.requestID
+        case .startupResult(let e): e.requestID
         case .error(let e): e.requestID
         case .unknown(_, let id): id
         }
@@ -1096,7 +1136,7 @@ public enum EngineEvent: Sendable, Equatable {
     public var isTerminal: Bool {
         switch self {
         case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error: true
-        case .progress, .item, .result, .unknown: false
+        case .progress, .item, .result, .step, .startupResult, .unknown: false
         }
     }
 
@@ -1120,6 +1160,8 @@ public enum EngineEvent: Sendable, Equatable {
         case "free_done": return .freeDone(try decoder.decode(FreeDoneEvent.self, from: line))
         case "startup": return .startup(try decoder.decode(StartupEvent.self, from: line))
         case "startup_done": return .startupDone(try decoder.decode(StartupDoneEvent.self, from: line))
+        case "step": return .step(try decoder.decode(StepEvent.self, from: line))
+        case "startup_result": return .startupResult(try decoder.decode(StartupResultEvent.self, from: line))
         case "error": return .error(try decoder.decode(ErrorEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
@@ -1171,6 +1213,19 @@ public enum EngineRequest: Sendable, Equatable {
     /// or a domain. `dryRun` is always sent: the engine refuses a request
     /// without it.
     case startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool)
+    /// The Overview scan: the engine picks the steps. `skip` names steps to
+    /// leave out before they start. Only for an engine that offers `overview`.
+    case overviewScan(skip: [String])
+    /// Skips one step of the running Overview named by `target`.
+    case cancelStep(target: String, step: String)
+    /// The Overview's one plan (`scope: "overview"`): the storage items, the
+    /// yeses to items that ask first, and the startup rows the person was shown.
+    /// It never asks for a removal other than the Trash.
+    case overviewPlan(session: String, items: [String], confirmed: [String: Bool], startup: OverviewStartupRequest?)
+    /// Runs an Overview plan. `startupCount` is the number of startup rows the
+    /// person was shown as accepted; it is sent only with a real run of a plan
+    /// that holds rows.
+    case overviewExecute(plan: String, dryRun: Bool, startupCount: Int?)
 
     public var type: String {
         switch self {
@@ -1187,6 +1242,10 @@ public enum EngineRequest: Sendable, Equatable {
         case .free: "free"
         case .startup: "startup"
         case .startupChange: "startup_change"
+        case .overviewScan: "scan"
+        case .cancelStep: "cancel"
+        case .overviewPlan: "plan"
+        case .overviewExecute: "execute"
         }
     }
 
@@ -1215,6 +1274,21 @@ public enum EngineRequest: Sendable, Equatable {
             o["snapshot"] = snapshot; o["row"] = row; o["action"] = action.rawValue; o["dry_run"] = dry
         case .quit(let snapshot, let row, let force):
             o["snapshot"] = snapshot; o["row"] = row; o["force"] = force
+        case .overviewScan(let skip):
+            o["overview"] = true
+            if !skip.isEmpty { o["skip"] = skip }
+        case .cancelStep(let target, let step):
+            o["target"] = target; o["step"] = step
+        case .overviewPlan(let session, let items, let confirmed, let startup):
+            o["session"] = session; o["scope"] = "overview"
+            if !items.isEmpty { o["items"] = items }
+            if !confirmed.isEmpty { o["confirmed"] = confirmed }
+            if let startup {
+                o["startup"] = ["snapshot": startup.snapshot, "rows": startup.rows, "count": startup.count] as [String: any Sendable]
+            }
+        case .overviewExecute(let plan, let dry, let count):
+            o["plan"] = plan; o["dry_run"] = dry
+            if let count { o["startup_count"] = count }
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

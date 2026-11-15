@@ -34,6 +34,12 @@ public final class AppModel {
     public private(set) var startup: StartupModel?
     /// The sidebar choice that stands for the Startup screen.
     public static let startupID = "startup"
+    /// The Overview's model; nil when the engine does not offer the `overview` capability.
+    public private(set) var overview: OverviewModel?
+    /// The sidebar choice that stands for the Overview.
+    public static let overviewID = "overview"
+    /// What the last `openFromOverview` said when it refused, in words.
+    public private(set) var overviewNotice: String?
     public var selectedModuleID: String? {
         // A change of module puts the choice to delete permanently back to the Trash.
         didSet { if selectedModuleID != oldValue { for m in modules { m.resetRemoval() } } }
@@ -80,24 +86,33 @@ public final class AppModel {
     /// True while the Memory screen is the one chosen.
     public var memorySelected: Bool { selectedModuleID == Self.memoryID && memory != nil }
 
+    /// True when the sidebar shows the Overview entry: only when the engine
+    /// says it offers the Overview.
+    public var hasOverview: Bool { overview != nil }
+
+    /// True while the Overview is the screen chosen.
+    public var overviewSelected: Bool { selectedModuleID == Self.overviewID && overview != nil }
+
     /// The screen the access state calls for. The view only reads it.
     public var accessScreen: AccessScreen {
         // Never over a scan, a run, a question or a report: only when every module is at Start.
         if modules.contains(where: { $0.state != .start }) { return .none }
+        if let o = overview, o.state != .start { return .none }
         return AccessGate.screen(access: access, locations: accessLocations, continued: continuedWithoutAccess)
     }
 
     /// True when any module is scanning, running or asking a question.
-    public var anyBusy: Bool { modules.contains { $0.isBusy } }
+    public var anyBusy: Bool { modules.contains { $0.isBusy } || overview?.isBusy == true }
 
     /// A real run (not a dry run) needs the person's word before the app quits.
     /// A dry run or a scan is stopped without asking.
     public var quitDecision: QuitDecision {
         if quitRequested { return .alreadyQuitting }
-        let real = modules.contains { m in
+        var real = modules.contains { m in
             if case .running(_, _, _, let dry) = m.state { return !dry }
             return false
         }
+        if let o = overview, case .running(_, _, _, let dry) = o.state, !dry { real = true }
         return real ? .askToStop : .quitNow
     }
 
@@ -117,8 +132,10 @@ public final class AppModel {
     public func stopForQuit(limit: Duration = .seconds(120)) async {
         quitting = true
         for m in modules { await m.cancel() }
+        await overview?.cancel()
         let end = ContinuousClock.now + limit
-        while modules.contains(where: { if case .running = $0.state { true } else { false } }),
+        while modules.contains(where: { if case .running = $0.state { true } else { false } })
+                || (overview.map { if case .running = $0.state { true } else { false } } ?? false),
               ContinuousClock.now < end {
             try? await Task.sleep(for: .milliseconds(25))
         }
@@ -151,7 +168,16 @@ public final class AppModel {
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
             startup = h.capabilities.contains("startup") ? StartupModel(client: client, now: now) : nil
-            if selectedModule == nil { selectedModuleID = modules.first?.id }
+            if h.capabilities.contains(overviewCapability) {
+                let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
+                o.logPath = logPath
+                o.onScanStart = { [weak self] in self?.releaseModulesFromOverview() }
+                overview = o
+            } else {
+                overview = nil
+            }
+            // The Overview is the screen the window opens on, when the engine offers it.
+            if selectedModule == nil { selectedModuleID = overview != nil ? Self.overviewID : modules.first?.id }
             watchExits()
             state = .ready
             await recheckAccess()
@@ -181,7 +207,7 @@ public final class AppModel {
                     default: .unknown
                     }
                     accessLocations = s.locations
-                    if !s.logPath.isEmpty { logPath = s.logPath; for m in modules { m.logPath = s.logPath } }
+                    if !s.logPath.isEmpty { logPath = s.logPath; for m in modules { m.logPath = s.logPath }; overview?.logPath = s.logPath }
                     return
                 }
             }
@@ -210,6 +236,66 @@ public final class AppModel {
         for m in modules { await m.engineDidExit(e) }
         memory?.engineDidExit(e)
         startup?.engineDidExit(e)
+        await overview?.engineDidExit(e)
+    }
+
+    // MARK: Opening a screen from the Overview
+
+    /// What `openFromOverview` did.
+    public enum OverviewOpen: Equatable, Sendable {
+        case opened
+        /// The screen is busy with a scan or a run of its own, or a question; it keeps what it has.
+        case busy(String)
+        /// There is nothing to open: no finished Overview scan, or no such screen.
+        case unavailable
+    }
+
+    /// Opens a screen on the Overview's scan, with no new scan. `module` is a
+    /// module id, "memory" or "startup". `group` is a group of a storage
+    /// module, "unused" or "leftovers" for Apps, or "broken" for Startup.
+    /// A module that is scanning or running refuses, and the Overview's own
+    /// run counts too. Memory opens as always, with its own fresh readings.
+    @discardableResult
+    public func openFromOverview(module id: String, group: String? = nil) -> OverviewOpen {
+        overviewNotice = nil
+        guard let o = overview, case .summary = o.state, let session = o.moduleSession else { return .unavailable }
+        func refuse(_ name: String) -> OverviewOpen {
+            let text = "\(name) is busy with a scan or a clean of its own. Wait until it is finished."
+            overviewNotice = text
+            return .busy(text)
+        }
+        switch id {
+        case Self.memoryID:
+            guard memory != nil else { return .unavailable }
+            selectedModuleID = Self.memoryID
+            return .opened
+        case Self.startupID:
+            guard let su = startup, let list = o.startupList else { return .unavailable }
+            guard su.adopt(snapshot: list, at: session.scannedAt, openOnBroken: group == "broken") else {
+                return refuse(ModuleNames.name(for: id, fallback: "Startup"))
+            }
+            selectedModuleID = Self.startupID
+            return .opened
+        default:
+            guard let m = modules.first(where: { $0.id == id }) else { return .unavailable }
+            let shared: OverviewSelection? = ModuleModel.overviewStorageModules.contains(id) ? o.selection : nil
+            let adopted = m.adopt(session, selection: shared, group: group) { [weak o] outcomes, dry in
+                o?.applyModuleResults(outcomes, dryRun: dry)
+            }
+            guard adopted else { return refuse(ModuleNames.name(for: id, fallback: m.title)) }
+            selectedModuleID = id
+            return .opened
+        }
+    }
+
+    /// Back to the Overview from a screen opened from it.
+    public func backToOverview() {
+        if overview != nil { selectedModuleID = Self.overviewID }
+    }
+
+    /// A new Overview scan starts: the modules that show the old one go back to Start.
+    private func releaseModulesFromOverview() {
+        for m in modules where m.isFromOverview { m.leaveOverview() }
     }
 
     private static func describe(_ e: EngineError) -> String {
