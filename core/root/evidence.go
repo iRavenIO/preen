@@ -1,8 +1,6 @@
 package root
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,6 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/progpath"
 )
 
 // More evidence that an app is gone, beyond its bundle: a program that a plist
@@ -56,217 +55,22 @@ func programPresent(program string) bool {
 	return f != foundNot
 }
 
-// found is what a look-up of a path that a plist names came to.
-type found int
+// found and its values, and the look-up itself, live in package progpath. The
+// volume figure is root's own, so that a test can tell the volumes apart.
+type found = progpath.Found
 
 const (
-	foundNot       found = iota // nothing is there
-	foundYes                    // something is there
-	foundUnsure                 // it cannot be told
-	foundElsewhere              // the path leads off the system's own volumes
+	foundNot       = progpath.FoundNot
+	foundYes       = progpath.FoundYes
+	foundUnsure    = progpath.FoundUnsure
+	foundElsewhere = progpath.FoundElsewhere
 )
 
-// mountFolders are the folders below which a network share or another volume
-// is mounted, or below which a look-up can make the system mount one. A path
-// there is never looked up.
-var mountFolders = []string{"/net", "/Network", "/Volumes", "/home", "/automount"}
-
-// dataPrefix is the place where the system's data volume is reached by a
-// second name: /System/Volumes/Data/Library is /Library.
-const dataPrefix = "/System/Volumes/Data"
-
-// logicalForm drops the data volume's second name from the front of a clean
-// absolute path.
-func logicalForm(clean string) string {
-	if len(clean) > len(dataPrefix) && strings.EqualFold(clean[:len(dataPrefix)], dataPrefix) && clean[len(dataPrefix)] == '/' {
-		return clean[len(dataPrefix):]
-	}
-	if strings.EqualFold(clean, dataPrefix) {
-		return "/"
-	}
-	return clean
-}
-
-// underMount says whether the clean absolute path is one of mountFolders or
-// below one, ignoring case as the volume does.
-func underMount(clean string) bool {
-	for _, m := range mountFolders {
-		if strings.EqualFold(clean, m) || (len(clean) > len(m) && strings.EqualFold(clean[:len(m)], m) && clean[len(m)] == '/') {
-			return true
-		}
-	}
-	return false
-}
-
-// maxLinks bounds how many links one look-up follows.
-const maxLinks = 32
-
-// systemVolumes are the volumes a look-up may walk on: the one of the system
-// root and the one of its /Library, which is the data volume on a Mac.
-func systemVolumes(rootFd int) (map[uint64]bool, bool) {
-	st, err := statFolder(rootFd)
-	if err != nil {
-		return nil, false
-	}
-	devs := map[uint64]bool{volumeID("system", &st): true}
-	lib, p := resolveBelow("/Library")
-	if p != nil {
-		return nil, false
-	}
-	lfd, err := openFolder(lib)
-	if err != nil {
-		return nil, false
-	}
-	defer unix.Close(lfd)
-	lst, err := statFolder(lfd)
-	if err != nil {
-		return nil, false
-	}
-	devs[volumeID("system", &lst)] = true
-	return devs, true
-}
-
-// slicesHas says whether list holds s.
-func slicesHas(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// pathParts splits a path into its names, without empty ones and ".".
-func pathParts(p string) []string {
-	var out []string
-	for _, c := range strings.Split(p, "/") {
-		if c != "" && c != "." {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// lookUp finds what the absolute logical path leads to, below the system
-// root, one name at a time through folder handles. Before each name it checks
-// that the path so far is not a mount folder, and each name is described
-// without following a link and must be on one of the system's volumes; a
-// folder is only opened once that holds, so nothing on a share or another
-// volume is ever opened. With follow false a link anywhere cannot be told.
-// With follow true a link is read and followed, at most maxLinks times; a
-// ".." in a link's target goes one folder up, a ".." in the path itself
-// cannot be told. It returns the description of what is there.
 func lookUp(logical string, follow bool) (unix.Stat_t, found) {
-	var none unix.Stat_t
-	if !filepath.IsAbs(logical) || strings.IndexByte(logical, 0) >= 0 {
-		return none, foundUnsure
-	}
-	for _, c := range strings.Split(logical, "/") {
-		if c == ".." {
-			return none, foundUnsure
-		}
-	}
-	rootPhys, p := resolveBelow("/")
-	if p != nil {
-		return none, foundUnsure
-	}
-	rootFd, err := openFolder(rootPhys)
-	if err != nil {
-		return none, foundUnsure
-	}
-	// fds holds the handle of each folder walked so far, the root first; names
-	// holds the name of each but the root.
-	fds, names := []int{rootFd}, []string(nil)
-	defer func() {
-		for _, fd := range fds {
-			unix.Close(fd)
-		}
-	}()
-	devs, ok := systemVolumes(rootFd)
-	if !ok {
-		return none, foundUnsure
-	}
-	pending := pathParts(logicalForm(filepath.Clean(logical)))
-	links := 0
-	for len(pending) > 0 {
-		c := pending[0]
-		pending = pending[1:]
-		if c == ".." {
-			if len(names) > 0 {
-				unix.Close(fds[len(fds)-1])
-				fds, names = fds[:len(fds)-1], names[:len(names)-1]
-			}
-			continue
-		}
-		cur := logicalForm("/" + strings.Join(append(append([]string(nil), names...), c), "/"))
-		if underMount(cur) {
-			return none, foundElsewhere
-		}
-		fd := fds[len(fds)-1]
-		st, err := statEntry(fd, c)
-		switch {
-		case errors.Is(err, os.ErrNotExist), errors.Is(err, unix.ENOTDIR):
-			return none, foundNot
-		case err != nil:
-			return none, foundUnsure
-		}
-		if !devs[volumeID("program", &st)] {
-			return none, foundElsewhere
-		}
-		switch kindOf(&st) {
-		case unix.S_IFLNK:
-			if !follow {
-				return st, foundUnsure
-			}
-			if links++; links > maxLinks {
-				return none, foundUnsure
-			}
-			target, err := readLink(fd, c)
-			if err != nil || strings.IndexByte(target, 0) >= 0 {
-				return none, foundUnsure
-			}
-			if strings.HasPrefix(target, "/") {
-				for _, f := range fds[1:] {
-					unix.Close(f)
-				}
-				fds, names = fds[:1], nil
-				// Only empty names and "." are dropped: a ".." goes up one
-				// folder of the walk, as the system does after a link. The
-				// data volume's second name is dropped only from a target
-				// without "..", where that changes nothing.
-				parts := pathParts(target)
-				target = "/" + strings.Join(parts, "/")
-				if !slicesHas(parts, "..") {
-					target = logicalForm(target)
-				}
-			}
-			pending = append(pathParts(target), pending...)
-			continue
-		case unix.S_IFDIR:
-		default:
-			if len(pending) == 0 {
-				return st, foundYes
-			}
-			return none, foundNot
-		}
-		if len(pending) == 0 {
-			return st, foundYes
-		}
-		nfd, err := openChildFolder(fd, c, st)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			return none, foundNot
-		case err != nil:
-			return none, foundUnsure
-		}
-		fds, names = append(fds, nfd), append(names, c)
-	}
-	st, err := statFolder(fds[len(fds)-1])
-	if err != nil {
-		return none, foundUnsure
-	}
-	return st, foundYes
+	return progpath.LookUp(logical, follow, volumeID)
 }
+
+func logicalForm(clean string) string { return progpath.LogicalForm(clean) }
 
 // checkProgramGone refuses a plist whose program is still there.
 func checkProgramGone(progs []string, name string) *problem {

@@ -241,6 +241,271 @@ static int preen_parse_dict_keys(const UInt8 *bytes, long n, const char *key, ch
 	return 0;
 }
 
+// preen_launch holds what preen_parse_launch_keys copies. Only the keys named
+// in the function are ever copied; nothing else of the property list leaves
+// it.
+typedef struct {
+	char *label, *program, *arg0, *script, *bundle;
+	int disabled;     // -1 key missing, 0 false, 1 true, 2 present and not a boolean
+	int run_at_load;  // 1 only for a boolean true
+	int keep_alive;   // 1 for a boolean true or a dictionary with entries
+	long long interval;
+	int calendar;     // 1 when StartCalendarInterval holds a dictionary or a list
+	int watch;        // 1 when WatchPaths holds a list with entries
+	char **assoc;
+	long nassoc;
+	int assoc_bad;    // AssociatedBundleIdentifiers is not a string or a list of strings
+} preen_launch;
+
+static void preen_free_launch(preen_launch *l) {
+	free(l->label);
+	free(l->program);
+	free(l->arg0);
+	free(l->script);
+	free(l->bundle);
+	for (long i = 0; i < l->nassoc; i++) {
+		free(l->assoc[i]);
+	}
+	free(l->assoc);
+	memset(l, 0, sizeof *l);
+}
+
+static int preen_bool_value(CFTypeRef v, int *out) {
+	if (v == NULL || CFGetTypeID(v) != CFBooleanGetTypeID()) {
+		return 0;
+	}
+	*out = CFBooleanGetValue((CFBooleanRef)v) ? 1 : 0;
+	return 1;
+}
+
+// preen_script_ok says whether an argument can be shown as the script of an
+// interpreter: an absolute path of at most 1024 bytes with no white space,
+// no control character and none of ? = @ : after the first character. Text
+// that holds a space is a command line, and one that holds those marks may
+// hold a secret.
+static int preen_script_ok(const char *s) {
+	size_t n = strlen(s);
+	if (n == 0 || n > 1024 || s[0] != '/') {
+		return 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (c <= 0x20 || c == 0x7f) {
+			return 0;
+		}
+		if (i > 0 && (c == '?' || c == '=' || c == '@' || c == ':')) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// preen_parse_launch_keys parses the bytes of a launchd property list in
+// memory and copies these top-level keys and no others: Label, Program,
+// BundleProgram, the first entry of ProgramArguments (arg0), the first later
+// entry of ProgramArguments that preen_script_ok accepts (script), Disabled,
+// RunAtLoad, KeepAlive (only whether it is on), StartInterval,
+// StartCalendarInterval and WatchPaths (only whether they are set) and
+// AssociatedBundleIdentifiers. A value of the wrong type is left out. It
+// returns 0 for a dictionary and 1 for bytes that are not a property list or
+// not a dictionary. The caller frees out with preen_free_launch.
+static int preen_parse_launch_keys(const UInt8 *bytes, long n, preen_launch *out) {
+	memset(out, 0, sizeof *out);
+	out->disabled = -1;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)n);
+	if (data == NULL) {
+		return 1;
+	}
+	CFErrorRef err = NULL;
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+		kCFPropertyListImmutable, NULL, &err);
+	CFRelease(data);
+	if (err != NULL) {
+		CFRelease(err);
+	}
+	if (plist == NULL) {
+		return 1;
+	}
+	if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 1;
+	}
+	CFDictionaryRef dict = (CFDictionaryRef)plist;
+	preen_copy_string(CFDictionaryGetValue(dict, CFSTR("Label")), &out->label);
+	preen_copy_string(CFDictionaryGetValue(dict, CFSTR("Program")), &out->program);
+	preen_copy_string(CFDictionaryGetValue(dict, CFSTR("BundleProgram")), &out->bundle);
+
+	CFTypeRef args = CFDictionaryGetValue(dict, CFSTR("ProgramArguments"));
+	if (args != NULL && CFGetTypeID(args) == CFArrayGetTypeID()) {
+		CFIndex m = CFArrayGetCount((CFArrayRef)args);
+		if (m > 0) {
+			preen_copy_string(CFArrayGetValueAtIndex((CFArrayRef)args, 0), &out->arg0);
+		}
+		if (m > 4096) {
+			m = 4096;
+		}
+		for (CFIndex i = 1; i < m && out->script == NULL; i++) {
+			char *s = NULL;
+			if (preen_copy_string(CFArrayGetValueAtIndex((CFArrayRef)args, i), &s) == 0) {
+				if (preen_script_ok(s)) {
+					out->script = s;
+				} else {
+					free(s);
+				}
+			}
+		}
+	}
+
+	CFTypeRef v = CFDictionaryGetValue(dict, CFSTR("Disabled"));
+	if (v != NULL) {
+		int b = 0;
+		out->disabled = preen_bool_value(v, &b) ? b : 2;
+	}
+	int b = 0;
+	if (preen_bool_value(CFDictionaryGetValue(dict, CFSTR("RunAtLoad")), &b)) {
+		out->run_at_load = b;
+	}
+	v = CFDictionaryGetValue(dict, CFSTR("KeepAlive"));
+	if (preen_bool_value(v, &b)) {
+		out->keep_alive = b;
+	} else if (v != NULL && CFGetTypeID(v) == CFDictionaryGetTypeID() && CFDictionaryGetCount((CFDictionaryRef)v) > 0) {
+		out->keep_alive = 1;
+	}
+	v = CFDictionaryGetValue(dict, CFSTR("StartInterval"));
+	if (v != NULL && CFGetTypeID(v) == CFNumberGetTypeID()) {
+		long long iv = 0;
+		if (CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &iv) && iv > 0) {
+			out->interval = iv;
+		}
+	}
+	v = CFDictionaryGetValue(dict, CFSTR("StartCalendarInterval"));
+	if (v != NULL && (CFGetTypeID(v) == CFDictionaryGetTypeID() || CFGetTypeID(v) == CFArrayGetTypeID())) {
+		out->calendar = 1;
+	}
+	v = CFDictionaryGetValue(dict, CFSTR("WatchPaths"));
+	if (v != NULL && CFGetTypeID(v) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)v) > 0) {
+		out->watch = 1;
+	}
+	v = CFDictionaryGetValue(dict, CFSTR("AssociatedBundleIdentifiers"));
+	if (v != NULL) {
+		if (CFGetTypeID(v) == CFStringGetTypeID()) {
+			char *s = NULL;
+			if (preen_copy_string(v, &s) == 0) {
+				out->assoc = calloc(1, sizeof(char *));
+				if (out->assoc == NULL) {
+					free(s);
+					out->assoc_bad = 1;
+				} else {
+					out->assoc[0] = s;
+					out->nassoc = 1;
+				}
+			} else {
+				out->assoc_bad = 1;
+			}
+		} else if (CFGetTypeID(v) == CFArrayGetTypeID()) {
+			CFIndex m = CFArrayGetCount((CFArrayRef)v);
+			if (m > 256) {
+				m = 256;
+				out->assoc_bad = 1;
+			}
+			out->assoc = calloc(m > 0 ? (size_t)m : 1, sizeof(char *));
+			if (out->assoc == NULL) {
+				out->assoc_bad = 1;
+			} else {
+				for (CFIndex i = 0; i < m; i++) {
+					char *s = NULL;
+					if (preen_copy_string(CFArrayGetValueAtIndex((CFArrayRef)v, i), &s) == 0) {
+						out->assoc[out->nassoc++] = s;
+					} else {
+						out->assoc_bad = 1;
+					}
+				}
+			}
+		} else {
+			out->assoc_bad = 1;
+		}
+	}
+	CFRelease(plist);
+	return 0;
+}
+
+// preen_parse_string_map parses the bytes of a property list in memory and
+// copies the entries of the top-level dictionary whose key and value are both
+// strings, into two malloc'd arrays of malloc'd strings. An entry with
+// anything else, or one that cannot be converted, is counted in *skipped. It
+// returns
+//   0 a dictionary; *count entries are copied
+//   1 the bytes are not a property list, or not a dictionary
+//   2 the dictionary has more than max entries, or memory ran out
+static int preen_parse_string_map(const UInt8 *bytes, long n, long max, char ***keys, char ***vals, long *count, long *skipped) {
+	*keys = NULL;
+	*vals = NULL;
+	*count = 0;
+	*skipped = 0;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)n);
+	if (data == NULL) {
+		return 1;
+	}
+	CFErrorRef err = NULL;
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+		kCFPropertyListImmutable, NULL, &err);
+	CFRelease(data);
+	if (err != NULL) {
+		CFRelease(err);
+	}
+	if (plist == NULL) {
+		return 1;
+	}
+	if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 1;
+	}
+	CFIndex m = CFDictionaryGetCount((CFDictionaryRef)plist);
+	if (m > max) {
+		CFRelease(plist);
+		return 2;
+	}
+	if (m == 0) {
+		CFRelease(plist);
+		return 0;
+	}
+	const void **ks = calloc((size_t)m, sizeof(void *));
+	const void **vs = calloc((size_t)m, sizeof(void *));
+	char **ok = calloc((size_t)m, sizeof(char *));
+	char **ov = calloc((size_t)m, sizeof(char *));
+	if (ks == NULL || vs == NULL || ok == NULL || ov == NULL) {
+		free(ks);
+		free(vs);
+		free(ok);
+		free(ov);
+		CFRelease(plist);
+		return 2;
+	}
+	CFDictionaryGetKeysAndValues((CFDictionaryRef)plist, ks, vs);
+	long used = 0, skip = 0;
+	for (CFIndex i = 0; i < m; i++) {
+		char *k = NULL;
+		char *v = NULL;
+		if (preen_copy_string((CFTypeRef)ks[i], &k) == 0 && preen_copy_string((CFTypeRef)vs[i], &v) == 0) {
+			ok[used] = k;
+			ov[used] = v;
+			used++;
+		} else {
+			free(k);
+			free(v);
+			skip++;
+		}
+	}
+	free(ks);
+	free(vs);
+	CFRelease(plist);
+	*keys = ok;
+	*vals = ov;
+	*count = used;
+	*skipped = skip;
+	return 0;
+}
+
 // preen_free_args frees an array that preen_parse_args made.
 static void preen_free_args(char **args, long count) {
 	if (args == NULL) {
@@ -675,4 +940,162 @@ func ParseProgramArguments(data []byte, where string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// LaunchKeys is what ParseLaunchKeys returns: the keys of a launchd property
+// list that the startup list shows or decides by, and nothing else. The
+// environment, every argument but the program and the script, and every
+// other key are never copied out of the parsed list.
+type LaunchKeys struct {
+	// Label is the Label key, empty when it is missing or not a string.
+	Label string
+	// Program is the Program key, else the first entry of ProgramArguments,
+	// empty when neither is a string. BundleProgram is the BundleProgram key.
+	Program       string
+	BundleProgram string
+	// ProgramHidden is set when a program was named and is not kept, because
+	// it is not shown by the rule of ShownPath: for example a whole command
+	// line in one string.
+	ProgramHidden bool
+	// Script is the first later entry of ProgramArguments that is an absolute
+	// path with no white space, and only when the interpreter test accepted
+	// Program. Otherwise it is empty.
+	Script string
+	// Disabled is the Disabled key when it is a boolean. DisabledBad is set
+	// when the key is there and is not a boolean.
+	Disabled    *bool
+	DisabledBad bool
+	// RunAtLoad is true for a boolean true. KeepAlive is true for a boolean
+	// true or a dictionary with entries. Interval is StartInterval in seconds,
+	// 0 when it is missing or not above zero. Calendar and WatchPaths say only
+	// that the key is set.
+	RunAtLoad  bool
+	KeepAlive  bool
+	Interval   int64
+	Calendar   bool
+	WatchPaths bool
+	// Associated is AssociatedBundleIdentifiers (a string or a list of
+	// strings), without the entries that are not strings. AssociatedBad is set
+	// when the key is there and something in it was not usable.
+	Associated    []string
+	AssociatedBad bool
+}
+
+// ParseLaunchKeys parses the bytes of a launchd property list read from where
+// and returns the named keys of LaunchKeys. interp says whether a program is
+// an interpreter; the script is kept only when it says yes, so that the
+// arguments of any other program are dropped before they reach Go. Nothing is
+// read from disk. Bytes that are not a dictionary are an error. A key of the
+// wrong type is left out, never an error.
+func ParseLaunchKeys(data []byte, where string, interp func(program string) bool) (LaunchKeys, error) {
+	if len(data) == 0 {
+		return LaunchKeys{}, fmt.Errorf("%s is empty", where)
+	}
+	var l C.preen_launch
+	rc := C.preen_parse_launch_keys((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), &l)
+	defer C.preen_free_launch(&l)
+	if rc != 0 {
+		return LaunchKeys{}, fmt.Errorf("%s cannot be parsed", where)
+	}
+	str := func(p *C.char) string {
+		if p == nil {
+			return ""
+		}
+		return C.GoString(p)
+	}
+	out := LaunchKeys{
+		Label:         str(l.label),
+		Program:       str(l.program),
+		BundleProgram: str(l.bundle),
+		RunAtLoad:     l.run_at_load != 0,
+		KeepAlive:     l.keep_alive != 0,
+		Interval:      int64(l.interval),
+		Calendar:      l.calendar != 0,
+		WatchPaths:    l.watch != 0,
+		AssociatedBad: l.assoc_bad != 0,
+	}
+	if out.Program == "" {
+		out.Program = str(l.arg0)
+	}
+	if out.Program != "" && !ShownPath(out.Program) {
+		out.Program, out.ProgramHidden = "", true
+	}
+	switch l.disabled {
+	case 0:
+		f := false
+		out.Disabled = &f
+	case 1:
+		t := true
+		out.Disabled = &t
+	case 2:
+		out.DisabledBad = true
+	}
+	if out.Program != "" && interp != nil && interp(out.Program) && ShownPath(str(l.script)) {
+		out.Script = str(l.script)
+	}
+	if l.assoc != nil {
+		for _, p := range unsafe.Slice(l.assoc, int(l.nassoc)) {
+			out.Associated = append(out.Associated, C.GoString(p))
+		}
+	}
+	return out, nil
+}
+
+// maxStringMapEntries is the most entries ParseStringMap reads.
+const maxStringMapEntries = 100000
+
+// ParseStringMap parses the bytes of a property list read from where and
+// returns the entries of its top-level dictionary whose key and value are both
+// strings, and how many entries were left out because they were not. Bytes
+// that are not a dictionary, and a dictionary with more than 100000 entries,
+// are errors. Nothing is read from disk.
+func ParseStringMap(data []byte, where string) (entries map[string]string, skipped int, err error) {
+	if len(data) == 0 {
+		return nil, 0, fmt.Errorf("%s is empty", where)
+	}
+	var keys, vals **C.char
+	var count, skip C.long
+	rc := C.preen_parse_string_map((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), C.long(maxStringMapEntries), &keys, &vals, &count, &skip)
+	switch rc {
+	case 0:
+	case 2:
+		return nil, 0, fmt.Errorf("%s has too many entries", where)
+	default:
+		return nil, 0, fmt.Errorf("%s cannot be parsed", where)
+	}
+	defer C.preen_free_args(keys, count)
+	defer C.preen_free_args(vals, count)
+	entries = map[string]string{}
+	if keys != nil {
+		ks := unsafe.Slice(keys, int(count))
+		vs := unsafe.Slice(vals, int(count))
+		for i := range ks {
+			entries[C.GoString(ks[i])] = C.GoString(vs[i])
+		}
+	}
+	return entries, int(skip), nil
+}
+
+// maxShownPath is the longest program or script that is kept.
+const maxShownPath = 1024
+
+// ShownPath says whether a program or a script may be stored and shown: an
+// absolute path of at most 1024 bytes with no white space, no control
+// character, and none of ? = @ : after the first character. Anything else,
+// such as a command line in one string or a path with a token in it, is not
+// stored.
+func ShownPath(p string) bool {
+	if p == "" || len(p) > maxShownPath || p[0] != '/' {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if c <= 0x20 || c == 0x7f {
+			return false
+		}
+		if i > 0 && (c == '?' || c == '=' || c == '@' || c == ':') {
+			return false
+		}
+	}
+	return true
 }
