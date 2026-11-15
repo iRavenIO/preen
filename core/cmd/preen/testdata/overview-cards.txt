@@ -1,0 +1,43 @@
+Ready to clean: about 3.0 MB can be freed now, in 3 items
+  cleanup           1.0 MB in 2 items
+  developer         2.0 MB in 1 item
+  500.0 kB more after you quit Firefox
+  100.0 kB more that cannot be cleaned because it is not known whether its app runs
+  ai-models: timed-out, so it is not in these figures
+
+Worth a look: 9.0 MB in 2 items
+  Trash [trash]  1.0 MB in 1 item  emptying deletes for good
+  Docker [docker]  8.0 MB in 1 item  to the Trash, each needs a yes
+   [mail-downloads]  cannot be read (needs Full Disk Access)
+
+Apps you may not need: 12 apps not opened for 6 months, 900.0 MB
+  Big                            400.0 MB  last opened 2025-01-02  asks for an administrator password
+  and 11 more
+  2 apps have no last-opened date and were not judged
+
+Leftovers of removed apps: 3 leftovers, 30.0 kB
+
+Memory: about 4.0 GB held by 1 app you could quit (pressure warning)
+  Notes                        about 4.0 GB  heavy
+  swap used: 1.0 GB
+  2.0 GB is cached files, which macOS gives back by itself when apps need memory
+  3 processes of other users were not read
+  Quitting an app gives back up to about its share. Part of it may be compressed and take less room now.
+
+Startup: 3 broken startup items
+  A (com.a.gone)
+    why: its program is missing
+    program: /x/y
+    you can remove it: preen startup remove --apply -- com.a.gone
+  com.b.daemon
+    an administrator removes it: sudo preen root stop-daemon, then sudo preen root remove-system-file
+  com.apple.x
+    cannot be removed here: Preen leaves it alone: it belongs to macOS or an Apple app
+  Removed here: 1. Removed by an administrator: 1. Listed only: 1.
+
+To clean what is ready:      preen clean all --apply    (without --apply it is a dry run)
+                             It scans again, so its totals may differ a little from these.
+To remove a broken item:     preen startup remove --apply -- com.a.gone
+To look at an unused app:    preen scan applications
+To quit a heavy app:         preen memory quit <name>
+To act on a broken item:     preen startup
