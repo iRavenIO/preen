@@ -123,7 +123,10 @@ Before matching, the scan builds an index of installed apps. Read only.
   receipt, whether it holds a system extension or a launch daemon
   (`Contents/Library/SystemExtensions`, `Contents/Library/LaunchDaemons`,
   `Contents/Library/LaunchServices`), owner uid, whether its folder can be written by the user,
-  identity, last opened date.
+  identity, last opened date. An app also carries, like nested ids, the ids of its privileged
+  helpers and launchd jobs: the keys of `SMPrivilegedExecutables` in its `Info.plist`, the `Label`
+  and file name of each property list directly in `Contents/Library/LaunchDaemons` and
+  `LaunchAgents`, and the name of each entry directly in `Contents/Library/LaunchServices`.
 - `Info.plist` is opened through the bundle's directory handle, with no link in the way, read up
   to a fixed size and parsed in memory. The same reader is used at scan time and right before a
   bundle is moved.

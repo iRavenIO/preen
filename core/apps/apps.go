@@ -72,7 +72,11 @@ type App struct {
 	// with an empty BundleID and no IDError has no plist or no id key.
 	IDError string
 	// NestedIDs are the ids of the bundles found anywhere inside the app by
-	// the bounded walk, without repeats and without the app's own id.
+	// the bounded walk, then the ids of the privileged helpers and launchd
+	// jobs the bundle carries (SMPrivilegedExecutables, the Label and file
+	// name of each property list in Contents/Library/LaunchDaemons and
+	// LaunchAgents, the names in Contents/Library/LaunchServices), without
+	// repeats and without the app's own id.
 	NestedIDs []string
 
 	// Wrapper is true when the id came from Wrapper/<name>.app/Info.plist,

@@ -170,6 +170,77 @@ static int preen_parse_programs(const UInt8 *bytes, long n, char **program, char
 	return 0;
 }
 
+// preen_parse_dict_keys parses the bytes of a property list in memory and
+// copies the keys of the dictionary held by one top-level key into a malloc'd
+// array of malloc'd strings (a key that holds a NUL or cannot be converted is
+// left out). It returns
+//   0 the key is a dictionary, or is missing; *keys holds *count strings
+//   1 the bytes are not a property list, or not a dictionary
+//   2 the key is present and is not a dictionary, or memory ran out
+static int preen_parse_dict_keys(const UInt8 *bytes, long n, const char *key, char ***keys, long *count) {
+	*keys = NULL;
+	*count = 0;
+	CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, (CFIndex)n);
+	if (data == NULL) {
+		return 1;
+	}
+	CFErrorRef err = NULL;
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+		kCFPropertyListImmutable, NULL, &err);
+	CFRelease(data);
+	if (err != NULL) {
+		CFRelease(err);
+	}
+	if (plist == NULL) {
+		return 1;
+	}
+	if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 1;
+	}
+	CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+	if (k == NULL) {
+		CFRelease(plist);
+		return 2;
+	}
+	CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)plist, k);
+	CFRelease(k);
+	if (v == NULL) {
+		CFRelease(plist);
+		return 0;
+	}
+	if (CFGetTypeID(v) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		return 2;
+	}
+	CFIndex m = CFDictionaryGetCount((CFDictionaryRef)v);
+	if (m == 0) {
+		CFRelease(plist);
+		return 0;
+	}
+	const void **ks = calloc((size_t)m, sizeof(void *));
+	char **out = calloc((size_t)m, sizeof(char *));
+	if (ks == NULL || out == NULL) {
+		free(ks);
+		free(out);
+		CFRelease(plist);
+		return 2;
+	}
+	CFDictionaryGetKeysAndValues((CFDictionaryRef)v, ks, NULL);
+	long used = 0;
+	for (CFIndex i = 0; i < m; i++) {
+		char *s = NULL;
+		if (preen_copy_string((CFTypeRef)ks[i], &s) == 0) {
+			out[used++] = s;
+		}
+	}
+	free(ks);
+	CFRelease(plist);
+	*keys = out;
+	*count = used;
+	return 0;
+}
+
 // preen_free_args frees an array that preen_parse_args made.
 static void preen_free_args(char **args, long count) {
 	if (args == NULL) {
@@ -461,6 +532,60 @@ func parseStringKey(data []byte, key, where string) (string, error) {
 		return "", fmt.Errorf("%s: %s cannot be used", where, key)
 	}
 	return "", fmt.Errorf("%s cannot be parsed", where)
+}
+
+// parseOptionalString parses the bytes of a plist read from where and returns
+// the string value of one top-level key. found is false when the key is
+// missing or does not hold a usable string; only bytes that are not a
+// dictionary are an error.
+func parseOptionalString(data []byte, key, where string) (val string, found bool, err error) {
+	if len(data) == 0 {
+		return "", false, fmt.Errorf("%s is empty", where)
+	}
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	var out *C.char
+	rc := C.preen_parse_string_key((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), ck, &out)
+	if out != nil {
+		defer C.free(unsafe.Pointer(out))
+	}
+	switch rc {
+	case 0:
+		return C.GoString(out), true, nil
+	case 2, 3, 4:
+		return "", false, nil
+	}
+	return "", false, fmt.Errorf("%s cannot be parsed", where)
+}
+
+// parseDictKeys parses the bytes of a plist read from where and returns the
+// keys of the dictionary held by one top-level key: none when the key is
+// missing. A value that is not a dictionary, and bytes that are not a
+// dictionary, are errors.
+func parseDictKeys(data []byte, key, where string) ([]string, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("%s is empty", where)
+	}
+	ck := C.CString(key)
+	defer C.free(unsafe.Pointer(ck))
+	var keys **C.char
+	var count C.long
+	rc := C.preen_parse_dict_keys((*C.UInt8)(unsafe.Pointer(&data[0])), C.long(len(data)), ck, &keys, &count)
+	switch rc {
+	case 0:
+	case 2:
+		return nil, fmt.Errorf("%s: %s is not a dictionary", where, key)
+	default:
+		return nil, fmt.Errorf("%s cannot be parsed", where)
+	}
+	defer C.preen_free_args(keys, count)
+	var out []string
+	if keys != nil {
+		for _, p := range unsafe.Slice(keys, int(count)) {
+			out = append(out, C.GoString(p))
+		}
+	}
+	return out, nil
 }
 
 // parseInfo parses the bytes of a plist read from where.

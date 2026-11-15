@@ -73,7 +73,7 @@ func TestAppStoreSystemExtensionAndDaemon(t *testing.T) {
 	emptyExt := f.app(f.apps, "NoExt.app", "com.example.NoExt")
 	mkdir(t, filepath.Join(emptyExt, "Contents", "Library", "SystemExtensions"))
 	daemon := f.app(f.apps, "Daemon.app", "com.example.Daemon")
-	write(t, filepath.Join(daemon, "Contents", "Library", "LaunchDaemons", "com.example.Daemon.plist"), "x")
+	write(t, filepath.Join(daemon, "Contents", "Library", "LaunchDaemons", "com.example.Daemon.plist"), jobPlist("com.example.Daemon"))
 	helper := f.app(f.apps, "Helper.app", "com.example.Helper")
 	write(t, filepath.Join(helper, "Contents", "Library", "LaunchServices", "com.example.Helper.helper"), "x")
 	emptyDaemon := f.app(f.apps, "EmptyD.app", "com.example.EmptyD")
