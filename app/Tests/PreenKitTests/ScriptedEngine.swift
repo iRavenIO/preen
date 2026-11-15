@@ -46,6 +46,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     var log: [String] = []
     /// Events sent to a held stream when cancel arrives.
     var onCancel: [EngineEvent] = []
+    /// What a skip of one step (the Overview's `cancel` with a step) throws, when set.
+    var stepCancelError: EngineError?
 
     init() {
         (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self)
@@ -207,6 +209,7 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
+        if let e = stepCancelError { throw e }
         lock.withLock { _requests.append(.cancelStep(target: requestID, step: step)) }
     }
 }

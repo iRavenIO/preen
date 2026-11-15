@@ -32,6 +32,8 @@ public struct OverviewCount: Codable, Sendable, Equatable {
 /// The states of a step (design sections 3.4 and 18).
 public enum OverviewStepState: String, Sendable, Equatable, CaseIterable {
     case waiting, running, done, failed, timedOut = "timed-out", skipped, busy, cancelled
+    /// A state this app does not know (a later engine). It is not shown as a failure.
+    case unrecognised
 
     /// True for a state that ends a step.
     public var isEnded: Bool { self != .waiting && self != .running }

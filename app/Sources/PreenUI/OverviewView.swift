@@ -289,6 +289,7 @@ enum OverviewStepWords {
         case .skipped: "skipped"
         case .busy: "busy"
         case .cancelled: "cancelled"
+        case .unrecognised: "in a state this app does not know"
         }
     }
 }
@@ -359,6 +360,8 @@ struct OverviewStepRowView: View {
             Image(systemName: "hourglass").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.warn)
         case .cancelled:
             Image(systemName: "slash.circle").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
+        case .unrecognised:
+            Image(systemName: "questionmark.circle").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
         }
     }
 }

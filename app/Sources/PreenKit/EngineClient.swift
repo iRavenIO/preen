@@ -196,9 +196,6 @@ public actor EngineClient {
 
     // MARK: The Overview
 
-    // These are `async` like the protocol's, so a call on the client itself never
-    // picks the protocol's default (which refuses) over this one.
-
     /// The Overview requests go out only when the engine's hello listed the
     /// `overview` capability. Without it nothing is written.
     private func requireOverview() throws {

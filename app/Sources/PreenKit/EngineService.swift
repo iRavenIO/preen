@@ -20,23 +20,13 @@ public protocol EngineService: Sendable {
     func recentLog() async -> [String]
     func stop() async
     /// The Overview requests. Only an engine that offers the `overview`
-    /// capability takes them; a stand-in that does not has the default, which refuses.
+    /// capability takes them; the real client refuses them otherwise. Every
+    /// stand-in implements them: there is no default.
     func scanOverview(skip: [String]) async throws -> EngineCall
     func cancel(_ requestID: String, step: String) async throws
     func planOverview(session: String, items: [String], confirmed: [String: Bool],
                       startup: OverviewStartupRequest?) async throws -> EngineCall
     func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall
-}
-
-extension EngineService {
-    private static var noOverview: EngineError {
-        EngineError.engine(code: "unsupported", message: "This engine does not offer the Overview.")
-    }
-    public func scanOverview(skip: [String]) async throws -> EngineCall { throw Self.noOverview }
-    public func cancel(_ requestID: String, step: String) async throws { throw Self.noOverview }
-    public func planOverview(session: String, items: [String], confirmed: [String: Bool],
-                             startup: OverviewStartupRequest?) async throws -> EngineCall { throw Self.noOverview }
-    public func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall { throw Self.noOverview }
 }
 
 extension EngineClient: EngineService {}

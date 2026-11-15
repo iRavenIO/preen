@@ -102,7 +102,7 @@ public final class AppModel {
     }
 
     /// True when any module is scanning, running or asking a question.
-    public var anyBusy: Bool { modules.contains { $0.isBusy } || overview?.isBusy == true }
+    public var anyBusy: Bool { modules.contains { $0.isBusy } || overview?.isBusy == true || startup?.isRemovingBroken == true }
 
     /// A real run (not a dry run) needs the person's word before the app quits.
     /// A dry run or a scan is stopped without asking.
@@ -113,6 +113,8 @@ public final class AppModel {
             return false
         }
         if let o = overview, case .running(_, _, _, let dry) = o.state, !dry { real = true }
+        // The Startup batch always changes real files.
+        if startup?.isRemovingBroken == true { real = true }
         return real ? .askToStop : .quitNow
     }
 
@@ -133,9 +135,12 @@ public final class AppModel {
         quitting = true
         for m in modules { await m.cancel() }
         await overview?.cancel()
+        // The batch stops before its next row; the row being changed finishes.
+        startup?.stopBatch()
         let end = ContinuousClock.now + limit
         while modules.contains(where: { if case .running = $0.state { true } else { false } })
-                || (overview.map { if case .running = $0.state { true } else { false } } ?? false),
+                || (overview.map { if case .running = $0.state { true } else { false } } ?? false)
+                || startup?.isRemovingBroken == true,
               ContinuousClock.now < end {
             try? await Task.sleep(for: .milliseconds(25))
         }
@@ -171,7 +176,8 @@ public final class AppModel {
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath
-                o.onScanStart = { [weak self] in self?.releaseModulesFromOverview() }
+                o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
+                startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }
                 overview = o
             } else {
                 overview = nil
@@ -264,6 +270,8 @@ public final class AppModel {
             overviewNotice = text
             return .busy(text)
         }
+        // A question of the Overview is open: the screen it asked about stays as it is.
+        guard !o.isBusy else { return refuse(ModuleNames.name(for: Self.overviewID, fallback: "Overview")) }
         switch id {
         case Self.memoryID:
             guard memory != nil else { return .unavailable }
@@ -293,7 +301,8 @@ public final class AppModel {
         if overview != nil { selectedModuleID = Self.overviewID }
     }
 
-    /// A new Overview scan starts: the modules that show the old one go back to Start.
+    /// The Overview's scan stops being the one to show (a new scan, a run, Start
+    /// Over, a failure or a scan that is too old): the modules that show it go back to Start.
     private func releaseModulesFromOverview() {
         for m in modules where m.isFromOverview { m.leaveOverview() }
     }
