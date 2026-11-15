@@ -184,6 +184,28 @@ func TestDockerContainerIsNeverAutoAndHolds(t *testing.T) {
 	}
 }
 
+// A leftover container is looked at for documents like an installed app's: the
+// person's files in a sandbox container are held, and a container without any
+// is not.
+func TestLeftoverContainerWithDocumentsHolds(t *testing.T) {
+	f := newAppsFix(t)
+	mkfile(t, filepath.Join(f.home, "Library/Containers/com.gone.novel/Data/Documents/novel.txt"), 100)
+	mkdir(t, filepath.Join(f.home, "Library/Containers/com.gone.plain/Data/Library"))
+	f.evidence("com.gone.novel")
+	f.evidence("com.gone.plain")
+	f.age("Library/Containers/com.gone.novel", 60)
+	f.age("Library/Containers/com.gone.plain", 60)
+	s := f.scan()
+	novel := f.item(s, "Library/Containers/com.gone.novel")
+	if novel.Group != "leftovers" || novel.Part != "container" || novel.Holds != "documents" || novel.Risk != catalogue.RiskReview || novel.AppDefault {
+		t.Errorf("leftover with documents: %+v", novel)
+	}
+	plain := f.item(s, "Library/Containers/com.gone.plain")
+	if plain.Group != "leftovers" || plain.Holds != "" {
+		t.Errorf("leftover without documents: group %q holds %q", plain.Group, plain.Holds)
+	}
+}
+
 // A3: a container with files in Data/Documents is not ticked with its app.
 func TestContainerWithDocumentsHolds(t *testing.T) {
 	f := newAppsFix(t)

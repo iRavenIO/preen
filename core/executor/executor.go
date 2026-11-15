@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -58,7 +59,10 @@ const (
 	ReasonIgnored            = "ignored"
 	ReasonUnverified         = "unverified"
 	ReasonIncomplete         = "incomplete"
-	ReasonRemoveFailed       = "remove-failed"
+	// ReasonNotRemovable ends a bundle that the removability walk would not
+	// let be deleted whole. Nothing of it was touched.
+	ReasonNotRemovable = "not-removable"
+	ReasonRemoveFailed = "remove-failed"
 	// ReasonAppInstalled and ReasonAppUnknown end a leftover whose app is
 	// installed now, or whose app Launch Services could not be asked about.
 	// ReasonAppIncomplete ends a bundle when a part of its app did not go.
@@ -72,6 +76,16 @@ const (
 	ReasonSystemExtension = "system-extension"
 	ReasonNoID            = "no-id"
 	ReasonBundleUnknown   = "bundle-unknown"
+)
+
+// Details of permanent deletes.
+const (
+	DetailPermanentDryRun = "would delete permanently"
+	// DetailAppNotUninstalled is the Detail of an item skipped because the
+	// bundle of its app, which is deleted first, did not go.
+	DetailAppNotUninstalled = "the app was not uninstalled, so none of its data was removed"
+	// DetailBundleDamaged ends the Detail of a bundle that is partly deleted.
+	DetailBundleDamaged = "the app is damaged; remove the rest in Finder"
 )
 
 // DetailRecycleDryRun is the Detail of a dry run of a bundle that the Finder
@@ -88,6 +102,8 @@ type Result struct {
 	Bytes                int64
 	DryRun               bool
 	TrashedTo            string
+	// Action is the plan's action for the item.
+	Action plan.Action
 
 	// Fields of command items; empty for the others. Binary is the resolved
 	// path that ran (or would run), Args the argument list, Exit the exit
@@ -106,6 +122,10 @@ type Summary struct {
 	Deleted, Trashed, Skipped, Failed int
 	FreedBytes, TrashedBytes          int64
 	DryRun                            bool
+	// DeletedPermanently and DeletedPermanentlyBytes are the part of Deleted
+	// and FreedBytes that were permanent deletes.
+	DeletedPermanently      int
+	DeletedPermanentlyBytes int64
 }
 
 // Deps are what an Executor needs. Every field is required.
@@ -146,6 +166,12 @@ type Deps struct {
 	// IsRoot says whether the engine runs as root. Nil means the real answer
 	// (plan.RunsAsRoot). No bundle is moved when it does.
 	IsRoot func() bool
+	// InstalledNow is asked, for a leftover about to be deleted permanently,
+	// whether an app with the id, or a leading part of it, is installed, or
+	// whether the id is a leading part of an installed id. It must fail
+	// closed: an error means "may be installed". Nil means a fresh app index
+	// of this run (apps.BuildFor), which an incomplete index makes an error.
+	InstalledNow func(id string) (bool, error)
 }
 
 // Executor runs plans. It holds no state between runs.
@@ -179,6 +205,14 @@ var beforeRemove func(path string)
 var parentDevice = func(parent fsx.Identity) uint64 { return parent.Dev }
 
 // run is the state of one Run.
+type bundleState int
+
+const (
+	bundlePending bundleState = iota + 1
+	bundleDeleted
+	bundleFailed
+)
+
 type run struct {
 	e       *Executor
 	plain   string // the home folder as the scan wrote item paths
@@ -191,6 +225,17 @@ type run struct {
 	incomplete map[string]bool
 	// planID names the plan in the lines the run writes itself.
 	planID string
+	// removal is the plan's removal choice.
+	removal plan.Removal
+	// permBundle holds, for each app whose bundle the plan deletes
+	// permanently, how that bundle ended: the bundle runs first, and no part
+	// of the app goes unless the bundle did.
+	permBundle map[string]bundleState
+	// keepBundle holds the app keys of bundles in the plan that are not deleted
+	// permanently: no part of those apps may be.
+	keepBundle map[string]bool
+	ix         *apps.Index
+	ixErr      error
 	// logErr is set when an asked line could not be written. The run stops at
 	// once, as for a failed outcome line.
 	logErr error
@@ -226,7 +271,21 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	if err != nil {
 		return sum, fmt.Errorf("executor: ignore lists: %w", err)
 	}
-	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun, planID: p.ID}
+	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun, planID: p.ID, removal: p.Removal}
+	for _, a := range p.Accepted {
+		if plan.IsBundle(a.Item) && a.Action == plan.ActionDeletePermanently && a.Item.AppKey != "" {
+			if r.permBundle == nil {
+				r.permBundle = map[string]bundleState{}
+			}
+			r.permBundle[a.Item.AppKey] = bundlePending
+		}
+		if plan.IsBundle(a.Item) && a.Action != plan.ActionDeletePermanently && a.Item.AppKey != "" {
+			if r.keepBundle == nil {
+				r.keepBundle = map[string]bool{}
+			}
+			r.keepBundle[a.Item.AppKey] = true
+		}
+	}
 
 	var logErr error
 	for _, a := range plan.RunOrder(p.Accepted) {
@@ -244,8 +303,10 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 				logErr = r.logErr
 			}
 		}
+		res.Action = a.Action
 		sum.add(res)
 		r.noteApp(a.Item, res)
+		r.noteBundle(a, res)
 		if logErr == nil {
 			rec := records.Record{
 				Time: e.d.Now(), Session: a.Item.Session, Plan: p.ID, Item: res.ItemID,
@@ -284,6 +345,10 @@ func (s *Summary) add(r Result) {
 	case Deleted:
 		s.Deleted++
 		s.FreedBytes += r.Bytes
+		if r.Action == plan.ActionDeletePermanently {
+			s.DeletedPermanently++
+			s.DeletedPermanentlyBytes += r.Bytes
+		}
 	case Trashed:
 		s.Trashed++
 		s.TrashedBytes += r.Bytes
@@ -320,6 +385,18 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	if plan.KindGuard(it) != "" {
 		return r.fail(it, ReasonPolicy)
 	}
+	// A permanent delete is accepted only when every condition of the design
+	// holds again here, whatever the plan says.
+	if a.Action == plan.ActionDeletePermanently {
+		if why := r.permanentPolicy(it); why != "" || r.partOfKeptApp(it) {
+			if why == "" {
+				why = "the bundle of its app does not go with it, so its data goes to the Trash"
+			}
+			res := r.fail(it, ReasonPolicy)
+			res.Detail = why
+			return res
+		}
+	}
 	// An app is never moved by root, by the Trash or through the system.
 	if plan.IsBundle(it) {
 		isRoot := r.e.d.IsRoot
@@ -348,6 +425,14 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		if it.Remove != catalogue.RemoveTrash || plan.AppPolicy(it, a.Action) != "" {
 			return r.fail(it, ReasonPolicy)
 		}
+		// The bundle of an app that is deleted permanently goes first. Until it
+		// has gone, nothing of its app is removed, whichever way the item would
+		// go: an app that stays must keep its data.
+		if !plan.IsBundle(it) && r.bundleBlocks(it) {
+			res := r.skip(it, ReasonAppIncomplete)
+			res.Detail = DetailAppNotUninstalled
+			return res
+		}
 		// A part that several apps share goes only when none of its apps has a
 		// part that did not go: once it is in the Trash the other app is hurt.
 		if plan.IsShared(it) {
@@ -361,7 +446,7 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 			switch {
 			case it.AppKey == "":
 				return r.fail(it, ReasonPolicy)
-			case r.incomplete[it.AppKey]:
+			case a.Action != plan.ActionDeletePermanently && r.incomplete[it.AppKey]:
 				return r.skip(it, ReasonAppIncomplete)
 			}
 		}
@@ -474,6 +559,10 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		if it.Risk != catalogue.RiskSafe && it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto {
 			return r.fail(it, ReasonPolicy)
 		}
+	case plan.ActionDeletePermanently:
+		if it.Risk != catalogue.RiskReview {
+			return r.fail(it, ReasonPolicy)
+		}
 	case plan.ActionRecycle:
 		if it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto {
 			return r.fail(it, ReasonPolicy)
@@ -501,12 +590,36 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.skip(it, ReasonOtherDevice)
 	}
 
+	// The slow checks come first, so that only the synced write of the asked
+	// line sits between the fast questions below and the removal:
+	//
+	// - the removability walk of a bundle that is deleted permanently, which can
+	//   take long on a large bundle;
+	// - the leftover re-check of a permanent delete, which can build the app
+	//   index.
+	if bundle && a.Action == plan.ActionDeletePermanently {
+		if err := checkRemovable(ctx, dir, name, it); err != nil {
+			if errors.Is(err, fsx.ErrGone) {
+				return r.skip(it, ReasonGone)
+			}
+			res := r.skip(it, ReasonNotRemovable)
+			res.Detail = err.Error()
+			return res
+		}
+	}
+	if plan.IsAppItem(it) && a.Action == plan.ActionDeletePermanently && plan.IsLeftover(it) {
+		if reason := r.leftoverRecheck(ctx, dir, name, it); reason != "" {
+			return r.skip(it, reason)
+		}
+	}
+
 	// Parts of apps and leftovers: asked again, and fresh, right before the
-	// removal. The answers can be up to one log write old when the item is
-	// removed: for a delete, the synced write of the asked line is the one
-	// slow thing between this check and RemoveItem, which checks identity,
-	// device and protected names again itself. A Trash move opens the parent
-	// and checks the identity once more.
+	// removal. After this and the bundle re-check below, only the log write sits
+	// between these answers and the removal: for a delete, the synced write of
+	// the asked line, which makes the answers up to one log write old when the
+	// item is removed. RemoveItem checks identity, device and protected names
+	// again itself. A Trash move opens the parent and checks the identity once
+	// more.
 	if plan.IsAppItem(it) {
 		if reason := r.appRecheck(it, resolved); reason != "" {
 			return r.skip(it, reason)
@@ -520,10 +633,17 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	}
 
 	// What a bundle is, looked at again through handles: its id, owner, folder,
-	// daemon and extension folders, device and identity. It comes after the
-	// slow questions, so nothing slow sits between this look and the move.
+	// daemon and extension folders, device and identity. It comes after every
+	// slow question, including the removability walk and the leftover re-check,
+	// so that between this look and the removal there is only the synced write
+	// of the asked line (a delete) or the Trash move, which opens the parent and
+	// checks the identity once more.
 	if bundle {
-		if reason := r.bundleRecheck(it, a.Action); reason != "" {
+		act := a.Action
+		if act == plan.ActionDeletePermanently {
+			act = plan.ActionTrash // the bundle must still be one a plain move can do
+		}
+		if reason := r.bundleRecheck(it, act); reason != "" {
 			return r.skip(it, reason)
 		}
 	}
@@ -538,20 +658,23 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		if a.Action == plan.ActionRecycle {
 			res.Detail = DetailRecycleDryRun
 		}
+		if a.Action == plan.ActionDeletePermanently {
+			res.Detail = DetailPermanentDryRun
+		}
 		return res
 	}
 
 	if beforeRemove != nil {
 		beforeRemove(it.Path)
 	}
-	if a.Action == plan.ActionDelete {
+	if a.Action == plan.ActionDelete || a.Action == plan.ActionDeletePermanently {
 		// The line goes down before the delete, so that an engine that stops
 		// during it leaves a trace. If it cannot be written nothing is deleted.
 		if err := r.asked(a); err != nil {
 			r.logErr = fmt.Errorf("executor: log: %w", err)
 			return r.skip(it, ReasonLogFailed)
 		}
-		return r.remove(ctx, dir, name, it)
+		return r.remove(ctx, dir, name, it, a.Action == plan.ActionDeletePermanently)
 	}
 	if a.Action == plan.ActionRecycle {
 		return r.recycle(dir, parent, name, resolved, it)
@@ -635,7 +758,7 @@ func (r *run) noteApp(it scanner.Item, res Result) {
 	if !plan.IsAppItem(it) {
 		return
 	}
-	done := res.State == Trashed && res.Reason == "" ||
+	done := (res.State == Trashed || res.State == Deleted) && res.Reason == "" ||
 		res.State == Skipped && (res.Reason == ReasonGone || res.Reason == ReasonIgnored)
 	if done {
 		return
@@ -655,7 +778,7 @@ func (r *run) noteApp(it scanner.Item, res Result) {
 
 func sameIdentity(a, b fsx.Identity) bool { return apps.SameIdentity(a, b) }
 
-func (r *run) remove(ctx context.Context, dir *fsx.Dir, name string, it scanner.Item) Result {
+func (r *run) remove(ctx context.Context, dir *fsx.Dir, name string, it scanner.Item, permanent bool) Result {
 	st, err := dir.RemoveItem(ctx, name, it.Identity, paths.ProtectedName)
 	switch {
 	case err == nil:
@@ -675,7 +798,150 @@ func (r *run) remove(ctx context.Context, dir *fsx.Dir, name string, it scanner.
 	}
 	res := r.fail(it, reason)
 	res.Bytes = st.Freed
+	if permanent && reason == ReasonIncomplete {
+		// What was deleted stays deleted and is never put back by another way.
+		if st.Removed > 0 {
+			res.Detail = fmt.Sprintf("part of it was deleted and cannot be put back; %d entries are left at %s; %v", st.Left, it.Path, err)
+			if plan.IsBundle(it) {
+				res.Detail += "; " + DetailBundleDamaged
+			}
+		} else {
+			res.Detail = fmt.Sprintf("nothing was deleted; %d entries are left at %s; %v", st.Left, it.Path, err)
+		}
+	}
 	return res
+}
+
+// checkRemovable is the removability walk of a bundle, through the parent
+// handle already held. Tests replace it. Any error means "not removable".
+var checkRemovable = func(ctx context.Context, dir *fsx.Dir, name string, it scanner.Item) error {
+	_, err := dir.CheckRemovable(ctx, name, it.Identity, uint32(os.Getuid()), paths.ProtectedName)
+	return err
+}
+
+// permanentPolicy says why a permanent delete is not allowed for the item, or
+// "". Every condition is checked again here: the plan may have been altered.
+func (r *run) permanentPolicy(it scanner.Item) string {
+	isRoot := r.e.d.IsRoot
+	if isRoot == nil {
+		isRoot = plan.RunsAsRoot
+	}
+	switch {
+	case !r.removal.Permanent():
+		return "the plan was not made for deleting permanently"
+	case isRoot():
+		return "deleting permanently is never done as root"
+	case it.Risk != catalogue.RiskReview || it.Remove != catalogue.RemoveTrash:
+		return "only a review item that goes to the Trash may be deleted permanently"
+	case !plan.PermanentAllowed(it, r.e.d.Entry):
+		return "this kind of item is never deleted permanently"
+	}
+	return ""
+}
+
+// partOfKeptApp says whether the item is a part of an app whose bundle is in
+// the plan and is not deleted permanently.
+func (r *run) partOfKeptApp(it scanner.Item) bool {
+	if len(r.keepBundle) == 0 || !plan.IsAppItem(it) || plan.IsBundle(it) || plan.IsLeftover(it) {
+		return false
+	}
+	for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
+		if k != "" && r.keepBundle[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// bundleBlocks says whether the bundle of one of the item's apps is deleted
+// permanently in this plan and has not gone: the item then waits for nothing
+// and is skipped.
+func (r *run) bundleBlocks(it scanner.Item) bool {
+	if len(r.permBundle) == 0 {
+		return false
+	}
+	for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
+		if st, ok := r.permBundle[k]; ok && k != "" && st != bundleDeleted {
+			return true
+		}
+	}
+	return false
+}
+
+// noteBundle records how a bundle that is deleted permanently ended. Only a
+// bundle that went (a dry run says it would) lets the rest of its app go.
+func (r *run) noteBundle(a plan.Accepted, res Result) {
+	if !plan.IsBundle(a.Item) || a.Action != plan.ActionDeletePermanently || a.Item.AppKey == "" {
+		return
+	}
+	st := bundleFailed
+	if res.State == Deleted && res.Reason == "" {
+		st = bundleDeleted
+	}
+	r.permBundle[a.Item.AppKey] = st
+}
+
+// leftoverRecheck asks about every id the scan tied a leftover to: the id of its
+// name, the id its container's metadata names, and each of them against Launch
+// Services and against the installed apps (the id, a leading part of it that is
+// installed, and the id as a leading part of an installed id). Any doubt, an
+// unreadable container included, skips the item.
+func (r *run) leftoverRecheck(ctx context.Context, dir *fsx.Dir, name string, it scanner.Item) string {
+	ids := []string{it.App}
+	if it.Part == catalogue.PartContainer {
+		cid, err := apps.ReadContainerID(dir, name)
+		switch {
+		case err == nil:
+			if !strings.EqualFold(cid, it.App) {
+				ids = append(ids, cid)
+			}
+		case errors.Is(err, apps.ErrNoContainerMetadata):
+		default:
+			return ReasonAppUnknown
+		}
+	}
+	for _, id := range ids {
+		if r.e.d.AppKnown == nil || id == "" {
+			return ReasonAppUnknown
+		}
+		known, err := r.e.d.AppKnown(id)
+		switch {
+		case err != nil:
+			return ReasonAppUnknown
+		case known:
+			return ReasonAppInstalled
+		}
+		installed, err := r.installedNow(ctx, id)
+		switch {
+		case err != nil:
+			return ReasonAppUnknown
+		case installed:
+			return ReasonAppInstalled
+		}
+	}
+	return ""
+}
+
+func (r *run) installedNow(ctx context.Context, id string) (bool, error) {
+	if r.e.d.InstalledNow != nil {
+		return r.e.d.InstalledNow(id)
+	}
+	if r.ix == nil && r.ixErr == nil {
+		r.ix, r.ixErr = apps.BuildFor(ctx, r.plain)
+	}
+	if r.ixErr != nil {
+		return false, r.ixErr
+	}
+	if !r.ix.Complete() {
+		return false, errors.New("the app index is incomplete")
+	}
+	if r.ix.Installed(id) {
+		return true, nil
+	}
+	if _, ok := r.ix.HasPrefixOwner(id); ok {
+		return true, nil
+	}
+	return r.ix.IsPrefixOfInstalled(id), nil
 }
 
 // beforeTrashRecheck is called by tests only, right before a Trash move

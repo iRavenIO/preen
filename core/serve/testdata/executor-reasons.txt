@@ -18,6 +18,7 @@ locate-mismatch
 log-failed
 needs-admin
 no-id
+not-removable
 open-failed
 other-device
 owner-not-running

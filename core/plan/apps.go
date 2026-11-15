@@ -88,8 +88,12 @@ func AppPolicy(it scanner.Item, act Action) string {
 	if why := KindGuard(it); why != "" {
 		return why
 	}
+	// A permanent delete is allowed only where PermanentAllowed says so.
+	if act == ActionDeletePermanently && !permanentApp(it) {
+		return "this kind of item of the applications module is only moved to the Trash"
+	}
 	switch {
-	case it.Remove != catalogue.RemoveTrash || act != ActionTrash && !(act == ActionRecycle && IsBundle(it)):
+	case it.Remove != catalogue.RemoveTrash || act != ActionTrash && act != ActionDeletePermanently && !(act == ActionRecycle && IsBundle(it)):
 		return "an item of the applications module is only moved to the Trash"
 	case it.Risk == catalogue.RiskSafe:
 		return "nothing in the applications module is safe to remove without being asked"
@@ -218,12 +222,17 @@ func dropShared(pl *Plan) {
 // that belong to one app or to none (parts with an app key, leftovers, items of
 // other modules), then the parts that several apps share, then the bundles, each
 // group in its existing order. A shared part runs after every single-app part
-// of its apps has had its turn, and every bundle runs last. A list with no
-// shared part and no bundle is returned as it is.
+// of its apps has had its turn, and every bundle runs last. A bundle that is
+// deleted permanently is the exception: it runs first, before any part of its
+// app, because only the attempt shows that macOS lets the bundle go, and a
+// failed bundle must leave the app's parts alone. A list with no shared part
+// and no bundle is returned as it is.
 func RunOrder(in []Accepted) []Accepted {
-	var first, shared, last []Accepted
+	var head, first, shared, last []Accepted
 	for _, a := range in {
 		switch {
+		case IsBundle(a.Item) && a.Action == ActionDeletePermanently:
+			head = append(head, a)
 		case IsBundle(a.Item):
 			last = append(last, a)
 		case IsShared(a.Item):
@@ -232,8 +241,8 @@ func RunOrder(in []Accepted) []Accepted {
 			first = append(first, a)
 		}
 	}
-	if len(shared) == 0 && len(last) == 0 {
+	if len(head) == 0 && len(shared) == 0 && len(last) == 0 {
 		return in
 	}
-	return append(append(first, shared...), last...)
+	return append(append(append(head, first...), shared...), last...)
 }
