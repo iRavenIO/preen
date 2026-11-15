@@ -131,7 +131,7 @@ func realOwners() (scanner.OwnerCheck, error) {
 		return scanner.OwnerCheck{}, err
 	}
 	set := procs.NewSet(snap)
-	return scanner.OwnerCheck{Running: set.Running, Name: set.Name}, nil
+	return scanner.OwnerCheck{Running: set.Running, Name: set.Name, Background: set.IsBackground}, nil
 }
 
 // realFree measures the volume that holds the home folder.

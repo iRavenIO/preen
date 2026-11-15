@@ -321,3 +321,20 @@ func TestLstatVolSeesLinksAndDirs(t *testing.T) {
 		t.Errorf("link: %+v %v", v, err)
 	}
 }
+
+func TestBlockedBackgroundIsCarried(t *testing.T) {
+	home := blockedHome(t)
+	owners := func() (OwnerCheck, error) {
+		return OwnerCheck{
+			Running:    func(o []string) (bool, string, error) { return true, o[0], nil },
+			Background: func(who string) bool { return who == "org.mozilla.firefox" },
+		}, nil
+	}
+	s := scanWith(t, &Scanner{Catalogue: load(t, cachesRule()...), Owners: owners})
+	if it := byRel(t, home, s, "Library/Caches/org.mozilla.firefox"); !it.BlockedBackground || it.Blocked != BlockedOwnerRunning {
+		t.Errorf("background owner: %+v", it)
+	}
+	if it := byRel(t, home, s, "Library/Caches/com.example.idle"); it.BlockedBackground {
+		t.Errorf("app owner: %+v", it)
+	}
+}

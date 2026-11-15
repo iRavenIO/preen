@@ -79,11 +79,20 @@ type LookGroup struct {
 
 // Blocked is what a running app, or an app whose state cannot be told, holds.
 type Blocked struct {
-	Items        int         `json:"items"`
-	Size         int64       `json:"size"`
-	By           []BlockedBy `json:"by"`
-	UnknownItems int         `json:"unknown_items"`
-	UnknownSize  int64       `json:"unknown_size"`
+	Items int   `json:"items"`
+	Size  int64 `json:"size"`
+	// By lists the apps a person quits that hold more than 0 B. Owners of
+	// 0 B are in EmptyOwners, background processes of macOS in Background.
+	// The totals above hold everything.
+	By []BlockedBy `json:"by"`
+	// Background is what background processes of macOS hold (more than 0 B).
+	// They are not apps a person quits, and their items are left alone.
+	Background Count `json:"background"`
+	// EmptyOwners is how many running owners hold items of 0 B in all, so
+	// that the list does not name them.
+	EmptyOwners  int   `json:"empty_owners"`
+	UnknownItems int   `json:"unknown_items"`
+	UnknownSize  int64 `json:"unknown_size"`
 }
 
 // BlockedBy is the share of one running app.
@@ -165,6 +174,7 @@ func summarizeStorage(in Input, modules []string) Storage {
 	groups := map[string]*gacc{}
 	var groupOrder []string
 	by := map[string]*BlockedBy{}
+	background := map[string]bool{} // owner name -> every item says background
 	for _, it := range in.Items {
 		if !inList(modules, it.Module) {
 			continue
@@ -178,7 +188,10 @@ func summarizeStorage(in Input, modules []string) Storage {
 				if b == nil {
 					b = &BlockedBy{Name: it.BlockedBy}
 					by[it.BlockedBy] = b
+					background[it.BlockedBy] = true
 				}
+				// One name is an app as soon as one of its items says so.
+				background[it.BlockedBy] = background[it.BlockedBy] && it.BlockedBackground
 				b.Items++
 				b.Size += it.SizeOnDisk
 			} else {
@@ -252,7 +265,15 @@ func summarizeStorage(in Input, modules []string) Storage {
 	// Largest group first; the order of discovery breaks ties.
 	sort.SliceStable(st.Look.Groups, func(i, j int) bool { return st.Look.Groups[i].Size > st.Look.Groups[j].Size })
 	for _, b := range by {
-		st.Blocked.By = append(st.Blocked.By, *b)
+		switch {
+		case b.Size == 0:
+			st.Blocked.EmptyOwners++
+		case background[b.Name]:
+			st.Blocked.Background.Items += b.Items
+			st.Blocked.Background.Size += b.Size
+		default:
+			st.Blocked.By = append(st.Blocked.By, *b)
+		}
 	}
 	sort.Slice(st.Blocked.By, func(i, j int) bool {
 		a, b := st.Blocked.By[i], st.Blocked.By[j]

@@ -31,6 +31,10 @@ type Item struct {
 	// BlockedBy is the name of the running app when Blocked is
 	// BlockedOwnerRunning.
 	BlockedBy string
+	// BlockedBackground is set when the running owner is known to be a
+	// background process of macOS and not an app a person quits. It is for
+	// the wording of the summary only; the plan and the executor ignore it.
+	BlockedBackground bool
 
 	// Label is the name of the listed thing the item stands for: a
 	// simulator's name, a runtime's platform and version, a model's name. It

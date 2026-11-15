@@ -460,13 +460,14 @@ type Set struct {
 	ids        map[string]string // lower-case bundle id -> id as found
 	exes       map[string]bool   // lower-case executable paths, plain and resolved
 	names      map[string]string // lower-case bundle id or executable path -> display name
+	apps       map[string]bool   // lower-case key -> some process of it is an app a person opens
 	unreadable int
 }
 
 // NewSet indexes a snapshot for Set.Running.
 func NewSet(snap Snap) Set {
 	s := Set{ids: map[string]string{}, exes: map[string]bool{}, names: map[string]string{},
-		unreadable: snap.Unreadable}
+		apps: map[string]bool{}, unreadable: snap.Unreadable}
 	setName := func(key, name string) {
 		key = strings.ToLower(key)
 		if _, ok := s.names[key]; !ok {
@@ -475,9 +476,13 @@ func NewSet(snap Snap) Set {
 	}
 	for _, p := range snap.Procs {
 		name := displayName(p.Exe)
+		isApp := IsUserApp(p.Exe)
 		for _, id := range p.BundleIDs {
 			s.ids[strings.ToLower(id)] = id
 			setName(id, name)
+			if isApp {
+				s.apps[strings.ToLower(id)] = true
+			}
 		}
 		for _, e := range []string{p.Exe, p.StartExe} {
 			if e == "" {
@@ -486,9 +491,15 @@ func NewSet(snap Snap) Set {
 			e = filepath.Clean(e)
 			s.exes[strings.ToLower(e)] = true
 			setName(e, name)
+			if isApp {
+				s.apps[strings.ToLower(e)] = true
+			}
 			if r, err := filepath.EvalSymlinks(e); err == nil {
 				s.exes[strings.ToLower(r)] = true
 				setName(r, name)
+				if isApp {
+					s.apps[strings.ToLower(r)] = true
+				}
 			}
 		}
 	}
@@ -508,6 +519,52 @@ func displayName(exe string) string {
 		}
 	}
 	return filepath.Base(exe)
+}
+
+// IsUserApp says whether an executable belongs to an app a person opens and
+// quits: it sits inside an .app bundle that lies under an Applications folder
+// (/Applications, ~/Applications, /System/Applications, or the system's
+// Safari under its cryptex). Background services of macOS, helpers outside
+// those folders and bare programs are not.
+func IsUserApp(exe string) bool {
+	if exe == "" {
+		return false
+	}
+	parts := strings.Split(filepath.Clean(exe), "/")
+	for i, c := range parts[:len(parts)-1] {
+		if len(c) > len(".app") && strings.EqualFold(c[len(c)-len(".app"):], ".app") {
+			for _, d := range parts[:i] {
+				if d == "Applications" {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// IsBackground says whether a running owner is known to be a background
+// process and not an app a person quits. An owner that is not in the snapshot
+// is not called a background process. It is for display only and never
+// decides anything.
+func (s Set) IsBackground(owner string) bool {
+	key := owner
+	if strings.HasPrefix(owner, "/") {
+		key = filepath.Clean(owner)
+	}
+	k := strings.ToLower(key)
+	if _, known := s.names[k]; !known {
+		if strings.HasPrefix(owner, "/") {
+			if r, err := filepath.EvalSymlinks(key); err == nil {
+				k = strings.ToLower(r)
+			}
+		}
+		if _, known := s.names[k]; !known {
+			return false
+		}
+	}
+	return !s.apps[k]
 }
 
 // Name returns a name to show for a running owner: the app it belongs to,

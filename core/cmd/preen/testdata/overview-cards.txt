@@ -2,6 +2,8 @@ Ready to clean: about 3.0 MB can be freed now, in 3 items
   cleanup           1.0 MB in 2 items
   developer         2.0 MB in 1 item
   500.0 kB more after you quit Firefox
+  22.0 kB more is in use by background services of macOS and is left alone
+  4 other running apps or services hold only items of 0 B
   100.0 kB more that cannot be cleaned because it is not known whether its app runs
   ai-models: timed-out, so it is not in these figures
 
@@ -9,6 +11,8 @@ Worth a look: 9.0 MB in 2 items
   Trash [trash]  1.0 MB in 1 item  emptying deletes for good
   Docker [docker]  8.0 MB in 1 item  to the Trash, each needs a yes
    [mail-downloads]  cannot be read (needs Full Disk Access)
+  1 group could not be read because Preen has no Full Disk Access. To let it read them:
+  System Settings > Privacy & Security > Full Disk Access, switch on the app you run preen from, then reopen it.
 
 Apps you may not need: 12 apps not opened for 6 months, 900.0 MB
   Big                            400.0 MB  last opened 2025-01-02  asks for an administrator password

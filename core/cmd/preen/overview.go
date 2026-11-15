@@ -174,7 +174,8 @@ func (a *app) runOverview(ctx context.Context, e *engine.Engine, skip []string, 
 		}
 		fmt.Fprintln(a.stdout)
 		a.printOverviewNext(res.Summary)
-		if titles := a.unreadableTitles(res.Session.Groups()); len(titles) > 0 {
+		// The summary already says it when a storage group needs the access.
+		if titles := a.unreadableTitles(res.Session.Groups()); len(titles) > 0 && len(res.Summary.Storage.NoAccess) == 0 {
 			a.printAccessHelp(titles)
 		}
 	}
@@ -289,6 +290,12 @@ func (a *app) printOverviewSummary(s overview.Summary) {
 	for _, b := range st.Blocked.By {
 		fmt.Fprintf(out, "  %s more after you quit %s\n", formatSize(b.Size), b.Name)
 	}
+	if st.Blocked.Background.Items > 0 {
+		fmt.Fprintf(out, "  %s more is in use by background services of macOS and is left alone\n", formatSize(st.Blocked.Background.Size))
+	}
+	if n := st.Blocked.EmptyOwners; n > 0 {
+		fmt.Fprintf(out, "  %s hold only items of 0 B\n", pluralWord(n, "other running app or service", "other running apps or services"))
+	}
 	if st.Blocked.UnknownItems > 0 {
 		fmt.Fprintf(out, "  %s more that cannot be cleaned because it is not known whether its app runs\n", formatSize(st.Blocked.UnknownSize))
 	}
@@ -313,6 +320,10 @@ func (a *app) printOverviewSummary(s overview.Summary) {
 		}
 		for _, g := range st.NoAccess {
 			fmt.Fprintf(out, "  %s [%s]  cannot be read (needs Full Disk Access)\n", a.groupTitle(g), g)
+		}
+		if n := len(st.NoAccess); n > 0 {
+			fmt.Fprintf(out, "  %s could not be read because Preen has no Full Disk Access. To let it read them:\n", plural(n, "group"))
+			fmt.Fprintln(out, "  System Settings > Privacy & Security > Full Disk Access, switch on the app you run preen from, then reopen it.")
 		}
 	}
 	fmt.Fprintln(out)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/paths"
@@ -23,8 +24,12 @@ const loginMapFolder = "/private/var/db/com.apple.xpc.launchd"
 // that could not be used.
 type loginRecords struct {
 	Records map[string]string
-	Unread  int
-	Note    string
+	// Versions holds the entries named "version.<id>": launchd keeps the
+	// version of a helper's app there. They are data about <id> and never a
+	// helper of their own, so they are kept apart from Records, by <id>.
+	Versions map[string]string
+	Unread   int
+	Note     string
 }
 
 // readLoginMap reads the map of the user uid.
@@ -56,16 +61,61 @@ func readLoginMap(uid uint32) loginRecords {
 	if perr != nil {
 		return loginRecords{Note: "launchd's list of login helpers is in a form that is not known, so login helpers of removed apps are not shown."}
 	}
-	out := loginRecords{Records: map[string]string{}, Unread: skipped}
+	out := splitRecords(m, skipped)
+	if out.Unread > 0 {
+		out.Note = fmt.Sprintf("%d records of launchd's list of login helpers could not be read.", out.Unread)
+	}
+	return out
+}
+
+// versionEntry says whether a record is launchd's "version.<id>" entry and
+// gives <id>. The value of such an entry is a version number, digits and dots
+// only; an app id or a path never is, so a helper whose id happens to start
+// with "version." is still a helper.
+func versionEntry(key, val string) (id string, ok bool) {
+	id, found := strings.CutPrefix(key, "version.")
+	if !found || id == "" || val == "" {
+		return "", false
+	}
+	for _, r := range val {
+		if (r < '0' || r > '9') && r != '.' {
+			return "", false
+		}
+	}
+	return id, true
+}
+
+// versionsWithoutHelper counts the version entries whose id names no record
+// and no helper bundle: nothing to attach them to, so they are left out and
+// the snapshot says so.
+func versionsWithoutHelper(r loginRecords, helpers []helperItem) int {
+	have := map[string]bool{}
+	for _, h := range helpers {
+		have[h.ID] = true
+	}
+	n := 0
+	for id := range r.Versions {
+		if _, ok := r.Records[id]; !ok && !have[id] {
+			n++
+		}
+	}
+	return n
+}
+
+// splitRecords sorts the entries of launchd's map into helper records and
+// version entries. Entries with an empty key or value count as unread.
+func splitRecords(m map[string]string, skipped int) loginRecords {
+	out := loginRecords{Records: map[string]string{}, Versions: map[string]string{}, Unread: skipped}
 	for k, v := range m {
 		if k == "" || v == "" {
 			out.Unread++
 			continue
 		}
+		if id, ok := versionEntry(k, v); ok {
+			out.Versions[id] = v
+			continue
+		}
 		out.Records[k] = v
-	}
-	if out.Unread > 0 {
-		out.Note = fmt.Sprintf("%d records of launchd's list of login helpers could not be read.", out.Unread)
 	}
 	return out
 }

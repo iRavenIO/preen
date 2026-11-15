@@ -140,3 +140,31 @@ func TestEmptySummaryHasNoNils(t *testing.T) {
 		t.Errorf("rules %+v", s.Rules)
 	}
 }
+
+// Owners of 0 B are counted and not named, background processes of macOS are
+// one amount and not named, and the totals still hold everything.
+func TestBlockedSplitsAppsBackgroundAndEmpty(t *testing.T) {
+	blocked := func(by string, size int64, bg bool) scanner.Item {
+		return item("cleanup", "user-caches", size, func(i *scanner.Item) {
+			i.Preselected, i.Blocked, i.BlockedBy, i.BlockedBackground = false, scanner.BlockedOwnerRunning, by, bg
+		})
+	}
+	in := Input{Items: []scanner.Item{
+		blocked("Firefox", 1000, false),
+		blocked("amsaccountsd", 20, true),
+		blocked("CategoriesService", 2, true),
+		blocked("Safari", 0, false),
+		blocked("Safari", 0, false),
+		blocked("itunescloudd", 0, true),
+	}}
+	b := summarizeStorage(in, []string{"cleanup"}).Blocked
+	if b.Items != 6 || b.Size != 1022 {
+		t.Errorf("totals %+v", b)
+	}
+	if !reflect.DeepEqual(b.By, []BlockedBy{{"Firefox", 1, 1000}}) {
+		t.Errorf("by %+v", b.By)
+	}
+	if b.Background != (Count{2, 22}) || b.EmptyOwners != 2 {
+		t.Errorf("background %+v empty %d", b.Background, b.EmptyOwners)
+	}
+}
