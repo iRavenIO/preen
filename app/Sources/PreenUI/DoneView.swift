@@ -89,6 +89,7 @@ struct DoneView: View {
                     Spacer()
                 }
                 .foregroundStyle(Palette.text)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if isOpen {

@@ -96,6 +96,7 @@ struct ReviewView: View {
                                     .foregroundStyle(Palette.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -128,12 +129,19 @@ struct ReviewView: View {
                 .background(Capsule().fill(Palette.chip))
                 HStack(spacing: Gap.xs) {
                     ForEach(ReviewSort.allCases) { s in
-                        Button(s.rawValue) { sort = s }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(Palette.text)
-                            .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
-                            .background(Capsule().fill(sort == s ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
+                        // The padding and the pill are part of the label, so the
+                        // whole pill takes the click.
+                        Button {
+                            sort = s
+                        } label: {
+                            Text(s.rawValue)
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(Palette.text)
+                                .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
+                                .background(Capsule().fill(sort == s ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                             .accessibilityAddTraits(sort == s ? .isSelected : [])
                     }
                 }

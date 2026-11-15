@@ -41,6 +41,9 @@ struct AppsScreenTests {
 
     @Test func theResultsScreenHasNoTickForTheInstalledApps() async throws {
         let (_, app, m) = await scannedApps()
+        // The list opens at once; Back leads to the tiles.
+        #expect(m.state == .review(group: "installed-apps"))
+        m.closeReview()
         #expect(m.state == .results)
         #expect(m.selectedCount == 0)
         #expect(m.groupRows.first { $0.id == "installed-apps" }?.tickable == false)

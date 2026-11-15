@@ -135,13 +135,17 @@ struct ChipChoice: View {
     let chosen: Bool
     let action: () -> Void
     var body: some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium, design: .rounded))
-            .foregroundStyle(Palette.text)
-            .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
-            .background(Capsule().fill(chosen ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
-            .accessibilityAddTraits(chosen ? .isSelected : [])
+        // The padding and the pill are in the label: the whole pill takes the click.
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(Palette.text)
+                .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
+                .background(Capsule().fill(chosen ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -161,6 +165,10 @@ struct AppRowView: View {
     let model: ModuleModel
     let row: AppRow
 
+    private func toggleParts() {
+        if model.expandedApps.contains(row.id) { model.expandedApps.remove(row.id) } else { model.expandedApps.insert(row.id) }
+    }
+
     var body: some View {
         let tick = model.uninstallTick(row)
         let isOpen = model.expandedApps.contains(row.id)
@@ -169,6 +177,7 @@ struct AppRowView: View {
             HStack(alignment: .top, spacing: Gap.m) {
                 Button { model.toggleUninstall(row) } label: { TickBox(state: tick.state, enabled: tick.enabled) }
                     .buttonStyle(.plain).disabled(!tick.enabled)
+                    .recordFrame("uninstall:\(row.name)")
                     .accessibilityLabel("Uninstall \(row.name)")
                     .accessibilityValue(tick.state == .on ? "Selected" : "Not selected")
                 VStack(alignment: .leading, spacing: 2) {
@@ -199,27 +208,32 @@ struct AppRowView: View {
                         .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Palette.text)
                         .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
                         .background(Capsule().fill(reset ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain).disabled(!model.canReset(row)).opacity(model.canReset(row) ? 1 : 0.4)
+                    .recordFrame("reset:\(row.name)")
                     .accessibilityLabel("Reset \(row.name)")
                     .accessibilityValue(reset ? "Selected" : "Not selected")
                     .help("Move only this app's data to the Trash and keep the app.")
                 }
-                Button {
-                    if isOpen { model.expandedApps.remove(row.id) } else { model.expandedApps.insert(row.id) }
-                } label: {
+                Button { toggleParts() } label: {
                     Image(systemName: isOpen ? "chevron.down" : "chevron.right")
                         .font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.secondary)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .recordFrame("chevron:\(row.name)")
                 .accessibilityLabel(isOpen ? "Hide the parts of \(row.name)" : "Show the parts of \(row.name)")
             }
+            // A click anywhere on the row outside its buttons does what the
+            // chevron does. The tick, Reset and the chevron keep their clicks.
+            .contentShape(Rectangle())
+            .onTapGesture { toggleParts() }
             if isOpen {
                 VStack(alignment: .leading, spacing: Gap.xs) {
                     ForEach(row.items, id: \.id) { AppPartRow(model: model, item: $0) }
                 }
-                .padding(.leading, 22 + Gap.m)
+                .padding(.leading, TickBox.target + Gap.m)
             }
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
@@ -246,7 +260,7 @@ struct AppPartRow: View {
                     .accessibilityLabel("\(AppText.part(item.part)) of \(item.appName)")
                     .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
             } else {
-                Color.clear.frame(width: 22, height: 22)
+                Color.clear.frame(width: TickBox.target, height: TickBox.target)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Gap.s) {
@@ -305,7 +319,7 @@ struct LeftoverRowView: View {
         let can = model.canSelect(item)
         HStack(alignment: .top, spacing: Gap.m) {
             if AppText.isSystem(item) {
-                Color.clear.frame(width: 22, height: 22)
+                Color.clear.frame(width: TickBox.target, height: TickBox.target)
             } else {
                 Button { model.toggle(item) } label: { TickBox(state: model.isSelected(item) ? .on : .off, enabled: can) }
                     .buttonStyle(.plain).disabled(!can)

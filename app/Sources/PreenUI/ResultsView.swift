@@ -37,6 +37,7 @@ struct ResultsView: View {
                     Text(Format.count(model.infoNotes.count, "note", "notes"))
                 }
                 .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Palette.secondary)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if showInfo {
@@ -57,6 +58,7 @@ struct ResultsView: View {
                     Text(Format.count(model.unreadNotes.count, "place could not be fully read", "places could not be fully read"))
                 }
                 .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Palette.warn)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if showNotes {
@@ -83,6 +85,7 @@ struct GroupTile: View {
                 if usable && row.tickable {
                     Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }
                         .buttonStyle(.plain)
+                        .recordFrame("tile-tick:\(row.id)")
                         .accessibilityLabel("Select \(row.title)")
                         .accessibilityValue(row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected")
                 }
@@ -107,6 +110,10 @@ struct GroupTile: View {
         }
         .padding(Gap.m)
         .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
+        // A click anywhere on a usable tile opens the review, as the Review
+        // button does. The tick and the button keep their own clicks.
+        .contentShape(Rectangle())
+        .onTapGesture { if usable { model.openReview(group: row.id) } }
         .tile()
         .opacity(usable ? 1 : 0.8)
         .accessibilityElement(children: .contain)

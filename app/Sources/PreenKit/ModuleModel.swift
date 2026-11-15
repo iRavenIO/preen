@@ -376,6 +376,9 @@ public final class ModuleModel {
         scanFinishedAt = now()
         selected = Set(items.filter { $0.preselected && canSelect($0) }.map(\.id))
         state = .results
+        // The list of apps is what the person came for: open it at once. Back
+        // leads to the tiles. Cleanup keeps its tiles.
+        if isApplications { openReview(group: "installed-apps") }
     }
 
     /// Stops a scan at once, or a run after its current item. While the plan
