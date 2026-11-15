@@ -10,6 +10,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/perms"
 	"gitlab.com/koushamad/preen/core/scanner"
 	"gitlab.com/koushamad/preen/core/startup"
 )
@@ -455,6 +456,12 @@ func (q *quitState) fill(pl *Plan) {
 		sp := SettingsPlan{AppKey: k, Name: nameOfApp(b), BundleID: b.App, BundlePath: b.Path}
 		facts, err := q.factsOf(sp)
 		switch {
+		case errors.Is(err, errNoSettings):
+			// The engine cannot read permissions at all: that is not a read that
+			// came back unreadable, so nothing is reset, and the person is pointed
+			// to System Settings.
+			sp.Why = err.Error()
+			sp.Left = []LeftEntry{{Plain: "Privacy and Security", Pane: perms.PanePrivacy}}
 		case err != nil:
 			sp.ResetAll, sp.Why = true, fmt.Sprintf("the permissions of the app could not be read: %v", err)
 		default:
@@ -489,12 +496,15 @@ func (q *quitState) jobsOf(key string) []JobFact {
 	return out
 }
 
+// errNoSettings is the answer of a plan whose Deps have no Settings seam.
+var errNoSettings = errors.New("this engine cannot read permissions")
+
 func (q *quitState) factsOf(sp SettingsPlan) (SettingsFacts, error) {
 	if f, ok := q.facts[sp.AppKey]; ok {
 		return f, nil
 	}
 	if q.p.d.Settings == nil {
-		return SettingsFacts{}, errors.New("this engine cannot read permissions")
+		return SettingsFacts{}, errNoSettings
 	}
 	f, err := q.p.d.Settings(SettingsQuery{AppKey: sp.AppKey, Name: sp.Name, BundleID: sp.BundleID, BundlePath: sp.BundlePath})
 	if err != nil {

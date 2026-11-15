@@ -76,6 +76,6 @@ func (systemPerms) Reset(ctx context.Context, l perms.Logger, snapshotID, appKey
 	return perms.ResetApp(ctx, l, snapshotID, appKey, services, o)
 }
 
-func (systemPerms) ResetAll(ctx context.Context, l perms.Logger, snapshotID, appKey string, o perms.ResetOptions) (perms.ResetResult, error) {
-	return perms.ResetAllApp(ctx, l, snapshotID, appKey, o)
+func (systemPerms) ResetAll(ctx context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error) {
+	return perms.ResetAllApp(ctx, l, bundlePath, o)
 }

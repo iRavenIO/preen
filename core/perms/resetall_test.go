@@ -15,41 +15,36 @@ import (
 
 // Nothing here runs a real tccutil: every run goes through SetResetForTest.
 
-func allSnapshot(t *testing.T, extra ...apps.App) (*Snapshot, *fakeIndex) {
-	t.Helper()
+const alphaPath = "/Applications/Alpha.app"
+
+// allIndex is the index of the tests; no snapshot is taken, since a reset of all
+// finds its app by the folder alone.
+func allIndex(extra ...apps.App) *fakeIndex {
 	ix := resetIndex()
 	ix.list = append(ix.list, extra...)
-	in := quietInputs(ix)
-	in.Person = tccUnknown(PersonDB, ReasonNoAccess)
-	in.System = tccUnknown(SystemDB, ReasonNoAccess)
-	rows := []TCCRow{}
-	_ = rows
-	s := take(t, in)
-	// With no readable database no row ties an app, so the snapshot has no apps.
-	// The test puts the apps in by hand, as a snapshot with rows would.
-	keepMu.Lock()
-	for _, k := range kept {
-		if k.snap.ID == s.ID {
-			for _, a := range ix.list {
-				k.snap.Apps = append(k.snap.Apps, AppRef{Key: "x" + a.Name, Name: a.Name, ID: a.BundleID, Path: a.Path})
-			}
-		}
-	}
-	keepMu.Unlock()
-	s2, _ := Find(s.ID)
-	return s2, ix
+	return ix
 }
 
+// allOpts are the options of a reset of all: no privacy database can be read.
+func allOpts(ix *fakeIndex) ResetOptions {
+	o := newOpts(ix)
+	o.Person = tccUnknown(PersonDB, ReasonNoAccess)
+	o.System = tccUnknown(SystemDB, ReasonNoAccess)
+	return o
+}
+
+// The app is in no snapshot at all: a reset of all needs none.
 func TestResetAllRunsExactlyOneListWithTheFreshId(t *testing.T) {
-	snap, ix := allSnapshot(t)
+	ix := allIndex()
 	var tc tccutil
 	tc.install(t)
 	var events []string
 	tc.hook = func([]string) { events = append(events, "run") }
 	l := &permLog{events: &events}
-	o := newOpts(ix)
+	o := allOpts(ix)
 	o.Plan = "plan-9"
-	res, err := ResetAllApp(context.Background(), l, snap.ID, "xAlpha", o)
+	o.ExpectID = "COM.example.alpha"
+	res, err := ResetAllApp(context.Background(), l, alphaPath, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,25 +54,31 @@ func TestResetAllRunsExactlyOneListWithTheFreshId(t *testing.T) {
 	if res.State != ResetDone || len(res.Items) != 1 || res.Items[0].Verified != records.VerifiedUnknown || !res.Items[0].Ran {
 		t.Fatalf("%+v", res)
 	}
+	if !strings.Contains(res.Items[0].Detail, "permissions of its helpers may remain") {
+		t.Errorf("detail %q", res.Items[0].Detail)
+	}
 	if want := []string{"log:asked:All", "run", "log:done:All"}; !reflect.DeepEqual(events, want) {
 		t.Errorf("events %v", events)
 	}
 	r := l.lines[1]
 	if r.Service != "All" || r.Plan != "plan-9" || r.Snapshot != "" || r.Verified != records.VerifiedUnknown || r.BundleID != "com.example.alpha" ||
-		r.Exit == nil || *r.Exit != 0 || r.Via != records.ViaPerson || l.lines[0].Verified != "" {
+		r.App != "Alpha" || r.Exit == nil || *r.Exit != 0 || r.Via != records.ViaPerson || l.lines[0].Verified != "" {
 		t.Errorf("line %+v", r)
 	}
 }
 
 func TestResetAllDryRunNamesTheCommandAndRunsNothing(t *testing.T) {
-	snap, ix := allSnapshot(t)
+	ix := allIndex()
 	var tc tccutil
 	tc.install(t)
-	o := newOpts(ix)
+	o := allOpts(ix)
 	o.DryRun = true
-	res, err := ResetAllApp(context.Background(), nil, snap.ID, "xAlpha", o)
+	res, err := ResetAllApp(context.Background(), nil, alphaPath, o)
 	if err != nil || res.State != ResetDone || !res.DryRun || len(res.Items) != 1 || res.Items[0].Would != "tccutil reset All com.example.alpha" || res.Items[0].Ran {
 		t.Fatalf("%+v %v", res, err)
+	}
+	if !strings.Contains(res.Items[0].Detail, "helpers may remain") {
+		t.Errorf("detail %q", res.Items[0].Detail)
 	}
 	if len(tc.ran()) != 0 {
 		t.Error("a dry run ran tccutil")
@@ -87,45 +88,56 @@ func TestResetAllDryRunNamesTheCommandAndRunsNothing(t *testing.T) {
 func TestResetAllRefusals(t *testing.T) {
 	preen := app("/Applications/Preen.app", "dev.koushamad.preen")
 	deep := app("/Applications/Utilities/Deep.app", "com.example.deep")
-	deep.Depth = 2
+	deep.Depth, deep.Offerable = 3, false
+	system := app("/System/Applications/Sys.app", "com.example.sys")
+	system.System = true
+	linked := app("/Applications/Linked.app", "com.example.linked")
+	linked.FromLink = true
+	badID := app("/Applications/Bad.app", "-com.example.bad")
+	shape := app("/Applications/Shape.app", "notanid")
 	for _, tc := range []struct {
 		name   string
-		key    string
+		path   string
 		extra  []apps.App
 		mutate func(ix *fakeIndex, o *ResetOptions)
 		reason string
 	}{
-		{"apple", "xSafari", nil, nil, WhyApple},
-		{"preen", "xPreen", []apps.App{preen}, nil, "preen"},
-		{"protected", "xAlpha", nil, func(_ *fakeIndex, o *ResetOptions) { o.Protected = func(string) bool { return true } }, ReasonProtected},
-		{"generic", "xAlpha", nil, func(_ *fakeIndex, o *ResetOptions) { o.Generic = func(string) bool { return true } }, ReasonGeneric},
-		{"not top level", "xDeep", []apps.App{deep}, nil, ReasonNotTopLevel},
-		{"another copy by id", "xAlpha", nil, func(ix *fakeIndex, _ *ResetOptions) {
+		{"apple", "/Applications/Safari.app", nil, nil, WhyApple},
+		{"preen", preen.Path, []apps.App{preen}, nil, "preen"},
+		{"protected", alphaPath, nil, func(_ *fakeIndex, o *ResetOptions) { o.Protected = func(string) bool { return true } }, ReasonProtected},
+		{"generic", alphaPath, nil, func(_ *fakeIndex, o *ResetOptions) { o.Generic = func(string) bool { return true } }, ReasonGeneric},
+		{"not offerable", deep.Path, []apps.App{deep}, nil, ReasonNotTopLevel},
+		{"system app", system.Path, []apps.App{system}, nil, ReasonNotTopLevel},
+		{"reached through a link", linked.Path, []apps.App{linked}, nil, ReasonNotTopLevel},
+		{"id starting with a dash", badID.Path, []apps.App{badID}, nil, ReasonBadID},
+		{"id of no shape", shape.Path, []apps.App{shape}, nil, ReasonBadID},
+		{"another copy by id", alphaPath, nil, func(ix *fakeIndex, _ *ResetOptions) {
 			ix.list = append(ix.list, app("/Volumes/X/Alpha.app", "com.example.alpha"))
 		}, ReasonSeveralCopies},
-		{"nested in another bundle", "xAlpha", nil, func(ix *fakeIndex, _ *ResetOptions) {
+		{"nested in another bundle", alphaPath, nil, func(ix *fakeIndex, _ *ResetOptions) {
 			ix.list = append(ix.list, app("/Applications/Gamma.app", "com.example.gamma", "com.example.alpha"))
 		}, ReasonSeveralCopies},
-		{"moved", "xAlpha", nil, func(ix *fakeIndex, _ *ResetOptions) {
-			for i := range ix.list {
-				if ix.list[i].Name == "Alpha" {
-					ix.list[i].Path = "/Applications/Elsewhere/Alpha.app"
-				}
-			}
-		}, ReasonChangedApp},
-		{"index incomplete", "xAlpha", nil, func(ix *fakeIndex, _ *ResetOptions) { ix.incomplete = []string{"/Applications"} }, ReasonIndexUnsure},
-		{"unknown key", "nope", nil, nil, ReasonNotInSnapshot},
+		{"nothing at the path", "/Applications/Elsewhere/Alpha.app", nil, nil, ReasonChangedApp},
+		{"the plan expected another id", alphaPath, nil, func(_ *fakeIndex, o *ResetOptions) { o.ExpectID = "com.example.other" }, ReasonChangedApp},
+		{"index incomplete", alphaPath, nil, func(ix *fakeIndex, _ *ResetOptions) { ix.incomplete = []string{"/Applications"} }, ReasonIndexUnsure},
+		{"relative path", "Applications/Alpha.app", nil, nil, ReasonBadPath},
+		{"path not clean", "/Applications/../Applications/Alpha.app", nil, nil, ReasonBadPath},
+		{"trailing slash", alphaPath + "/", nil, nil, ReasonBadPath},
+		{"empty path", "", nil, nil, ReasonBadPath},
+		{"both databases readable", alphaPath, nil, func(_ *fakeIndex, o *ResetOptions) {
+			o.Person, o.System = tccOK(PersonDB), tccOK(SystemDB)
+		}, ReasonDatabasesReadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snap, ix := allSnapshot(t, tc.extra...)
+			ix := allIndex(tc.extra...)
 			var c tccutil
 			c.install(t)
-			o := newOpts(ix)
+			o := allOpts(ix)
 			if tc.mutate != nil {
 				tc.mutate(ix, &o)
 			}
 			l := &permLog{}
-			res, err := ResetAllApp(context.Background(), l, snap.ID, tc.key, o)
+			res, err := ResetAllApp(context.Background(), l, tc.path, o)
 			if err != nil || res.State != ResetRefused || res.Reason != tc.reason {
 				t.Fatalf("%+v %v, want refused %s", res, err, tc.reason)
 			}
@@ -136,31 +148,62 @@ func TestResetAllRefusals(t *testing.T) {
 	}
 }
 
+// One readable database is enough for a reset of all only when the other one is
+// not: with exactly one unreadable it goes ahead.
+func TestResetAllNeedsOnlyOneUnreadableDatabase(t *testing.T) {
+	for name, set := range map[string]func(o *ResetOptions){
+		"person unreadable": func(o *ResetOptions) { o.Person = tccUnknown(PersonDB, ReasonNoAccess); o.System = tccOK(SystemDB) },
+		"system unreadable": func(o *ResetOptions) { o.System = tccUnknown(SystemDB, ReasonNoAccess); o.Person = tccOK(PersonDB) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var tc tccutil
+			tc.install(t)
+			o := allOpts(allIndex())
+			set(&o)
+			res, err := ResetAllApp(context.Background(), &permLog{}, alphaPath, o)
+			if err != nil || res.State != ResetDone || len(tc.ran()) != 1 {
+				t.Fatalf("%+v %v %v", res, err, tc.ran())
+			}
+		})
+	}
+}
+
+// A dry run asks the same questions, the databases included.
+func TestResetAllDryRunRefusesWhenTheDatabasesAreReadable(t *testing.T) {
+	o := allOpts(allIndex())
+	o.Person, o.System = tccOK(PersonDB), tccOK(SystemDB)
+	o.DryRun = true
+	res, err := ResetAllApp(context.Background(), nil, alphaPath, o)
+	if err != nil || res.State != ResetRefused || res.Reason != ReasonDatabasesReadable {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
 func TestResetAllIsNeverRunAsRoot(t *testing.T) {
-	snap, ix := allSnapshot(t)
+	ix := allIndex()
 	var tc tccutil
 	tc.install(t)
 	t.Cleanup(SetEffectiveUIDForTest(0))
-	res, _ := ResetAllApp(context.Background(), &permLog{}, snap.ID, "xAlpha", newOpts(ix))
+	res, _ := ResetAllApp(context.Background(), &permLog{}, alphaPath, allOpts(ix))
 	if res.Reason != ReasonRoot || len(tc.ran()) != 0 {
 		t.Errorf("%+v %v", res, tc.ran())
 	}
 }
 
 func TestResetAllLogAndFailures(t *testing.T) {
-	snap, ix := allSnapshot(t)
+	ix := allIndex()
 	var tc tccutil
 	tc.install(t)
 	// The asked line fails: nothing runs.
 	l := &permLog{failOn: map[records.PermissionState]bool{records.PermissionAsked: true}}
-	res, err := ResetAllApp(context.Background(), l, snap.ID, "xAlpha", newOpts(ix))
+	res, err := ResetAllApp(context.Background(), l, alphaPath, allOpts(ix))
 	if !errors.Is(err, ErrLog) || res.State != ResetFailed || len(tc.ran()) != 0 {
 		t.Fatalf("%+v %v %v", res, err, tc.ran())
 	}
 	// tccutil fails.
 	tc.exit, tc.err = 1, "No such bundle identifier\nmore"
 	l = &permLog{}
-	res, err = ResetAllApp(context.Background(), l, snap.ID, "xAlpha", newOpts(ix))
+	res, err = ResetAllApp(context.Background(), l, alphaPath, allOpts(ix))
 	if err != nil || res.State != ResetFailed || res.Items[0].Detail != "No such bundle identifier" || res.Items[0].Exit != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -168,7 +211,7 @@ func TestResetAllLogAndFailures(t *testing.T) {
 		t.Errorf("lines %s %+v", l.states(), l.lines[1])
 	}
 	// No log at all is refused unless it is a dry run.
-	if _, err := ResetAllApp(context.Background(), nil, snap.ID, "xAlpha", newOpts(ix)); err == nil {
+	if _, err := ResetAllApp(context.Background(), nil, alphaPath, allOpts(ix)); err == nil {
 		t.Error("no log accepted")
 	}
 }

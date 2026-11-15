@@ -63,3 +63,19 @@ func TestMonthsBeforeClamps(t *testing.T) {
 		}
 	}
 }
+
+func TestOfferedIsOfferableAndNotSystemAndNotLinked(t *testing.T) {
+	for _, tc := range []struct {
+		a    App
+		want bool
+	}{
+		{App{Offerable: true}, true},
+		{App{}, false},
+		{App{Offerable: true, System: true}, false},
+		{App{Offerable: true, FromLink: true}, false},
+	} {
+		if got := tc.a.Offered(); got != tc.want {
+			t.Errorf("%+v: %v", tc.a, got)
+		}
+	}
+}

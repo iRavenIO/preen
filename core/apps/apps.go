@@ -119,6 +119,11 @@ type App struct {
 	Notes []string
 }
 
+// Offered says whether the scanner offers the app as an item: it may be offered,
+// is not Apple's system app and was not reached through a link. It is the one
+// rule for that, shared by the scanner and by a reset made by bundle path.
+func (a App) Offered() bool { return a.Offerable && !a.System && !a.FromLink }
+
 // Identity is fsx.Identity, repeated so that users of the index need not
 // import fsx for it.
 type Identity = fsx.Identity

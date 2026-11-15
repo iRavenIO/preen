@@ -392,6 +392,28 @@ For an uninstall: when the app's rows could be read, one `tccutil reset <Service
 found. When the source was `unknown` for that app, one `tccutil reset All <id>`, still scoped to
 the one id, and the confirmation says "all permissions macOS holds for <id>" (open point 5).
 
+What is built for that reset (`perms.ResetAllApp`):
+
+- It takes the bundle path of the app, not a snapshot key. The path is only a lookup key. The
+  installed apps are read again and must be complete. The path must be clean and absolute and
+  match exactly one app, and that app must be one the scanner offers (`apps.App.Offered`).
+  The id given to `tccutil` is the id of that fresh read. The plan's id is compared with it, and a
+  difference is refused (`changed`, `changed-app` in the executor). No other installed app may
+  list the id as its own or as a nested id.
+- It keeps every id refusal of 6.1 and refuses as root.
+- It reads both privacy databases itself. When both can be read it refuses with
+  `databases-readable`: the precise reset per service is used, because it resets and checks only
+  what the app holds. When Full Disk Access was granted between the plan and the run, the
+  executor takes a fresh permissions snapshot and resets the services the app holds now, one by
+  one. That is a subset of what the person confirmed.
+- When it runs, the read back is not possible, so the line and the result say `verified=unknown`.
+- It resets the main id only. The result and the settings report say that permissions of its
+  helpers may remain, and point to Privacy and Security.
+- A plan built by an engine that cannot read permissions at all plans no reset and lists
+  Privacy and Security as left for the person.
+- A dry run asks `perms` with `DryRun`, which only reads, and reports its answer, including its
+  refusals.
+
 ### 6.2 Order in an uninstall
 
 The brief says permissions are removed after the app's files are gone. `tccutil` cannot reset a

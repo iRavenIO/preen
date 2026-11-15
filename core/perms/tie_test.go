@@ -42,7 +42,7 @@ func (f *fakeIndex) Incomplete() []string { return f.incomplete }
 
 func app(path, id string, nested ...string) apps.App {
 	name := path[strings.LastIndex(path, "/")+1:]
-	return apps.App{Path: path, Name: strings.TrimSuffix(name, ".app"), BundleID: id, NestedIDs: nested}
+	return apps.App{Path: path, Name: strings.TrimSuffix(name, ".app"), BundleID: id, NestedIDs: nested, Depth: 1, Offerable: true}
 }
 
 func testIndex() *fakeIndex {

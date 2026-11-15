@@ -398,9 +398,8 @@ func TestSettingsOfTheAppGoIntoThePlan(t *testing.T) {
 // reason, never an empty list that reads as "nothing to reset".
 func TestUnreadablePermissionsAreNotListedAsNone(t *testing.T) {
 	for name, set := range map[string]func(q *quitEnv){
-		"error":        func(q *quitEnv) { q.factsErr = errors.New("no Full Disk Access") },
-		"missing seam": func(q *quitEnv) { q.p.d.Settings = nil },
-		"unreadable":   func(q *quitEnv) { q.facts = SettingsFacts{Unreadable: true, Why: "no access"} },
+		"error":      func(q *quitEnv) { q.factsErr = errors.New("no Full Disk Access") },
+		"unreadable": func(q *quitEnv) { q.facts = SettingsFacts{Unreadable: true, Why: "no access"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			q := newQuitEnv(t)
@@ -411,6 +410,23 @@ func TestUnreadablePermissionsAreNotListedAsNone(t *testing.T) {
 				t.Errorf("%+v", pl.Settings)
 			}
 		})
+	}
+}
+
+// A plan that has no Settings seam never resets anything: no ResetAll, no
+// Reset, and one Left entry that points to Privacy and Security.
+func TestAMissingSettingsSeamPlansNoReset(t *testing.T) {
+	q := newQuitEnv(t)
+	q.bundle("b1", "k1", "com.acme.foo")
+	q.p.d.Settings = nil
+	pl := q.mustRequest(nil, []string{"k1"}, "b1")
+	if len(pl.Settings) != 1 {
+		t.Fatalf("%+v", pl.Settings)
+	}
+	s := pl.Settings[0]
+	if s.ResetAll || len(s.Reset) != 0 || s.Why == "" ||
+		!reflect.DeepEqual(s.Left, []LeftEntry{{Plain: "Privacy and Security", Pane: perms.PanePrivacy}}) {
+		t.Errorf("%+v", s)
 	}
 }
 

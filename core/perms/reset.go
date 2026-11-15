@@ -58,6 +58,9 @@ type ResetOptions struct {
 	// Plan names the plan of an uninstall the reset belongs to, for the lines of
 	// the log. A reset of an app that stays has none.
 	Plan string
+	// ExpectID, when set, is the bundle id the caller planned for the app. A
+	// reset of all (ResetAllApp) refuses when the app at the path has another.
+	ExpectID string
 	// Index reads the installed apps again for the second look.
 	Index func(ctx context.Context) (AppIndex, error)
 	// Person and System read the two privacy databases for the read back.

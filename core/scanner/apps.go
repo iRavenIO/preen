@@ -457,7 +457,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		if err := r.ctx.Err(); err != nil {
 			return err
 		}
-		if !a.Offerable || a.System || a.FromLink {
+		if !a.Offered() {
 			continue
 		}
 		parent, name := filepath.Dir(a.Path), filepath.Base(a.Path)
