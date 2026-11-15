@@ -1,0 +1,55 @@
+Looking at the whole Mac, step by step. Nothing is removed.
+Cleanup:          ready 20.5 kB in 3 items
+Developer:        skipped
+Virtual Machines: nothing found
+AI Models:        worth a look 8.2 kB in 1 item
+Applications:     1 app installed; 1 app not opened for six months (50.0 MB)
+Memory:           skipped
+Startup:          5 items, 5 on; 4 broken, 3 can be removed here
+
+Ready to clean: 20.5 kB can be freed now, in 3 items
+  Cleanup           20.5 kB in 3 items
+  Developer: skipped, so it is not in these figures
+
+Worth a look: 8.2 kB in 1 item
+  Hugging Face [hugging-face]  8.2 kB in 1 item  to the Trash, each needs a yes
+
+Apps you may not need: 1 app not opened for 6 months, 50.0 MB
+  Foo                             50.0 MB  last opened DATE
+
+Leftovers of removed apps: none
+
+Memory: not looked at (skipped)
+
+Startup: 4 broken startup items
+  com.apple.brokenthing
+    why: its program is missing
+    program: /usr/local/bin/missing3
+    cannot be removed here: Preen leaves it alone: it belongs to macOS or an Apple app
+  com.example.gone1
+    why: its program is missing
+    program: /usr/local/bin/missing1
+    you can remove it: preen startup remove --apply -- com.example.gone1
+  com.example.gone2
+    why: its program is missing
+    program: /usr/local/bin/missing2
+    you can remove it: preen startup remove --apply -- com.example.gone2
+  com.example.zsecret
+    why: its program is missing
+    program: /usr/local/bin/missing4
+    you can remove it: preen startup remove --apply -- com.example.zsecret
+  Removed here: 3. Removed by an administrator: 0. Listed only: 1.
+
+Notes
+  ollama was not found, so nothing of it is listed  (ai.ollama.models)
+
+Free space: 100.0 GB, 120.0 GB including purgeable
+
+To clean what is ready:      preen clean all --apply    (without --apply it is a dry run)
+                             It scans again, so its totals may differ a little from these.
+To remove a broken item:     preen startup remove --apply -- com.example.gone1
+To remove a broken item:     preen startup remove --apply -- com.example.gone2
+To remove a broken item:     preen startup remove --apply -- com.example.zsecret
+To look at an unused app:    preen scan applications
+To quit a heavy app:         preen memory quit <name>
+To act on a broken item:     preen startup

@@ -1,0 +1,560 @@
+{
+  "session": "XX",
+  "steps": [
+    {
+      "id": "cleanup",
+      "title": "Cleanup",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "storage": {
+          "ready": {
+            "items": 3,
+            "size": 20480
+          },
+          "look": {
+            "items": 0,
+            "size": 0
+          },
+          "blocked": {
+            "items": 0,
+            "size": 0
+          },
+          "unreadable": {
+            "items": 0,
+            "size": 0
+          },
+          "unremovable": {
+            "items": 0,
+            "size": 0
+          },
+          "no_access_groups": 0
+        }
+      }
+    },
+    {
+      "id": "developer",
+      "title": "Developer",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "storage": {
+          "ready": {
+            "items": 1,
+            "size": 8192
+          },
+          "look": {
+            "items": 0,
+            "size": 0
+          },
+          "blocked": {
+            "items": 0,
+            "size": 0
+          },
+          "unreadable": {
+            "items": 0,
+            "size": 0
+          },
+          "unremovable": {
+            "items": 0,
+            "size": 0
+          },
+          "no_access_groups": 0
+        }
+      }
+    },
+    {
+      "id": "virtual-machines",
+      "title": "Virtual Machines",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "storage": {
+          "ready": {
+            "items": 0,
+            "size": 0
+          },
+          "look": {
+            "items": 0,
+            "size": 0
+          },
+          "blocked": {
+            "items": 0,
+            "size": 0
+          },
+          "unreadable": {
+            "items": 0,
+            "size": 0
+          },
+          "unremovable": {
+            "items": 0,
+            "size": 0
+          },
+          "no_access_groups": 0
+        }
+      }
+    },
+    {
+      "id": "ai-models",
+      "title": "AI Models",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "storage": {
+          "ready": {
+            "items": 0,
+            "size": 0
+          },
+          "look": {
+            "items": 1,
+            "size": 8192
+          },
+          "blocked": {
+            "items": 0,
+            "size": 0
+          },
+          "unreadable": {
+            "items": 0,
+            "size": 0
+          },
+          "unremovable": {
+            "items": 0,
+            "size": 0
+          },
+          "no_access_groups": 0
+        }
+      }
+    },
+    {
+      "id": "applications",
+      "title": "Applications",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "apps": {
+          "installed": 1,
+          "unused": {
+            "items": 1,
+            "size": 50016256
+          },
+          "no_date": 0,
+          "leftovers": {
+            "items": 0,
+            "size": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "memory",
+      "title": "Memory",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "memory": {
+          "pressure": "normal",
+          "estimate": 0,
+          "apps": 0,
+          "unread": 3
+        }
+      }
+    },
+    {
+      "id": "startup",
+      "title": "Startup",
+      "state": "done",
+      "started": "TIME",
+      "ended": "TIME",
+      "figures": {
+        "startup": {
+          "rows": 5,
+          "on": 5,
+          "broken": 4,
+          "actionable": 3,
+          "removable": 3
+        }
+      }
+    }
+  ],
+  "summary": {
+    "at": "TIME",
+    "rules": {
+      "unused_months": 6,
+      "unused_min_size": 50000000,
+      "apps_shown": 10,
+      "memory_min_share": 0.1,
+      "memory_heavy_share": 0.2,
+      "memory_shown": 5,
+      "startup_shown": 5
+    },
+    "steps": [
+      {
+        "id": "cleanup",
+        "state": "done",
+        "figures": {
+          "storage": {
+            "ready": {
+              "items": 3,
+              "size": 20480
+            },
+            "look": {
+              "items": 0,
+              "size": 0
+            },
+            "blocked": {
+              "items": 0,
+              "size": 0
+            },
+            "unreadable": {
+              "items": 0,
+              "size": 0
+            },
+            "unremovable": {
+              "items": 0,
+              "size": 0
+            },
+            "no_access_groups": 0
+          }
+        }
+      },
+      {
+        "id": "developer",
+        "state": "done",
+        "figures": {
+          "storage": {
+            "ready": {
+              "items": 1,
+              "size": 8192
+            },
+            "look": {
+              "items": 0,
+              "size": 0
+            },
+            "blocked": {
+              "items": 0,
+              "size": 0
+            },
+            "unreadable": {
+              "items": 0,
+              "size": 0
+            },
+            "unremovable": {
+              "items": 0,
+              "size": 0
+            },
+            "no_access_groups": 0
+          }
+        }
+      },
+      {
+        "id": "virtual-machines",
+        "state": "done",
+        "figures": {
+          "storage": {
+            "ready": {
+              "items": 0,
+              "size": 0
+            },
+            "look": {
+              "items": 0,
+              "size": 0
+            },
+            "blocked": {
+              "items": 0,
+              "size": 0
+            },
+            "unreadable": {
+              "items": 0,
+              "size": 0
+            },
+            "unremovable": {
+              "items": 0,
+              "size": 0
+            },
+            "no_access_groups": 0
+          }
+        }
+      },
+      {
+        "id": "ai-models",
+        "state": "done",
+        "figures": {
+          "storage": {
+            "ready": {
+              "items": 0,
+              "size": 0
+            },
+            "look": {
+              "items": 1,
+              "size": 8192
+            },
+            "blocked": {
+              "items": 0,
+              "size": 0
+            },
+            "unreadable": {
+              "items": 0,
+              "size": 0
+            },
+            "unremovable": {
+              "items": 0,
+              "size": 0
+            },
+            "no_access_groups": 0
+          }
+        }
+      },
+      {
+        "id": "applications",
+        "state": "done",
+        "figures": {
+          "apps": {
+            "installed": 1,
+            "unused": {
+              "items": 1,
+              "size": 50016256
+            },
+            "no_date": 0,
+            "leftovers": {
+              "items": 0,
+              "size": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "memory",
+        "state": "done",
+        "figures": {
+          "memory": {
+            "pressure": "normal",
+            "estimate": 0,
+            "apps": 0,
+            "unread": 3
+          }
+        }
+      },
+      {
+        "id": "startup",
+        "state": "done",
+        "figures": {
+          "startup": {
+            "rows": 5,
+            "on": 5,
+            "broken": 4,
+            "actionable": 3,
+            "removable": 3
+          }
+        }
+      }
+    ],
+    "storage": {
+      "ready": {
+        "items": 4,
+        "size": 28672,
+        "about": false,
+        "modules": [
+          {
+            "module": "cleanup",
+            "items": 3,
+            "size": 20480
+          },
+          {
+            "module": "developer",
+            "items": 1,
+            "size": 8192
+          }
+        ]
+      },
+      "look": {
+        "items": 1,
+        "size": 8192,
+        "about": false,
+        "groups": [
+          {
+            "group": "hugging-face",
+            "module": "ai-models",
+            "risk": "never-auto",
+            "remove": "trash",
+            "to_trash": true,
+            "items": 1,
+            "size": 8192
+          }
+        ]
+      },
+      "blocked": {
+        "items": 0,
+        "size": 0,
+        "by": [],
+        "unknown_items": 0,
+        "unknown_size": 0
+      },
+      "unreadable": {
+        "items": 0,
+        "size": 0
+      },
+      "unremovable": {
+        "items": 0,
+        "size": 0
+      },
+      "no_access": [],
+      "modules": [
+        {
+          "module": "cleanup",
+          "state": "done"
+        },
+        {
+          "module": "developer",
+          "state": "done"
+        },
+        {
+          "module": "virtual-machines",
+          "state": "done"
+        },
+        {
+          "module": "ai-models",
+          "state": "done"
+        }
+      ]
+    },
+    "apps": {
+      "state": "done",
+      "installed": 1,
+      "unused": [
+        {
+          "app_key": "X",
+          "name": "Foo",
+          "bundle_id": "com.foo.app",
+          "size": 50016256,
+          "last_opened": "TIME",
+          "via_finder": false
+        }
+      ],
+      "unused_count": 1,
+      "unused_size": 50016256,
+      "no_date_count": 0,
+      "leftovers": {
+        "items": 0,
+        "size": 0
+      }
+    },
+    "memory": {
+      "state": "done",
+      "snapshot": "X",
+      "pressure": "normal",
+      "installed": 17179869184,
+      "used": 9830400000,
+      "cached": 4096000000,
+      "swap_used": 1073741824,
+      "fine": false,
+      "apps": [],
+      "over": 0,
+      "estimate": 0,
+      "unread": 3
+    },
+    "startup": {
+      "state": "done",
+      "snapshot": "X",
+      "rows": 5,
+      "on": 5,
+      "broken": [
+        {
+          "row": "r1",
+          "label": "com.apple.brokenthing",
+          "kind": "agent",
+          "scope": "user",
+          "program": "/usr/local/bin/missing3",
+          "broken_why": "its program is missing",
+          "change": "you",
+          "why_not": "apple",
+          "outcome": "cannot-remove",
+          "ticked": false,
+          "cannot_why": "Preen leaves it alone: it belongs to macOS or an Apple app"
+        },
+        {
+          "row": "r3",
+          "label": "com.example.gone1",
+          "kind": "agent",
+          "scope": "user",
+          "program": "/usr/local/bin/missing1",
+          "broken_why": "its program is missing",
+          "change": "you",
+          "outcome": "removable",
+          "snapshot": "X",
+          "ticked": true
+        },
+        {
+          "row": "r4",
+          "label": "com.example.gone2",
+          "kind": "agent",
+          "scope": "user",
+          "program": "/usr/local/bin/missing2",
+          "broken_why": "its program is missing",
+          "change": "you",
+          "outcome": "removable",
+          "snapshot": "X",
+          "ticked": true
+        },
+        {
+          "row": "r5",
+          "label": "com.example.zsecret",
+          "kind": "agent",
+          "scope": "user",
+          "program": "/usr/local/bin/missing4",
+          "broken_why": "its program is missing",
+          "change": "you",
+          "outcome": "removable",
+          "snapshot": "X",
+          "ticked": true
+        }
+      ],
+      "broken_count": 4,
+      "broken_actionable": 3,
+      "removable_count": 3,
+      "needs_admin_count": 0,
+      "cannot_count": 1
+    }
+  },
+  "free_space": {
+    "raw_bytes": 100000000000,
+    "with_purgeable_bytes": 120000000000
+  },
+  "notes": [
+    {
+      "rule": "project-build-folders",
+      "path": "",
+      "reason": "no-roots",
+      "detail": "no folder was named to search; add one with preen roots add"
+    },
+    {
+      "rule": "ai.ollama.models",
+      "path": "/Applications/Ollama.app/Contents/Resources/ollama",
+      "reason": "tool-missing",
+      "detail": "owner: no usable binary for tool \"ollama\" (/Applications/Ollama.app/Contents/Resources/ollama: not found; /opt/homebrew/bin/ollama: not found; /usr/local/bin/ollama: not found)"
+    },
+    {
+      "rule": "developer.simulators.available",
+      "path": "/usr/bin/xcrun",
+      "reason": "tool-missing",
+      "detail": "owner: no usable binary for tool \"xcrun\" (/usr/bin/xcrun: not found)"
+    },
+    {
+      "rule": "developer.simulators.runtimes",
+      "path": "/usr/bin/xcrun",
+      "reason": "tool-missing",
+      "detail": "owner: no usable binary for tool \"xcrun\" (/usr/bin/xcrun: not found)"
+    },
+    {
+      "rule": "developer.simulators.unavailable",
+      "path": "/usr/bin/xcrun",
+      "reason": "tool-missing",
+      "detail": "owner: no usable binary for tool \"xcrun\" (/usr/bin/xcrun: not found)"
+    }
+  ]
+}
