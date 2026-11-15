@@ -61,15 +61,11 @@ public enum AppEntry: Identifiable, Equatable, Sendable {
 }
 
 public enum AppList {
-    /// The date text of the engine, as RFC 3339.
+    /// The date text of the engine, as RFC 3339. The two formatters are made
+    /// once, and a text already read is not read again.
     public static func date(_ iso: String?) -> Date? {
         guard let iso, !iso.isEmpty else { return nil }
-        let a = ISO8601DateFormatter()
-        a.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = a.date(from: iso) { return d }
-        let b = ISO8601DateFormatter()
-        b.formatOptions = [.withInternetDateTime]
-        return b.date(from: iso)
+        return DateParser.shared.parse(iso)
     }
 
     public static func isLeftover(_ item: ItemBody) -> Bool {
@@ -130,7 +126,11 @@ public enum AppList {
     /// Unused filter lists the bundles the engine marked `unused`. `now` is no
     /// longer read: the six-month rule lives in the engine, in one place.
     public static func entries(items: [ItemBody], filter: AppFilter, sort: AppSort, now: Date = Date()) -> [AppEntry] {
-        let (rows, _) = apps(from: items)
+        entries(rows: apps(from: items).rows, items: items, filter: filter, sort: sort)
+    }
+
+    /// The same, from the rows already made from the items.
+    static func entries(rows: [AppRow], items: [ItemBody], filter: AppFilter, sort: AppSort) -> [AppEntry] {
         var out: [AppEntry] = []
         if filter != .leftovers {
             let shown = filter == .unused ? rows.filter(\.unused) : rows
@@ -187,5 +187,36 @@ public enum AppList {
             if an.localizedStandardCompare(bn) != .orderedSame { return compareNames(an, bn) }
             return a.path < b.path
         }
+    }
+}
+
+/// Reads the engine's dates. One pair of formatters for the whole app, behind a
+/// lock, and a bounded cache of the texts already read.
+final class DateParser: @unchecked Sendable {
+    static let shared = DateParser()
+    private let lock = NSLock()
+    private let fractional: ISO8601DateFormatter
+    private let plain: ISO8601DateFormatter
+    private var cache: [String: Date] = [:]
+    private var misses: Set<String> = []
+    /// How many times a text was really read (not found in the cache). For tests.
+    private(set) var reads = 0
+
+    private init() {
+        fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+    }
+
+    func parse(_ iso: String) -> Date? {
+        lock.lock(); defer { lock.unlock() }
+        if let d = cache[iso] { return d }
+        if misses.contains(iso) { return nil }
+        reads += 1
+        if cache.count > 100_000 { cache.removeAll(); misses.removeAll() }
+        if let d = fractional.date(from: iso) ?? plain.date(from: iso) { cache[iso] = d; return d }
+        misses.insert(iso)
+        return nil
     }
 }

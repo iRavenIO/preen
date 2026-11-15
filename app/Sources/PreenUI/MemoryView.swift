@@ -227,7 +227,7 @@ struct MemoryRowView: View {
                     fallback: AppIcon.isBundle(row.id) ? CategorySymbol.memoryApp : CategorySymbol.memoryProcess)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Gap.s) {
-                    Text(row.name).font(Typo.rowTitle)
+                    Text(row.name.shownName).font(Typo.rowTitle)
                         .foregroundStyle(Palette.text).lineLimit(1)
                     if heavy {
                         StatusChip(text: "Heavy", symbol: "exclamationmark.triangle.fill", tint: Palette.warn)
@@ -247,7 +247,7 @@ struct MemoryRowView: View {
             trailing.frame(width: 190, alignment: .trailing)
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
-        .rowCard(tint: heavy ? Palette.warn.opacity(0.08) : nil)
+        .rowCard(tint: heavy ? Palette.warn.opacity(0.08) : nil, interactive: false)
         .accessibilityElement(children: .contain)
     }
 
@@ -385,12 +385,12 @@ struct MemoryDialog: View {
     var body: some View {
         DialogOverlay(width: 520) {
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(isForce ? MemoryText.forceTitle(row.name) : MemoryText.quitTitle(row.name))
+                Text(isForce ? MemoryText.forceTitle(row.name.shownName) : MemoryText.quitTitle(row.name.shownName))
                     .font(Typo.dialogTitle).foregroundStyle(Palette.text)
                 HStack(alignment: .center, spacing: Gap.m) {
                     AppIcon(path: row.id, name: row.name, size: Metrics.appIcon)
                     VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text(row.name).font(Typo.heading).foregroundStyle(Palette.text)
+                        Text(row.name.shownName).font(Typo.heading).foregroundStyle(Palette.text)
                         Text(MemoryText.size(row.footprint)).font(Typo.figure).foregroundStyle(Palette.text)
                     }
                     Spacer(minLength: 0)
@@ -404,6 +404,7 @@ struct MemoryDialog: View {
                     Spacer()
                     Button("Cancel") { model.cancelDialog() }
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
                     Button { Task { await model.confirmDialog() } } label: { Text(isForce ? "Force Quit" : "Quit") }
                         .buttonStyle(PillButtonStyle())
                         .disabled(!model.canConfirm)

@@ -263,7 +263,7 @@ public enum StartupText {
     /// Control characters and line breaks in a name from a file are shown as
     /// a plain space, so a name cannot break up the screen.
     public static func visible(_ s: String) -> String {
-        String(String.UnicodeScalarView(s.unicodeScalars.map { $0.value < 32 || $0.value == 127 ? " " : $0 }))
+        DisplayText.safe(String(String.UnicodeScalarView(s.unicodeScalars.map { $0.value < 32 || $0.value == 127 ? " " : $0 })))
     }
 
     /// The first letter in capitals, for a line of the engine that starts a sentence.

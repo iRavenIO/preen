@@ -139,11 +139,11 @@ struct DoneView: View {
                     ForEach(Array(g.items.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
                         VStack(alignment: .leading, spacing: Gap.xxs) {
                             HStack {
-                                Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                                Text((o.label.isEmpty ? Format.name(o.path) : o.label).shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                                 Spacer()
                                 if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
                             }
-                            Text(o.path).font(Typo.path).foregroundStyle(Palette.secondary)
+                            Text(o.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                                 .lineLimit(1).truncationMode(.middle)
                             if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier(for: g.state)) }
                         }
@@ -198,11 +198,11 @@ struct DoneView: View {
                     ForEach(Array(list.prefix(Metrics.maxListedOutcomes))) { r in
                         VStack(alignment: .leading, spacing: Gap.xxs) {
                             HStack {
-                                Text(r.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                                Text(r.name.shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                                 Spacer()
                                 if r.bytes > 0 { Text(Format.size(r.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
                             }
-                            Text(r.path).font(Typo.path).foregroundStyle(Palette.secondary)
+                            Text(r.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                                 .lineLimit(1).truncationMode(.middle)
                             ReasonLine(text: r.text, tier: .caution)
                         }

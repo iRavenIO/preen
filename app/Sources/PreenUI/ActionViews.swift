@@ -41,7 +41,7 @@ struct AskSwitchRow: View {
     let set: (Bool) -> Void
 
     private var name: String {
-        !item.label.isEmpty ? item.label : item.title.isEmpty ? Format.name(item.path) : item.title
+        (!item.label.isEmpty ? item.label : item.title.isEmpty ? Format.name(item.path) : item.title).shownName
     }
 
     var body: some View {
@@ -49,8 +49,8 @@ struct AskSwitchRow: View {
             if AppIcon.isBundle(item.path) { AppIcon(path: item.path, name: name, size: Metrics.appIcon) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(Typo.rowTitle).foregroundStyle(Palette.text).lineLimit(1)
-                Text(item.path).font(Typo.path).foregroundStyle(Palette.tertiary)
-                    .lineLimit(1).truncationMode(.middle).help(item.path)
+                Text(item.path.shownPath).font(Typo.path).foregroundStyle(Palette.tertiary)
+                    .lineLimit(1).truncationMode(.middle).help(item.path.shownPath)
                 if let c = item.commandLine {
                     Text(item.tool.isEmpty ? "Runs \(CommandText.unnamedTool): " + c : "Runs: " + c).font(Typo.path)
                         .foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)

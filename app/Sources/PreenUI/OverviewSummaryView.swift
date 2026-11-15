@@ -182,6 +182,7 @@ struct OverviewCardView: View {
                     .disabled(!tick.enabled)
                     .accessibilityLabel(card.kind == .ready ? "Select everything that is ready to clean" : "Select the startup items that can be removed here")
                     .accessibilityValue(tick.state == .on ? "All selected" : tick.state == .mixed ? "Some selected" : "None selected")
+                    .help(card.kind == .ready ? "Select everything that is ready to clean" : "Select the startup items that can be removed here")
                     .recordFrame("overview-tick:\(card.kind.rawValue)")
             }
             CategoryTile(OverviewCardStyle.style(card.kind), size: TileSide.row)
@@ -269,12 +270,14 @@ struct OverviewStartupRowView: View {
     let model: OverviewModel
     let row: OverviewStartupRow
     var enabled = true
+    @Environment(\.clickCount) private var clickCount
 
     var body: some View {
         if row.removable {
-            Button { model.toggleStartupRow(row.id) } label: {
+            // The whole row is one button; the second click of a double click is ignored.
+            Button { if clickCount() <= 1 { model.toggleStartupRow(row.id) } } label: {
                 content(tick: TickBox(state: row.ticked ? .on : .off, enabled: enabled)
-                    .recordFrame("overview-startup-tick:\(row.id)"))
+                    .recordFrame("overview-startup-tick:\(row.id)"), interactive: true)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
@@ -285,18 +288,18 @@ struct OverviewStartupRowView: View {
             .recordFrame("overview-startup-row:\(row.id)")
         } else {
             content(tick: Image(systemName: "lock.fill").font(Typo.icon(.m, .regular)).foregroundStyle(Palette.secondary)
-                .frame(width: TickBox.target, height: TickBox.target).accessibilityHidden(true))
+                .frame(width: TickBox.target, height: TickBox.target).accessibilityHidden(true), interactive: false)
                 .accessibilityElement(children: .contain)
                 .recordFrame("overview-startup-row:\(row.id)")
         }
     }
 
-    private func content<T: View>(tick: T) -> some View {
+    private func content<T: View>(tick: T, interactive: Bool) -> some View {
         HStack(alignment: .top, spacing: Gap.sm) {
             tick
             VStack(alignment: .leading, spacing: Gap.xs) {
-                Text(row.name).font(Typo.rowTitle).foregroundStyle(Palette.text)
-                Text(row.program).font(Typo.path).foregroundStyle(Palette.secondary)
+                Text(row.name.shownName).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                Text(row.program.shownPath).font(Typo.path).foregroundStyle(Palette.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 ReasonLine(text: row.why, tier: .failed)
                 detail
@@ -305,7 +308,7 @@ struct OverviewStartupRowView: View {
         }
         .padding(.horizontal, Gap.s).padding(.vertical, Gap.cozy)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .rowCard(tint: Palette.warn.opacity(0.06))
+        .rowCard(tint: Palette.warn.opacity(0.06), interactive: interactive)
     }
 
     @ViewBuilder private var detail: some View {

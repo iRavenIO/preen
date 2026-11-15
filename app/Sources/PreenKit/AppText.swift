@@ -277,14 +277,7 @@ public enum AppText {
     }
 
     /// Text read from disk made safe to show: a control character, a
-    /// bidirectional override or isolate and a zero-width character become a
-    /// question mark.
-    public static func visible(_ s: String) -> String {
-        String(String.UnicodeScalarView(s.unicodeScalars.map { u in
-            switch u.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator: "?"
-            default: u
-            }
-        }))
-    }
+    /// bidirectional override or isolate and a zero-width space become a
+    /// question mark. The joiners of Persian and of emoji stay.
+    public static func visible(_ s: String) -> String { DisplayText.safe(s) }
 }

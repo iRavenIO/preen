@@ -85,7 +85,7 @@ extension View {
     func tile() -> some View { modifier(TileBackground()) }
     /// A list row: a soft card that lights up under the pointer. `tint` marks
     /// a row that needs a look, such as a heavy or a broken one.
-    func rowCard(tint: Color? = nil) -> some View { modifier(RowCard(tint: tint)) }
+    func rowCard(tint: Color? = nil, interactive: Bool = true) -> some View { modifier(RowCard(tint: tint, interactive: interactive)) }
     /// A tile or row coming in: it rises a little and fades in, one after the
     /// other by `index`. It stands at once in pictures and under Reduce Motion
     /// (which only fades).
@@ -94,20 +94,84 @@ extension View {
 
 struct RowCard: ViewModifier {
     var tint: Color?
+    /// A row that takes a click lights up under the pointer. A row that takes
+    /// none (a step, a memory reading) does not, so the light never promises a click.
+    var interactive = true
     @State private var hover = false
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+        let lit = hover && interactive
         content
             .background {
                 ZStack {
                     shape.fill(Palette.row)
                     if let tint { shape.fill(tint) }
-                    shape.fill(Palette.rowHover).opacity(hover ? 1 : 0)
+                    shape.fill(Palette.rowHover).opacity(lit ? 1 : 0)
                 }
             }
-            .overlay(shape.strokeBorder(hover ? Palette.rowHoverStroke : Palette.hairline, lineWidth: 1))
+            .overlay(shape.strokeBorder(lit ? Palette.rowHoverStroke : Palette.hairline, lineWidth: 1))
             .onHover { hover = $0 }
             .motion(.hover, value: hover)
+    }
+}
+
+// MARK: Clicks on rows
+
+private struct ClickCountKey: EnvironmentKey {
+    /// How many clicks the click being handled is part of: the application's
+    /// current event says it. A test that sends events straight to a window
+    /// replaces it.
+    static let defaultValue: @MainActor @Sendable () -> Int = { NSApp.currentEvent?.clickCount ?? 1 }
+}
+
+extension EnvironmentValues {
+    var clickCount: @MainActor @Sendable () -> Int {
+        get { self[ClickCountKey.self] }
+        set { self[ClickCountKey.self] = newValue }
+    }
+}
+
+/// A click anywhere on the row does `action`, as its hover promises. The
+/// second click of a double click is ignored, so a double click never undoes
+/// itself. A button inside the row keeps its own click.
+struct RowTap: ViewModifier {
+    var enabled = true
+    let action: () -> Void
+    @Environment(\.clickCount) private var clickCount
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard enabled, clickCount() <= 1 else { return }
+                action()
+            }
+    }
+}
+
+extension View {
+    func rowTap(enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
+        modifier(RowTap(enabled: enabled, action: action))
+    }
+}
+
+/// The tick of a row: one button, the whole square takes the click, and the
+/// second click of a double click is ignored. It says what it does in a
+/// tooltip, as it has no words of its own.
+struct TickButton: View {
+    var state: TickState
+    var enabled = true
+    var label: String
+    var value: String
+    var action: () -> Void
+    @Environment(\.clickCount) private var clickCount
+
+    var body: some View {
+        Button { if clickCount() <= 1 { action() } } label: { TickBox(state: state, enabled: enabled) }
+            .buttonStyle(PressableStyle()).disabled(!enabled)
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
+            .help(label)
     }
 }
 
@@ -144,6 +208,22 @@ extension AnyTransition {
     }
 }
 
+/// Puts the keyboard on the safe answer of a dialog when it opens, so the
+/// focus moves into the dialog and Space answers Cancel, never the removal.
+struct DialogFirstFocus: ViewModifier {
+    @FocusState private var focused: Bool
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .onAppear { DispatchQueue.main.async { focused = true } }
+    }
+}
+
+extension View {
+    /// For the Cancel (or Back, or Close) button of a dialog.
+    func dialogFirstFocus() -> some View { modifier(DialogFirstFocus()) }
+}
+
 // MARK: Buttons
 
 /// The four kinds of button. Primary: the one action of a screen. Secondary:
@@ -156,6 +236,7 @@ struct StyledButton: View {
     let kind: ButtonKind
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
+    @Environment(\.forceFocusRing) private var forced
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
@@ -205,7 +286,7 @@ struct StyledButton: View {
                 }
             }
             .overlay(Capsule().strokeBorder(stroke, lineWidth: 1))
-            .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).padding(-3).opacity(focused && enabled ? 1 : 0))
+            .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).padding(-3).opacity((focused || forced) && enabled ? 1 : 0))
             .shadow(color: kind == .primary && enabled ? Palette.pink.opacity(hover ? 0.38 : 0.22) : .clear,
                     radius: hover ? 14 : 9, y: 3)
             .contentShape(Capsule())
@@ -273,26 +354,50 @@ struct ChipChoice: View {
     let title: String
     let chosen: Bool
     let action: () -> Void
+
+    var body: some View {
+        // The padding and the pill are in the style: the whole pill takes the click.
+        Button(action: action) { Text(title) }
+            .buttonStyle(ChipChoiceStyle(chosen: chosen))
+            .focusEffectDisabled()
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// The look of a `ChipChoice`: its pill, its hover, its press and its keyboard
+/// focus ring. The ring is drawn here, inside the style, where the button's
+/// focus is known; the system's own ring is switched off on the button.
+struct ChipChoiceStyle: ButtonStyle {
+    var chosen: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        ChipChoiceBody(configuration: configuration, chosen: chosen)
+    }
+}
+
+private struct ChipChoiceBody: View {
+    let configuration: ButtonStyleConfiguration
+    let chosen: Bool
     @Environment(\.isFocused) private var focused
+    @Environment(\.forceFocusRing) private var forced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
     var body: some View {
-        // The padding and the pill are in the label: the whole pill takes the click.
-        Button(action: action) {
-            Text(title)
-                .font(Typo.buttonSmall)
-                .foregroundStyle(chosen ? Palette.text : Palette.secondary)
-                .padding(.horizontal, Gap.m).padding(.vertical, Gap.tight)
-                .background(Capsule().fill(chosen ? Color.white.opacity(0.2) : (hover ? Palette.chip : Color.clear)))
-                .overlay(Capsule().strokeBorder(chosen ? Color.white.opacity(0.18) : Color.clear, lineWidth: 1))
-                .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).opacity(focused ? 1 : 0))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(PressableStyle())
-        .focusEffectDisabled()
-        .onHover { hover = $0 }
-        .motion(.hover, value: hover)
-        .accessibilityAddTraits(chosen ? .isSelected : [])
+        let pressed = configuration.isPressed
+        let ring = focused || forced
+        configuration.label
+            .font(Typo.buttonSmall)
+            .foregroundStyle(chosen ? Palette.text : Palette.secondary)
+            .padding(.horizontal, Gap.m).padding(.vertical, Gap.tight)
+            .background(Capsule().fill(chosen ? Color.white.opacity(0.2) : (hover ? Palette.chip : Color.clear)))
+            .overlay(Capsule().strokeBorder(chosen ? Color.white.opacity(0.18) : Color.clear, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).opacity(ring ? 1 : 0))
+            .contentShape(Capsule())
+            .scaleEffect(pressed && !reduceMotion ? Motion.pressScale : 1)
+            .onHover { hover = $0 }
+            .motion(.hover, value: hover)
+            .motion(.press, value: pressed)
+            .testMark("ring:chip:\(chosen)", ring ? "shown" : "hidden")
     }
 }
 
@@ -720,11 +825,19 @@ struct LogLines: View {
 // MARK: Search
 
 /// A search field: a magnifier, the text, and a clear button. Pictures draw
-/// a plain stand-in, as a text field draws nothing there.
+/// a plain stand-in, as a text field draws nothing there. Escape clears the
+/// text first; only an empty field passes Escape on (`onEscape`, for Back).
+/// Find (Command-F) puts the cursor in it.
 struct SearchField: View {
     let prompt: String
     @Binding var text: String
+    /// Set while the field has the keyboard, so a Back button can give up its
+    /// own Escape key to the field.
+    var focus: Binding<Bool>? = nil
+    /// What Escape does when the field is already empty.
+    var onEscape: (() -> Void)? = nil
     @Environment(\.staticRender) private var staticRender
+    @Environment(\.findCount) private var findCount
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -739,15 +852,17 @@ struct SearchField: View {
                 TextField(prompt, text: $text).textFieldStyle(.plain)
                     .font(Typo.body).foregroundStyle(Palette.text)
                     .focused($focused)
+                    .onExitCommand { escape() }
                     .accessibilityLabel(prompt)
             }
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").font(Typo.icon(.l, .regular)).foregroundStyle(Palette.secondary)
-                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel("Clear the search")
+                .help("Clear the search")
             }
         }
         .padding(.horizontal, Gap.sm).padding(.vertical, Gap.tight)
@@ -756,6 +871,17 @@ struct SearchField: View {
             .strokeBorder(focused ? Palette.focus : Palette.hairline, lineWidth: focused ? 2 : 1))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .onChange(of: focused) { _, now in focus?.wrappedValue = now }
+        .onChange(of: findCount) { _, _ in focused = true }
+        .testMark("search-focused", focused ? "yes" : "no")
+    }
+
+    /// Escape: the text goes first; an empty field lets go of the keyboard and
+    /// passes the key on.
+    private func escape() {
+        if !text.isEmpty { text = ""; return }
+        focused = false
+        onEscape?()
     }
 }
 
@@ -776,6 +902,28 @@ private struct DragStripView: NSViewRepresentable {
     }
     func makeNSView(context: Context) -> Strip { Strip() }
     func updateNSView(_ nsView: Strip, context: Context) {}
+}
+
+/// Remembers the window's place and size between launches: the system saves
+/// and restores the frame under one name.
+private struct WindowFrameKeeper: NSViewRepresentable {
+    let name: String
+    final class Keeper: NSView {
+        var name = ""
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let w = window, !name.isEmpty, w.frameAutosaveName != name { w.setFrameAutosaveName(name) }
+        }
+    }
+    func makeNSView(context: Context) -> Keeper { let k = Keeper(); k.name = name; return k }
+    func updateNSView(_ nsView: Keeper, context: Context) {}
+}
+
+extension View {
+    /// Keeps the window's frame between launches. Only the app's window asks for it.
+    public func remembersWindowFrame(_ name: String = "PreenMainWindow") -> some View {
+        background(WindowFrameKeeper(name: name))
+    }
 }
 
 // MARK: Environment and test hooks
@@ -837,12 +985,32 @@ struct Scroller<Content: View>: View {
     }
 }
 
+private struct ForceFocusRingKey: EnvironmentKey { static let defaultValue = false }
+private struct FindCountKey: EnvironmentKey { static let defaultValue = 0 }
+
+extension EnvironmentValues {
+    /// A test hook: draws the keyboard focus ring as if the control had the
+    /// keyboard, as a picture or a test cannot press Tab.
+    var forceFocusRing: Bool {
+        get { self[ForceFocusRingKey.self] }
+        set { self[ForceFocusRingKey.self] = newValue }
+    }
+
+    /// Counts Find (Command-F) requests. A search field that changes with it takes focus.
+    var findCount: Int {
+        get { self[FindCountKey.self] }
+        set { self[FindCountKey.self] = newValue }
+    }
+}
+
 /// A test hook: it tells a test where a control is on screen, so a click test
 /// aims at the control and not at a guess. The app sets no recorder, and the
 /// modifier then adds nothing at all.
 final class FrameRecorder: @unchecked Sendable {
     /// Frames by name, in the window's space with the origin at the top left.
     var frames: [String: CGRect] = [:]
+    /// Facts a view reports about itself (a ring shown, a field focused), by name.
+    var marks: [String: String] = [:]
 }
 
 private struct FrameRecorderKey: EnvironmentKey { static let defaultValue: FrameRecorder? = nil }
@@ -870,6 +1038,37 @@ private struct RecordFrame: ViewModifier {
     }
 }
 
+private struct TestMark: ViewModifier {
+    @Environment(\.frameRecorder) private var recorder
+    let name: String
+    let value: String
+    func body(content: Content) -> some View {
+        if let recorder {
+            content.onAppear { recorder.marks[name] = value }
+                .onChange(of: value) { _, v in recorder.marks[name] = v }
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     func recordFrame(_ name: String) -> some View { modifier(RecordFrame(name: name)) }
+    /// Tells a test a fact about this view. The app sets no recorder, and nothing is added.
+    func testMark(_ name: String, _ value: String) -> some View { modifier(TestMark(name: name, value: value)) }
+}
+
+// MARK: Names and paths on the screen
+
+extension String {
+    /// A name from disk, safe to show: no character that reorders the text or hides one.
+    var shownName: String { DisplayText.safe(self) }
+    /// A path from disk, safe to show, and cut in the middle when it is absurdly long.
+    var shownPath: String { DisplayText.path(self) }
+}
+
+extension ItemBody {
+    /// The row's name and path as they are shown. Copy actions use the raw path.
+    var shownName: String { DisplayText.safe(displayName) }
+    var shownPath: String { DisplayText.path(path) }
 }

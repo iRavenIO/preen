@@ -13,14 +13,20 @@ extension ModuleModel {
     }
 
     /// The installed apps of the scan, one row each.
-    public var appRows: [AppRow] { AppList.apps(from: items).rows }
+    public var appRows: [AppRow] { derivedLists.apps(items).rows }
 
     /// Parts that belong to no listed app.
-    public var unplacedParts: [ItemBody] { AppList.apps(from: items).unplaced }
+    public var unplacedParts: [ItemBody] { derivedLists.apps(items).unplaced }
 
     /// The lines of the list under the current filter and sort.
     public var appEntries: [AppEntry] {
-        AppList.entries(items: items, filter: appFilter, sort: appSort, now: now())
+        derivedLists.entries(items, filter: appFilter, sort: appSort, now: now())
+    }
+
+    /// What the apps screen shows under the filter, the sort and the search
+    /// text: made once for those inputs, not on every redraw.
+    public var appListing: AppListing {
+        derivedLists.listing(items, filter: appFilter, sort: appSort, query: appQuery, now: now())
     }
 
     /// The default parts of an app: the ones the engine ticks with it. A part

@@ -42,7 +42,12 @@ public final class AppModel {
     public private(set) var overviewNotice: String?
     public var selectedModuleID: String? {
         // A change of module puts the choice to delete permanently back to the Trash.
-        didSet { if selectedModuleID != oldValue { for m in modules { m.resetRemoval() } } }
+        didSet {
+            guard selectedModuleID != oldValue else { return }
+            for m in modules { m.resetRemoval() }
+            // The next launch opens on the screen the person was last on.
+            if let id = selectedModuleID { preferences.lastScreen = id }
+        }
     }
     /// Unknown until the engine answers, and when it cannot.
     public private(set) var access: FullDiskAccess = .unknown
@@ -56,6 +61,10 @@ public final class AppModel {
     /// True while Preen's helper is being started again, so a second press does nothing.
     public private(set) var isRestarting = false
     @ObservationIgnored private var started = false
+    /// Counts the requests of Find; a search field that is shown takes focus when it changes.
+    public private(set) var findCount = 0
+    /// True while the Help sheet is open.
+    public var helpShown = false
 
     /// The person chose to go on without Full Disk Access. Kept in memory only.
     public private(set) var continuedWithoutAccess = false
@@ -148,6 +157,8 @@ public final class AppModel {
         }
     }
 
+    func bumpFind() { findCount += 1 }
+
     /// Hides the first-launch screen until the app is started again.
     public func continueWithoutAccess() { continuedWithoutAccess = true }
 
@@ -188,7 +199,15 @@ public final class AppModel {
                 overview = nil
             }
             // The Overview is the screen the window opens on, when the engine offers it.
-            if selectedModule == nil { selectedModuleID = overview != nil ? Self.overviewID : modules.first?.id }
+            // A screen that is still there stays; else the one shown last; else the first.
+            let onOffer = Set(sidebarOrder)
+            if let current = selectedModuleID, onOffer.contains(current) {
+                // kept
+            } else if let saved = preferences.lastScreen, onOffer.contains(saved) {
+                selectedModuleID = saved
+            } else {
+                selectedModuleID = overview != nil ? Self.overviewID : modules.first?.id
+            }
             watchExits()
             state = .ready
             await recheckAccess()

@@ -40,6 +40,8 @@ struct AppPlanView: View {
                 .frame(maxHeight: 420)
                 HStack(spacing: Gap.s) {
                     Button("Back") { model.backFromPlan() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
+                        .recordFrame("plan-back")
                     Spacer()
                     Button { Task { await model.confirmPlan() } } label: { Text(actionLabel) }
                         .buttonStyle(PermanentAwareStyle(warning: preview.isPermanentRun && (preview.permanent?.count ?? 0) > 0))
@@ -143,7 +145,7 @@ struct Identity: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(appID.isEmpty ? "No app ID" : appID).font(Typo.path)
                 .foregroundStyle(Palette.secondary)
-            Text(path).font(Typo.path).foregroundStyle(Palette.secondary)
+            Text(path.shownPath).font(Typo.path).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
         }
     }
@@ -154,9 +156,9 @@ struct SharedPartLine: View {
     let part: SharedPart
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            Text(part.label).font(Typo.rowFigure).foregroundStyle(Palette.text)
+            Text(part.label.shownName).font(Typo.rowFigure).foregroundStyle(Palette.text)
             Text("\(part.part), \(Format.size(part.bytes))").font(Typo.caption).foregroundStyle(Palette.secondary)
-            Text(part.path).font(Typo.path).foregroundStyle(Palette.secondary)
+            Text(part.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
             if let r = part.refusal {
                 ReasonLine(text: r.text, tier: .note)
@@ -174,7 +176,7 @@ struct StayLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(part.part).font(Typo.buttonSmall).foregroundStyle(Palette.text)
-            Text(part.path).font(Typo.path).foregroundStyle(Palette.secondary)
+            Text(part.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
             ReasonLine(text: part.text, tier: .note)
         }

@@ -192,6 +192,17 @@ enum Typo {
 }
 
 /// Text formats. Sizes use the file style (powers of 1000, as Finder does).
+/// "8 months ago", from one formatter that is made once.
+enum RelativeText {
+    nonisolated(unsafe) private static let formatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        return f
+    }()
+
+    static func format(_ date: Date, now: Date) -> String { formatter.localizedString(for: date, relativeTo: now) }
+}
+
 enum Format {
     /// One format for every figure: decimal units, three significant digits
     /// (1.84 GB, 48.2 GB, 620 MB), so figures on one screen line up.
@@ -209,23 +220,13 @@ enum Format {
         n == 1 ? "1 \(one)" : "\(n) \(many)"
     }
 
-    /// The engine sends `last_used` as an RFC 3339 time.
-    static func date(_ iso: String?) -> Date? {
-        guard let iso, !iso.isEmpty else { return nil }
-        let a = ISO8601DateFormatter()
-        a.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = a.date(from: iso) { return d }
-        let b = ISO8601DateFormatter()
-        b.formatOptions = [.withInternetDateTime]
-        return b.date(from: iso)
-    }
+    /// The engine sends `last_used` as an RFC 3339 time. One shared reader.
+    static func date(_ iso: String?) -> Date? { AppList.date(iso) }
 
     static func relative(_ iso: String?, now: Date = Date()) -> String {
         guard let d = date(iso) else { return "Last use unknown" }
         if now.timeIntervalSince(d) < 60 { return "Just now" }
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .full
-        return f.localizedString(for: d, relativeTo: now)
+        return RelativeText.format(d, now: now)
     }
 
     static func name(_ path: String) -> String {

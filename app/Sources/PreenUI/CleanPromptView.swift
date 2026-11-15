@@ -37,6 +37,7 @@ struct CleanPromptView: View {
                 HStack(spacing: Gap.s) {
                     Button("Cancel") { model.cancelCleanPrompt() }
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
                         .recordFrame("clean-cancel")
                     Spacer()
                     Button { Task { await model.confirmClean() } } label: { Text(prompt.buttonLabel) }

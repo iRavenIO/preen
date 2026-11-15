@@ -68,6 +68,7 @@ struct MessageView: View {
                     switch kind {
                     case .needsNewScan:
                         Button(EngineText.scanAgainButton) { again() }.buttonStyle(PillButtonStyle())
+                            .keyboardShortcut(.defaultAction)
                             .recordFrame("message-scan-again")
                     case .failed:
                         if stopped {
@@ -75,11 +76,14 @@ struct MessageView: View {
                         } else {
                             Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
                             Button("Try Again") { again() }.buttonStyle(PillButtonStyle())
+                                .keyboardShortcut(.defaultAction)
+                                .recordFrame("message-try-again")
                         }
                     case .interrupted:
                         Button("Show Log") { LogReveal.show(path: model.logPath) }.buttonStyle(PillButtonStyle(prominent: false))
                         if stopped { restartButton } else {
                             Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle())
+                                .keyboardShortcut(.defaultAction)
                         }
                     }
                 }
@@ -133,7 +137,7 @@ struct MessageView: View {
             VStack(alignment: .leading, spacing: Gap.s) {
                 ForEach(Array(remarks.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(o.label.isEmpty ? Format.name(o.path) : o.label)
+                        Text((o.label.isEmpty ? Format.name(o.path) : o.label).shownName)
                             .font(Typo.bodyMedium).foregroundStyle(Palette.text)
                         ReasonLine(text: o.reasonText, tier: o.state == "failed" ? .failed : .caution)
                     }

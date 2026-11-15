@@ -44,6 +44,7 @@ struct PermanentSheetView: View {
                     // Back is the cancel key. There is no default key: Return answers nothing here.
                     Button("Back") { model.backFromPlan() }
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
                         .recordFrame("permanent-back")
                     Spacer()
                     Button { Task { await model.confirmPlan() } } label: { Text(preview.buttonLabel) }
@@ -77,8 +78,8 @@ struct PermanentRowLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.name).font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
-                Text(row.path).font(Typo.path).foregroundStyle(Palette.tertiary).lineLimit(1).truncationMode(.middle)
+                Text(row.name.shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
+                Text(row.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.tertiary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: Gap.s)
             Text(word).font(Typo.small).foregroundStyle(row.kind == .forGood ? Palette.warn : Palette.secondary)

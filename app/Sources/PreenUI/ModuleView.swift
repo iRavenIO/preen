@@ -57,40 +57,68 @@ struct ModuleView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var screen: some View {
+    /// The three screens a question can come over. The list stays where it
+    /// is under the question, so Back finds the search, the sort and the scroll
+    /// position as they were.
+    private enum Base {
+        case apps
+        case review(String)
+        case results
+    }
+
+    private var base: Base? {
         switch model.state {
-        case .start:
-            StartView(model: model)
-        case .scanning(let items, let bytes):
-            ScanningView(model: model, items: items, bytes: bytes)
-        case .results:
-            ResultsView(model: model)
-        case .review(let group):
-            if model.isApplications {
-                AppsReviewView(model: model)
-            } else {
-                ReviewView(model: model, groupID: group)
-            }
-        case .confirmPlan(let preview):
+        case .results, .confirmPermanent: .results
+        case .review(let group): model.isApplications ? .apps : .review(group)
+        case .confirmPlan: .apps
+        default: nil
+        }
+    }
+
+    private var overlayPresent: Bool {
+        switch model.state {
+        case .confirmPlan, .confirmPermanent: true
+        default: false
+        }
+    }
+
+    @ViewBuilder private var screen: some View {
+        if let base {
             ZStack {
-                AppsReviewView(model: model).disabled(true)
-                AppPlanView(model: model, preview: preview)
+                // One view for the list, whatever sits over it.
+                Group {
+                    switch base {
+                    case .apps: AppsReviewView(model: model)
+                    case .review(let group): ReviewView(model: model, groupID: group)
+                    case .results: ResultsView(model: model)
+                    }
+                }
+                .disabled(overlayPresent)
+                switch model.state {
+                case .confirmPlan(let preview): AppPlanView(model: model, preview: preview)
+                case .confirmPermanent(let preview): PermanentSheetView(model: model, preview: preview)
+                default: EmptyView()
+                }
             }
-        case .confirmPermanent(let preview):
-            ZStack {
-                ResultsView(model: model).disabled(true)
-                PermanentSheetView(model: model, preview: preview)
+        } else {
+            switch model.state {
+            case .start:
+                StartView(model: model)
+            case .scanning(let items, let bytes):
+                ScanningView(model: model, items: items, bytes: bytes)
+            case .running(let done, let total, let current, let dryRun):
+                RunningView(model: model, done: done, total: total, current: current, dryRun: dryRun)
+            case .done(let report):
+                DoneView(model: model, report: report)
+            case .needsNewScan:
+                MessageView(model: model, kind: .needsNewScan)
+            case .failed(let message, let tail):
+                MessageView(model: model, kind: .failed(message: message, tail: tail))
+            case .interrupted(let message, let tail, let outcomes, let dryRun):
+                MessageView(model: model, kind: .interrupted(message: message, tail: tail, outcomes: outcomes, dryRun: dryRun))
+            case .results, .review, .confirmPlan, .confirmPermanent:
+                EmptyView()
             }
-        case .running(let done, let total, let current, let dryRun):
-            RunningView(model: model, done: done, total: total, current: current, dryRun: dryRun)
-        case .done(let report):
-            DoneView(model: model, report: report)
-        case .needsNewScan:
-            MessageView(model: model, kind: .needsNewScan)
-        case .failed(let message, let tail):
-            MessageView(model: model, kind: .failed(message: message, tail: tail))
-        case .interrupted(let message, let tail, let outcomes, let dryRun):
-            MessageView(model: model, kind: .interrupted(message: message, tail: tail, outcomes: outcomes, dryRun: dryRun))
         }
     }
 }
@@ -202,7 +230,7 @@ struct SearchFoldersPanel: View {
                 ForEach(model.searchFolders, id: \.self) { path in
                     HStack(spacing: Gap.s) {
                         Image(systemName: "folder").font(Typo.icon(.m, .regular)).foregroundStyle(Palette.lilac)
-                        Text(path).font(Typo.path).foregroundStyle(Palette.text)
+                        Text(path.shownPath).font(Typo.path).foregroundStyle(Palette.text)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: Gap.s)
                         Button("Remove") { Task { await model.removeSearchFolder(path) } }
@@ -274,9 +302,9 @@ struct ScanningView: View {
                 }
                 .frame(maxWidth: 480)
             }
-            Button("Stop") { Task { await model.cancel() } }.buttonStyle(PillButtonStyle(prominent: false))
-                .keyboardShortcut(.cancelAction)
+            StopButton(title: "Stop", stopping: model.isStopping) { Task { await model.cancel() } }
                 .padding(.top, Gap.xs)
+                .recordFrame("scan-stop")
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)
@@ -299,27 +327,66 @@ struct RunningView: View {
     /// The value carried by the state, never `model.dryRun`.
     let dryRun: Bool
     var body: some View {
+        let preparing = model.isPreparingPlan
         VStack(spacing: Gap.l) {
             Spacer(minLength: 0)
             ScanPulse(symbol: dryRun ? "doc.text.magnifyingglass" : ModuleSymbol.art(model.id).main)
                 .scaleEffect(0.8).frame(width: 200, height: 200)
-            Text(dryRun ? "Dry run in progress" : "Cleaning").font(Typo.title)
+            Text(preparing ? "Preparing the plan\u{2026}" : (dryRun ? "Dry run in progress" : "Cleaning")).font(Typo.title)
                 .foregroundStyle(Palette.text)
-            if dryRun {
+            if dryRun && !preparing {
                 Text("Nothing is being removed.").font(Typo.lead).foregroundStyle(Palette.secondary)
             }
-            VStack(spacing: Gap.s) {
-                ProgressBar(fraction: total == 0 ? 0 : Double(done) / Double(total)).frame(maxWidth: 480)
-                Text("\(done) of \(total)").font(Typo.lead).foregroundStyle(Palette.text)
-                    .monospacedDigit()
-                Text(current.isEmpty ? " " : current).font(Typo.path)
-                    .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
+            if preparing {
+                // Nothing has run yet: no count to show, so a moving mark instead of a bar that stands still.
+                Text("Preen checks each item before it removes anything.").font(Typo.lead).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 480)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(spacing: Gap.s) {
+                    ProgressBar(fraction: total == 0 ? 0 : Double(done) / Double(total)).frame(maxWidth: 480)
+                    Text("\(done.formatted()) of \(total.formatted())").font(Typo.lead).foregroundStyle(Palette.text)
+                        .monospacedDigit()
+                    Text(current.isEmpty ? " " : DisplayText.path(current)).font(Typo.path)
+                        .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(done) of \(total) done")
             }
-            Button("Stop After This Item") { Task { await model.cancel() } }
-                .buttonStyle(PillButtonStyle(prominent: false))
+            StopButton(title: preparing ? "Stop" : "Stop After This Item", stopping: model.isStopping, escapeStops: false) { Task { await model.cancel() } }
+                .recordFrame("run-stop")
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .testMark("run-phase", preparing ? "preparing" : "running")
+    }
+}
+
+/// The Stop button of a scan or a run. After the press it reads "Stopping…" with
+/// a moving mark and does nothing more, until the helper has answered.
+struct StopButton: View {
+    let title: String
+    let stopping: Bool
+    /// True where Escape stops, as on a scan; a run is stopped by the button or Command-period.
+    var escapeStops = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if stopping {
+                HStack(spacing: Gap.s) {
+                    Spinner().scaleEffect(0.3).frame(width: 16, height: 16)
+                    Text("Stopping\u{2026}")
+                }
+            } else {
+                Text(title)
+            }
+        }
+        .buttonStyle(PillButtonStyle(prominent: false))
+        .disabled(stopping)
+        .keyboardShortcut(escapeStops ? KeyboardShortcut.cancelAction : nil)
+        .accessibilityLabel(stopping ? "Stopping" : title)
+        .testMark("stop-label", stopping ? "Stopping" : title)
     }
 }
