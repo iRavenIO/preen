@@ -86,6 +86,13 @@ public final class StartupModel {
     public private(set) var notice: String?
     /// Set once the engine has exited: nothing more is asked.
     public private(set) var engineGone: String?
+    /// Set by the window's model: restarts Preen's helper and every screen with it.
+    @ObservationIgnored public var onRestart: (@MainActor () async -> Void)?
+    /// True when a restart is on offer: the model knows how to ask for one.
+    public var canRestart: Bool { onRestart != nil }
+    /// Restarts Preen's helper. Every screen starts again.
+    public func restart() async { await onRestart?() }
+
     public private(set) var visible = false
     /// The confirmation of the batch, while it waits for the person.
     public private(set) var batchPending: StartupBatch?
@@ -189,7 +196,7 @@ public final class StartupModel {
                 default: break
                 }
             }
-            if !answered { readFailure = "The engine ended the request without a list." }
+            if !answered { readFailure = "Preen's helper ended the request without a list." }
         } catch {
             readFailure = "The startup items could not be read: \(Self.describe(error))"
         }
@@ -199,7 +206,7 @@ public final class StartupModel {
         if let e = error as? EngineError {
             switch e {
             case .engine(_, let m): return m
-            case .engineExited: return "Preen's engine has stopped."
+            case .engineExited: return EngineText.stopped
             default: return "\(e)"
             }
         }
@@ -208,7 +215,7 @@ public final class StartupModel {
 
     /// Called when the engine process ends without being asked to.
     public func engineDidExit(_ e: EngineExit) {
-        engineGone = "Preen's engine has stopped, so nothing more can be read or asked."
+        engineGone = EngineText.stopped
         pending = nil
         batchPending = nil
         shownAt = nil
@@ -355,7 +362,7 @@ public final class StartupModel {
                 }
             }
             if !answered {
-                notice = "The engine ended the request without an answer. Look at the list before trying again."
+                notice = "Preen's helper ended the request without an answer. Look at the list before trying again."
             }
         } catch {
             notice = "The change did not get an answer: \(Self.describe(error)) Look at the list before trying again."
@@ -512,7 +519,7 @@ public final class StartupModel {
                 default: break
                 }
             }
-            return (result ?? make("failed", "\(name): the engine ended the request without an answer. Look at the list before trying again."), stale)
+            return (result ?? make("failed", "\(name): Preen's helper ended the request without an answer. Look at the list before trying again."), stale)
         } catch {
             return (make("failed", "\(name): no answer came: \(Self.describe(error)) Look at the list before trying again."), false)
         }

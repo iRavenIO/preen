@@ -284,10 +284,10 @@ private let threeActions = [("a", "delete-permanently"), ("b", "delete-permanent
         #expect(p.title == "Delete 2 items (300 bytes) permanently?")
         #expect(p.warning == "This cannot be undone. The Trash keeps no copy.")
         #expect(p.lines.contains("These still go to the Trash: 1 item, 50 bytes."))
-        #expect(p.lines.contains("Deleted: 1 item (10 bytes). Not moved to the Trash, so it cannot be put back."))
+        #expect(p.lines.contains("1 item (10 bytes) is deleted. It does not go to the Trash and cannot be put back."))
         #expect(!p.lines.contains { $0.contains("never deleted directly") })
         #expect(p.rows.map(\.kind) == [.forGood, .forGood, .trash, .deleted])
-        #expect(p.buttonLabel == "Delete 300 bytes permanently")
+        #expect(p.buttonLabel == "Delete 300 bytes Permanently")
     }
 
     @Test func nothingIsSentBeforeTheArmedAnswerAndTheCountIsTheEngines() async {
@@ -425,7 +425,7 @@ private let threeActions = [("a", "delete-permanently"), ("b", "delete-permanent
         e.script("plan", [permPlan([("r", "trash")], totals: [PlanTotal(action: "trash", items: 1, bytes: 50)])])
         await m.clean()
         guard case .confirmPermanent(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
-        #expect(p.count == 0 && p.title == "Nothing here is deleted permanently" && p.warning.isEmpty && p.buttonLabel == "Go on")
+        #expect(p.count == 0 && p.title == "Nothing here is deleted permanently" && p.warning.isEmpty && p.buttonLabel == "Clean")
         // The engine's count is none: zero is sent, which the engine accepts for a plan with no permanent item.
         e.script("execute", [runDone(SummaryBody(trashed: 1))])
         clock.advance(1)
@@ -449,9 +449,9 @@ private let threeActions = [("a", "delete-permanently"), ("b", "delete-permanent
         await m.clean()
         guard case .confirmPermanent(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.count == 0)
-        #expect(p.lines.contains("Deleted: 1 item (10 bytes). Not moved to the Trash, so it cannot be put back."))
-        #expect(p.lines.contains("Emptied from the Trash: 1 item (20 bytes). This cannot be undone."))
-        #expect(p.lines.contains("Removed by its own tool: 1 item (30 bytes). Not moved to the Trash, so it cannot be put back."))
+        #expect(p.lines.contains("1 item (10 bytes) is deleted. It does not go to the Trash and cannot be put back."))
+        #expect(p.lines.contains("The Trash is emptied: 1 item (20 bytes). This cannot be undone."))
+        #expect(p.lines.contains("1 item (30 bytes) is removed by its own tool. It does not go to the Trash and cannot be put back."))
         #expect(p.lines.contains("These still go to the Trash: 1 item, 50 bytes."))
     }
 
@@ -483,7 +483,7 @@ private let threeActions = [("a", "delete-permanently"), ("b", "delete-permanent
         await m.scan()
         m.setRemoval(.deletePermanently)
         await m.clean()
-        #expect(m.currentConfirmation?.itemID == "n" && m.cleanPrompt == nil)
+        #expect(m.currentConfirmation?.itemID == "n" && m.cleanPrompt?.mode == .permanent)
         #expect(plans(e).isEmpty && executes(e).isEmpty)
         e.script("plan", [permPlan([("a", "delete-permanently"), ("n", "trash")],
                                    totals: [PlanTotal(action: "delete-permanently", items: 1, bytes: 100), PlanTotal(action: "trash", items: 1, bytes: 1000)])])
@@ -535,7 +535,7 @@ private let threeActions = [("a", "delete-permanently"), ("b", "delete-permanent
         let a = m.items.first { $0.id == "a" }!, r = m.items.first { $0.id == "r" }!, c = m.items.first { $0.id == "c" }!
         #expect(m.permanentNote(for: a) == nil)
         m.setRemoval(.deletePermanently)
-        #expect(m.permanentNote(for: a) == "Deleted for good")
+        #expect(m.permanentNote(for: a) == "Deleted permanently")
         #expect(m.permanentNote(for: r) == "Goes to the Trash")
         #expect(m.permanentNote(for: c) == nil)
     }
@@ -575,8 +575,9 @@ private let threeActions = [("a", "delete-permanently"), ("b", "delete-permanent
 
     @Test func theWordsAreTheDesignsWords() {
         #expect(RemovalText.cannotBeUndone == "This cannot be undone. The Trash keeps no copy.")
-        #expect(RemovalText.neverAutoStillTrash == "It goes to the Trash even though you chose Delete permanently.")
-        let t = RemovalText.explanation
+        #expect(RemovalText.neverAutoStillTrash == "It goes to the Trash even though you chose Delete Permanently.")
+        #expect(RemovalText.explanation.count < 120, "one line")
+        let t = RemovalText.explanationDetail
         for word in ["Caches and logs are always deleted", "documents", "shared", "name-matched", "Finder", "administrator", "system files", "startup items", "Trash"] {
             #expect(t.contains(word), "missing: \(word)")
         }

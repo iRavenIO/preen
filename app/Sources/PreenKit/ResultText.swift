@@ -8,42 +8,83 @@ public enum ResultText {
     /// Reason code to sentence. The codes are those of the executor
     /// (core/executor/executor.go and command.go). A test lists them.
     public static let sentences: [String: String] = [
-        "cancelled": "The run was cancelled before this item.",
+        // The run
+        "cancelled": "The clean was stopped before it reached this item.",
         "link": "It is a link, which Preen never follows, so it was left alone.",
-        "gone": "It was already gone, so nothing was moved for it.",
-        "protected": "This path is protected, so Preen never touches it.",
+        "gone": "It was already gone, so nothing was moved.",
+        "protected": "It is protected, so Preen never touches it.",
         "changed": "It changed after the scan, so Preen left it alone. Scan again.",
-        "other-device": "It is on another volume than the one it was found on, so Preen left it alone.",
-        "owner-running": "Its app is running. Quit the app, then clean again.",
-        "owner-unknown": "Preen could not tell whether its app is running, so it was left alone.",
+        "other-device": "It is on another disk than the one it was found on, so Preen left it alone.",
+        "owner-running": "Its app is open, so this was left alone. Quit the app and clean again.",
+        "owner-unknown": "Preen could not tell whether its app is open, so it was left alone.",
         "policy": "The rules do not allow this item to be removed this way, so it was left alone.",
-        "recycle-failed": "macOS did not move it.",
-        "trash-failed": "Moving it to the Trash failed, so it stays where it was. Preen never deletes an item instead.",
-        "changed-during-trash": "It changed while it was moved to the Trash, so Preen stopped. Look in the Trash, then scan again.",
-        "log-failed": "The operations log could not be written, so nothing was done for this item.",
+        "recycle-failed": "macOS did not move it to the Trash, so it is still in place.",
+        "trash-failed": "It could not go to the Trash, so it is still in place. Preen never deletes an item instead.",
+        "changed-during-trash": "It changed while it went to the Trash, so Preen stopped. Look in the Trash, then scan again.",
+        "log-failed": "Preen could not write its log, so nothing was done for this item.",
         "open-failed": "Preen could not open it safely, so it was left alone.",
-        "panic": "Preen met an internal error on this item. The operations log has what was done.",
+        "panic": "Preen met an unexpected problem with this item. Its log shows what was done.",
         "ignored": "It is on the ignore list, so it was left alone.",
-        "unverified": "It was moved to the Trash, but Preen was not allowed to look at it there to check it.",
+        "unverified": "It went to the Trash, but Preen was not allowed to look at it there to check it.",
         "incomplete": "Part of it could not be read or removed, so some of it is still there.",
-        "not-removable": "You cannot remove all of it alone (some of it is locked or owned by someone else), so nothing of it was deleted.",
+        "not-removable": "Preen cannot remove all of it (some of it is locked or belongs to someone else), so nothing of it was deleted.",
         "remove-failed": "It could not be removed, so it is still there.",
-        "app-installed": "An app with this id is installed now, so this is not a leftover.",
+        // Apps
+        "app-installed": "An app with this ID is installed now, so this is not a leftover.",
         "app-unknown": "Preen could not ask macOS whether this app is installed, so the data was left alone. Try again.",
         "app-incomplete": "Part of this app's data was not moved, so the app itself was left in place and still starts. Fix the cause and clean again.",
-        "needs-admin": "Preen cannot move this app by itself. Move it to the Trash in Finder.",
+        "needs-admin": "macOS needs an administrator to remove this, so it was left alone.",
         "system-extension": "This app holds a system extension. Remove it in Finder, so that macOS removes the extension too.",
-        "no-id": "This app has no bundle id, so its data cannot be told from other data. Move it to the Trash in Finder.",
+        "no-id": "This app has no app ID, so its data cannot be told from other data. Move it to the Trash in Finder.",
         "bundle-unknown": "Preen could not look inside this app. Scan again, or move it to the Trash in Finder.",
-        "command-failed": "The tool's command failed.",
+        "apple": "This is an Apple app. Preen never moves it.",
+        "shared": "Other apps use this folder, so it stays unless you remove all of them in the same run.",
+        "changed-app": "This app is not the one the scan saw, so it was left alone. Scan again.",
+        "quit-refused": "Preen does not quit this app, so it was left alone.",
+        "this-session": "It is part of what runs Preen or this session, so it was left alone.",
+        "job-not-stopped": "Its background job could not be stopped, so nothing of it was moved.",
+        // Tools
+        "command-failed": "The tool's command failed. Part of the item may already be gone. Scan again to see what is left.",
         "command-timeout": "The tool's command took too long and was stopped.",
         "command-no-effect": "The tool's command ended, but the item is still there.",
-        "command-mismatch": "The command is not the one the catalogue allows, so it was not run.",
+        "command-mismatch": "The tool's command is not one Preen allows, so it was not run.",
         "locate-mismatch": "The tool found something other than what was scanned, so nothing was run.",
         "locate-failed": "Preen could not find the item again, so nothing was run.",
         "tool-missing": "The tool that removes this item was not found, so nothing was run.",
-        "owner-not-running": "The app that owns this item must be running for its tool to work. Open it, then clean again.",
+        "owner-not-running": "The app that owns this item must be open for its tool to work. Open it, then clean again.",
+        // The plan
+        "unknown-item": "It is not part of this scan any more, so it was left alone.",
+        "partial": "Part of it could not be read, so it was left alone.",
+        "needs-confirmation": "It needs a yes of its own, and none was given, so it was left alone.",
+        "not-in-scope": "It belongs to a part that this clean does not cover, so it was left alone. Clean it on its own screen.",
+        // A result that never came
+        "no-result": "No result came back for this item. Preen's log shows what was done.",
+        "not-run": "No result came back for this item. Preen's log shows what was done.",
     ]
+
+    /// What is said for a code this table does not know.
+    public static let unknownReason = "Preen has no sentence for this result. Its log has the details."
+
+    /// The name of the app in the engine's remark for a running owner:
+    /// "Mail is running" or "quit Xcode (running)". Nil when the remark has neither shape.
+    static func ownerName(_ detail: String) -> String? {
+        var d = detail
+        if d.hasPrefix("quit "), let r = d.range(of: " (") { d = String(d[d.index(d.startIndex, offsetBy: 5)..<r.lowerBound]) }
+        else if d.hasSuffix(" is running") { d = String(d.dropLast(" is running".count)) }
+        else { return nil }
+        return d.isEmpty ? nil : d
+    }
+
+    /// True for a remark that reads as a sentence, not as a code.
+    static func isSentence(_ d: String) -> Bool { d.contains(" ") }
+
+    /// The words for a reason, always: the sentence of the table, or for a code
+    /// the table does not know a neutral sentence and the engine's remark
+    /// when that is a sentence. A code is never shown.
+    public static func words(reason: String, detail: String = "") -> String {
+        if let s = sentences[reason] { return s }
+        return isSentence(detail) ? "\(unknownReason) \(sentence(fromDetail: detail))" : unknownReason
+    }
 
     /// An engine remark as a sentence: first letter up, a full stop at the end.
     public static func sentence(fromDetail d: String) -> String {
@@ -56,14 +97,18 @@ public enum ResultText {
     public static func sentence(_ reason: String) -> String? { sentences[reason] }
 
     /// What a result row says: the sentence for the reason, with the engine's
-    /// remark after it in brackets; for a code the table lacks, the code and
-    /// the remark; for no reason, the remark alone.
+    /// remark after it in brackets; for no reason, the remark alone. A code
+    /// the table does not know is never shown.
     public static func text(reason: String, detail: String) -> String {
         if reason.isEmpty { return detail }
         // The engine's own words for a part left because its app was not uninstalled.
         if reason == "app-incomplete", !detail.isEmpty { return Self.sentence(fromDetail: detail) }
-        if reason == "recycle-failed" { return detail.isEmpty ? sentences[reason]! : "macOS did not move it: \(detail)" }
-        guard let s = sentences[reason] else { return detail.isEmpty ? reason : "\(reason): \(detail)" }
+        if reason == "owner-running" {
+            guard let name = ownerName(detail) else { return sentences[reason]! }
+            return "\(name) is open, so this was left alone. Quit \(name) and clean again."
+        }
+        if reason == "recycle-failed", !detail.isEmpty { return "macOS did not move it to the Trash: \(detail)" }
+        guard let s = sentences[reason] else { return words(reason: reason, detail: detail) }
         if detail.isEmpty { return s }
         let base = s.hasSuffix(".") ? String(s.dropLast()) : s
         return "\(base) (\(detail))"

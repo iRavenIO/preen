@@ -5,7 +5,7 @@ import PreenKit
 struct DoneView: View {
     let model: ModuleModel
     let report: DoneReport
-    @State private var open: Set<String> = ["skipped", "failed"]
+    @State private var open: Set<String> = ["failed", "left-alone"]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -17,6 +17,7 @@ struct DoneView: View {
                         Banner(kind: .info, text: "Dry run: nothing was removed. This is what a real clean would have done.")
                     }
                     if let w = report.warning { Banner(kind: .warning, text: w) }
+                    if let s = report.stoppedLine { Banner(kind: .info, text: s) }
                     if !report.partlyDeleted.isEmpty {
                         Banner(kind: .bad, text: DoneText.partlyDeleted(report.partlyDeleted.count))
                     }
@@ -27,38 +28,51 @@ struct DoneView: View {
                     counts
                     if !report.apps.isEmpty { AppOutcomesView(apps: report.apps) }
                     ForEach(report.resultsByState, id: \.state) { g in outcomeSection(g) }
-                    if !report.rejections.isEmpty { rejected }
+                    if !report.leftAlone.isEmpty { leftAlone }
                 }
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
             Divider().overlay(Palette.hairline)
-            HStack {
-                Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
+            HStack(spacing: Gap.s) {
+                Button("Show Log") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
+                    .recordFrame("done-show-log")
                 Spacer()
+                if model.engineStopped && model.canRestart {
+                    Button(EngineText.restartButton) { Task { await model.restart() } }
+                        .buttonStyle(PillButtonStyle(prominent: false)).recordFrame("done-restart")
+                } else {
+                    Button("Scan Again") { Task { model.startOver(); await model.scan() } }
+                        .buttonStyle(PillButtonStyle(prominent: false)).recordFrame("done-scan-again")
+                }
                 Button("Done") { model.startOver() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
+                    .recordFrame("done-done")
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
             .background(Color.black.opacity(0.12))
         }
     }
 
-    /// What the run freed comes first: the title, the figure, then the free space.
+    /// What happened comes first: the title that says it, the figure, then the free space.
     private var hero: some View {
         HStack(alignment: .center, spacing: Gap.l) {
-            DoneMark(dryRun: report.dryRun)
+            DoneMark(dryRun: report.dryRun, wentWell: report.wentWell)
             VStack(alignment: .leading, spacing: Gap.xs) {
-                Text(report.dryRun ? "Dry run finished" : "All done")
-                    .font(Typo.title).foregroundStyle(Palette.text)
-                Text(report.dryRun ? "Space that would be freed" : "Space freed")
-                    .font(Typo.heading).foregroundStyle(Palette.secondary).padding(.top, Gap.xs)
-                HeroSize(bytes: report.freedBytes)
+                Text(report.title).font(Typo.title).foregroundStyle(Palette.text)
+                if let bytes = report.heroBytes {
+                    Text(report.heroLabel).font(Typo.heading).foregroundStyle(Palette.secondary).padding(.top, Gap.xs)
+                    HeroSize(bytes: bytes)
+                }
+                if let n = report.nothingLine ?? report.noSpaceLine {
+                    Text(n).font(Typo.body).foregroundStyle(Palette.secondary)
+                }
                 if report.deletedPermanently > 0 {
                     Text("\(Format.size(report.deletedPermanentlyBytes)) \(report.dryRun ? "would be deleted" : "was deleted") permanently. The Trash has no copy.")
                         .font(Typo.body).foregroundStyle(Palette.secondary)
                 }
-                if report.trashedBytes > 0 {
-                    Text("\(Format.size(report.trashedBytes)) \(report.dryRun ? "would go" : "went") to the Trash. It is freed when the Trash is emptied.")
-                        .font(Typo.body).foregroundStyle(Palette.secondary)
+                if report.freedBytes > 0, let t = report.trashLine {
+                    Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
+                } else if report.freedBytes == 0, report.trashedBytes > 0, !report.dryRun {
+                    Text("Empty the Trash to get this space back.").font(Typo.body).foregroundStyle(Palette.secondary)
                 }
                 if let b = report.freeBefore { Text("Free space before: \(freeText(b))").font(Typo.body).foregroundStyle(Palette.secondary) }
                 if let a = report.freeAfter { Text("Free space after: \(freeText(a))").font(Typo.body).foregroundStyle(Palette.secondary) }
@@ -78,7 +92,7 @@ struct DoneView: View {
                         tint: Palette.warn, symbol: "trash.fill")
             }
             Counter(label: dry ? "Would move to Trash" : "Moved to Trash", value: report.trashed, tint: Palette.good, symbol: "arrow.uturn.backward")
-            Counter(label: "Skipped", value: report.skipped, tint: Palette.warn, symbol: "forward.end")
+            Counter(label: "Left alone", value: report.leftAlone.count, tint: Palette.warn, symbol: "forward.end")
             Counter(label: "Failed", value: report.failed, tint: Palette.bad, symbol: "xmark.circle")
         }
     }
@@ -94,7 +108,6 @@ struct DoneView: View {
         case "deleted": report.dryRun ? "Would be deleted" : "Deleted"
         case "deleted-permanently": report.dryRun ? "Would be deleted permanently" : "Deleted permanently"
         case "trashed": report.dryRun ? "Would move to the Trash" : "Moved to the Trash"
-        case "skipped": "Skipped"
         default: "Failed"
         }
     }
@@ -120,7 +133,7 @@ struct DoneView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
-            .accessibilityValue(isOpen ? "Shown" : "Hidden")
+            .accessibilityValue(isOpen ? "Open" : "Closed")
             if isOpen {
                 VStack(alignment: .leading, spacing: Gap.s) {
                     ForEach(Array(g.items.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
@@ -136,7 +149,7 @@ struct DoneView: View {
                         }
                     }
                     if g.items.count > Metrics.maxListedOutcomes {
-                        Text("and \(g.items.count - Metrics.maxListedOutcomes) more. The operations log lists all of them.")
+                        Text("and \(g.items.count - Metrics.maxListedOutcomes) more. Show Log lists them all.")
                             .font(Typo.caption).foregroundStyle(Palette.secondary)
                     }
                 }
@@ -150,26 +163,56 @@ struct DoneView: View {
     private func tier(for state: String) -> ReasonTier {
         switch state {
         case "failed": .failed
-        case "skipped": .caution
         default: .note
         }
     }
 
-    private var rejected: some View {
-        VStack(alignment: .leading, spacing: Gap.s) {
-            HStack(spacing: Gap.s) {
-                CategoryTile(CategorySymbol.outcome("rejected"), size: TileSide.list)
-                Text("Not accepted (\(report.rejections.count))").font(Typo.heading)
-                    .foregroundStyle(Palette.text)
-            }
-            ForEach(Array(report.rejections.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, r in
-                VStack(alignment: .leading, spacing: Gap.xxs) {
-                    Text(r.title.isEmpty ? Format.name(r.path) : r.title).font(Typo.bodyMedium)
-                        .foregroundStyle(Palette.text)
-                    Text(r.path).font(Typo.path).foregroundStyle(Palette.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                    ReasonLine(text: r.detail.isEmpty ? r.reason : "\(r.reason): \(r.detail)", tier: .caution)
+    /// Everything Preen left alone, in one section: what the run skipped and what
+    /// the plan refused, each with its reason in words.
+    private var leftAlone: some View {
+        let list = report.leftAlone
+        let isOpen = open.contains("left-alone")
+        return VStack(alignment: .leading, spacing: Gap.s) {
+            Button {
+                withMotion(.snappy, reduce: reduceMotion) {
+                    if isOpen { open.remove("left-alone") } else { open.insert("left-alone") }
                 }
+            } label: {
+                HStack(spacing: Gap.s) {
+                    Image(systemName: "chevron.right").font(Typo.icon(.s, .bold))
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .motion(.snappy, value: isOpen)
+                        .frame(width: 12)
+                    CategoryTile(CategorySymbol.outcome("rejected"), size: TileSide.list)
+                    Text("Left alone (\(list.count))").font(Typo.heading)
+                    Spacer()
+                }
+                .foregroundStyle(Palette.text)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityValue(isOpen ? "Open" : "Closed")
+            .recordFrame("done-left-alone")
+            if isOpen {
+                VStack(alignment: .leading, spacing: Gap.s) {
+                    ForEach(Array(list.prefix(Metrics.maxListedOutcomes))) { r in
+                        VStack(alignment: .leading, spacing: Gap.xxs) {
+                            HStack {
+                                Text(r.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                                Spacer()
+                                if r.bytes > 0 { Text(Format.size(r.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
+                            }
+                            Text(r.path).font(Typo.path).foregroundStyle(Palette.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                            ReasonLine(text: r.text, tier: .caution)
+                        }
+                    }
+                    if list.count > Metrics.maxListedOutcomes {
+                        Text("and \(list.count - Metrics.maxListedOutcomes) more. Show Log lists them all.")
+                            .font(Typo.caption).foregroundStyle(Palette.secondary)
+                    }
+                }
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
@@ -181,25 +224,33 @@ struct DoneView: View {
 /// the mark stands at once; in pictures it is shown at rest.
 struct DoneMark: View {
     var dryRun: Bool
+    /// False when something failed or was left: the mark is a warning, not a tick.
+    var wentWell = true
     @Environment(\.staticRender) private var staticRender
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
     @State private var glow = 0.0
 
+    private var tint: Color { wentWell || dryRun ? Palette.good : Palette.warn }
+
     var body: some View {
         let on = appeared || staticRender || reduceMotion
         ZStack {
-            Circle().fill(RadialGradient(colors: [Palette.good.opacity(0.5), .clear], center: .center,
+            Circle().fill(RadialGradient(colors: [tint.opacity(0.5), .clear], center: .center,
                                          startRadius: 0, endRadius: 70))
                 .frame(width: 140, height: 140).opacity(glow)
-            Circle().fill(Palette.good.opacity(0.16))
-                .overlay(Circle().strokeBorder(Palette.good.opacity(0.5), lineWidth: 1.5))
+            Circle().fill(tint.opacity(0.16))
+                .overlay(Circle().strokeBorder(tint.opacity(0.5), lineWidth: 1.5))
                 .frame(width: 76, height: 76)
                 .scaleEffect(on ? 1 : 0.6)
                 .animation(Motion.emphasis, value: appeared)
             if dryRun {
                 Image(systemName: "doc.text.magnifyingglass")
-                    .font(Typo.art(30, .semibold)).foregroundStyle(Palette.good)
+                    .font(Typo.art(30, .semibold)).foregroundStyle(tint)
+                    .symbolEffect(.bounce, value: appeared)
+            } else if !wentWell {
+                Image(systemName: "exclamationmark")
+                    .font(Typo.art(34, .bold)).foregroundStyle(tint)
                     .symbolEffect(.bounce, value: appeared)
             } else {
                 CheckShape().trim(from: 0, to: on ? 1 : 0)
@@ -271,7 +322,7 @@ enum DoneText {
         n == 1 ? "1 item was not deleted. It is still there." : "\(n) items were not deleted. They are still there."
     }
     static func partlyDeleted(_ n: Int) -> String {
-        (n == 1 ? "1 item was only partly deleted. What went cannot be put back, and the Trash has no copy of it. The engine's words are under Failed."
-                : "\(n) items were only partly deleted. What went cannot be put back, and the Trash has no copy of it. The engine's words are under Failed.")
+        (n == 1 ? "1 item was only partly deleted. What went cannot be put back, and the Trash has no copy of it. See Failed below."
+                : "\(n) items were only partly deleted. What went cannot be put back, and the Trash has no copy of it. See Failed below.")
     }
 }

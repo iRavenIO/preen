@@ -87,6 +87,52 @@ struct OverviewScreenTests {
         try await snapshot("overview-04-confirm", window(app))
     }
 
+    @Test func confirmWithItemsThatAskFirst() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await overviewScanned(clock: clock)
+        m.toggle(try #require(m.items.first { $0.id == "v1" }))
+        m.toggle(try #require(m.items.first { $0.id == "a1" }))
+        e.script("overview_plan", Recorded.ovPlanSteps(asking: ["v1", "a1"]))
+        await m.clean()
+        guard case .confirm(let c) = m.state else { Issue.record("no confirmation: \(m.state)"); return }
+        #expect(c.asks.map(\.itemID) == ["v1", "a1"] && c.startup.count == 2)
+        m.setAsk("a1", on: true)
+        clock.advance(1)
+        m.refreshArming()
+        try await snapshot("overview-04b-confirm-with-asks", window(app), tall: true)
+    }
+
+    @Test func doneWithFailuresShowsAWarningAndOneCountForLeftAlone() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await overviewScanned(clock: clock)
+        let ready = Recorded.ovItems.filter { $0.preselected && $0.id != "c3" }
+        var steps: [ScreenEngine.Step] = []
+        for (i, it) in ready.enumerated() {
+            let (state, reason) = i == 1 ? ("failed", "remove-failed") : (i == 2 ? ("skipped", "owner-running") : ("deleted", ""))
+            steps.append(.event(.result(ResultEvent(requestID: "x", item: it.id, path: it.path, state: state, reason: reason,
+                                                    bytes: state == "deleted" ? it.sizeOnDisk : 0, dryRun: false))))
+        }
+        let rows = Recorded.ovBrokenRows.filter { $0.rowOutcome == .removable }
+        for (i, r) in rows.enumerated() {
+            steps.append(.event(.startupResult(StartupResultEvent(requestID: "x", snapshot: "snap1", row: r.row, label: r.label,
+                                                                  state: i == 0 ? "done" : "refused", reason: i == 0 ? "" : "changed",
+                                                                  dryRun: false))))
+        }
+        let freed = ready.enumerated().filter { ![1, 2].contains($0.offset) }.reduce(Int64(0)) { $0 + $1.element.sizeOnDisk }
+        steps.append(.event(.runDone(RunDoneEvent(requestID: "x",
+            summary: SummaryBody(deleted: ready.count - 2, skipped: 1, failed: 1, freedBytes: freed, dryRun: false),
+            startup: StartupTotals(removed: 1, refused: 1)))))
+        e.script("overview_execute", steps)
+        await m.clean()
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(!r.wentWell && OverviewText.doneTitle(r).hasPrefix("Clean finished, with "))
+        #expect(r.failedStorage.count == 1 && r.leftAloneCount == r.skippedStorage.count + r.storage.rejections.count + r.startupLeftAlone.count + r.startupRejections.count)
+        try await snapshot("overview-06b-done-with-failures", window(app), tall: true)
+    }
+
     @Test func running() async throws {
         let clock = TestClock()
         let (e, app, m) = await overviewScanned(clock: clock)

@@ -19,6 +19,8 @@ public protocol EngineService: Sendable {
     func cancel(_ requestID: String) async throws
     func recentLog() async -> [String]
     func stop() async
+    /// Makes the client ready for a new engine process. The next `hello()` starts it.
+    func restart() async
     /// The Overview requests. Only an engine that offers the `overview`
     /// capability takes them; the real client refuses them otherwise. Every
     /// stand-in implements them: there is no default.

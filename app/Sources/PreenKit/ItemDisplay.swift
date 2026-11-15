@@ -69,6 +69,9 @@ public enum NoteText {
         (n.path as NSString).lastPathComponent
     }
 
+    /// The note of a build-folders group that has no folder to search.
+    public static let noRootsLine = "No folders chosen yet."
+
     /// The words for a note that belongs on its group's tile, or nil.
     public static func tile(_ n: NoteBody) -> String? {
         switch n.reason {
@@ -80,7 +83,7 @@ public enum NoteText {
             let tail = n.detail.isEmpty ? "" : ": " + n.detail
             return (name.isEmpty ? "the tool" : name) + " failed, so nothing of it is listed" + tail
         case "no-roots":
-            return "No folders to search yet: add a folder on the start screen"
+            return noRootsLine
         default:
             return nil
         }
@@ -129,7 +132,7 @@ public enum NoteText {
         case "tool-refuses": return said("the tool will not remove it: " + n.detail)
         case "duplicate": return said("already listed, so it is not offered a second time")
         case "not-found": return said("not found on disk, so it is not listed")
-        default: return said(n.detail.isEmpty ? n.reason : n.reason + ": " + n.detail)
+        default: return said(ResultText.isSentence(n.detail) ? n.detail : "Preen has a note about this that it cannot put into words yet")
         }
     }
 }

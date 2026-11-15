@@ -395,9 +395,9 @@ struct ClickTests {
         let m = await cleanupModel()
         let rows = m.groupRows
         let quiet = rows.filter(ResultsView.isQuiet).map(\.id)
-        #expect(quiet == ["downloads"])
+        #expect(quiet == ["installers"])
         let tiles = ResultsView.tileRows(rows).map(\.id)
-        #expect(!tiles.contains("downloads"))
+        #expect(!tiles.contains("installers"))
         // Every group is still on the screen: a tile or a place in the quiet line.
         #expect(Set(tiles + quiet) == Set(rows.map(\.id)))
         // The tiles with findings come largest first.

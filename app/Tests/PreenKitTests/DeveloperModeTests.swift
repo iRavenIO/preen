@@ -122,15 +122,19 @@ private func scannedModel(developerMode: Bool, clock: Clock = Clock(),
         #expect(!e.requests.contains { $0.type == "plan" || $0.type == "execute" })
     }
 
-    @Test func aNeverAutoItemIsAskedAboutAfterTheQuestion() async {
+    @Test func aNeverAutoItemIsAskedAboutInTheSameQuestion() async {
         var never = item("n", group: "g1", risk: "never-auto", size: 1000, pre: true)
         never.remove = "trash"
         let (m, e, clock) = await scannedModel(developerMode: false, items: [item("a", size: 100), never])
         await m.clean()
-        #expect(m.cleanPrompt != nil && m.currentConfirmation == nil)
+        // One question: the count of what does not ask first, and the item that does, with its switch off.
+        #expect(m.cleanPrompt != nil && m.currentConfirmation?.itemID == "n" && m.askOn.isEmpty)
+        #expect(m.cleanPrompt?.count == 1 && m.cleanPrompt?.bytes == 100)
         clock.advance(1)
-        await m.confirmClean()
-        #expect(m.cleanPrompt == nil && m.currentConfirmation?.itemID == "n")
+        m.setAsk("n", on: true)
+        #expect(m.cleanPrompt?.count == 2 && m.cleanPrompt?.bytes == 1100)
+        m.setAsk("n", on: false)
+        #expect(m.cleanPrompt?.count == 1 && m.cleanPrompt?.bytes == 100)
         #expect(!e.requests.contains { $0.type == "plan" })
     }
 
@@ -192,9 +196,9 @@ private func scannedModel(developerMode: Bool, clock: Clock = Clock(),
         #expect(p.trashed == .init(count: 1, bytes: 4_230_000_000))
         #expect(p.command == .init(count: 1, bytes: 1_000_000))
         #expect(p.lines.count == 4)
-        #expect(p.lines[0] == "Deleted: 1 item (2.00 GB). Not moved to the Trash, so it cannot be put back.")
-        #expect(p.lines[1].hasPrefix("Moved to the Trash: 1 item (4.23 GB). You can put it back from there."))
-        #expect(p.lines[2].hasPrefix("Removed by its own tool: 1 item (1.00 MB)."))
+        #expect(p.lines[0] == "1 item (2.00 GB) is deleted. It does not go to the Trash and cannot be put back.")
+        #expect(p.lines[1].hasPrefix("1 item (4.23 GB) goes to the Trash. You can put it back."))
+        #expect(p.lines[2].hasPrefix("1 item (1.00 MB) is removed by its own tool."))
     }
 
     @Test func anItemWithNoKnownMethodIsNotGuessed() {
@@ -203,9 +207,9 @@ private func scannedModel(developerMode: Bool, clock: Clock = Clock(),
         let p = CleanPrompt(items: [none, odd])
         #expect(p.refused.count == 2 && p.deleted.count == 0 && p.trashed.count == 0)
         #expect(p.count == 0 && p.bytes == 0)
-        #expect(p.lines[0] == "Not removed: 2 items the engine refuses.")
+        #expect(p.lines[0] == "2 items cannot be removed and are left alone.")
         var one = CleanPrompt(items: [none])
-        #expect(one.lines[0] == "Not removed: 1 item the engine refuses.")
+        #expect(one.lines[0] == "1 item cannot be removed and is left alone.")
         one.refused = .init()
         #expect(!one.lines.contains { $0.hasPrefix("Not removed") })
     }
@@ -216,18 +220,18 @@ private func scannedModel(developerMode: Bool, clock: Clock = Clock(),
         let p = CleanPrompt(items: [t, d])
         #expect(p.emptied == .init(count: 1, bytes: 1_200_000_000) && p.deleted == .init(count: 1, bytes: 100))
         #expect(p.count == 2)
-        #expect(p.lines.contains("Emptied from the Trash: 1 item (1.20 GB). This cannot be undone."))
-        #expect(p.lines.contains("Deleted: 1 item (100 bytes). Not moved to the Trash, so it cannot be put back."))
+        #expect(p.lines.contains("The Trash is emptied: 1 item (1.20 GB). This cannot be undone."))
+        #expect(p.lines.contains("1 item (100 bytes) is deleted. It does not go to the Trash and cannot be put back."))
     }
 
     @Test func singularAndPluralWords() {
         var a = item("a"); a.remove = "trash"
         var b = item("b"); b.remove = "trash"
-        #expect(CleanPrompt(items: [a]).lines[0].contains("You can put it back from there."))
-        #expect(CleanPrompt(items: [a, b]).lines[0].contains("You can put them back from there."))
+        #expect(CleanPrompt(items: [a]).lines[0].contains("You can put it back."))
+        #expect(CleanPrompt(items: [a, b]).lines[0].contains("You can put them back."))
         var c = item("c", risk: "review"); c.remove = "command"
-        #expect(CleanPrompt(items: [c]).lines[0].hasPrefix("Removed by its own tool: 1 item"))
-        #expect(CleanPrompt(items: [c]).lines[0].hasSuffix("so it cannot be put back."))
+        #expect(CleanPrompt(items: [c]).lines[0].hasPrefix("1 item ("))
+        #expect(CleanPrompt(items: [c]).lines[0].hasSuffix("cannot be put back."))
     }
 
     // MARK: A change of developer mode, an error, the ignore list

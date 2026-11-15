@@ -59,7 +59,7 @@ struct PermanentScreenTests {
     @Test func reviewRowsWhileDeletePermanentlyIsChosen() async throws {
         let (_, app, m) = await scanned()
         m.setRemoval(.deletePermanently)
-        m.openReview(group: "developer")
+        m.openReview(group: "xcode")
         try await snapshot("64-review-permanent-rows", window(app))
     }
 
@@ -82,7 +82,7 @@ struct PermanentScreenTests {
         let clock = TestClock()
         let e = ScreenEngine()
         var items = Recorded.permItems
-        items.append(Recorded.permItem("v1", "/Library/Containers/com.example.vm", group: "developer", mb: 5_400, days: 60,
+        items.append(Recorded.permItem("v1", "/Library/Containers/com.example.vm", group: "xcode", mb: 5_400, days: 60,
                                        risk: "never-auto", pre: false))
         e.script("scan", items.map { .event(.item(ItemEvent(requestID: "x", item: $0))) } + [
             .event(.scanDone(ScanDoneEvent(requestID: "x", session: "s1", groups: Recorded.permGroups, free: FreeBody(raw: 1))))])
@@ -91,7 +91,7 @@ struct PermanentScreenTests {
         m.toggle(try #require(m.items.first { $0.id == "v1" }))
         m.setRemoval(.deletePermanently)
         await m.clean()
-        #expect(m.currentConfirmation?.itemID == "v1")
+        #expect(m.pendingConfirmations.first?.itemID == "v1")
         clock.advance(1)
         try await snapshot("67-never-auto-card-permanent", window(app))
     }

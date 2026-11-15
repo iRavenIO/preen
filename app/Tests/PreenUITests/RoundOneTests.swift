@@ -60,7 +60,7 @@ struct RoundOneTests {
     }
 
     @Test func settingsNamesTheEngineVersion() {
-        #expect(SettingsText.engineLine("0.1.0") == "Engine 0.1.0")
+        #expect(SettingsText.engineLine("0.1.0") == "Version 0.1.0")
     }
 
     @Test func memoryIsLabelledGBAndNeverGiB() {

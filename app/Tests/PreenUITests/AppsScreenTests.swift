@@ -145,7 +145,7 @@ struct AppsScreenTests {
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.canRun)
         let k1 = try #require(p.apps.first { $0.id == "k1" })
-        #expect(k1.headline == "Uninstall Pixel Studio: 3 items, 1.88 GB, to the Trash")
+        #expect(k1.headline == "Uninstall Pixel Studio: 3 items, 1.88 GB")
         #expect(k1.refused.map(\.reason) == ["changed"] && k1.notSelectedCount == 3)
         #expect(p.apps.map(\.name) == ["Old Notes", "Pixel Studio"] && p.leftoverCount == 2)
         clock.advance(1)

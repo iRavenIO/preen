@@ -9,6 +9,8 @@ struct StartupView: View {
     let model: StartupModel
     /// Set by the window when the Overview exists: a list the Overview handed over leads back to it.
     var backToOverview: (() -> Void)? = nil
+    /// Set by the window when the Applications screen exists: opens it, for an item that goes with an app.
+    var showInApps: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -35,10 +37,10 @@ struct StartupView: View {
                 header
                 messages
                 if let s = model.snapshot {
-                    StartupNotesView(notes: s.notes)
                     StartupControlsBar(model: model)
                     StartupBatchBar(model: model)
-                    StartupList(model: model)
+                    StartupList(model: model, showInApps: showInApps)
+                    StartupNotesView(notes: s.notes)
                 } else if model.readFailure == nil && model.engineGone == nil {
                     HStack(spacing: Gap.m) {
                         Spinner()
@@ -65,7 +67,7 @@ struct StartupView: View {
     }
 
     @ViewBuilder private var messages: some View {
-        if let gone = model.engineGone { Banner(kind: .bad, text: gone) }
+        if let gone = model.engineGone { StoppedBanner(text: gone, canRestart: model.canRestart) { await model.restart() } }
         if let f = model.readFailure { Banner(kind: .warning, text: f) }
         if let n = model.notice { Banner(kind: .warning, text: n) }
         if case .removingBroken(let done, let total, let name) = model.activity {
@@ -162,6 +164,7 @@ struct StartupControlsBar: View {
 
 struct StartupList: View {
     let model: StartupModel
+    var showInApps: (() -> Void)? = nil
 
     var body: some View {
         let sections = model.sections
@@ -173,7 +176,7 @@ struct StartupList: View {
                 VStack(alignment: .leading, spacing: Gap.s) {
                     SectionTitle(title: sec.section.title, count: sec.rows.count).padding(.horizontal, Gap.xs)
                     RowStack {
-                        ForEach(sec.rows) { StartupRowView(model: model, row: $0) }
+                        ForEach(sec.rows) { StartupRowView(model: model, row: $0, showInApps: showInApps) }
                     }
                 }
             }
@@ -185,6 +188,7 @@ struct StartupRowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: StartupModel
     let row: StartupRowBody
+    var showInApps: (() -> Void)? = nil
     /// The program and the label are paths and names for a closer look: one click opens them.
     @State private var open = false
 
@@ -273,8 +277,15 @@ struct StartupRowView: View {
         case .administrator:
             ReasonLine(text: "Needs an administrator", tier: .locked)
         case .info(let text):
-            Text(text).font(Typo.caption).foregroundStyle(Palette.secondary)
-                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .trailing, spacing: Gap.xs) {
+                Text(text).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                if StartupText.isWithApp(row), let showInApps {
+                    Button("Show in Apps") { showInApps() }.buttonStyle(ChipButtonStyle())
+                        .accessibilityLabel("Show \(StartupText.name(row)) in Apps")
+                        .recordFrame("startup-show-in-apps")
+                }
+            }
         case .locked(let reason):
             HStack(alignment: .top, spacing: Gap.tight) {
                 Image(systemName: "lock.fill").font(Typo.icon(.s, .regular)).foregroundStyle(Palette.secondary)
@@ -293,7 +304,7 @@ struct StartupRowView: View {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(command == nil ? StartupText.administratorNoCommand : StartupText.administratorLead(action))
                     .font(Typo.caption).foregroundStyle(Palette.secondary)
-                if let command { StartupCommand(command: command) }
+                if let command { CopyCommandView(command: command, about: StartupText.visible(row.label)) }
             }
         case .settings:
             Text(StartupText.settingsLead).font(Typo.caption).foregroundStyle(Palette.secondary)
@@ -350,31 +361,6 @@ struct StartupSwitch: View {
         .accessibilityLabel(name)
         .accessibilityValue(on ? "On" : "Off")
         .help(on ? "Switch off" : "Switch on")
-    }
-}
-
-/// The line an administrator runs, with a Copy button.
-struct StartupCommand: View {
-    let command: String
-    /// The command that was copied last. "Copied" shows only for this text, so
-    /// it cannot carry over to another row's command.
-    @State private var copiedCommand: String?
-    private var copied: Bool { copiedCommand == command }
-
-    var body: some View {
-        HStack(spacing: Gap.s) {
-            Text(command).font(Typo.pathLarge).foregroundStyle(Palette.text)
-                .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.28)))
-            Button(copied ? StartupText.copied : StartupText.copy) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
-                copiedCommand = command
-            }
-            .buttonStyle(ChipButtonStyle())
-            .accessibilityLabel("Copy the command")
-        }
     }
 }
 
@@ -452,6 +438,7 @@ struct StartupDialog: View {
                     Button { Task { await model.confirm() } } label: { Text(StartupText.confirmButton(pending.action)) }
                         .buttonStyle(PillButtonStyle())
                         .disabled(!model.canConfirm)
+                        .accessibilityHint(model.canConfirm ? "" : "Available in a moment")
                         .accessibilityLabel("\(StartupText.confirmButton(pending.action)) \(StartupText.name(row))")
                 }
             }
@@ -580,6 +567,7 @@ struct StartupBatchDialog: View {
                     Button { Task { await model.confirmRemoveBroken() } } label: { Text(batch.button) }
                         .buttonStyle(PillButtonStyle())
                         .disabled(!model.canConfirmBatch)
+                        .accessibilityHint(model.canConfirmBatch ? "" : "Available in a moment")
                         .accessibilityLabel(batch.button)
                         .recordFrame("startup-batch-confirm")
                 }

@@ -80,7 +80,7 @@ public enum OverviewText {
         case .skipped: return "Skipped"
         case .busy: return "Busy: a clean of this module is running"
         case .cancelled: return "Cancelled"
-        case .unrecognised: return "The engine reported a state this version of Preen does not know. What it found is kept."
+        case .unrecognised: return "Preen's helper reported a state this version of Preen does not know. What it found is kept."
         }
     }
 
@@ -100,7 +100,7 @@ public enum OverviewText {
         if s.look.items > 0 { parts.append("\(items(s.look)) to look at") }
         if s.blocked.items > 0 { parts.append("\(items(s.blocked)) held by a running app") }
         if s.unreadable.items > 0 { parts.append("\(count(s.unreadable.items, "item")) not read in full") }
-        if s.unremovable.items > 0 { parts.append("\(count(s.unremovable.items, "item")) that cannot be ticked") }
+        if s.unremovable.items > 0 { parts.append("\(count(s.unremovable.items, "item")) that cannot be selected") }
         if s.noAccessGroups > 0 {
             parts.append(s.noAccessGroups == 1 ? "1 group needs Full Disk Access" : "\(s.noAccessGroups) groups need Full Disk Access")
         }
@@ -161,7 +161,7 @@ public enum OverviewText {
         case .skipped?: return "Skipped"
         case .busy?: return "Busy: a clean of this module is running"
         case .cancelled?: return "Cancelled"
-        case .unrecognised?: return "The engine reported a state this version of Preen does not know."
+        case .unrecognised?: return "Preen's helper reported a state this version of Preen does not know."
         case .waiting?, .running?: return "Not finished"
         case .done?, nil: return ""
         }
@@ -181,7 +181,7 @@ public enum OverviewText {
         var parts = ["\(title): \(size(g.size))"]
         if g.risk == "never-auto" { parts.append("each needs a yes") }
         if g.group == "trash" {
-            parts.append("emptying deletes for good")
+            parts.append("emptying deletes permanently")
         } else if g.toTrash {
             parts.append("goes to the Trash")
         } else if g.remove == "command" {
@@ -423,37 +423,68 @@ public enum OverviewText {
 
     public static func confirmTitle(_ c: OverviewConfirmation) -> String {
         let rows = c.startup.count
-        switch (c.storage, rows) {
-        case (let p?, 0): return p.title
-        case (let p?, _): return "Clean \(size(p.bytes)) and remove \(count(rows, "startup item"))?"
-        case (nil, _): return "Remove \(count(rows, "broken startup item"))?"
+        let n = c.storage?.count ?? 0
+        if c.dry {
+            switch (n > 0, rows) {
+            case (true, 0): return c.storage?.title ?? "Dry run"
+            case (true, _): return "Dry run \(size(c.storage?.bytes ?? 0)) and \(count(rows, "startup item"))?"
+            case (false, 1...): return "Dry run to remove \(count(rows, "broken startup item"))?"
+            default: return c.storage?.title ?? "Dry run"
+            }
+        }
+        switch (n > 0, rows) {
+        case (true, 0): return c.storage?.title ?? "Clean?"
+        case (true, _): return "Clean \(size(c.storage?.bytes ?? 0)) and remove \(count(rows, "startup item"))?"
+        case (false, 1...): return "Remove \(count(rows, "broken startup item"))?"
+        default: return c.storage?.title ?? "Clean?"
         }
     }
 
     public static func confirmButton(_ c: OverviewConfirmation) -> String {
         mainButton(storageCount: c.storage?.count ?? 0, storageBytes: c.storage?.bytes ?? 0,
-                   startupRows: c.startup.count, dryRun: false)
+                   startupRows: c.startup.count, dryRun: c.dry)
     }
 
-    /// The lines of the confirmation: what happens to the storage items, then
-    /// each startup item by name and program, then what was left out.
-    public static func confirmLines(_ c: OverviewConfirmation) -> [String] {
-        var out: [String] = []
-        if let p = c.storage {
-            out.append("\(p.summary)")
-            out.append(contentsOf: p.kindLines)
+    /// The lines of the confirmation, in the groups the dialog draws them in.
+    public static func confirmParts(_ c: OverviewConfirmation) -> OverviewConfirmParts {
+        var parts = OverviewConfirmParts()
+        if let p = c.storage, p.count > 0 {
+            parts.storage.append(p.summary)
+            parts.storage.append(contentsOf: c.dry ? p.dryLines : p.kindLines)
         }
         if !c.startup.isEmpty {
-            out.append(c.startup.count == 1
-                ? "This broken startup item is stopped and its file goes to your Trash:"
-                : "These \(c.startup.count) broken startup items are stopped and their files go to your Trash:")
+            if c.dry {
+                parts.lead = c.startup.count == 1
+                    ? "This broken startup item would be stopped and its file moved to the Trash:"
+                    : "These \(c.startup.count) broken startup items would be stopped and their files moved to the Trash:"
+            } else {
+                parts.lead = c.startup.count == 1
+                    ? "This broken startup item is stopped and its file goes to the Trash:"
+                    : "These \(c.startup.count) broken startup items are stopped and their files go to the Trash:"
+            }
             for r in c.startup {
                 let name = StartupText.visible(r.name.isEmpty ? r.label : r.name)
-                out.append(r.program.isEmpty ? name : "\(name): \(StartupText.visible(r.program))")
+                parts.rows.append(r.program.isEmpty ? name : "\(name): \(StartupText.visible(r.program))")
             }
-            out.append("Put Back in Finder restores a file. Each item is checked again right before it is removed; one that changed is left alone.")
+            if !c.dry { parts.rest.append("Each file goes to the Trash, so you can put it back.") }
         }
-        out.append("An item whose app is running, or that changed since the scan, is left alone.")
+        if c.dry {
+            if parts.storage.isEmpty { parts.rest.append("Nothing is removed. A dry run only shows what a clean would do.") }
+        } else if c.runCount > 0 {
+            parts.rest.append("Preen checks each item again and leaves it alone if its app is open or it changed.")
+        }
+        if c.changed {
+            parts.rest.insert("Preen checked again after your yes, and the answer was not what you were shown. Nothing was removed. This is what is planned now.", at: 0)
+        }
+        return parts
+    }
+
+    /// All the lines of the confirmation, in order.
+    public static func confirmLines(_ c: OverviewConfirmation) -> [String] {
+        let p = confirmParts(c)
+        var out = p.storage
+        if let lead = p.lead { out.append(lead); out.append(contentsOf: p.rows) }
+        out.append(contentsOf: p.rest)
         return out
     }
 
@@ -472,35 +503,21 @@ public enum OverviewText {
 
     /// A plan's reason for leaving a storage item out, in words.
     public static func rejectionText(reason: String, detail: String) -> String {
-        switch reason {
-        case "not-in-scope": return "It belongs to a part that the Overview does not clean. Clean it on its own screen."
-        case "needs-confirmation": return "It needs a yes of its own, which was not given."
-        case "unknown-item": return "It is not part of this scan any more."
-        case "partial": return "Part of it could not be read, so it is left alone."
-        case "policy": return "The rules do not allow it to be removed this way."
-        case "protected": return "It is protected, so Preen never touches it."
-        case "ignored": return "It is on the ignore list."
-        case "owner-running": return "Its app is running. Quit the app, then clean again."
-        case "owner-unknown": return "Preen could not tell whether its app is running, so it is left alone."
-        case "shared": return "Other apps share it, so it stays."
-        case "tool-missing": return "The tool that removes it was not found."
-        case "owner-not-running": return "The app that owns it must be running for its tool to work."
-        case "locate-mismatch", "command-mismatch": return "Preen could not check what its tool would remove, so nothing was run."
-        default:
-            if let s = AppText.reason(reason, detail: detail, isBundle: false) { return s }
-            if let s = ResultText.sentence(reason) { return s }
-            return detail.isEmpty ? "It was left out of the plan." : ResultText.sentence(fromDetail: detail)
-        }
+        if let s = AppText.reason(reason, detail: detail, isBundle: false) { return s }
+        // The plan's remark is its own short phrase: the sentence says it. A running owner is named.
+        if reason == "owner-running" { return ResultText.text(reason: reason, detail: detail) }
+        if let s = ResultText.sentence(reason) { return s }
+        return ResultText.words(reason: reason, detail: detail)
     }
 
     /// Why a startup row is left out of the plan.
     public static func startupRejectionText(reason: String, detail: String) -> String {
         switch reason {
-        case "unknown-row": return "It is no longer in the list, so it was left out."
-        case "not-broken": return "It is not broken, so it was left out."
+        case "unknown-row": return "It is no longer in the list, so it was left alone."
+        case "not-broken": return "It is not broken, so it was left alone."
         case "not-removable":
-            return detail.isEmpty ? "You cannot remove it alone, so it was left out." : ResultText.sentence(fromDetail: detail)
-        default: return detail.isEmpty ? "It was left out of the plan." : ResultText.sentence(fromDetail: detail)
+            return detail.isEmpty ? "You cannot remove it alone, so it was left alone." : ResultText.sentence(fromDetail: detail)
+        default: return detail.isEmpty ? ResultText.unknownReason : ResultText.sentence(fromDetail: detail)
         }
     }
 
@@ -508,9 +525,9 @@ public enum OverviewText {
     public static func errorText(code: String, message: String) -> String {
         let said = message.isEmpty ? "" : " \(ResultText.sentence(fromDetail: message))"
         switch code {
-        case "unsupported": return "This engine does not offer the Overview."
+        case "unsupported": return "This version of Preen does not offer the Overview."
         case "busy": return "Something else is running in Preen. Wait until it is finished, then try again."
-        case "unknown-session", "scan-not-finished", "scan-expired": return "This scan is too old to clean from. Scan again."
+        case "unknown-session", "scan-not-finished", "scan-expired": return EngineText.scanTooOld
         case "not-overview-session": return "This scan was not made by the Overview. Scan again."
         case "unknown-target": return "That step has already ended, so there was nothing to skip."
         case "empty": return "Nothing is selected, so there is nothing to clean."
@@ -519,14 +536,14 @@ public enum OverviewText {
         case "unknown-snapshot": return "The startup list is out of date, so nothing was changed. Scan again."
         case "plan-used": return "This plan was already used, so nothing more was changed. Scan again."
         case "plan-expired": return planExpired
-        case "unknown-plan": return "The engine no longer knows this plan, so nothing was changed. Scan again."
+        case "unknown-plan": return "Preen's helper no longer knows this plan, so nothing was changed. Scan again."
         case "removal-mismatch": return "The Overview always moves items to the Trash, so nothing was changed."
         case "cancelled": return "The request was cancelled before anything was changed."
-        case "bad-request": return "The engine did not accept the request." + said
+        case "bad-request": return "Preen's helper did not accept the request." + said
         case "scan-failed": return "The scan could not run." + said
         case "plan-failed": return "The plan could not be made." + said
         case "run-failed": return "The clean could not run." + said
-        default: return said.isEmpty ? "The engine reported a problem." : "The engine reported a problem." + said
+        default: return said.isEmpty ? "Preen's helper reported a problem." : "Preen's helper reported a problem." + said
         }
     }
 
@@ -540,8 +557,8 @@ public enum OverviewText {
 
     /// Shown when the Dry run setting changed while the plan was being made.
     public static let settingChanged = "The Dry run setting changed while the plan was made, so the plan was dropped and nothing was changed. Press the button again."
-    public static let tooOld = "This scan is too old to clean from. Scan again."
-    public static let planExpired = "The plan was too old to run, so nothing was changed. Scan again."
+    public static let tooOld = EngineText.scanTooOld
+    public static let planExpired = EngineText.planTooOldNewScan
 
     public static func newScanText(_ reason: OverviewModel.NewScanReason) -> String {
         switch reason {
@@ -573,7 +590,7 @@ public enum OverviewText {
         switch reason {
         case "error": return detail.isEmpty ? "The run could not reach its outcome." : ResultText.sentence(fromDetail: detail)
         case "cancelled": return "The run was stopped before it reached this item."
-        case "log-failed": return "The operations log could not be written, so this item and the ones after it were not run."
+        case "log-failed": return "Preen's log could not be written, so this item and the ones after it were not run."
         case "": return detail.isEmpty ? "" : ResultText.sentence(fromDetail: detail)
         default: return StartupText.reason(reason)
         }
@@ -583,7 +600,10 @@ public enum OverviewText {
     public static func doneTitle(_ r: OverviewReport) -> String {
         if r.isPartial { return r.dryRun ? "The dry run stopped early" : "The clean stopped early" }
         if r.cancelledBeforeRun || r.nothingAccepted { return "Nothing ran" }
-        return r.dryRun ? "Dry run finished" : "Clean finished"
+        if !r.dryRun && !r.didAnything { return "Nothing was cleaned" }
+        let n = r.problemCount
+        let base = r.dryRun ? "Dry run finished" : "Clean finished"
+        return n == 0 ? base : "\(base), with \(count(n, "problem"))"
     }
 
     /// The lines of the Done screen: one line for storage, one for startup,
@@ -611,19 +631,24 @@ public enum OverviewText {
                 out.append("\(count(t.removed, "startup item")) \(t.removed == 1 ? "was" : "were") moved to your Trash.")
             }
         }
-        if s.skipped > 0 { out.append("\(count(s.skipped, "item")) skipped.") }
-        if s.failed > 0 { out.append("\(count(s.failed, "item")) failed.") }
-        if let t = r.startupTotals {
-            if t.refused > 0 { out.append("\(count(t.refused, "startup item")) not changed because \(t.refused == 1 ? "it" : "they") changed or \(t.refused == 1 ? "is" : "are") locked.") }
-            if t.failed > 0 { out.append("\(count(t.failed, "startup item")) could not be changed.") }
-            if t.notRun > 0 { out.append("\(count(t.notRun, "startup item")) \(t.notRun == 1 ? "was" : "were") not reached.") }
-        }
+        // One count for what was left alone and one for what failed: the same numbers as the counters and the sections.
+        if r.leftAloneCount > 0 && !r.nothingAccepted { out.append("\(count(r.leftAloneCount, "item")) left alone. See below why.") }
+        if r.failedCount > 0 { out.append("\(count(r.failedCount, "item")) failed.") }
         if let a = s.freeBefore, let b = s.freeAfter, !r.dryRun {
             out.append("Free space: \(size(a.raw)) before, \(size(b.raw)) after.")
         }
         if out.isEmpty || (out.count == 1 && r.warning != nil) { out.append("Nothing was removed.") }
         return out
     }
+}
+
+/// The lines of the confirmation in the groups the dialog draws: what happens to
+/// the storage items, the lead-in of the startup items, one line for each, and the rest.
+public struct OverviewConfirmParts: Equatable, Sendable {
+    public var storage: [String] = []
+    public var lead: String?
+    public var rows: [String] = []
+    public var rest: [String] = []
 }
 
 /// One card of the summary.

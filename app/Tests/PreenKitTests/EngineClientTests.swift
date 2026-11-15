@@ -126,6 +126,53 @@ import Testing
         await #expect(throws: EngineError.engineExited(EngineExit(status: 3))) { try await client.status() }
     }
 
+    @Test func aRestartedClientStartsANewEngineAndSaysHelloAgain() async throws {
+        // The first process ends at the first scan; the next one is a new process that answers.
+        let arms = FakeEngine.helloOK + "\n" + """
+        scan) printf '\(FakeEngine.item)\\n' "$id"; if [ ! -f "$0.ran" ]; then : > "$0.ran"; exit 3; fi; printf '\(FakeEngine.scanDone)\\n' "$id";;
+        """
+        let fake = try FakeEngine(arms: arms)
+        defer { fake.cleanup() }
+        let client = fake.client()
+        try await hello(client)
+        let first = try await client.scan(modules: ["cleanup"])
+        _ = try? await collect(first)
+        #expect(try await exits(of: client) == [EngineExit(status: 3)])
+        await #expect(throws: EngineError.engineExited(EngineExit(status: 3))) { try await client.status() }
+        // Restart: a fresh process, a fresh hello, and the scan works.
+        await client.restart()
+        let info = try await hello(client)
+        #expect(info.version == "fake")
+        let events = try await collect(try await client.scan(modules: ["cleanup"]))
+        #expect(events.contains { if case .scanDone = $0 { true } else { false } })
+        // A second exit is reported on the new stream, and the client can be restarted again.
+        try await stop(client)
+        #expect(try await exits(of: client).count == 1)
+        await client.restart()
+        try await hello(client)
+        try await stop(client)
+    }
+
+    @Test func aRestartNeverReusesTheRequestIdOfAnEarlierCall() async throws {
+        // A late forget(id) or cancel(oldRunID) of the old process must not hit a new request that has the same id.
+        let arms = FakeEngine.helloOK + "\n" + """
+        scan) printf '\(FakeEngine.scanDone)\\n' "$id";;
+        """
+        let fake = try FakeEngine(arms: arms)
+        defer { fake.cleanup() }
+        let client = fake.client()
+        try await hello(client)
+        let first = try await client.scan(modules: ["cleanup"])
+        _ = try await collect(first)
+        try await stop(client)
+        await client.restart()
+        try await hello(client)
+        let second = try await client.scan(modules: ["cleanup"])
+        _ = try await collect(second)
+        #expect(first.id != second.id, "the second call got the id \(second.id) again")
+        try await stop(client)
+    }
+
     @Test func slowAndSplitOutputIsAssembledByLine() async throws {
         let arms = FakeEngine.helloOK + "\n" + """
         scan) printf '\(FakeEngine.item)\\n' "$id"; sleep 0.3; printf '{"type":"scan_done",'; sleep 0.3; printf '"request_id":"%s","session":"s","state":"finished"}\\n' "$id";;

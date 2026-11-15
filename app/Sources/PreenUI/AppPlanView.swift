@@ -29,7 +29,7 @@ struct AppPlanView: View {
                         }
                         if !preview.otherRefused.isEmpty {
                             VStack(alignment: .leading, spacing: Gap.xs) {
-                                Text("Not accepted").font(Typo.rowFigure)
+                                Text("Left alone").font(Typo.rowFigure)
                                     .foregroundStyle(Palette.text)
                                 ForEach(preview.otherRefused) { StayLine(part: $0) }
                             }
@@ -38,9 +38,6 @@ struct AppPlanView: View {
                     }
                 }
                 .frame(maxHeight: 420)
-                if !preview.canRun {
-                    Banner(kind: .warning, text: "Nothing runs while an app would stay installed. Choose Reset for it, or go back. Its data is never moved as if the app were uninstalled.")
-                }
                 HStack(spacing: Gap.s) {
                     Button("Back") { model.backFromPlan() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
                     Spacer()
@@ -49,6 +46,7 @@ struct AppPlanView: View {
                         .recordFrame("plan-confirm")
                         .disabled(!preview.canRun || !model.canConfirmPlan)
                         .accessibilityLabel(actionLabel)
+                        .accessibilityHint(model.canConfirmPlan ? "" : "Available in a moment")
                 }
             }
                     }
@@ -63,11 +61,11 @@ struct AppPlanView: View {
 
     private var leftoverLine: String {
         let n = Format.count(preview.leftoverCount, "item", "items"), b = Format.size(preview.leftoverBytes)
-        guard preview.permanent != nil else { return "Leftovers and other items: \(n), \(b), to the Trash" }
+        guard preview.permanent != nil else { return "Leftovers: \(n), \(b), go to the Trash" }
         let good = preview.leftoverGoodCount
-        if good == 0 { return "Leftovers and other items: \(n), \(b), to the Trash" }
-        if good == preview.leftoverCount { return "Leftovers and other items: \(n), \(b), \(preview.dryRun ? "would be " : "")deleted for good" }
-        return "Leftovers and other items: \(n), \(b). \(Format.count(good, "item", "items")), \(Format.size(preview.leftoverGoodBytes)), \(preview.dryRun ? "would be " : "")deleted for good, the rest to the Trash"
+        if good == 0 { return "Leftovers: \(n), \(b), go to the Trash" }
+        if good == preview.leftoverCount { return "Leftovers: \(n), \(b), \(preview.dryRun ? "would be " : "")deleted permanently" }
+        return "Leftovers: \(n), \(b). \(Format.count(good, "item", "items")), \(Format.size(preview.leftoverGoodBytes)), \(preview.dryRun ? "would be " : "")deleted permanently, the rest to the Trash"
     }
 }
 
@@ -96,13 +94,13 @@ struct AppPlanCard: View {
                     ReasonLine(text: r.text, tier: .caution)
                 }
                 if app.resetPossible {
-                    Text("Nothing of it runs as an uninstall. You can go back, or reset it: only its data is removed and the app stays.")
+                    Text("You can go back, or reset it: only its data is removed and the app stays.")
                         .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Reset \(app.name) instead") { Task { await model.chooseResetAfterPlan(appKey: app.id) } }
+                    Button("Reset \(app.name) Instead") { Task { await model.chooseResetAfterPlan(appKey: app.id) } }
                         .buttonStyle(ChipButtonStyle()).padding(.top, Gap.xs)
                         .accessibilityLabel("Reset \(app.name) instead")
                 } else {
-                    Text("Nothing of it runs as an uninstall, and no part of it would be accepted for a reset. Go back.")
+                    Text("No part of it can be reset either. Go back.")
                         .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -117,16 +115,16 @@ struct AppPlanCard: View {
         if app.bundleDeclined, let t = app.declinedPermanentText {
             ReasonLine(text: t, tier: .note)
         } else if app.bundleDeclined {
-            ReasonLine(text: "You said no to moving the app itself, so it stays installed. Only the parts you ticked go to the Trash, which is a reset.", tier: .note)
+            ReasonLine(text: "You left the app itself off, so it stays installed. Only the parts you selected go to the Trash. This is a reset.", tier: .note)
         } else if app.mode == .reset {
             Text("The app itself stays installed.").font(Typo.caption).foregroundStyle(Palette.secondary)
         }
         if app.refused.isEmpty && app.notSelectedCount == 0 {
             if app.mode == .uninstall {
-                Text("Nothing else Preen found for it stays behind.").font(Typo.caption).foregroundStyle(Palette.secondary)
+                Text("Nothing of it is left.").font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         } else {
-            Text("Stays behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+            Text("Left behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                 .padding(.top, Gap.xs)
             ForEach(app.refused) { StayLine(part: $0) }
             if app.notSelectedCount > 0 {
@@ -143,7 +141,7 @@ struct Identity: View {
     let path: String
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(appID.isEmpty ? "No bundle id" : appID).font(Typo.path)
+            Text(appID.isEmpty ? "No app ID" : appID).font(Typo.path)
                 .foregroundStyle(Palette.secondary)
             Text(path).font(Typo.path).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
@@ -211,7 +209,7 @@ struct AppOutcomesView: View {
                         ReasonLine(text: a.reasonText)
                     }
                     if !a.stays.isEmpty || a.notSelectedCount > 0 {
-                        Text("Stays behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+                        Text("Left behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                         ForEach(a.stays) { StayLine(part: $0) }
                         if a.notSelectedCount > 0 {
                             Text("\(Format.count(a.notSelectedCount, "other part", "other parts")) not selected, \(Format.size(a.notSelectedBytes))")

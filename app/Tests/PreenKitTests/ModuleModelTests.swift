@@ -130,8 +130,8 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         #expect(!m.canSelect(it("u")))
         #expect(m.unselectableReason(it("a")) == nil)
         #expect(m.unselectableReason(it("p")) == "Part of this could not be read")
-        #expect(m.unselectableReason(it("q")) == "Quit Safari to clean")
-        #expect(m.unselectableReason(it("u")) == "Cannot tell whether its app is running")
+        #expect(m.unselectableReason(it("q")) == "Safari is open. Quit it to clean this.")
+        #expect(m.unselectableReason(it("u")) == "Preen cannot tell whether its app is open")
         m.toggle(it("p")); m.toggle(it("q"))
         #expect(!m.selected.contains("p") && !m.selected.contains("q"))
     }
@@ -183,7 +183,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         #expect(r.freedBytes == 100)
         #expect(r.dryRun)
         #expect(r.results.count == 2)
-        #expect(r.resultsByState.map(\.state) == ["deleted", "skipped"])
+        #expect(r.resultsByState.map(\.state) == ["deleted"] && r.leftAlone.count == 2)
         #expect(r.rejections == [Rejection(itemID: "r", path: "/Users/t/r", title: "T r", reason: "ignored", detail: "on the list")])
         #expect(r.freeBefore?.raw == 5)
         #expect(r.freeAfter?.raw == 105)
@@ -266,15 +266,15 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.script("plan", [planReady(accepted: ["a", "n1"])])
         e.script("execute", [runDone(SummaryBody(deleted: 2, dryRun: true))])
         await m.clean()
-        // Nothing is sent until the questions are answered.
+        // Nothing is sent until the one question is answered, and its switches start off.
         #expect(!e.requests.contains { $0.type == "plan" })
         #expect(m.pendingConfirmations.map(\.itemID) == ["n1", "n2"])
-        #expect(m.currentConfirmation?.size == 500)
+        #expect(m.pendingConfirmations.first?.size == 500)
+        #expect(m.askOn.isEmpty && m.cleanPrompt?.count == 1)
         clock.advance(1)
-        await m.answerConfirmation(itemID: "n1", yes: true)
-        #expect(m.currentConfirmation?.itemID == "n2")
-        #expect(!e.requests.contains { $0.type == "plan" })
-        await m.answerConfirmation(itemID: "n2", yes: false)
+        m.setAsk("n1", on: true)
+        #expect(m.cleanPrompt?.count == 2 && !e.requests.contains { $0.type == "plan" })
+        await m.confirmClean()
         #expect(m.confirmed == ["n1": true])
         #expect(!m.selected.contains("n2"))
         #expect(e.requests.contains(.plan(session: "s1", items: ["a", "n1"], confirmed: ["n1": true])))
@@ -282,11 +282,12 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     }
 
     @Test func decliningEverythingSendsNothing() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         m.toggleGroup("g1") // tick r too
         for i in m.items where m.isSelected(i) { m.toggle(i) }
         m.toggleGroup("g2")
         await m.clean()
+        clock.advance(1)
         #expect(m.pendingConfirmations.count == 1)
         await m.answerConfirmation(itemID: "n", yes: false)
         #expect(m.state == .results)
@@ -394,7 +395,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.exitEngine(EngineExit(status: 3))
         await finish(t)
         guard case .failed(let msg, _) = m.state else { Issue.record("\(m.state)"); return }
-        #expect(msg.contains("exit status 3"))
+        #expect(msg.contains("Preen's helper stopped unexpectedly"))
         #expect(m.state == .failed(message: msg, logTail: []))
     }
 
@@ -544,7 +545,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.exitEngine(EngineExit(status: 7))
         await waitUntil { if case .failed = app.modules[0].state { true } else { false } }
         guard case .failed(let msg, _) = app.modules[0].state else { Issue.record("\(app.modules[0].state)"); return }
-        #expect(msg.contains("7"))
+        #expect(msg.contains("Preen's helper stopped unexpectedly") && msg.contains("Restart"))
         await app.shutdown()
     }
 }
@@ -656,7 +657,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         } else {
             #expect(msg.contains("may already have been removed"), sourceLocation: sourceLocation)
         }
-        #expect(msg.contains("operations log"), sourceLocation: sourceLocation)
+        #expect(msg.contains("Preen's log"), sourceLocation: sourceLocation)
         #expect(e.requests.contains(.cancel(target: runID)) == cancel, sourceLocation: sourceLocation)
     }
 
@@ -802,11 +803,11 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.exitEngine(EngineExit(status: 2))
         await m.engineDidExit(EngineExit(status: 2))
         #expect(m.state == .done(report))
-        #expect(m.notice?.contains("exit status 2") == true)
+        #expect(m.notice?.contains("restart it to scan again") == true)
         // The next scan goes to the engine as usual; this one has gone.
         await m.scan()
         guard case .failed(let msg, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(msg.contains("exit status 2"))
+        #expect(msg.contains("Preen's helper stopped unexpectedly"))
         #expect(m.notice == nil)
     }
 
@@ -819,6 +820,6 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.exitEngine(EngineExit(status: 6))
         await finish(t)
         guard case .failed(let msg, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(msg.contains("exit status 6"))
+        #expect(msg.contains("Preen's helper stopped unexpectedly"))
     }
 }

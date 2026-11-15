@@ -47,16 +47,12 @@ struct ModuleView: View {
                 .fromOverviewLine(model.fromOverviewLine, show: showsFromLine, back: backToOverview)
                 .id(phase)
                 .transition(screenTransition)
-                .disabled(model.currentConfirmation != nil || model.cleanPrompt != nil)
-            if let c = model.currentConfirmation {
-                ConfirmationOverlay(model: model, confirmation: c).id(c.itemID).transition(dialogExit)
-            }
+                .disabled(model.cleanPrompt != nil)
             if let p = model.cleanPrompt {
                 CleanPromptView(model: model, prompt: p).transition(dialogExit)
             }
         }
         .animation(reduceMotion ? Motion.fade : Motion.screen, value: phase)
-        .animation(reduceMotion ? Motion.fade : Motion.dialogOut, value: model.currentConfirmation?.itemID)
         .animation(reduceMotion ? Motion.fade : Motion.dialogOut, value: model.cleanPrompt != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -225,8 +221,13 @@ struct SearchFoldersPanel: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Asks which folder to add, one at a time, and sends its path to the engine.
-    private func choose() {
+    private func choose() { FolderPicker.choose(model) }
+}
+
+/// Asks which folder to add, one at a time, and sends its path to the engine.
+/// It only reads the path the person picks.
+enum FolderPicker {
+    @MainActor static func choose(_ model: ModuleModel) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -266,8 +267,12 @@ struct ScanningView: View {
             }
             .frame(minHeight: 96)
             if model.scanLooksStalled {
-                Banner(kind: .warning, text: "macOS may be asking for permission in a separate window. Answer it to go on, or give Preen Full Disk Access so it does not ask.")
-                    .frame(maxWidth: 480)
+                VStack(spacing: Gap.s) {
+                    Banner(kind: .warning, text: "macOS may be asking you something in another window. Answer it to go on.")
+                    Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
+                        .recordFrame("scan-allow-access")
+                }
+                .frame(maxWidth: 480)
             }
             Button("Stop") { Task { await model.cancel() } }.buttonStyle(PillButtonStyle(prominent: false))
                 .keyboardShortcut(.cancelAction)
@@ -310,136 +315,11 @@ struct RunningView: View {
                 Text(current.isEmpty ? " " : current).font(Typo.path)
                     .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
             }
-            Button("Stop after this item") { Task { await model.cancel() } }
+            Button("Stop After This Item") { Task { await model.cancel() } }
                 .buttonStyle(PillButtonStyle(prominent: false))
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// The words on the confirmation card. A command item is decided by its
-/// remove method alone, never by whether a command list came with it.
-enum ConfirmationText {
-    static func title(dryRun: Bool, remove: String, toTrash: Bool) -> String {
-        if dryRun { return "Include this item in the dry run?" }
-        if remove == "command" { return "Remove this item with its tool?" }
-        return toTrash ? "Move this item to the Trash?" : "Delete this item?"
-    }
-
-    static func detail(dryRun: Bool, remove: String, toTrash: Bool, hasCommand: Bool, viaFinder: Bool = false) -> String {
-        if viaFinder && !dryRun { return AppText.viaFinderConfirm }
-        if remove == "command" {
-            let which = hasCommand ? "this command" : "the command of its tool"
-            return dryRun
-                ? "Nothing will be removed. A real clean would run \(which), only if you say yes."
-                : "It will be removed by running \(which), not moved to the Trash. It cannot be put back."
-        }
-        if dryRun {
-            return toTrash ? "Nothing will be moved. A real clean would move it to the Trash, only if you say yes."
-                           : "Nothing will be removed. A real clean would delete it, only if you say yes."
-        }
-        return toTrash ? "It will be moved to the Trash. You can put it back from there."
-                       : "It will be deleted and cannot be put back."
-    }
-}
-
-/// The question about one never-auto item. A modal card over the window.
-struct ConfirmationOverlay: View {
-    let model: ModuleModel
-    let confirmation: Confirmation
-
-    /// What a yes does to this item. Never-auto and review items go to the
-    /// Trash; only safe items are deleted (design section 7).
-    private var toTrash: Bool {
-        guard let item = model.items.first(where: { $0.id == confirmation.itemID }) else { return true }
-        return item.risk != "safe" || item.remove == "trash"
-    }
-
-    private var title: String {
-        ConfirmationText.title(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash)
-    }
-
-    private var detail: String {
-        ConfirmationText.detail(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash,
-                                hasCommand: confirmation.commandLine != nil, viaFinder: confirmation.viaFinder)
-    }
-
-    var body: some View {
-        QuestionCard(confirmation: confirmation, title: title, detail: detail,
-                     warning: model.choosesPermanent && !model.dryRun && confirmation.remove != "command"
-                        ? RemovalText.neverAutoStillTrash : nil,
-                     canYes: model.canAnswerYes,
-                     cancelAll: { model.cancelConfirmations() },
-                     answer: { yes in Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: yes) } },
-                     arm: { model.refreshArming() })
-    }
-}
-
-/// The card of one question, for the module screens and the Overview: the
-/// item, what a yes does, and No, Yes and Cancel All. Yes works once the
-/// question has been on screen for a moment.
-struct QuestionCard: View {
-    let confirmation: Confirmation
-    let title: String
-    let detail: String
-    var warning: String? = nil
-    let canYes: Bool
-    let cancelAll: () -> Void
-    let answer: (Bool) -> Void
-    let arm: () -> Void
-
-    var body: some View {
-        let name = !confirmation.label.isEmpty ? confirmation.label
-            : confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title
-        DialogOverlay(width: 520) {
-            VStack(alignment: .leading, spacing: Gap.m) {
-                Text(title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
-                HStack(alignment: .top, spacing: Gap.m) {
-                    if AppIcon.isBundle(confirmation.path) {
-                        AppIcon(path: confirmation.path, name: name, size: Metrics.appIcon)
-                    }
-                    VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text(name).font(Typo.heading).foregroundStyle(Palette.text)
-                        Text(confirmation.path).font(Typo.path)
-                            .foregroundStyle(Palette.secondary).textSelection(.enabled)
-                        if let c = confirmation.commandLine {
-                            Text(confirmation.tool.isEmpty ? "Runs \(CommandText.unnamedTool): " + c : "Runs: " + c).font(Typo.path)
-                                .foregroundStyle(Palette.text).textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Text(Format.size(confirmation.size)).font(Typo.figure)
-                            .foregroundStyle(Palette.text)
-                    }
-                }
-                .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
-                Text(detail).font(Typo.body).foregroundStyle(Palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let warning {
-                    Text(warning).font(Typo.body).foregroundStyle(Palette.warn)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: Gap.s) {
-                    Button("Cancel All") { cancelAll() }
-                        .buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
-                        .recordFrame("question-cancel")
-                    Spacer()
-                    Button("No") { answer(false) }
-                        .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.defaultAction)
-                        .recordFrame("question-no")
-                    Button("Yes") { answer(true) }
-                        .buttonStyle(PillButtonStyle())
-                        .disabled(!canYes)
-                        .recordFrame("question-yes")
-                }
-            }
-        }
-        .task {
-            // Yes works once the question has been on screen for a moment.
-            try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
-            arm()
-        }
     }
 }

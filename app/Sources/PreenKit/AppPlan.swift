@@ -91,7 +91,7 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
     public var declinedPermanentText: String? {
         guard let r = engineRow, bundleDeclined else { return nil }
         if r.deleteItems > 0 {
-            return "You said no to removing the app itself, so it stays installed. This is a reset: the parts listed are deleted for good and cannot be put back."
+            return "You said no to removing the app itself, so it stays installed. This is a reset: the parts listed are deleted permanently and cannot be put back."
         }
         return "You said no to removing the app itself, so it stays installed. This is a reset: only its data is removed, as said above."
     }
@@ -102,12 +102,12 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
     public var permanentLines: [String] {
         guard let r = engineRow, mode != .staysInstalled else { return [] }
         var out: [String] = []
-        if r.deleteItems > 0 { out.append("Deleted for good: \(Self.itemsText(r.deleteItems)), \(Self.size(r.deleteBytes)).") }
+        if r.deleteItems > 0 { out.append("Deleted permanently: \(Self.itemsText(r.deleteItems)), \(Self.size(r.deleteBytes)).") }
         // The reason is the plan's own: the action it gave the app's bundle.
         if bundleGoesToTrash {
             out.append(bundleAction == "trash"
-                ? "The app goes to the Trash, not for good."
-                : "The app goes through the Finder, so it goes to the Trash, not for good.")
+                ? "The app goes to the Trash. It is not deleted permanently."
+                : "The app goes through the Finder, so it goes to the Trash. It is not deleted permanently.")
         }
         if r.trashCount > 0 {
             if bundleGoesToTrash && r.deleteItems == 0 {
@@ -129,11 +129,11 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
             }
         }
         return switch mode {
-        case .uninstall: "Uninstall \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes)), to the Trash"
+        case .uninstall: "Uninstall \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes))"
         case .reset:
             itemCount == 0 ? "Nothing of \(name) goes to the Trash"
-                           : "Reset \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes)), to the Trash"
-        case .staysInstalled: "\(name) would stay installed"
+                           : "Reset \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes))"
+        case .staysInstalled: "\(name) cannot be uninstalled"
         }
     }
 
@@ -182,21 +182,38 @@ public struct AppPlanPreview: Equatable, Sendable {
     /// True for a real run that deletes for good: its yes names what cannot be undone.
     public var isPermanentRun: Bool { permanent != nil && !dryRun }
 
-    /// The title of the confirmation.
+    /// The title of the confirmation: what the run does to the apps.
     public var sheetTitle: String {
-        guard let f = permanent else { return canRun ? "Move these to the Trash?" : "Some apps would stay installed" }
-        if !canRun { return "Some apps would stay installed" }
-        if dryRun { return "What a permanent clean would do" }
-        return f.count == 0 ? "Nothing here is deleted permanently"
-                            : "Delete \(PermanentPreview.items(f.count)) (\(SizeText.format(f.bytes))) permanently?"
+        if !canRun {
+            let s = stayingInstalled
+            return s.count == 1 ? "\(s[0].name) cannot be uninstalled" : "Some apps cannot be uninstalled"
+        }
+        if let f = permanent, !dryRun {
+            return f.count == 0 ? "Nothing here is deleted permanently"
+                                : "Delete \(PermanentPreview.items(f.count)) (\(SizeText.format(f.bytes))) permanently?"
+        }
+        if dryRun { return permanent != nil ? "What a permanent clean would do" : "What a clean would do" }
+        return Self.question(uninstalls: apps.filter { $0.mode == .uninstall }.count,
+                             resets: apps.filter { $0.mode == .reset }.count, other: totalCount)
+    }
+
+    /// "Uninstall 2 apps?", "Reset 1 app?", "Uninstall 2 apps and reset 1?", or the count of items.
+    static func question(uninstalls u: Int, resets r: Int, other: Int) -> String {
+        func count(_ n: Int) -> String { n == 1 ? "1 app" : "\(n) apps" }
+        switch (u, r) {
+        case (0, 0): return "Clean \(PermanentPreview.items(other))?"
+        case (_, 0): return "Uninstall \(count(u))?"
+        case (0, _): return "Reset \(count(r))?"
+        default: return "Uninstall \(count(u)) and reset \(r)?"
+        }
     }
 
     /// The sentences under the title of a permanent plan.
     public var introLines: [String] {
         guard let f = permanent else {
             return [dryRun
-                ? "Dry run: nothing will be moved. This is what a real clean would do. Everything goes to the Trash, never deleted."
-                : "Everything goes to the Trash, so you can put it back from there."]
+                ? "Dry run: nothing will be moved. A real clean would move everything to the Trash."
+                : "Everything goes to the Trash, so you can put it back."]
         }
         var out: [String] = []
         if dryRun {
@@ -210,13 +227,19 @@ public struct AppPlanPreview: Equatable, Sendable {
         return out
     }
 
-    /// The label of the button that goes on.
+    /// The label of the button that goes on. When something is deleted permanently
+    /// the yes says so: "Delete 1.03 GB Permanently". "Clean" only when nothing is.
     public var actionLabel: String {
-        if dryRun { return "Run the dry run" }
-        if let f = permanent {
-            return f.count == 0 ? "Go on" : "Delete \(SizeText.format(f.bytes)) permanently"
+        if dryRun { return "Run Dry Run" }
+        if let f = permanent { return f.count == 0 ? "Clean" : "Delete \(SizeText.format(f.bytes)) Permanently" }
+        let u = apps.filter { $0.mode == .uninstall }.count, r = apps.filter { $0.mode == .reset }.count
+        func count(_ n: Int) -> String { n == 1 ? "1 App" : "\(n) Apps" }
+        switch (u, r) {
+        case (0, 0): return "Clean \(SizeText.format(totalBytes))"
+        case (_, 0): return "Uninstall \(count(u))"
+        case (0, _): return "Reset \(count(r))"
+        default: return "Clean \(SizeText.format(totalBytes))"
         }
-        return "Move \(PermanentPreview.items(totalCount)) (\(SizeText.format(totalBytes))) to the Trash"
     }
 
     /// False while any app would stay installed: its parts must not run as an
@@ -281,7 +304,7 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
             return would ? "\(name) would be reset: its data would go to the Trash" : "\(name) was reset: its data is in the Trash"
         case (.uninstall, false):
             if bundleUnreported {
-                return "\(name) may not be uninstalled; no result was received for the app. The operations log has what was done"
+                return "\(name) may not be uninstalled; no result was received for the app. Preen's log has what was done"
             }
             return (would ? "\(name) would not be uninstalled; " : "\(name) was not uninstalled; ") + movedPhrase
         default:
@@ -307,15 +330,15 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
             : ""
         switch (mode, done) {
         case (.uninstall, true):
-            return would ? "\(name) would be uninstalled and deleted for good\(rest)" : "\(name) was uninstalled and deleted for good\(rest)"
+            return would ? "\(name) would be uninstalled and deleted permanently\(rest)" : "\(name) was uninstalled and deleted permanently\(rest)"
         case (.reset, true):
-            return would ? "\(name) would be reset: its data would be deleted for good\(rest)" : "\(name) was reset: its data was deleted for good\(rest)"
+            return would ? "\(name) would be reset: its data would be deleted permanently\(rest)" : "\(name) was reset: its data was deleted permanently\(rest)"
         case (.uninstall, false):
-            return would ? "\(name) would not be uninstalled; its data would be deleted for good\(rest)"
-                         : "\(name) was not uninstalled; its data was deleted for good\(rest)"
+            return would ? "\(name) would not be uninstalled; its data would be deleted permanently\(rest)"
+                         : "\(name) was not uninstalled; its data was deleted permanently\(rest)"
         default:
-            return would ? "\(name) would not be fully reset; part of its data would be deleted for good\(rest)"
-                         : "\(name) was not fully reset; part of its data was deleted for good\(rest)"
+            return would ? "\(name) would not be fully reset; part of its data would be deleted permanently\(rest)"
+                         : "\(name) was not fully reset; part of its data was deleted permanently\(rest)"
         }
     }
 
@@ -323,7 +346,7 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
         if permanentPlan && inTrash == 0 && unreported == 0 { return dryRun ? "none of its files would be removed" : "none of its files were removed" }
         if inTrash > 0 { return unreported > 0 ? "some of its files are in the Trash, and no result was received for others"
                                               : (dryRun ? "some of its files would go to the Trash" : "its files are in the Trash") }
-        if unreported > 0 { return "no result was received for its items; the operations log has what was done" }
+        if unreported > 0 { return "no result was received for its items; Preen's log has what was done" }
         return dryRun ? "none of its files would be moved" : "none of its files were moved"
     }
 }
@@ -347,18 +370,11 @@ public enum SizeText {
 
 public enum AppPlan {
     /// The sentence for a reason of the plan or a run: the command line's, then
-    /// the engine's remark, then the code.
+    /// the shared table of sentences. A code is never shown.
     static func reasonText(_ reason: String, detail: String, isBundle: Bool) -> String {
         if let s = AppText.reason(reason, detail: detail, isBundle: isBundle) { return s }
-        switch reason {
-        case "no-result", "not-run": return "No result was received for this item; the operations log has what was done."
-        case "gone": return "It was already gone, so nothing was moved for it."
-        case "ignored": return "It is on the ignore list, so it was left alone."
-        default: break
-        }
-        var d = detail
-        if reason == "owner-running", d.hasPrefix("quit "), let r = d.range(of: " (") { d = String(d[..<r.lowerBound]) }
-        return d.isEmpty ? reason : d
+        // One path for every reason: the table of sentences, never the code.
+        return ResultText.text(reason: reason, detail: detail)
     }
 
     private struct Parsed {

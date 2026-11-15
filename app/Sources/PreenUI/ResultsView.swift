@@ -22,6 +22,28 @@ struct ResultsView: View {
         return found + rest
     }
 
+    /// The height every tile of the grid gets: the room the longest tile needs
+    /// and no more, so no tile has an empty band under its text and the tiles of
+    /// a row line up. A line of text is about 34 characters wide on a tile.
+    static func tileHeight(_ rows: [GroupRow]) -> CGFloat {
+        func lines(_ text: String) -> Int { max(1, Int((Double(text.count) / 34).rounded(.up))) }
+        var most: CGFloat = Metrics.resultTile
+        for r in rows {
+            var h = Metrics.resultTile
+            let status = r.stateText ?? r.statusLine
+            if r.state != .noAccess { h += CGFloat(lines(status) - 1) * 17 }
+            for n in r.notes { h += CGFloat(min(2, lines(n))) * 16 + 4 }
+            if r.state == .noAccess || r.notes.contains(NoteText.noRootsLine) { h += 26 }
+            most = max(most, h)
+        }
+        return most
+    }
+
+    /// "13.4 GB found in 4 groups".
+    static func foundLine(total: Int64, items: Int, groups: Int) -> String {
+        "\(Format.size(total)) found in \(Format.count(groups, "group", "groups"))"
+    }
+
     var body: some View {
         let rows = model.groupRows
         let ok = rows.filter { $0.state == .ok }
@@ -29,6 +51,7 @@ struct ResultsView: View {
         let items = ok.reduce(0) { $0 + $1.itemCount }
         let largest = max(1, ok.map(\.size).max() ?? 1)
         let tiles = Self.tileRows(rows)
+        let tileHeight = Self.tileHeight(tiles)
         let quiet = rows.filter(Self.isQuiet)
         VStack(spacing: 0) {
             Scroller {
@@ -37,12 +60,16 @@ struct ResultsView: View {
                         HStack(spacing: Gap.tight) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.good)
                                 .accessibilityHidden(true)
-                            Text("Scan complete").foregroundStyle(Palette.secondary)
+                            Text(model.selectedCount == 0 ? "Nothing selected" : "Ready to clean").foregroundStyle(Palette.secondary)
                         }
                         .font(Typo.heading)
-                        HeroSize(bytes: total)
-                        Text("Found in \(Format.count(items, "item", "items")), \(Format.count(ok.count, "group", "groups")). Choose what to clean. Nothing is removed until you press the button below.")
-                            .font(Typo.lead).foregroundStyle(Palette.secondary)
+                        if model.selectedCount > 0 { HeroSize(bytes: model.selectedSize) }
+                        Text(Self.foundLine(total: total, items: items, groups: ok.count))
+                            .font(Typo.lead).foregroundStyle(Palette.text)
+                            .frame(maxWidth: Metrics.readable, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Preen selected what is safe to clean. Look at the rest before you clean. Nothing is removed until you press Clean.")
+                            .font(Typo.body).foregroundStyle(Palette.secondary)
                             .frame(maxWidth: Metrics.readable, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -51,7 +78,7 @@ struct ResultsView: View {
                     if !model.infoNotes.isEmpty { infoNotes }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 360), spacing: Gap.m)], spacing: Gap.m) {
                         ForEach(Array(tiles.enumerated()), id: \.element.id) { index, row in
-                            GroupTile(model: model, row: row, share: Double(row.size) / Double(largest))
+                            GroupTile(model: model, row: row, share: Double(row.size) / Double(largest), height: tileHeight)
                                 .risesIn(index: index)
                         }
                     }
@@ -82,7 +109,7 @@ struct ResultsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
-            .accessibilityValue(showInfo ? "Shown" : "Hidden")
+            .accessibilityValue(showInfo ? "Open" : "Closed")
             if showInfo {
                 VStack(alignment: .leading, spacing: Gap.s) {
                     ForEach(Array(model.infoNotes.enumerated()), id: \.offset) { _, n in
@@ -110,7 +137,7 @@ struct ResultsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
-            .accessibilityValue(showNotes ? "Shown" : "Hidden")
+            .accessibilityValue(showNotes ? "Open" : "Closed")
             if showNotes {
                 VStack(alignment: .leading, spacing: Gap.s) {
                     ForEach(Array(model.unreadNotes.enumerated()), id: \.offset) { _, n in
@@ -182,6 +209,8 @@ struct GroupTile: View {
     let row: GroupRow
     /// This group's size as a fraction of the largest group's, for the bar.
     var share: Double = 0
+    /// The height of every tile of the grid.
+    var height: CGFloat = Metrics.resultTile
     @State private var hover = false
 
     var body: some View {
@@ -192,6 +221,8 @@ struct GroupTile: View {
             Button { if usable { model.openReview(group: row.id) } } label: { face(usable: usable) }
                 .buttonStyle(PressableStyle())
                 .disabled(!usable)
+                .accessibilityLabel(usable ? "Review \(row.title)" : row.title)
+                .accessibilityValue(Self.spoken(row))
             if usable && row.tickable {
                 Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }
                     .buttonStyle(PressableStyle())
@@ -201,12 +232,37 @@ struct GroupTile: View {
                     .accessibilityValue(row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected")
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let a = action {
+                Button(a.title) { a.run() }.buttonStyle(ChipButtonStyle())
+                    .padding(Gap.m)
+                    .accessibilityLabel(a.label)
+                    .recordFrame("tile-action:\(row.id)")
+            }
+        }
         .frame(maxWidth: .infinity)
-        .frame(height: Metrics.resultTile)
         .onHover { hover = $0 }
         .motion(.hover, value: hover)
         .opacity(usable ? 1 : 0.8)
         .recordFrame("tile:\(row.id)")
+    }
+
+    /// The button a tile's note asks for: the way out of a dead end.
+    private var action: (title: String, label: String, run: () -> Void)? {
+        if row.state == .noAccess {
+            return ("Allow Access", "Allow Full Disk Access for \(row.title)", { FirstLaunchView.openSettings() })
+        }
+        if row.id == "project-build-folders", model.hasSearchFolders, row.notes.contains(NoteText.noRootsLine) {
+            return ("Add Folder", "Add a folder to search for build folders", { FolderPicker.choose(model) })
+        }
+        return nil
+    }
+
+    /// What a screen reader says after the name: the size and the line on the tile.
+    static func spoken(_ row: GroupRow) -> String {
+        var parts = [Format.size(row.size)]
+        if let t = row.stateText { parts.append(t) } else if !row.statusLine.isEmpty { parts.append(row.statusLine) }
+        return parts.joined(separator: ". ")
     }
 
     private func face(usable: Bool) -> some View {
@@ -247,17 +303,18 @@ struct GroupTile: View {
                     Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
                 }
             } else {
-                Text(Format.count(row.itemCount, "item", "items") + (row.selectedCount > 0
-                     ? ", \(row.selectedCount) selected (\(Format.size(row.selectedSize)))" : ""))
-                    .font(Typo.body).foregroundStyle(Palette.secondary).lineLimit(2)
+                Text(row.statusLine.isEmpty ? Format.count(row.itemCount, "item", "items") + (row.selectedCount > 0
+                     ? ", \(row.selectedCount) selected (\(Format.size(row.selectedSize)))" : "") : row.statusLine)
+                    .font(Typo.body).foregroundStyle(Palette.secondary).lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(row.notes, id: \.self) { n in
                 ReasonLine(text: n, tier: .note, lineLimit: 2).help(n)
             }
-            Spacer(minLength: 0)
+            if action != nil { Color.clear.frame(height: 22) }
         }
         .padding(Gap.m)
-        .frame(maxWidth: .infinity, minHeight: Metrics.resultTile, maxHeight: Metrics.resultTile, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
         .background(shape.fill(Palette.tile))
         .overlay(shape.fill(Palette.rowHover.opacity(hover && usable ? 0.5 : 0)).allowsHitTesting(false))
         .overlay(shape.strokeBorder(hover && usable ? Palette.rowHoverStroke : Color.clear, lineWidth: 1))
@@ -272,7 +329,8 @@ struct GroupTile: View {
 @MainActor
 enum MainAction {
     static func label(_ model: ModuleModel) -> String {
-        let verb = model.dryRun ? "Dry run" : (model.choosesPermanent ? "Delete permanently" : "Clean")
+        // The button never claims more than the question deletes: with Delete Permanently on it still says Clean.
+        let verb = model.dryRun ? "Dry Run" : "Clean"
         return model.selectedCount == 0 ? verb : "\(verb) \(Format.size(model.selectedSize))"
     }
 }
@@ -293,11 +351,14 @@ struct ActionBar: View {
             Spacer()
             Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
             if model.hasCleanAction {
-                Button { Task { await model.clean() } } label: { Text(label) }
-                    .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
-                    .disabled(model.selectedCount == 0)
-                    .accessibilityLabel(label)
-                    .recordFrame("main-button")
+                VStack(alignment: .trailing, spacing: Gap.xs) {
+                    Button { Task { await model.clean() } } label: { Text(label) }
+                        .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
+                        .disabled(model.selectedCount == 0)
+                        .accessibilityLabel(label)
+                        .recordFrame("main-button")
+                    if model.choosesPermanent && !model.dryRun { PermanentCaption() }
+                }
             }
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)

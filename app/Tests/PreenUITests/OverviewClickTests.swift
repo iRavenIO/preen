@@ -116,6 +116,77 @@ struct OverviewClickTests {
         #expect(m.tickedRows.isEmpty)
     }
 
+    @Test func theOneConfirmationHasASwitchForEachItemThatAsksFirstAndNothingTurnsSeveralOn() async throws {
+        let (e, app, m) = await overviewScanned()
+        let docker = try #require(m.items.first { $0.id == "v1" }), llama = try #require(m.items.first { $0.id == "a1" })
+        m.toggle(docker); m.toggle(llama)
+        e.script("overview_plan", Recorded.ovPlanSteps(asking: ["v1", "a1"]))
+        let before = e.requestTypes
+        await m.clean()
+        guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(c.asks.map(\.itemID) == ["v1", "a1"] && m.askOn.isEmpty)
+        #expect(e.requestTypes == before + ["overview_plan"], "one plan request, and no question before it")
+        let w = try await host(view(app, m)); defer { w.close() }
+        for item in [docker, llama] {
+            let f = try #require(frame(w, "ask:\(item.id)"), "the switch of \(item.id) was not drawn")
+            #expect(f.width >= 60 && f.height >= 20, "switch \(f.size)")
+        }
+        try await press(w, "ask:v1")
+        #expect(m.askOn == ["v1"], "one switch on, the other still off")
+        try await press(w, "ask:a1")
+        #expect(m.askOn == ["v1", "a1"])
+        try await press(w, "ask:v1")
+        #expect(m.askOn == ["a1"])
+        // A switch sends nothing; Cancel sends nothing and leaves no switch on.
+        #expect(e.requestTypes == before + ["overview_plan"])
+        try await press(w, "confirm-cancel")
+        #expect(m.state == .summary && m.askOn.isEmpty && e.requestTypes == before + ["overview_plan"])
+        #expect(e.overviewExecuteRequests.isEmpty)
+    }
+
+    @Test func aSwitchOnMakesTheYesSendOneSecondPlanWithThatItemConfirmedAndOneExecute() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await overviewScanned(clock: clock)
+        let docker = try #require(m.items.first { $0.id == "v1" }), llama = try #require(m.items.first { $0.id == "a1" })
+        m.toggle(docker); m.toggle(llama)
+        e.scriptEach("overview_plan", [Recorded.ovPlanSteps(asking: ["v1", "a1"]), Recorded.ovPlanSteps(asking: [], confirmed: ["a1"])])
+        let w = try await host(view(app, m)); defer { w.close() }
+        try await press(w, "overview-main")
+        try await waitUntil("the confirmation") { if case .confirm = m.state { true } else { false } }
+        try await press(w, "ask:a1")
+        #expect(m.askOn == ["a1"])
+        clock.advance(1)
+        try await Task.sleep(for: .milliseconds(800))
+        try await press(w, "confirm-go")
+        try await waitUntil("the report") { if case .done = m.state { true } else { false } }
+        let plans = e.overviewPlanRequests
+        #expect(plans.count == 2 && e.overviewExecuteRequests.count == 1)
+        #expect(plans[0].confirmed.isEmpty, "the first plan carries no yes")
+        #expect(plans[1].confirmed == ["a1": true] && !plans[1].items.contains("v1"), "v1 stayed off and is not asked for")
+        guard case .done(let r) = m.state else { return }
+        #expect(r.storage.leftByChoice.map(\.itemID) == ["v1"])
+    }
+
+    @Test func theMainButtonOfAConfirmationWithNothingOnStaysOffUntilASwitchIsOn() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await overviewScanned(clock: clock)
+        m.toggleReady()
+        m.toggleStartup()
+        let llama = try #require(m.items.first { $0.id == "a1" })
+        m.toggle(llama)
+        #expect(m.selectedCount == 1 && m.tickedRows.isEmpty)
+        e.scriptEach("overview_plan", [[.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1",
+            rejected: [RejectedBody(item: "a1", reason: "needs-confirmation")], expiresInSeconds: 900)))]])
+        let w = try await host(view(app, m)); defer { w.close() }
+        try await press(w, "overview-main")
+        try await waitUntil("the confirmation") { if case .confirm = m.state { true } else { false } }
+        clock.advance(1)
+        try await Task.sleep(for: .milliseconds(800))
+        try await press(w, "confirm-go")
+        #expect(e.overviewExecuteRequests.isEmpty && e.requestTypes.filter { $0 == "overview_plan" }.count == 1, "nothing is on: the yes does nothing")
+        if case .confirm = m.state {} else { Issue.record("left the confirmation: \(m.state)") }
+    }
+
     @Test func aCardsReviewButtonOpensTheScreenOnTheOverviewsScan() async throws {
         let (_, app, m) = await overviewScanned()
         let w = try await host(view(app, m)); defer { w.close() }

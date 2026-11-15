@@ -51,11 +51,11 @@ struct MessageView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(PressableStyle())
-                        .accessibilityLabel("Latest engine log")
-                        .accessibilityValue(showLog ? "Shown" : "Hidden")
+                        .accessibilityLabel("Details")
+                        .accessibilityValue(showLog ? "Open" : "Closed")
                         if showLog {
                             VStack(alignment: .leading, spacing: Gap.xs) {
-                                Text("Latest engine log").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+                                Text("Details").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                                 LogLines(lines: tail)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,14 +67,20 @@ struct MessageView: View {
                 HStack(spacing: Gap.m) {
                     switch kind {
                     case .needsNewScan:
-                        Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
-                        Button("Scan Again") { again() }.buttonStyle(PillButtonStyle())
+                        Button(EngineText.scanAgainButton) { again() }.buttonStyle(PillButtonStyle())
+                            .recordFrame("message-scan-again")
                     case .failed:
-                        Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
-                        Button("Try Again") { again() }.buttonStyle(PillButtonStyle())
+                        if stopped {
+                            restartButton
+                        } else {
+                            Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
+                            Button("Try Again") { again() }.buttonStyle(PillButtonStyle())
+                        }
                     case .interrupted:
-                        Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(PillButtonStyle(prominent: false))
-                        Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle())
+                        Button("Show Log") { LogReveal.show(path: model.logPath) }.buttonStyle(PillButtonStyle(prominent: false))
+                        if stopped { restartButton } else {
+                            Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle())
+                        }
                     }
                 }
             }
@@ -83,19 +89,29 @@ struct MessageView: View {
         }
     }
 
+    /// True when Preen's helper stopped and a restart is on offer.
+    private var stopped: Bool { model.engineStopped && model.canRestart }
+
+    private var restartButton: some View {
+        Button(EngineText.restartButton) { Task { await model.restart() } }
+            .buttonStyle(PillButtonStyle())
+            .keyboardShortcut(.defaultAction)
+            .recordFrame("message-restart")
+    }
+
     private func again() { Task { model.startOver(); await model.scan() } }
 
     private var heading: String {
         switch kind {
-        case .needsNewScan: "This scan is out of date"
-        case .failed: "Something went wrong"
+        case .needsNewScan: EngineText.scanTooOldTitle
+        case .failed: model.engineStopped ? "Preen's helper stopped" : "Something went wrong"
         case .interrupted(_, _, _, let dry): dry ? "The dry run was interrupted" : "The clean was interrupted"
         }
     }
 
     private var message: String {
         switch kind {
-        case .needsNewScan: "A scan can only be used for a short time, so that nothing is removed on old information. Scan again to continue. Nothing was removed."
+        case .needsNewScan: EngineText.scanTooOld
         case .failed(let m, _): m
         case .interrupted(let m, _, _, _): m
         }
@@ -137,7 +153,7 @@ struct MessageView: View {
                         value: outcomes.filter { $0.state == "deleted" && $0.isPermanent }.count, tint: Palette.warn)
             }
             Counter(label: dryRun ? "Would move to the Trash" : "Moved to Trash", value: count("trashed"), tint: Palette.good)
-            Counter(label: "Skipped", value: count("skipped"), tint: Palette.warn)
+            Counter(label: "Left alone", value: count("skipped"), tint: Palette.warn)
             Counter(label: "Failed", value: count("failed"), tint: Palette.bad)
         }
         .frame(maxWidth: 640)

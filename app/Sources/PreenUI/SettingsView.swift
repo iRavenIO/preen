@@ -7,7 +7,7 @@ public enum SettingsText {
     public static let developerModeDetail = "Shows the Dry run switch. A dry run makes every check and removes nothing."
     public static let about = "About"
     /// "Engine 0.1.0": the version of the program that does the work.
-    public static func engineLine(_ version: String) -> String { "Engine \(version)" }
+    public static func engineLine(_ version: String) -> String { "Version \(version)" }
 }
 
 /// The content of the standard Settings window (Command-comma).

@@ -22,29 +22,30 @@ enum Recorded {
     }
 
     static let items: [ItemBody] = [
-        item("a1", "/Library/Caches/com.example.Browser", group: "caches", mb: 1_840, days: 2),
-        item("a2", "/Library/Caches/com.example.Editor", group: "caches", mb: 620, days: 9),
-        item("a3", "/Library/Caches/com.example.Player", group: "caches", mb: 310, days: 40),
-        item("a4", "/Library/Caches/com.example.Notes", group: "caches", mb: 96, days: 130),
-        item("a5", "/Library/Caches/com.example.Mail", group: "caches", mb: 480, days: 1,
+        item("a1", "/Library/Caches/com.example.Browser", group: "user-caches", mb: 1_840, days: 2),
+        item("a2", "/Library/Caches/com.example.Editor", group: "user-caches", mb: 620, days: 9),
+        item("a3", "/Library/Caches/com.example.Player", group: "user-caches", mb: 310, days: 40),
+        item("a4", "/Library/Caches/com.example.Notes", group: "user-caches", mb: 96, days: 130),
+        item("a5", "/Library/Caches/com.example.Mail", group: "user-caches", mb: 480, days: 1,
              pre: false, blocked: "owner-running", by: "Mail"),
-        item("a6", "/Library/Caches/com.example.Photos", group: "caches", mb: 75, days: 5, pre: false, partial: true),
-        item("l1", "/Library/Logs/DiagnosticReports", group: "logs", mb: 220, days: 21),
-        item("l2", "/Library/Logs/com.example.Editor", group: "logs", mb: 48, days: 3),
-        item("d1", "/Library/Developer/Xcode/DerivedData/App-abc123", group: "developer", mb: 3_100, days: 12),
-        item("d2", "/Library/Developer/CoreSimulator/Devices/9F2A", group: "developer", mb: 5_400, days: 60,
+        item("a6", "/Library/Caches/com.example.Photos", group: "user-caches", mb: 75, days: 5, pre: false, partial: true),
+        item("l1", "/Library/Logs/DiagnosticReports", group: "user-logs", mb: 220, days: 21),
+        item("l2", "/Library/Logs/com.example.Editor", group: "user-logs", mb: 48, days: 3),
+        item("d1", "/Library/Developer/Xcode/DerivedData/App-abc123", group: "xcode", mb: 3_100, days: 12),
+        item("d2", "/Library/Developer/CoreSimulator/Devices/9F2A", group: "simulators", mb: 5_400, days: 60,
              risk: "never-auto", pre: false),
         item("t1", "/.Trash/old-installer.dmg", group: "trash", mb: 1_200, days: 80, risk: "review", pre: false),
     ]
 
     static func groups(noAccess: Bool = false) -> [GroupBody] {
         [
-            GroupBody(id: "caches", title: "App caches", items: 6, size: 3_421_000_000),
-            GroupBody(id: "logs", title: "Logs", items: 2, size: 268_000_000),
-            GroupBody(id: "developer", title: "Developer files", items: 2, size: 8_500_000_000),
+            GroupBody(id: "user-caches", title: "App caches", items: 6, size: 3_421_000_000),
+            GroupBody(id: "user-logs", title: "Logs", items: 2, size: 268_000_000),
+            GroupBody(id: "xcode", title: "Xcode files", items: 1, size: 3_100_000_000),
+            GroupBody(id: "simulators", title: "Device simulators", items: 1, size: 5_400_000_000),
             GroupBody(id: "trash", title: "Trash", items: noAccess ? 0 : 1, size: noAccess ? 0 : 1_200_000_000,
                       state: noAccess ? "no-access" : "ok"),
-            GroupBody(id: "downloads", title: "Old downloads", items: 0, size: 0, state: "empty"),
+            GroupBody(id: "installers", title: "Old installers", items: 0, size: 0, state: "empty"),
         ]
     }
 

@@ -64,6 +64,8 @@ public struct DoneReport: Equatable, Sendable {
     /// A part of `deleted` and `freedBytes`: what was deleted for good.
     public var deletedPermanently = 0
     public var deletedPermanentlyBytes: Int64 = 0
+    /// Items that ask first and whose switch the person left off: not cleaned, by choice.
+    public var leftByChoice: [Confirmation] = []
 
     /// What was deleted as a cache or a log, apart from what was deleted for good.
     public var deletedPlain: Int { max(0, deleted - deletedPermanently) }
@@ -80,14 +82,15 @@ public struct DoneReport: Equatable, Sendable {
     public var warning: String? {
         if cancelledBeforeRun { return "Cancelled before anything ran. Nothing was removed." }
         guard let e = error else { return nil }
-        let m = e.message.isEmpty ? "The engine reported an error (\(e.code))." : e.message
+        let m = e.message.isEmpty ? "Preen's helper reported an error." : e.message
         return "The clean stopped early: \(m) The results above are what happened before it stopped."
     }
 
-    /// Per-item results grouped by state, in the order deleted, deleted permanently, trashed, skipped, failed.
+    /// Per-item results grouped by state, in the order deleted, deleted permanently, trashed, failed.
+    /// Items that were left alone are not here: `leftAlone` lists them with the plan's refusals.
     public var resultsByState: [OutcomeGroup] {
         // What was deleted for good is its own group, apart from what is deleted as always.
-        ["deleted", "deleted-permanently", "trashed", "skipped", "failed"].compactMap { s in
+        ["deleted", "deleted-permanently", "trashed", "failed"].compactMap { s in
             let items: [ItemOutcome] = switch s {
             case "deleted": results.filter { $0.state == "deleted" && !$0.isPermanent }
             case "deleted-permanently": results.filter { $0.state == "deleted" && $0.isPermanent }
@@ -95,6 +98,119 @@ public struct DoneReport: Equatable, Sendable {
             }
             return items.isEmpty ? nil : OutcomeGroup(state: s, items: items)
         }
+    }
+
+    // MARK: What the Done screen says
+
+    /// An item Preen left alone: skipped by the run, or refused by the plan.
+    public struct LeftAlone: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        public var path: String
+        /// The reason in words. Never a code.
+        public var text: String
+        public var bytes: Int64
+    }
+
+    /// Everything that was left alone, with the reason in words: the items the
+    /// run skipped, then the items the plan refused. One list, one section.
+    public var leftAlone: [LeftAlone] {
+        var out: [LeftAlone] = []
+        for c in leftByChoice {
+            let name = !c.label.isEmpty ? c.label : (c.title.isEmpty ? (c.path as NSString).lastPathComponent : c.title)
+            out.append(LeftAlone(id: "choice:" + c.itemID, name: name, path: c.path,
+                                 text: "You left this one off, so it was not cleaned.", bytes: c.size))
+        }
+        for r in results where r.state == "skipped" {
+            let name = r.label.isEmpty ? (r.path as NSString).lastPathComponent : r.label
+            out.append(LeftAlone(id: "run:" + r.itemID, name: name.isEmpty ? r.path : name, path: r.path,
+                                 text: r.reasonText.isEmpty ? ResultText.unknownReason : r.reasonText, bytes: r.bytes))
+        }
+        for r in rejections {
+            let name = r.title.isEmpty ? (r.path as NSString).lastPathComponent : r.title
+            out.append(LeftAlone(id: "plan:" + r.itemID, name: name.isEmpty ? r.path : name, path: r.path,
+                                 text: OverviewText.rejectionText(reason: r.reason, detail: r.detail), bytes: 0))
+        }
+        return out
+    }
+
+    /// How many items were not reached because the person stopped the run.
+    public var stoppedCount: Int { results.filter { $0.state == "skipped" && $0.reason == "cancelled" }.count }
+
+    /// The line about items the person's Stop left untouched. Not a problem.
+    public var stoppedLine: String? {
+        let n = stoppedCount
+        guard n > 0 else { return nil }
+        return n == 1 ? "You stopped the clean before this item was reached: 1 item was left as it was."
+                      : "You stopped the clean before these were reached: \(n) items were left as they were."
+    }
+
+    /// How many things went wrong or were left: failed items, and items left alone
+    /// for a reason that is more than "it was already gone", "you ignore it" or
+    /// "you stopped the run before it was reached".
+    public var problemCount: Int {
+        let fine: Set<String> = ["gone", "ignored", "cancelled"]
+        let skipped = results.filter { $0.state == "skipped" && !fine.contains($0.reason) }.count
+        let refused = rejections.filter { !fine.contains($0.reason) }.count
+        return failed + skipped + refused
+            + (error != nil ? 1 : 0)
+    }
+
+    /// True when something was removed or moved to the Trash.
+    public var removedAnything: Bool { deleted + trashed > 0 }
+
+    /// True when the run changed something on the Mac: an item deleted or moved
+    /// to the Trash, or an item deleted in part (what went cannot be put back).
+    public var didAnything: Bool { removedAnything || !partlyDeleted.isEmpty }
+
+    private static func problems(_ n: Int) -> String { n == 1 ? "1 problem" : "\(n) problems" }
+
+    /// The title of the Done screen. It says what happened, and never "All done" over a failure.
+    public var title: String {
+        let n = problemCount
+        if dryRun { return n == 0 ? "Dry run finished" : "Dry run finished, with \(Self.problems(n))" }
+        if cancelledBeforeRun || !didAnything { return "Nothing was cleaned" }
+        if !removedAnything { return "Partly cleaned, with \(Self.problems(n))" }
+        return n == 0 ? "Cleaned" : "Cleaned, with \(Self.problems(n))"
+    }
+
+    /// True when the title can carry the green tick: nothing went wrong.
+    public var wentWell: Bool { problemCount == 0 && (dryRun || didAnything) }
+
+    /// What the big figure shows: the size freed, else the size that went to the
+    /// Trash. Nil when nothing moved, so no "0 bytes" is shown.
+    public var heroBytes: Int64? {
+        if freedBytes > 0 { return freedBytes }
+        if trashedBytes > 0 { return trashedBytes }
+        return nil
+    }
+
+    /// The words over the big figure.
+    public var heroLabel: String {
+        if freedBytes > 0 { return dryRun ? "Would free" : "Freed" }
+        return dryRun ? "Would go to the Trash" : "In the Trash"
+    }
+
+    /// The line about the Trash, when something went there.
+    public var trashLine: String? {
+        guard trashedBytes > 0 else { return nil }
+        let size = SizeText.format(trashedBytes)
+        if dryRun { return "\(size) would go to the Trash. The space comes back when you empty the Trash." }
+        return "\(size) is in the Trash. Empty the Trash to get this space back."
+    }
+
+    /// The line when nothing was removed at all. It keys on the counts, not on
+    /// the bytes, and never shows over a partly deleted item.
+    public var nothingLine: String? {
+        guard !removedAnything, partlyDeleted.isEmpty else { return nil }
+        if dryRun { return "Nothing would be removed." }
+        return cancelledBeforeRun ? "Nothing was removed." : "Nothing was removed. See below why."
+    }
+
+    /// The line when items were removed that took no space, so there is no figure.
+    public var noSpaceLine: String? {
+        guard removedAnything, heroBytes == nil else { return nil }
+        return dryRun ? "What would be removed takes no space." : "What was removed took no space."
     }
 }
 
@@ -117,11 +233,14 @@ public struct GroupRow: Equatable, Sendable, Identifiable {
     /// What the scan said about the group, in plain words: a missing tool, a
     /// failed tool, no folders to search.
     public var notes: [String] = []
+    /// How many are selected and why the others are not, in plain words.
+    /// Empty for a group with no such line (the apps).
+    public var statusLine = ""
     /// Text for the tile when the group is not simply ok.
     public var stateText: String? {
         switch state {
         case .ok: nil
-        case .empty: "Nothing to clean"
+        case .empty: "Nothing found"
         case .noAccess: "Needs Full Disk Access"
         }
     }

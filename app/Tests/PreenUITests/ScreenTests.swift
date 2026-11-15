@@ -140,7 +140,7 @@ struct ScreenTests {
     @Test func reviewRendersAreRepeatable() async throws {
         // Relative dates are the time-based part of this screen.
         let (_, app, m) = await scanned()
-        m.openReview(group: "caches")
+        m.openReview(group: "user-caches")
         let a = try await render("a", window(app)), b = try await render("b", window(app))
         let same = a == b   // not `#expect(a == b)`: a failure would diff the PNG bytes, which is very slow
         #expect(same)
@@ -160,7 +160,7 @@ struct ScreenTests {
 
     @Test func review() async throws {
         let (_, app, m) = await scanned()
-        m.openReview(group: "caches")
+        m.openReview(group: "user-caches")
         try await snapshot("05-review", window(app))
     }
 
@@ -170,9 +170,9 @@ struct ScreenTests {
         let big = try #require(m.items.first { $0.risk == "never-auto" })
         m.toggle(big)
         await m.clean()
-        #expect(m.currentConfirmation != nil)
+        #expect(!m.pendingConfirmations.isEmpty)
         clock.advance(1)
-        #expect(m.canAnswerYes)
+        #expect(m.promptIsArmed)
         try await snapshot("06-confirm", window(app))
     }
 
@@ -192,7 +192,7 @@ struct ScreenTests {
 
     @Test func reviewDeveloperModeOff() async throws {
         let (_, app, m) = await scanned(developerMode: false)
-        m.openReview(group: "caches")
+        m.openReview(group: "user-caches")
         try await snapshot("05b-review-developer-off", window(app))
     }
 
@@ -218,8 +218,8 @@ struct ScreenTests {
         let (_, app, m) = await scanned()
         m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
         await m.clean()
-        #expect(m.currentConfirmation != nil)
-        #expect(!m.canAnswerYes)
+        #expect(!m.pendingConfirmations.isEmpty)
+        #expect(!m.promptIsArmed)
         try await snapshot("06c-confirm-not-armed", window(app))
     }
 
@@ -229,12 +229,10 @@ struct ScreenTests {
         m.dryRun = false
         m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
         await m.clean()
-        // A real clean asks once for the whole clean, then item by item.
-        #expect(m.cleanPrompt != nil && m.currentConfirmation == nil)
+        // A real clean asks once: the whole clean, and the item that asks first with its switch (off).
+        #expect(m.cleanPrompt != nil && !m.pendingConfirmations.isEmpty && m.askOn.isEmpty)
         clock.advance(1)
-        await m.confirmClean()
-        #expect(m.currentConfirmation != nil)
-        clock.advance(1)
+        m.refreshArming()
         try await snapshot("06b-confirm-real", window(app))
     }
 
@@ -423,10 +421,9 @@ struct ScreenTests {
         m.toggle(try #require(m.items.first { $0.id == "o1" }))
         await m.clean()
         clock.advance(1)
-        await m.confirmClean()
-        clock.advance(1)
-        #expect(m.currentConfirmation?.commandLine == "ollama rm llama3:8b")
-        #expect(m.canAnswerYes)
+        m.refreshArming()
+        #expect(m.pendingConfirmations.first?.commandLine == "ollama rm llama3:8b")
+        #expect(m.promptIsArmed)
         try await snapshot("19-confirm-command", window(app))
     }
 

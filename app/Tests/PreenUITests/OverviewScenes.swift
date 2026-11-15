@@ -214,6 +214,21 @@ extension Recorded {
             expiresInSeconds: 900)))]
     }
 
+    /// The plan of a clean with items that ask first, answered as the engine answers a request with
+    /// nothing confirmed: the ones in `asking` are refused as needing a yes of their own. With
+    /// `confirmed`, the same plan for a request that confirmed them: they are accepted.
+    static func ovPlanSteps(asking: [String], confirmed: [String] = []) -> [ScreenEngine.Step] {
+        let ready = ovItems.filter { $0.preselected && $0.id != "c3" }
+        let rows = ovBrokenRows.filter { $0.rowOutcome == .removable }
+        let startup = PlanStartupBody(
+            accepted: rows.map { PlanStartupRow(snapshot: "snap1", row: $0.row, label: $0.label, name: $0.name, program: $0.program) })
+        return [.event(.planReady(PlanReadyEvent(
+            requestID: "x", plan: "p1",
+            accepted: ready.map { AcceptedBody(item: $0.id, action: $0.remove) } + confirmed.map { AcceptedBody(item: $0, action: "trash") },
+            rejected: asking.map { RejectedBody(item: $0, reason: "needs-confirmation", detail: "this item needs to be confirmed on its own") },
+            startup: startup, expiresInSeconds: 900)))]
+    }
+
     /// The results of a run of that plan: six deleted, one left alone, two startup items moved to the Trash. It stays open after the third result.
     static func ovRunSteps(finish: Bool) -> [ScreenEngine.Step] {
         let ready = ovItems.filter { $0.preselected && $0.id != "c3" }

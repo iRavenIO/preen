@@ -93,11 +93,14 @@ struct ReviewView: View {
             .keyboardShortcut(.cancelAction)
             .recordFrame("review-back")
             if model.hasCleanAction {
-                Button { Task { await model.clean() } } label: { Text(label) }
-                    .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
-                    .disabled(model.selectedCount == 0)
-                    .accessibilityLabel(label)
-                    .recordFrame("review-clean")
+                VStack(alignment: .trailing, spacing: Gap.xs) {
+                    Button { Task { await model.clean() } } label: { Text(label) }
+                        .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
+                        .disabled(model.selectedCount == 0)
+                        .accessibilityLabel(label)
+                        .recordFrame("review-clean")
+                    if model.choosesPermanent && !model.dryRun { PermanentCaption() }
+                }
             }
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
@@ -153,6 +156,7 @@ struct GroupListRow: View {
             if row.state == .ok {
                 Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }.buttonStyle(PressableStyle())
                     .accessibilityLabel("Select \(row.title)")
+                    .accessibilityValue(row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected")
             } else {
                 TickBox(state: .off, enabled: false)
             }
@@ -220,8 +224,17 @@ struct ItemRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.displayName).font(Typo.rowTitle)
                     .foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
-                Text(item.path).font(Typo.small).foregroundStyle(Palette.tertiary)
-                    .lineLimit(1).truncationMode(.middle).help(item.path)
+                HStack(spacing: Gap.s) {
+                    Text(item.path).font(Typo.small).foregroundStyle(Palette.tertiary)
+                        .lineLimit(1).truncationMode(.middle).help(item.path)
+                    if let word = RiskText.label(item.risk) {
+                        Text(word).font(Typo.tag).foregroundStyle(Palette.secondary)
+                            .padding(.horizontal, Gap.xs).padding(.vertical, 1)
+                            .background(Capsule().fill(Palette.chip))
+                            .help(RiskText.help(item.risk) ?? "")
+                            .fixedSize()
+                    }
+                }
                 if let c = ItemText.commandNote(item) {
                     // Written out in full, wrapped if need be: the person reads the exact command.
                     Text(c).font(Typo.path).foregroundStyle(Palette.secondary)
@@ -251,7 +264,7 @@ struct ItemRow: View {
                 Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
             } else {
                 Menu {
-                    Button("Add to ignore list") { Task { await model.addToIgnore(item) } }
+                    Button("Add to Ignore List") { Task { await model.addToIgnore(item) } }
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
                         .contentShape(Rectangle())
@@ -262,7 +275,7 @@ struct ItemRow: View {
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard()
-        .contextMenu { Button("Add to ignore list") { Task { await model.addToIgnore(item) } } }
+        .contextMenu { Button("Add to Ignore List") { Task { await model.addToIgnore(item) } } }
     }
 }
 

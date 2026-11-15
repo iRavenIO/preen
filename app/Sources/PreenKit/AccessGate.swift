@@ -16,3 +16,18 @@ public enum AccessGate {
         return .firstLaunch(unreadable: titles)
     }
 }
+
+/// The words of the first-launch screen: a title, two short lines, the buttons.
+public enum FirstLaunchText {
+    public static let title = "Let Preen see everything"
+    /// What Full Disk Access lets Preen read.
+    public static func readLine(unreadable: [String]) -> String {
+        unreadable.isEmpty
+            ? "Full Disk Access lets Preen read folders that macOS protects, only to measure them."
+            : "Full Disk Access lets Preen read these folders, only to measure them:"
+    }
+    /// What happens without it.
+    public static let withoutLine = "Preen works without it, but it cannot read some groups. It removes nothing without your say."
+    public static let openSettingsButton = "Open System Settings"
+    public static let continueButton = "Continue Without It"
+}

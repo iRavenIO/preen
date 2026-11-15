@@ -38,16 +38,12 @@ struct OverviewView: View {
             screen
                 .id(phase)
                 .transition(screenTransition)
-                .disabled(model.currentConfirmation != nil || confirmation != nil)
-            if let c = model.currentConfirmation {
-                OverviewQuestion(model: model, confirmation: c).id(c.itemID).transition(dialogExit)
-            }
+                .disabled(confirmation != nil)
             if let c = confirmation {
                 OverviewConfirmDialog(model: model, confirmation: c).transition(dialogExit)
             }
         }
         .animation(reduceMotion ? Motion.fade : Motion.screen, value: phase)
-        .animation(reduceMotion ? Motion.fade : Motion.dialogOut, value: model.currentConfirmation?.itemID)
         .animation(reduceMotion ? Motion.fade : Motion.dialogOut, value: confirmation != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -186,14 +182,14 @@ struct OverviewDryRunSwitch: View {
         } label: {
             HStack(spacing: Gap.s) {
                 ToggleCapsule(on: on)
-                Text("Dry run").font(Typo.buttonSmall).foregroundStyle(Palette.text)
+                Text("Dry Run").font(Typo.buttonSmall).foregroundStyle(Palette.text)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .disabled(!model.canChangeDryRun)
         .opacity(model.canChangeDryRun ? 1 : 0.45)
-        .accessibilityLabel("Dry run")
+        .accessibilityLabel("Dry Run")
         .accessibilityValue(on ? "On" : "Off")
         .help("A dry run shows what would be removed and removes nothing.")
         .recordFrame("overview-dry-run")
@@ -428,14 +424,14 @@ struct OverviewMessageView: View {
 
     private var heading: String {
         switch kind {
-        case .needsNewScan: "This scan is out of date"
-        case .failed: "Something went wrong"
+        case .needsNewScan: EngineText.scanTooOldTitle
+        case .failed: model.engineStopped ? "Preen's helper stopped" : "Something went wrong"
         }
     }
 
     private var message: String {
         switch kind {
-        case .needsNewScan(let r): r == .scanTooOld ? OverviewText.newScanText(r) + " Nothing was removed." : OverviewText.newScanText(r)
+        case .needsNewScan(let r): OverviewText.newScanText(r)
         case .failed(let m, _): m
         }
     }
@@ -454,18 +450,34 @@ struct OverviewMessageView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !tail.isEmpty { log }
                 HStack(spacing: Gap.m) {
-                    Button(OverviewText.startOverButton) { model.startOver() }
-                        .buttonStyle(PillButtonStyle(prominent: false))
-                        .recordFrame("overview-message-start-over")
-                    Button(againTitle) { Task { model.startOver(); await model.scan() } }
-                        .buttonStyle(PillButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                        .recordFrame("overview-message-again")
+                    if stopped {
+                        Button(EngineText.restartButton) { Task { await model.restart() } }
+                            .buttonStyle(PillButtonStyle())
+                            .keyboardShortcut(.defaultAction)
+                            .recordFrame("overview-message-restart")
+                    } else {
+                        // An old scan has one way on: scan again.
+                        if case .failed = kind {
+                            Button(OverviewText.startOverButton) { model.startOver() }
+                                .buttonStyle(PillButtonStyle(prominent: false))
+                                .recordFrame("overview-message-start-over")
+                        }
+                        Button(againTitle) { Task { model.startOver(); await model.scan() } }
+                            .buttonStyle(PillButtonStyle())
+                            .keyboardShortcut(.defaultAction)
+                            .recordFrame("overview-message-again")
+                    }
                 }
             }
             .padding(Gap.xl)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// True when Preen's helper stopped and a restart is on offer.
+    private var stopped: Bool {
+        if case .failed = kind { return model.engineStopped && model.canRestart }
+        return false
     }
 
     private var againTitle: String {
@@ -487,11 +499,11 @@ struct OverviewMessageView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
-            .accessibilityLabel("Latest engine log")
-            .accessibilityValue(showLog ? "Shown" : "Hidden")
+            .accessibilityLabel("Details")
+            .accessibilityValue(showLog ? "Open" : "Closed")
             if showLog {
                 VStack(alignment: .leading, spacing: Gap.xs) {
-                    Text("Latest engine log").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+                    Text("Details").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                     LogLines(lines: tail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -59,17 +59,34 @@ public struct OverviewStartupRejection: Equatable, Sendable, Identifiable {
 /// engine answered, never from the scan: the storage count, size and where
 /// each kind goes, and each startup row by name and program.
 public struct OverviewConfirmation: Equatable, Sendable {
-    /// The facts of the accepted storage items. Nil when the plan holds none.
+    /// The facts of the storage items the clean would act on: the accepted items
+    /// that do not ask first, and the ones that ask first whose switch is on. Nil
+    /// when the plan holds none and nothing asks first.
     public var storage: CleanPrompt?
     /// The startup rows the plan holds, as it names them.
     public var startup: [PlanStartupRow]
     public var rejectedStorage: [Rejection]
     public var rejectedStartup: [OverviewStartupRejection]
+    /// The items the plan refused only because they ask first, each with a switch
+    /// that starts off. An item whose switch stays off is not cleaned.
+    public var asks: [Confirmation] = []
+    /// The ids of the switches that are on.
+    public var on: Set<String> = []
+    /// True for a dry run: nothing is removed.
+    public var dry = false
+    /// True when Preen asked the engine again after the yes and the answer was
+    /// not what was shown, so this is the new picture.
+    public var changed = false
 
     public var title: String { OverviewText.confirmTitle(self) }
     public var buttonLabel: String { OverviewText.confirmButton(self) }
     public var lines: [String] { OverviewText.confirmLines(self) }
+    public var parts: OverviewConfirmParts { OverviewText.confirmParts(self) }
     public var rejectionLines: [String] { OverviewText.rejectionLines(self) }
+    /// How many items and startup rows a yes would act on.
+    public var runCount: Int { (storage?.count ?? 0) + startup.count }
+    /// The items that ask first and are left off: they are not cleaned.
+    public var askedOff: [Confirmation] { asks.filter { !on.contains($0.itemID) } }
 }
 
 /// What one startup row of a run came to.
@@ -127,6 +144,42 @@ public struct OverviewReport: Equatable, Sendable {
         }
         return t
     }
+
+    // MARK: What the Done screen says (one count for each thing)
+
+    /// Items the run skipped, listed under "Left alone".
+    public var skippedStorage: [ItemOutcome] { storage.results.filter { $0.state == "skipped" } }
+    /// Items that failed, listed under "Failed".
+    public var failedStorage: [ItemOutcome] { storage.results.filter { $0.state == "failed" } }
+    /// Startup rows the run did not change: refused, or not reached. Listed under "Left alone".
+    public var startupLeftAlone: [OverviewStartupOutcome] { startup.filter { $0.state == "refused" || $0.state == "not-run" } }
+    /// Startup rows that were removed, would be, or failed. Listed under "Startup items".
+    public var startupHandled: [OverviewStartupOutcome] { startup.filter { $0.state != "refused" && $0.state != "not-run" } }
+
+    /// How many things the "Left alone" section lists, and the counter shows: one number.
+    public var leftAloneCount: Int {
+        storage.leftByChoice.count + skippedStorage.count + storage.rejections.count
+            + startupRejections.count + startupLeftAlone.count
+    }
+
+    /// The Failed counter: storage items and startup rows that failed.
+    public var failedCount: Int { storage.failed + (startupTotals?.failed ?? 0) }
+
+    /// True when something was removed, moved to the Trash or partly deleted, or a startup row was removed.
+    public var didAnything: Bool { storage.didAnything || (startupTotals?.removed ?? 0) > 0 }
+
+    /// Things that went wrong or were left for a reason: failed items, items and rows
+    /// left alone (except what was gone, ignored, or not reached because the person
+    /// stopped the run), the plan's refusals, and a run that ended early.
+    public var problemCount: Int {
+        let t = startupTotals
+        let stoppedRows = startup.filter { $0.state == "not-run" && $0.reason == "cancelled" }.count
+        let startupProblems = max(0, (t?.failed ?? 0) + (t?.refused ?? 0) + (t?.notRun ?? 0) - stoppedRows)
+        return storage.problemCount + startupProblems + startupRejections.count + (interrupted != nil ? 1 : 0)
+    }
+
+    /// True when the green tick is honest: nothing went wrong, and the run did something.
+    public var wentWell: Bool { problemCount == 0 && !isPartial && (dryRun || didAnything) }
 
     /// The line above the results when the run did not finish.
     public var warning: String? {
@@ -193,9 +246,19 @@ public final class OverviewModel {
     /// A line about the last action that is not an outcome (a skip that came
     /// too late, an engine that was busy).
     public private(set) var notice: String?
-    public private(set) var pendingConfirmations: [Confirmation] = [] { didSet { syncSelectionOpen() } }
-    public private(set) var confirmationShownAt: Date?
-    /// Touched by `refreshArming()` so a view reading `canAnswerYes` redraws.
+    /// True once Preen's helper has stopped: the screens then offer Restart, not Try Again.
+    public internal(set) var engineStopped = false
+    /// Set by the window's model: restarts Preen's helper and every screen with it.
+    @ObservationIgnored public var onRestart: (@MainActor () async -> Void)?
+    /// True when a restart is on offer: the model knows how to ask for one.
+    public var canRestart: Bool { onRestart != nil }
+    /// Restarts Preen's helper. Every model is made again at its start state.
+    public func restart() async { await onRestart?() }
+    /// The ids of the switches that are on in the one confirmation, for the items that ask first.
+    public private(set) var askOn: Set<String> = []
+    /// The items the person left off in the last question: not cleaned, and said so.
+    public private(set) var leftOff: [Confirmation] = []
+    /// Touched by `refreshArming()` so a view reading `canConfirmAsk` redraws.
     public private(set) var armingTick = 0
     public private(set) var planShownAt: Date?
     public internal(set) var logPath: String?
@@ -222,17 +285,11 @@ public final class OverviewModel {
     @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
     @ObservationIgnored private var startupOutcomes: [OverviewStartupOutcome] = []
     @ObservationIgnored private var executeSent = false
-    /// The yeses to items that ask first, for this clean only.
-    @ObservationIgnored private var confirmed: [String: Bool] = [:]
     @ObservationIgnored private var pending: PendingPlan?
     @ObservationIgnored private var removedItems: [ItemBody] = []
     @ObservationIgnored private var removedRows: [OverviewBrokenRow] = []
     @ObservationIgnored private var dryRunSetting = true
     @ObservationIgnored private var runDry = true
-    /// What the questions of a clean were asked about, taken when the main
-    /// button was pressed. The plan request is made from exactly this.
-    @ObservationIgnored private var frozen: (ids: [String], rows: [OverviewBrokenRow])?
-
     private struct PendingPlan {
         var plan: PlanReadyEvent
         var confirmation: OverviewConfirmation
@@ -241,6 +298,10 @@ public final class OverviewModel {
         var freeBefore: FreeBody
         var deadline: Date
         var rows: [PlanStartupRow]
+        /// The accepted items that do not ask first, in plan order: what a second plan starts from.
+        var baseIDs: [String]
+        /// The items sent as confirmed to make this plan (all accepted).
+        var confirmedSet: Set<String>
     }
 
     /// - Parameters:
@@ -272,7 +333,7 @@ public final class OverviewModel {
         guard preferences.developerMode else { return false }
         switch state {
         case .start: return true
-        case .summary: return pendingConfirmations.isEmpty
+        case .summary: return true
         default: return false
         }
     }
@@ -287,8 +348,9 @@ public final class OverviewModel {
     /// the old setting and are closed. Nothing is sent. A plan that is still
     /// being made is checked again when it is ready (`dryRunStillMatches`).
     private func developerModeChanged() {
-        cancelConfirmations()
         if case .confirm = state { state = .summary; pending = nil; planShownAt = nil }
+        askOn = []
+        leftOff = []
     }
 
     /// True when the Dry run setting is still the one the plan was made under.
@@ -351,7 +413,6 @@ public final class OverviewModel {
         case .scanning, .running, .confirm: return
         default: break
         }
-        guard pendingConfirmations.isEmpty else { return }
         release()
         generation += 1
         let g = generation
@@ -392,7 +453,7 @@ public final class OverviewModel {
                 }
             }
             guard g == generation else { return }
-            if !finished { await fail(message: "The engine ended the scan without an answer.", generation: g) }
+            if !finished { await fail(message: "Preen's helper ended the scan without an answer.", generation: g) }
         } catch {
             await handle(error, generation: g)
         }
@@ -431,7 +492,7 @@ public final class OverviewModel {
             return
         }
         guard let ov = d.overview, !d.session.isEmpty else {
-            await fail(message: "The engine finished the scan without the Overview's summary.", generation: g)
+            await fail(message: "Preen's helper finished the scan without the Overview's summary.", generation: g)
             return
         }
         session = d.session
@@ -478,7 +539,7 @@ public final class OverviewModel {
             if case .engine(let code, let message)? = error as? EngineError {
                 notice = OverviewText.errorText(code: code, message: message)
             } else {
-                notice = "The request to skip \(row.title) did not reach the engine."
+                notice = "The request to skip \(row.title) did not reach Preen's helper."
             }
         }
     }
@@ -489,7 +550,6 @@ public final class OverviewModel {
         case .scanning, .running: return
         default: break
         }
-        guard pendingConfirmations.isEmpty else { return }
         generation += 1
         reset()
         state = .start
@@ -500,10 +560,10 @@ public final class OverviewModel {
         steps = []; scanItems = 0; scanBytes = 0; scanLooksStalled = false
         items = []; selection.selected = []; notes = []; groups = []; free = FreeBody(); scanFinishedAt = nil
         summary = nil; startupList = nil; startupRows = []; afterCleaning = false; notice = nil
-        pendingConfirmations = []; confirmationShownAt = nil; planShownAt = nil; confirmed = [:]
+        askOn = []; leftOff = []; planShownAt = nil
         session = ""; currentCallID = nil; cancelRequested = false; queuedSkips = []
         lastEventAt = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
-        pending = nil; removedItems = []; removedRows = []; frozen = nil
+        pending = nil; removedItems = []; removedRows = []
     }
 
     // MARK: What the screen shows
@@ -531,9 +591,9 @@ public final class OverviewModel {
 
     // MARK: Selection
 
-    /// True while ticks can change: on the summary with no question open.
+    /// True while ticks can change: on the summary, with no confirmation open.
     var selectionOpen: Bool {
-        if case .summary = state { return pendingConfirmations.isEmpty }
+        if case .summary = state { return true }
         return false
     }
 
@@ -605,7 +665,7 @@ public final class OverviewModel {
 
     /// True when the main button has something to do.
     public var canRun: Bool {
-        guard case .summary = state, pendingConfirmations.isEmpty else { return false }
+        guard case .summary = state else { return false }
         return selectedCount > 0 || !tickedRows.isEmpty
     }
 
@@ -614,9 +674,8 @@ public final class OverviewModel {
         return now().timeIntervalSince(t) > enginePlanLimit
     }
 
-    /// True while a scan or a run is going, or a question is waiting.
+    /// True while a scan or a run is going, or the confirmation is waiting.
     public var isBusy: Bool {
-        if !pendingConfirmations.isEmpty { return true }
         switch state {
         case .scanning, .running, .confirm: return true
         default: return false
@@ -627,81 +686,179 @@ public final class OverviewModel {
     /// cannot answer the next question too.
     public static let armAfter = ModuleModel.armAfter
 
-    public var currentConfirmation: Confirmation? { pendingConfirmations.first }
-
-    public var canAnswerYes: Bool {
-        _ = armingTick
-        guard pendingConfirmations.first != nil, let t = confirmationShownAt else { return false }
-        return now().timeIntervalSince(t) >= Self.armAfter
+    /// The items that ask first in the open confirmation, each with a switch.
+    public var asks: [Confirmation] {
+        if case .confirm(let c) = state { return c.asks }
+        return []
     }
 
-    /// True once the one confirmation has been on screen for `armAfter`.
+    /// The first item that asks first in the open confirmation.
+    public var currentAsk: Confirmation? { asks.first }
+
+    public func isAskOn(_ itemID: String) -> Bool { askOn.contains(itemID) }
+
+    /// Turns the switch of one item that asks first on or off. Each item has its
+    /// own; nothing turns several on at once. The confirmation follows: its count,
+    /// size and button are those of what the switches leave on.
+    public func setAsk(_ itemID: String, on: Bool) {
+        guard case .confirm(let c) = state, c.asks.contains(where: { $0.itemID == itemID }), let ready = pending else { return }
+        if on { askOn.insert(itemID) } else { askOn.remove(itemID) }
+        state = .confirm(Self.confirmation(of: ready, on: askOn))
+    }
+
+    /// True once the one confirmation has been on screen for `armAfter`, and
+    /// something is left to clean: an accepted item, a startup row, or a switch that is on.
     public var canConfirmPlan: Bool {
         _ = armingTick
-        guard case .confirm = state, let t = planShownAt else { return false }
-        return now().timeIntervalSince(t) >= Self.armAfter
+        guard case .confirm(let c) = state, let t = planShownAt else { return false }
+        return now().timeIntervalSince(t) >= Self.armAfter && c.runCount > 0
     }
 
     /// The view calls this when the arming time is over.
     public func refreshArming() { armingTick += 1 }
 
-    /// The main button. Items that ask first are asked about one by one; then
-    /// the plan is made with the Overview's scope; a real run then waits for
-    /// the one confirmation, a dry run goes on.
+    /// The main button. The plan is made with nothing confirmed, so the items
+    /// that ask first come back refused as needing a yes of their own; they are
+    /// listed in the one confirmation, each with a switch that starts off. A real
+    /// run then waits for that one confirmation; a dry run with nothing that asks
+    /// first goes on.
     public func clean() async {
-        guard case .summary = state, pendingConfirmations.isEmpty, canRun else { return }
+        guard case .summary = state, canRun else { return }
         if isScanExpired { needNewScan(.scanTooOld); return }
         runDry = dryRun
-        confirmed = [:]
         notice = nil
+        leftOff = []
+        askOn = []
         // From here the plan is asked for exactly these, whatever happens to the ticks.
-        let asked = selectedItems
-        frozen = (asked.map(\.id), tickedRows.map(\.broken))
-        pendingConfirmations = asked.filter { $0.risk == "never-auto" || $0.viaFinder }.map {
-            Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
-                         label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool,
-                         viaFinder: $0.viaFinder)
-        }
-        confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
-        if pendingConfirmations.isEmpty { await makePlan() }
-    }
-
-    /// Answers the question at the front. A no unticks the item. An answer for
-    /// another item is refused, and so is a yes before the question was armed.
-    public func answerConfirmation(itemID: String, yes: Bool) async {
-        guard let c = pendingConfirmations.first, c.itemID == itemID else { return }
-        if yes && !canAnswerYes { return }
-        pendingConfirmations.removeFirst()
-        confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
-        if yes { confirmed[c.itemID] = true } else {
-            selection.selected.remove(c.itemID)
-            frozen?.ids.removeAll { $0 == c.itemID }
-        }
-        if pendingConfirmations.isEmpty {
-            if (frozen?.ids.isEmpty ?? true) && (frozen?.rows.isEmpty ?? true) { confirmed = [:]; frozen = nil; return }
-            if isScanExpired { needNewScan(.scanTooOld); confirmed = [:]; frozen = nil; return }
-            await makePlan()
-        }
-    }
-
-    /// Drops the questions and the answers so far; nothing is sent.
-    public func cancelConfirmations() {
-        pendingConfirmations = []
-        confirmationShownAt = nil
-        confirmed = [:]
-        frozen = nil
+        await makePlan(ids: selectedItems.map(\.id), rows: tickedRows.map(\.broken))
     }
 
     // MARK: Plan
 
-    private func makePlan() async {
+    /// Asks the engine for a plan and checks the answer. Returns nil when the
+    /// request failed or was overtaken: the state is already set. The plan may
+    /// hold only what was asked for, never a permanent delete, and no item twice.
+    private func askPlan(generation g: Int, ids: [String], confirmed: [String: Bool],
+                         startup: OverviewStartupRequest?) async -> PlanReadyEvent? {
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let askedRows = Set(startup?.rows ?? []), askedItems = Set(ids)
+        let askedSnapshot = startup?.snapshot ?? ""
+        do {
+            let call = try await client.planOverview(session: session, items: ids, confirmed: confirmed, startup: startup)
+            guard g == generation else { return nil }
+            var ready: PlanReadyEvent?
+            for try await ev in call.events {
+                guard g == generation else { return nil }
+                switch ev {
+                case .planReady(let p): ready = p
+                case .error(let e):
+                    await failPlan(e, generation: g)
+                    return nil
+                default: break
+                }
+            }
+            guard g == generation else { return nil }
+            guard let ready else {
+                await fail(message: "Preen's helper ended the plan without an answer.", generation: g)
+                return nil
+            }
+            // The Overview always moves items to the Trash: a plan that deletes for good is never shown or run.
+            if ready.removal == Removal.deletePermanently.rawValue || ready.accepted.contains(where: { $0.action == PlanReadyEvent.permanentAction }) {
+                await fail(message: "Preen's helper made a plan that deletes permanently, which the Overview never does. Nothing was changed.", generation: g)
+                return nil
+            }
+            let acceptedRows = ready.startup?.accepted ?? []
+            if ready.accepted.contains(where: { !askedItems.contains($0.item) })
+                || acceptedRows.contains(where: { !askedRows.contains($0.row) || $0.snapshot != askedSnapshot }) {
+                await fail(message: "Preen's helper made a plan with something that was not asked for. Nothing was changed.", generation: g)
+                return nil
+            }
+            // An item that asks first is never accepted without the yes of its own switch.
+            if ready.accepted.contains(where: { a in (byID[a.item].map(Self.asksFirst) ?? false) && confirmed[a.item] != true }) {
+                await fail(message: "Preen's helper accepted an item that asks first without your yes. Nothing was changed.", generation: g)
+                return nil
+            }
+            if Set(ready.accepted.map(\.item)).count != ready.accepted.count || Set(acceptedRows.map(\.row)).count != acceptedRows.count {
+                await fail(message: "Preen's helper made a plan that lists the same item twice. Nothing was changed.", generation: g)
+                return nil
+            }
+            return ready
+        } catch {
+            await handle(error, generation: g)
+            return nil
+        }
+    }
+
+    /// True for an item that needs a yes of its own: it asks first, or the Finder moves it.
+    static func asksFirst(_ it: ItemBody) -> Bool { it.risk == "never-auto" || it.viaFinder }
+
+    /// Makes the plan of a plan answer: what it accepts, what asks first, what it
+    /// refused. `previous` is the plan this one follows (a second plan), whose
+    /// asks and refusals carry over.
+    private func assemble(_ got: PlanReadyEvent, requested: Set<String>, confirmedSet: Set<String>, previous: PendingPlan?,
+                          byID: [String: ItemBody], dry: Bool, freeBefore: FreeBody, changed: Bool) -> PendingPlan {
+        func rejection(_ r: RejectedBody) -> Rejection {
+            Rejection(itemID: r.item, path: byID[r.item]?.path ?? "", title: byID[r.item]?.title ?? "", reason: r.reason, detail: r.detail)
+        }
+        let acceptedIDs = got.accepted.map(\.item)
+        let acceptedSet = Set(acceptedIDs)
+        let refusedHere = Dictionary(got.rejected.map { ($0.item, $0) }, uniquingKeysWith: { a, _ in a })
+        // Items that ask first: the earlier asks that are still possible, then the ones this plan refused for it.
+        var asks: [Confirmation] = []
+        var seen = Set<String>()
+        func add(_ id: String) {
+            guard !seen.contains(id), let it = byID[id] else { return }
+            seen.insert(id)
+            asks.append(Confirmation(itemID: it.id, title: it.title, path: it.path, size: it.sizeOnDisk, label: it.label,
+                                     remove: it.remove, commandLine: it.commandLine, tool: it.tool, viaFinder: it.viaFinder))
+        }
+        for a in previous?.confirmation.asks ?? [] {
+            if acceptedSet.contains(a.itemID) || (refusedHere[a.itemID]?.reason ?? "needs-confirmation") == "needs-confirmation" { add(a.itemID) }
+        }
+        for r in got.rejected where r.reason == "needs-confirmation" && requested.contains(r.item) && !confirmedSet.contains(r.item) { add(r.item) }
+        // What was refused for another reason: the earlier refusals, then this plan's.
+        var rejectedStorage = (previous?.confirmation.rejectedStorage ?? []).filter { refusedHere[$0.itemID] == nil && !acceptedSet.contains($0.itemID) }
+        rejectedStorage.append(contentsOf: got.rejected.filter { !($0.reason == "needs-confirmation" && requested.contains($0.item) && !confirmedSet.contains($0.item)) }.map(rejection))
+        let acceptedRows = got.startup?.accepted ?? []
+        var nameOf: [String: String] = [:]
+        for r in startupList?.rows ?? [] { nameOf[r.id] = StartupText.name(r) }
+        for r in startupRows { nameOf[r.id] = r.name }
+        let newRejectedRows = (got.startup?.rejected ?? []).map {
+            OverviewStartupRejection(row: $0.row, name: nameOf[$0.row] ?? $0.row, reason: $0.reason, detail: $0.detail)
+        }
+        let rejectedRows = (previous?.confirmation.rejectedStartup ?? []).filter { p in !newRejectedRows.contains { $0.row == p.row } } + newRejectedRows
+        // What is on stays on only when the engine still accepted it with a yes.
+        let confirmedNow = confirmedSet.intersection(acceptedSet)
+        let on = confirmedNow.intersection(Set(asks.map(\.itemID)))
+        let base = acceptedIDs.filter { !on.contains($0) }
+        var ready = PendingPlan(plan: got, confirmation: OverviewConfirmation(storage: nil, startup: acceptedRows, rejectedStorage: rejectedStorage,
+                                                                               rejectedStartup: rejectedRows),
+                                byID: byID, dry: dry, freeBefore: freeBefore, deadline: now(), rows: acceptedRows,
+                                baseIDs: base, confirmedSet: on)
+        ready.confirmation.asks = asks
+        ready.confirmation.dry = dry
+        ready.confirmation.changed = changed
+        ready.confirmation = Self.confirmation(of: ready, on: on)
+        return ready
+    }
+
+    /// The confirmation of a plan under the switches that are on: the accepted items
+    /// that do not ask first, and the asks that are on, counted as the clean would do them.
+    private static func confirmation(of ready: PendingPlan, on: Set<String>) -> OverviewConfirmation {
+        var c = ready.confirmation
+        let asks = c.asks
+        let on = on.intersection(Set(asks.map(\.itemID)))
+        let counted = (ready.baseIDs + asks.map(\.itemID).filter { on.contains($0) }).compactMap { ready.byID[$0] }
+        c.on = on
+        c.storage = counted.isEmpty && asks.isEmpty ? nil
+            : CleanPrompt(items: counted, mode: ready.dry ? .dry : .real, ask: asks, on: on)
+        return c
+    }
+
+    private func makePlan(ids: [String], rows: [OverviewBrokenRow]) async {
         generation += 1
         let g = generation
-        let ids = frozen?.ids ?? selectedItems.map(\.id)
-        let rows = frozen?.rows ?? tickedRows.map(\.broken)
-        frozen = nil
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let yes = confirmed.filter { ids.contains($0.key) }
         let dry = runDry
         let freeBefore = free
         let startupReq: OverviewStartupRequest? = rows.isEmpty ? nil
@@ -713,84 +870,38 @@ public final class OverviewModel {
         startupOutcomes = []
         currentCallID = nil
 
-        let got: PlanReadyEvent
-        do {
-            let call = try await client.planOverview(session: session, items: ids, confirmed: yes, startup: startupReq)
-            guard g == generation else { return }
-            var ready: PlanReadyEvent?
-            for try await ev in call.events {
-                guard g == generation else { return }
-                switch ev {
-                case .planReady(let p): ready = p
-                case .error(let e):
-                    await failPlan(e, generation: g)
-                    return
-                default: break
-                }
-            }
-            guard g == generation else { return }
-            guard let ready else {
-                await fail(message: "The engine ended the plan without an answer.", generation: g)
-                return
-            }
-            // The Overview always moves items to the Trash: a plan that deletes for good is never shown or run.
-            if ready.removal == Removal.deletePermanently.rawValue || ready.accepted.contains(where: { $0.action == PlanReadyEvent.permanentAction }) {
-                await fail(message: "The engine made a plan that deletes for good, which the Overview never does. Nothing was changed.", generation: g)
-                return
-            }
-            // The plan may hold only what was asked for.
-            let askedRows = Set(rows.map(\.row)), askedItems = Set(ids)
-            let acceptedRows = ready.startup?.accepted ?? []
-            let askedSnapshot = startupReq?.snapshot ?? ""
-            if ready.accepted.contains(where: { !askedItems.contains($0.item) })
-                || acceptedRows.contains(where: { !askedRows.contains($0.row) || $0.snapshot != askedSnapshot }) {
-                await fail(message: "The engine made a plan with something that was not asked for. Nothing was changed.", generation: g)
-                return
-            }
-            if Set(ready.accepted.map(\.item)).count != ready.accepted.count || Set(acceptedRows.map(\.row)).count != acceptedRows.count {
-                await fail(message: "The engine made a plan that lists the same item twice. Nothing was changed.", generation: g)
-                return
-            }
-            got = ready
-        } catch {
-            await handle(error, generation: g)
-            return
-        }
+        // Nothing is confirmed in this request: the items that ask first come back as needing a yes.
+        guard let got = await askPlan(generation: g, ids: ids, confirmed: [:], startup: startupReq) else { return }
+        var ready = assemble(got, requested: Set(ids), confirmedSet: [], previous: nil, byID: byID, dry: dry, freeBefore: freeBefore, changed: false)
+        await present(&ready, generation: g)
+    }
 
-        let rejectedStorage = got.rejected.map { r in
-            Rejection(itemID: r.item, path: byID[r.item]?.path ?? "", title: byID[r.item]?.title ?? "", reason: r.reason, detail: r.detail)
-        }
-        let acceptedRows = got.startup?.accepted ?? []
-        var nameOf: [String: String] = [:]
-        for r in startupList?.rows ?? [] { nameOf[r.id] = StartupText.name(r) }
-        for r in startupRows { nameOf[r.id] = r.name }
-        let rejectedRows = (got.startup?.rejected ?? []).map {
-            OverviewStartupRejection(row: $0.row, name: nameOf[$0.row] ?? $0.row, reason: $0.reason, detail: $0.detail)
-        }
-        let acceptedItems = got.accepted.compactMap { byID[$0.item] }
-        let confirmation = OverviewConfirmation(storage: acceptedItems.isEmpty ? nil : CleanPrompt(items: acceptedItems),
-                                                startup: acceptedRows, rejectedStorage: rejectedStorage, rejectedStartup: rejectedRows)
-        if got.accepted.isEmpty && acceptedRows.isEmpty || cancelRequested {
-            var d = emptyReport(dry: dry, freeBefore: freeBefore, rejections: rejectedStorage)
+    /// Shows a plan as the one confirmation, runs a dry run that asks nothing,
+    /// or ends with a report when the plan holds nothing the person can still choose.
+    private func present(_ ready: inout PendingPlan, generation g: Int) async {
+        let got = ready.plan
+        if ready.baseIDs.isEmpty && ready.rows.isEmpty && ready.confirmation.asks.isEmpty || cancelRequested {
+            var d = emptyReport(dry: ready.dry, freeBefore: ready.freeBefore, rejections: ready.confirmation.rejectedStorage)
             d.cancelledBeforeRun = cancelRequested
             var r = OverviewReport(storage: d)
-            r.startupRejections = rejectedRows
+            r.startupRejections = ready.confirmation.rejectedStartup
             r.nothingAccepted = !cancelRequested
+            pending = nil
             state = .done(r)
             return
         }
         let seconds = got.expiresInSeconds ?? Int(enginePlanLimit)
-        let ready = PendingPlan(plan: got, confirmation: confirmation, byID: byID, dry: dry, freeBefore: freeBefore,
-                                deadline: now().addingTimeInterval(TimeInterval(seconds)), rows: acceptedRows)
+        ready.deadline = now().addingTimeInterval(TimeInterval(seconds))
         pending = ready
         if seconds <= 0 { pending = nil; needNewScan(.planExpired); return }
-        guard dryRunStillMatches(dry) else { return }
-        if dry {
+        guard dryRunStillMatches(ready.dry) else { return }
+        if ready.dry && ready.confirmation.asks.isEmpty {
             await execute(ready, generation: g)
             return
         }
+        askOn = ready.confirmedSet
         planShownAt = now()
-        state = .confirm(confirmation)
+        state = .confirm(Self.confirmation(of: ready, on: askOn))
     }
 
     private func emptyReport(dry: Bool, freeBefore: FreeBody, rejections: [Rejection]) -> DoneReport {
@@ -817,26 +928,81 @@ public final class OverviewModel {
         }
     }
 
-    /// Leaves the confirmation for the summary. Nothing runs.
+    /// Leaves the confirmation for the summary. Nothing runs and nothing more is sent.
     public func backFromConfirm() {
         guard case .confirm = state else { return }
         state = .summary
         pending = nil
         planShownAt = nil
+        askOn = []
+        leftOff = []
     }
 
-    /// Runs the plan the confirmation showed. Only the confirmation's own
-    /// button calls it. A plan whose time ran out is not run.
+    /// The person's yes to the one confirmation. Only its own button calls it.
+    ///
+    /// With every switch off, the plan the confirmation was made from is run as
+    /// it is. With a switch on, a second plan is asked for: the accepted items
+    /// that do not ask first plus the ones switched on (sent as confirmed), and
+    /// the same startup rows. It is run only when it accepts exactly those items
+    /// and exactly those rows. Otherwise the confirmation is shown again with what
+    /// the engine now says, and nothing is run. At most one plan request and one
+    /// execute follow a yes.
     public func confirmPlan() async {
-        guard case .confirm = state, let ready = pending, canConfirmPlan else { return }
+        guard case .confirm(let shown) = state, let ready = pending, canConfirmPlan else { return }
         guard dryRunStillMatches(ready.dry) else { return }
         if now() >= ready.deadline {
             pending = nil; planShownAt = nil
             needNewScan(.planExpired)
             return
         }
+        let on = shown.on
+        let wantIDs = ready.baseIDs + shown.asks.map(\.itemID).filter { on.contains($0) }
+        if Set(ready.plan.accepted.map(\.item)) == Set(wantIDs) && ready.confirmedSet == on {
+            // The plan in hand is exactly what the person was shown and said yes to.
+            leftOff = shown.askedOff
+            generation += 1
+            await execute(ready, generation: generation)
+            return
+        }
+        await secondPlan(from: ready, shown: shown, on: on, wantIDs: wantIDs)
+    }
+
+    /// Asks for the plan of the base items plus the switched-on ones, and runs it
+    /// only when it accepts exactly those and the same startup rows.
+    private func secondPlan(from ready: PendingPlan, shown: OverviewConfirmation, on: Set<String>, wantIDs: [String]) async {
         generation += 1
-        await execute(ready, generation: generation)
+        let g = generation
+        let rows = ready.rows
+        let startupReq: OverviewStartupRequest? = rows.isEmpty ? nil
+            : OverviewStartupRequest(snapshot: rows[0].snapshot, rows: rows.map(\.row), count: rows.count)
+        let dry = ready.dry
+        state = .running(done: 0, total: wantIDs.count + rows.count, current: "", dryRun: dry)
+        cancelRequested = false
+        executeSent = false
+        runOutcomes = []
+        startupOutcomes = []
+        currentCallID = nil
+        // Only the items whose switch is on are sent as confirmed. An item left off is not asked for at all.
+        var yes: [String: Bool] = [:]
+        for id in wantIDs where on.contains(id) { yes[id] = true }
+        guard let got = await askPlan(generation: g, ids: wantIDs, confirmed: yes, startup: startupReq) else { return }
+        let sameItems = Set(got.accepted.map(\.item)) == Set(wantIDs)
+        let sameRows = Set((got.startup?.accepted ?? []).map(\.row)) == Set(rows.map(\.row))
+        let matches = sameItems && sameRows && !cancelRequested
+        var p = assemble(got, requested: Set(wantIDs), confirmedSet: Set(yes.keys), previous: ready, byID: ready.byID, dry: dry,
+                         freeBefore: ready.freeBefore, changed: !matches && !cancelRequested)
+        guard matches else {
+            // Not what was shown (or stopped): show it again as it is now. The person decides again.
+            await present(&p, generation: g)
+            return
+        }
+        leftOff = shown.askedOff
+        let seconds = got.expiresInSeconds ?? Int(enginePlanLimit)
+        p.deadline = now().addingTimeInterval(TimeInterval(seconds))
+        pending = p
+        if seconds <= 0 { pending = nil; needNewScan(.planExpired); return }
+        guard dryRunStillMatches(dry) else { return }
+        await execute(p, generation: g)
     }
 
     // MARK: Run
@@ -896,7 +1062,8 @@ public final class OverviewModel {
                     let storage = DoneReport(deleted: s.deleted, trashed: s.trashed, skipped: s.skipped, failed: s.failed,
                                              freedBytes: s.freedBytes, trashedBytes: s.trashedBytes, dryRun: s.dryRun,
                                              results: runOutcomes, rejections: ready.confirmation.rejectedStorage,
-                                             freeBefore: d.freeBefore ?? ready.freeBefore, freeAfter: d.freeAfter, error: d.error)
+                                             freeBefore: d.freeBefore ?? ready.freeBefore, freeAfter: d.freeAfter, error: d.error,
+                                             leftByChoice: leftOff)
                     var report = OverviewReport(storage: storage)
                     report.startup = startupOutcomes
                     report.startupRejections = ready.confirmation.rejectedStartup
@@ -917,16 +1084,17 @@ public final class OverviewModel {
                 }
             }
             guard g == generation else { return }
-            await interrupt(message: "The engine ended the run without a summary.", runID: call.id, dry: dry, generation: g, ready: ready)
+            await interrupt(message: "Preen's helper ended the run without a summary.", runID: call.id, dry: dry, generation: g, ready: ready)
         } catch {
             guard g == generation else { return }
             switch error as? EngineError {
             case .engineExited(let e)?:
+                engineStopped = true
                 await interrupt(message: Self.exitMessage(e), runID: nil, dry: dry, generation: g, ready: ready)
             case .helloRequired?, .notStarted?:
-                await fail(message: "The engine could not be reached (\(error)).", generation: g)
+                await fail(message: "Preen's helper could not be reached.", generation: g)
             default:
-                await interrupt(message: "The connection to the engine failed.", runID: runID, dry: dry, generation: g, ready: ready)
+                await interrupt(message: "The connection to Preen's helper failed.", runID: runID, dry: dry, generation: g, ready: ready)
             }
         }
     }
@@ -966,25 +1134,26 @@ public final class OverviewModel {
         }
         let storage = DoneReport(deleted: deleted, trashed: trashed, skipped: skipped, failed: failed, freedBytes: freed,
                                  trashedBytes: trashedBytes, dryRun: dry, results: runOutcomes,
-                                 rejections: ready.confirmation.rejectedStorage, freeBefore: ready.freeBefore, freeAfter: nil)
+                                 rejections: ready.confirmation.rejectedStorage, freeBefore: ready.freeBefore, freeAfter: nil,
+                                 leftByChoice: leftOff)
         var report = OverviewReport(storage: storage)
         report.startup = startupOutcomes
         report.startupRejections = ready.confirmation.rejectedStartup
         report.startupShown = ready.rows.count
         report.interrupted = dry
             ? "\(message) The dry run was interrupted and is not resumed. Nothing was changed."
-            : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."
+            : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. Preen's log shows what happened."
         state = .done(report)
         if let runID { try? await client.cancel(runID) }
     }
 
     private static func dryRunMismatch(sent dry: Bool) -> String {
-        dry ? "A dry run was asked for, but the engine reported a real run."
-            : "A real run was asked for, but the engine reported a dry run."
+        dry ? "A dry run was asked for, but Preen's helper reported a real run."
+            : "A real run was asked for, but Preen's helper reported a dry run."
     }
 
     private static func exitMessage(_ e: EngineExit) -> String {
-        e.bySignal ? "The engine was stopped by the system." : "The engine stopped unexpectedly (exit status \(e.status))."
+        EngineText.exitMessage(e)
     }
 
     // MARK: After a run
@@ -1051,6 +1220,7 @@ public final class OverviewModel {
     /// other time a failure.
     public func engineDidExit(_ exit: EngineExit) async {
         if exit.requested { return }
+        engineStopped = true
         switch state {
         case .failed: return
         case .done: return
@@ -1072,13 +1242,14 @@ public final class OverviewModel {
         guard g == generation else { return }
         switch error as? EngineError {
         case .engineExited(let e)?:
+            engineStopped = true
             await fail(message: Self.exitMessage(e), generation: g)
         case .engine(let code, let m)?:
             await fail(message: OverviewText.errorText(code: code, message: m), generation: g)
         case .protocolMismatch?:
-            await fail(message: "The app and the engine do not match.", generation: g)
-        case .some(let e):
-            await fail(message: "The engine could not be reached (\(e)).", generation: g)
+            await fail(message: "This app and its helper do not match.", generation: g)
+        case .some:
+            await fail(message: "Preen's helper could not be reached.", generation: g)
         case nil:
             await fail(message: error.localizedDescription, generation: g)
         }
@@ -1089,9 +1260,8 @@ public final class OverviewModel {
         let tail = Array((await client.recentLog()).suffix(20))
         guard g == generation else { return }
         generation += 1
-        pendingConfirmations = []; confirmationShownAt = nil
+        askOn = []
         pending = nil
-        frozen = nil
         state = .failed(message: message, logTail: tail)
         release()
     }

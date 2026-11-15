@@ -91,7 +91,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
         e.failOpen("roots", EngineError.engineExited(EngineExit(status: 3)))
         let m = developer(e)
         await m.loadSearchFolders()
-        #expect(m.searchFolderMessage?.contains("exit status 3") == true)
+        #expect(m.searchFolderMessage?.contains("Preen's helper stopped unexpectedly") == true)
         #expect(m.state == .start)
         #expect(m.searchFolders.isEmpty)
     }
@@ -101,7 +101,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
         e.script("roots", [])
         let m = developer(e)
         await m.loadSearchFolders()
-        #expect(m.searchFolderMessage == "The engine ended the request without an answer.")
+        #expect(m.searchFolderMessage == "Preen's helper ended the request without an answer.")
     }
 
     @Test func nothingIsChangedWhileScanningOrRunning() async {
@@ -170,7 +170,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
         #expect(rows["package-caches"]?.notes == ["go was not found, so nothing of it is listed"])
         // Two rules, one tool, one failure: said once.
         #expect(rows["simulators"]?.notes == ["xcrun failed, so nothing of it is listed: timed out"])
-        #expect(rows["project-build-folders"]?.notes == ["No folders to search yet: add a folder on the start screen"])
+        #expect(rows["project-build-folders"]?.notes == [NoteText.noRootsLine])
         #expect(rows["xcode"]?.notes == [])
         // A link is not for a tile; it counts as unread.
         #expect(m.unreadNotes.map(\.reason) == ["tool-missing", "tool-failed", "tool-failed", "link"] && m.infoNotes.isEmpty)
@@ -221,7 +221,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         let o = r.results[0]
         #expect(o.detail == "exit status 1; the item is still there" && o.label == "iPhone 15 Pro")
-        #expect(o.reasonText == "The tool's command failed (exit status 1; the item is still there)")
+        #expect(o.reasonText == "The tool's command failed. Part of the item may already be gone. Scan again to see what is left (exit status 1; the item is still there)")
     }
 
     @Test func aRunThatStopsKeepsTheRemarksOfTheItemsBeforeIt() async {
@@ -235,14 +235,14 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
                                                         reason: "command-failed", dryRun: false, detail: "exit status 1; the item is still there")))])
         await cleanRealWaiting(m)
         guard case .interrupted(_, _, let outcomes, _) = m.state else { Issue.record("not interrupted: \(m.state)"); return }
-        #expect(outcomes.first?.reasonText == "The tool's command failed (exit status 1; the item is still there)")
+        #expect(outcomes.first?.reasonText == "The tool's command failed. Part of the item may already be gone. Scan again to see what is left (exit status 1; the item is still there)")
     }
 
     @Test func outcomeTextHandlesEachCombination() {
         func o(_ reason: String, _ detail: String) -> String {
             ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: reason, bytes: 0, trashedTo: "", detail: detail).reasonText
         }
-        #expect(o("", "") == "" && o("r", "") == "r" && o("", "d") == "d" && o("r", "d") == "r: d")
+        #expect(o("", "") == "" && o("r", "") == ResultText.unknownReason && o("", "d") == "d" && o("r", "d") == ResultText.unknownReason)
     }
 }
 
@@ -335,6 +335,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
         let (m, e) = await scanWith([model], groups: [GroupBody(id: "ollama", title: "Ollama", items: 1, size: 100)])
         m.toggle(model)
         await m.clean()
+        try? await Task.sleep(for: .milliseconds(600))
         await m.answerConfirmation(itemID: "m1", yes: false)
         #expect(!e.requests.contains { $0.type == "plan" })
         #expect(m.selected.isEmpty)
@@ -410,8 +411,8 @@ private let scannerReasons = [
         if unread { #expect(NoteText.unread(n) != nil, "\(r) has no unread sentence") }
         if informational.contains(r) { #expect(NoteText.info(n) { "\($0) B" } == words) }
     }
-    // A reason from a later engine still shows, as its raw word.
-    #expect(NoteText.line(NoteBody(rule: "r", reason: "future-reason")) { "\($0)" }.contains("future-reason"))
+    // A reason from a later engine never shows its code.
+    #expect(!NoteText.line(NoteBody(rule: "r", reason: "future-reason")) { "\($0)" }.contains("future-reason"))
     #expect(NoteText.unread(NoteBody(reason: "depth-limit", detail: "8 levels")) == "the search stopped at its depth limit: 8 levels")
     #expect(NoteText.unread(NoteBody(path: "/Volumes/X/.Trash", reason: "other-volume")) == "Trash on /Volumes/X/.Trash is not covered in this version")
 }
@@ -436,13 +437,13 @@ private func serveTestdata(from file: String = #filePath) -> URL? {
         #expect(s != nil && s != r && !s!.isEmpty, "\(r) has no sentence")
         #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: r, bytes: 0, trashedTo: "").reasonText == s)
     }
-    // A reason the table lacks falls back to its code.
-    #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: "brand-new", bytes: 0, trashedTo: "").reasonText == "brand-new")
+    // A reason the table lacks falls back to a plain sentence, never to its code.
+    #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: "brand-new", bytes: 0, trashedTo: "").reasonText == "Preen has no sentence for this result. Its log has the details.")
     #expect(ItemOutcome(itemID: "a", path: "/p", state: "failed", reason: "trash-failed", bytes: 0, trashedTo: "", detail: "no space").reasonText
-        == "Moving it to the Trash failed, so it stays where it was. Preen never deletes an item instead (no space)")
+        == "It could not go to the Trash, so it is still in place. Preen never deletes an item instead (no space)")
 }
 
 @Test func theWindowSaysTheSameAsTheCommandLineForHelperOnly() {
-    #expect(MemoryText.whyNot("helper-only") == "the app itself is not running; only a helper of it is")
-    #expect(MemoryText.whyNot("unknown") == "cannot be checked")
+    #expect(MemoryText.whyNot("helper-only") == "Only a helper of the app is running")
+    #expect(MemoryText.whyNot("unknown") == "Preen cannot check it")
 }

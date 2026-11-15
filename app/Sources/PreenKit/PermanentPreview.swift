@@ -59,7 +59,7 @@ public struct PermanentPreview: Equatable, Sendable {
         }
         left = plan.rejected.map { r in
             let it = byID[r.item]
-            return StayPart(id: r.item, part: "", path: it?.path ?? "", reason: r.reason,
+            return StayPart(id: r.item, part: it?.displayName ?? r.item, path: it?.path ?? "", reason: r.reason,
                             text: AppPlan.reasonText(r.reason, detail: r.detail, isBundle: it?.part == "bundle"))
         }.sorted { $0.path < $1.path }
     }
@@ -77,13 +77,13 @@ public struct PermanentPreview: Equatable, Sendable {
 
     /// The label of the button that goes on.
     public var buttonLabel: String {
-        count == 0 ? "Go on" : "Delete \(SizeText.format(bytes)) permanently"
+        count == 0 ? "Clean" : "Delete \(SizeText.format(bytes)) Permanently"
     }
 
     /// The sentences under the warning, for each kind that is present.
     public var lines: [String] {
         var out: [String] = []
-        if count == 0 { out.append("The plan deletes nothing for good. Everything it accepted goes to the Trash or is removed as it always is.") }
+        if count == 0 { out.append("Nothing is deleted permanently. Everything goes to the Trash or is removed as it always is.") }
         if trashCount > 0 {
             out.append("These still go to the Trash: \(Self.items(trashCount)), \(SizeText.format(trashBytes)).")
         }

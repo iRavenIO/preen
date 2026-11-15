@@ -15,65 +15,19 @@ extension View {
     }
 }
 
-// MARK: One question about an item that asks first
-
-/// The question about one never-auto item of the Overview's selection: the
-/// same card the module screens use, over the Overview's model.
-struct OverviewQuestion: View {
-    let model: OverviewModel
-    let confirmation: Confirmation
-
-    private var toTrash: Bool {
-        guard let item = model.items.first(where: { $0.id == confirmation.itemID }) else { return true }
-        return item.risk != "safe" || item.remove == "trash"
-    }
-
-    var body: some View {
-        QuestionCard(
-            confirmation: confirmation,
-            title: ConfirmationText.title(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash),
-            detail: ConfirmationText.detail(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash,
-                                            hasCommand: confirmation.commandLine != nil, viaFinder: confirmation.viaFinder),
-            canYes: model.canAnswerYes,
-            cancelAll: { model.cancelConfirmations() },
-            answer: { yes in Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: yes) } },
-            arm: { model.refreshArming() })
-    }
-}
-
 // MARK: The one confirmation
 
-/// The one confirmation of a real Overview run: what happens to the storage
-/// items, each startup item by name and program, and what the plan left out.
+/// The one confirmation of an Overview run: what happens to the storage
+/// items, a switch for each item that asks first, each startup item by name and
+/// program, and what the plan left out.
 /// Cancel is the default and the Escape action; the confirm button has no key
 /// and works a moment after the dialog shows.
 struct OverviewConfirmDialog: View {
     let model: OverviewModel
     let confirmation: OverviewConfirmation
 
-    /// The lines of `OverviewText.confirmLines`, split into the part about
-    /// storage, the lead-in of the startup items, one line for each item, and the rest.
-    private var parts: (storage: [String], lead: String?, rows: [String], rest: [String]) {
-        let lines = confirmation.lines
-        var i = 0
-        var storage: [String] = []
-        if let p = confirmation.storage {
-            let n = min(lines.count, 1 + p.kindLines.count)
-            storage = Array(lines[0..<n]); i = n
-        }
-        var lead: String?
-        var rows: [String] = []
-        let want = confirmation.startup.count
-        if want > 0, i + 1 + want <= lines.count {
-            lead = lines[i]
-            rows = Array(lines[(i + 1)..<(i + 1 + want)])
-            i += 1 + want
-        }
-        return (storage, lead, rows, Array(lines[i...]))
-    }
-
     var body: some View {
-        let p = parts
+        let p = confirmation.parts
         let cancel = { model.backFromConfirm() }
         DialogOverlay(width: 580) {
             VStack(alignment: .leading, spacing: Gap.m) {
@@ -92,6 +46,7 @@ struct OverviewConfirmDialog: View {
                     }
                 }
                 ForEach(Array(p.rest.enumerated()), id: \.offset) { _, l in line(l) }
+                if !confirmation.asks.isEmpty { asks }
                 if !confirmation.rejectionLines.isEmpty { rejected }
                 HStack(spacing: Gap.s) {
                     Button("Cancel", action: cancel)
@@ -101,6 +56,7 @@ struct OverviewConfirmDialog: View {
                     Button { Task { await model.confirmPlan() } } label: { Text(confirmation.buttonLabel) }
                         .buttonStyle(PillButtonStyle())
                         .disabled(!model.canConfirmPlan)
+                        .accessibilityHint(model.canConfirmPlan ? "" : "Available in a moment")
                         .accessibilityLabel(confirmation.buttonLabel)
                         .recordFrame("confirm-go")
                 }
@@ -111,6 +67,21 @@ struct OverviewConfirmDialog: View {
             // The button works once the question has been on screen for a moment.
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
             model.refreshArming()
+        }
+    }
+
+    /// The items that ask first, each with its own switch, off at the start. The
+    /// line under them has its place even when nothing is left off, so the buttons never move.
+    private var asks: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            AskSwitchList(items: confirmation.asks, isOn: { model.isAskOn($0) },
+                          goes: { AskText.goes($0, dryRun: confirmation.dry, permanent: false) },
+                          set: { model.setAsk($0, on: $1) })
+            let off = confirmation.askedOff.count
+            Text(off == 1 ? "1 item left off is not cleaned." : "\(off) items left off are not cleaned.")
+                .font(Typo.caption).foregroundStyle(Palette.secondary)
+                .opacity(off == 0 ? 0 : 1)
+                .accessibilityHidden(off == 0)
         }
     }
 
@@ -141,7 +112,7 @@ struct OverviewConfirmDialog: View {
 
     private var rejected: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            Text("Left out of this clean (\(confirmation.rejectionLines.count))")
+            Text("Left alone in this clean (\(confirmation.rejectionLines.count))")
                 .font(Typo.captionStrong).foregroundStyle(Palette.secondary)
             ForEach(Array(confirmation.rejectionLines.enumerated()), id: \.offset) { _, l in
                 ReasonLine(text: l, tier: .caution)

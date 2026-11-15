@@ -22,7 +22,7 @@ public struct RootView: View {
             case .launching:
                 LaunchingView()
             case .failed(let message):
-                LaunchFailedView(message: message) { Task { await app.start() } }
+                LaunchFailedView(message: message) { Task { await app.restartEngine() } }
             case .ready:
                 if case .firstLaunch(let unreadable) = app.accessScreen {
                     FirstLaunchView(unreadable: unreadable, openSettings: FirstLaunchView.openSettings,
@@ -221,7 +221,8 @@ struct ModuleHost: View {
         } else if app.memorySelected, let memory = app.memory {
             MemoryView(model: memory)
         } else if app.startupSelected, let startup = app.startup {
-            StartupView(model: startup, backToOverview: app.hasOverview ? { app.backToOverview() } : nil)
+            StartupView(model: startup, backToOverview: app.hasOverview ? { app.backToOverview() } : nil,
+                        showInApps: app.modules.contains { $0.id == "applications" } ? { app.selectedModuleID = "applications" } : nil)
         } else if let m = app.selectedModule {
             ModuleView(model: m, backToOverview: app.hasOverview ? { app.backToOverview() } : nil).id(m.id)
         } else {
@@ -267,7 +268,7 @@ struct QuittingNotice: View {
                 Spinner()
                 Text("Finishing the current item").font(Typo.dialogTitle)
                     .foregroundStyle(Palette.text)
-                Text("Preen quits as soon as the engine has stopped.").font(Typo.body)
+                Text("Preen quits after this item.").font(Typo.body)
                     .foregroundStyle(Palette.secondary)
             }
             .padding(Gap.l)

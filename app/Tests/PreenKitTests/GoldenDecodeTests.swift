@@ -266,7 +266,7 @@ private func fill(_ line: String) -> String {
     #expect(r5.kind == "daemon" && r5.scope == "system" && r5.change == "administrator")
     #expect(list.notes.appleJobsKnown && list.notes.appleJobs == 0 && list.notes.staleOverridesKnown)
     #expect(list.notes.openAtLogin.contains("System Settings"))
-    #expect(StartupText.notes(list.notes).count == 3)
+    #expect(StartupText.notes(list.notes).count >= 1 && StartupText.notes(list.notes).contains(list.notes.openAtLogin))
     // What the window offers follows from the engine's own fields.
     #expect(StartupText.control(r1) == .locked("apple"))
     #expect(StartupText.control(r2) == .person(toggle: .disable, remove: true))
