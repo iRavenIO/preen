@@ -17,31 +17,60 @@ struct FirstLaunchView: View {
     }
 
     var body: some View {
-        VStack(spacing: Gap.l) {
-            Spacer(minLength: 0)
-            Illustration()
-            Text("Let Preen see everything").font(.system(size: 30, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.text)
-            VStack(spacing: Gap.m) {
-                Text(intro)
-                if !unreadable.isEmpty {
-                    Text(unreadable.joined(separator: ", ")).font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Palette.warn)
+        Scroller(centered: true) {
+            VStack(spacing: Gap.l) {
+                ModuleArt(moduleID: "cleanup", mainSymbol: "lock.shield.fill")
+                Text("Let Preen see everything").font(Typo.display)
+                    .foregroundStyle(Palette.text)
+                VStack(alignment: .leading, spacing: Gap.m) {
+                    point("eye") {
+                        Text(intro)
+                        if !unreadable.isEmpty {
+                            FlowLayout(spacing: Gap.s, lineSpacing: Gap.s) {
+                                ForEach(unreadable, id: \.self) { name in
+                                    Text(name).font(Typo.rowTitle).foregroundStyle(Palette.warn)
+                                        .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
+                                        .background(Capsule().fill(Palette.warn.opacity(0.14)))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Text("Preen only reads these folders to measure them.")
+                    }
+                    Divider().overlay(Palette.hairline)
+                    point("hand.raised.fill") {
+                        Text("Without access it shows those groups as not readable instead of guessing, and it removes nothing without your say.")
+                    }
+                    Divider().overlay(Palette.hairline)
+                    point("gearshape.fill") {
+                        Text("To allow it, turn Preen on in System Settings, under Privacy and Security, Full Disk Access. Without it, macOS may also ask about single folders such as Downloads while Preen scans.")
+                    }
                 }
-                Text("Preen only reads these folders to measure them. Without access it shows those groups as not readable instead of guessing, and it removes nothing without your say.")
-                Text("To allow it, turn Preen on in System Settings, under Privacy and Security, Full Disk Access. Without it, macOS may also ask about single folders such as Downloads while Preen scans.")
+                .padding(Gap.ml)
+                .frame(width: Metrics.readable, alignment: .leading)
+                .tile()
+                HStack(spacing: Gap.m) {
+                    Button("Continue Without It", action: skip).buttonStyle(PillButtonStyle(prominent: false))
+                    Button("Open System Settings", action: openSettings).buttonStyle(PillButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
             }
-            .font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
-            .multilineTextAlignment(.center).frame(maxWidth: 520)
-            HStack(spacing: Gap.m) {
-                Button("Continue without it", action: skip).buttonStyle(PillButtonStyle(prominent: false))
-                Button("Open System Settings", action: openSettings).buttonStyle(PillButtonStyle())
-                    .keyboardShortcut(.defaultAction)
-            }
+            .padding(Gap.xl)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// One row of the card: a symbol and one or two lines.
+    private func point<Content: View>(_ symbol: String, @ViewBuilder _ lines: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: Gap.sm) {
+            Image(systemName: symbol).font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.lilac)
+                .frame(width: TileSide.sidebar, height: TileSide.sidebar)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Gap.s) { lines() }
+                .font(Typo.lead).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(Gap.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var intro: String {

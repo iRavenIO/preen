@@ -30,14 +30,15 @@ public enum MemoryText {
     /// A row that uses more than this share of installed memory is marked.
     public static let heavyShare = 0.2
 
-    /// Memory in binary units, which is how a Mac counts its memory: 16 GiB is
-    /// the 16 GB the machine is sold with. The same figures as `preen memory`.
+    /// Memory counted in binary units, as Activity Monitor does, and labelled
+    /// with the plain unit names: 16 GB is the 16 GB the machine is sold with.
+    /// The same figures as `preen memory`.
     public static func size(_ n: UInt64) -> String {
         if n < 1024 { return "\(n) B" }
         var f = Double(n)
-        for u in ["KiB", "MiB", "GiB", "TiB"] {
+        for u in ["KB", "MB", "GB", "TB"] {
             f /= 1024
-            if f < 1024 || u == "TiB" { return String(format: "%.1f %@", f, u) }
+            if f < 1024 || u == "TB" { return String(format: "%.1f %@", f, u) }
         }
         return ""
     }

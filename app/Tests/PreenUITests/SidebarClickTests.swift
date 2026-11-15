@@ -79,4 +79,40 @@ struct SidebarClickTests {
         try await click(w, x: dev.minX + 2, y: dev.minY + 2)
         #expect(app.selectedModuleID == "developer")
     }
+
+    /// The sidebar with every section: Space, Speed (Memory and Startup) and For Developers.
+    private func readyWithEverything() async -> AppModel {
+        let e = ScreenEngine()
+        e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules,
+                                   capabilities: ["memory", "startup"])
+        let app = AppModel(client: e, preferences: uiDevPrefs())
+        await app.start()
+        return app
+    }
+
+    @Test func aRowUnderEachSectionTakesAClickAnywhereInIt() async throws {
+        let app = await readyWithEverything()
+        let w = window(app); defer { w.close() }
+        try await Task.sleep(for: .milliseconds(150))
+        // One row of each section: Space, Speed (two), For Developers.
+        for id in ["developer", "memory", "startup", "cleanup", "ai-models"] {
+            let row = try rowFrame(id)
+            // The tile, the middle, and the empty right end of the row.
+            for x in [row.minX + 12, row.midX, row.maxX - 6] {
+                app.selectedModuleID = id == "cleanup" ? "developer" : "cleanup"
+                try await click(w, x: x, y: row.midY)
+                #expect(app.selectedModuleID == id, "a click at x=\(x) on the row \(id) did not choose it")
+            }
+        }
+        #expect(app.memory != nil && app.startup != nil)
+    }
+
+    @Test func theSidebarShowsTheOwnersNamesInSections() async throws {
+        let app = await readyWithEverything()
+        let ids = app.modules.map(\.id) + [AppModel.memoryID, AppModel.startupID]
+        let layout = ModuleNames.layout(available: ids)
+        #expect(layout.map(\.title) == ["Space", "Speed", "For Developers"])
+        #expect(layout.flatMap(\.ids) == ["cleanup", "memory", "startup", "developer", "virtual-machines", "ai-models"])
+        #expect(ModuleNames.name(for: "developer", fallback: "Developer") == "Code and Builds")
+    }
 }

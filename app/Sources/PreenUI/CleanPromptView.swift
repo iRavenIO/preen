@@ -9,10 +9,9 @@ struct CleanPromptView: View {
     let prompt: CleanPrompt
 
     var body: some View {
-        ZStack {
-            Palette.scrim.contentShape(Rectangle()).onTapGesture {}
+        DialogOverlay(width: 520) {
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(prompt.title).font(.system(size: 22, weight: .semibold, design: .rounded))
+                Text(prompt.title).font(Typo.dialogTitle)
                     .foregroundStyle(Palette.text)
                 Text(prompt.summary).font(Typo.figure).foregroundStyle(Palette.text)
                 VStack(alignment: .leading, spacing: Gap.s) {
@@ -33,8 +32,7 @@ struct CleanPromptView: View {
                         .recordFrame("clean-confirm")
                 }
             }
-            .dialogCard(width: 520)
-        }
+                    }
         .task {
             // The button works once the question has been on screen for a moment.
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))

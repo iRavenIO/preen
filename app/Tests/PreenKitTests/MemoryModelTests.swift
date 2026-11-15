@@ -941,8 +941,8 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
 
 @Suite struct MemoryTextTests {
     @Test func sizesAreBinaryLikeTheCommandLine() {
-        #expect(MemoryText.size(17_179_869_184) == "16.0 GiB")
-        #expect(MemoryText.size(344_064_000) == "328.1 MiB")
+        #expect(MemoryText.size(17_179_869_184) == "16.0 GB")
+        #expect(MemoryText.size(344_064_000) == "328.1 MB")
         #expect(MemoryText.size(512) == "512 B")
         #expect(MemoryText.share(0.0244140625) == "2.4%")
     }
