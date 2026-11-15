@@ -3,6 +3,7 @@
 package startup
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -54,3 +55,7 @@ func moveOverride() func(path string) (string, error) { return nil }
 // logicalPath is the path as the system names it. In a release build the path
 // is already that.
 func logicalPath(p string) string { return p }
+
+// freshSnapshot gives the fresh snapshot that the second look of a job without
+// a plist is worked out from. In a release build it is Take.
+func freshSnapshot(ctx context.Context) (*Snapshot, error) { return Take(ctx) }
