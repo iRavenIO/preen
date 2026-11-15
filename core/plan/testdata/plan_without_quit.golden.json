@@ -1,0 +1,148 @@
+[
+  {
+    "Removal": "trash",
+    "Accepted": [
+      {
+        "ID": "p1",
+        "Path": "$HOME/Library/Application Support/p1",
+        "RuleID": "apps.part",
+        "Module": "applications",
+        "AppKey": "k1",
+        "Action": "trash"
+      },
+      {
+        "ID": "p3",
+        "Path": "$HOME/Library/Application Support/p3",
+        "RuleID": "apps.part",
+        "Module": "applications",
+        "AppKey": "k2",
+        "Action": "trash"
+      },
+      {
+        "ID": "l1",
+        "Path": "$HOME/Library/Application Support/l1",
+        "RuleID": "apps.leftover",
+        "Module": "applications",
+        "AppKey": "",
+        "Action": "trash"
+      },
+      {
+        "ID": "s1",
+        "Path": "$HOME/Library/Application Support/s1",
+        "RuleID": "apps.part",
+        "Module": "applications",
+        "AppKey": "",
+        "Action": "trash"
+      },
+      {
+        "ID": "b2",
+        "Path": "$HOME/Applications/b2.app",
+        "RuleID": "apps.bundle",
+        "Module": "applications",
+        "AppKey": "k2",
+        "Action": "trash"
+      },
+      {
+        "ID": "b3",
+        "Path": "$HOME/Applications/b3.app",
+        "RuleID": "apps.bundle",
+        "Module": "applications",
+        "AppKey": "k3",
+        "Action": "trash"
+      }
+    ],
+    "Rejected": [
+      {
+        "ItemID": "p2",
+        "Path": "$HOME/Library/Application Support/p2",
+        "Reason": "owner-running",
+        "Detail": "quit OneHelper (it runs from inside the item)"
+      },
+      {
+        "ItemID": "nope",
+        "Path": "",
+        "Reason": "unknown-item",
+        "Detail": "no such item in this scan"
+      },
+      {
+        "ItemID": "b1",
+        "Path": "$HOME/Applications/b1.app",
+        "Reason": "owner-running",
+        "Detail": "a part of the app is refused ($HOME/Library/Application Support/p2): quit OneHelper (it runs from inside the item)"
+      }
+    ]
+  },
+  {
+    "Removal": "delete-permanently",
+    "Accepted": [
+      {
+        "ID": "b2",
+        "Path": "$HOME/Applications/b2.app",
+        "RuleID": "apps.bundle",
+        "Module": "applications",
+        "AppKey": "k2",
+        "Action": "delete-permanently"
+      },
+      {
+        "ID": "b3",
+        "Path": "$HOME/Applications/b3.app",
+        "RuleID": "apps.bundle",
+        "Module": "applications",
+        "AppKey": "k3",
+        "Action": "delete-permanently"
+      },
+      {
+        "ID": "p1",
+        "Path": "$HOME/Library/Application Support/p1",
+        "RuleID": "apps.part",
+        "Module": "applications",
+        "AppKey": "k1",
+        "Action": "trash"
+      },
+      {
+        "ID": "p3",
+        "Path": "$HOME/Library/Application Support/p3",
+        "RuleID": "apps.part",
+        "Module": "applications",
+        "AppKey": "k2",
+        "Action": "delete-permanently"
+      },
+      {
+        "ID": "l1",
+        "Path": "$HOME/Library/Application Support/l1",
+        "RuleID": "apps.leftover",
+        "Module": "applications",
+        "AppKey": "",
+        "Action": "delete-permanently"
+      },
+      {
+        "ID": "s1",
+        "Path": "$HOME/Library/Application Support/s1",
+        "RuleID": "apps.part",
+        "Module": "applications",
+        "AppKey": "",
+        "Action": "trash"
+      }
+    ],
+    "Rejected": [
+      {
+        "ItemID": "p2",
+        "Path": "$HOME/Library/Application Support/p2",
+        "Reason": "owner-running",
+        "Detail": "quit OneHelper (it runs from inside the item)"
+      },
+      {
+        "ItemID": "nope",
+        "Path": "",
+        "Reason": "unknown-item",
+        "Detail": "no such item in this scan"
+      },
+      {
+        "ItemID": "b1",
+        "Path": "$HOME/Applications/b1.app",
+        "Reason": "owner-running",
+        "Detail": "a part of the app is refused ($HOME/Library/Application Support/p2): quit OneHelper (it runs from inside the item)"
+      }
+    ]
+  }
+]

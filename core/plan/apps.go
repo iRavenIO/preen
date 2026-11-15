@@ -108,13 +108,22 @@ func AppPolicy(it scanner.Item, act Action) string {
 // appChecks are the checks only an application item gets, after the owners by
 // id. They fail closed: a missing seam is a refusal. They return the reason and
 // detail of a refusal.
-func (p *Planner) appChecks(it scanner.Item) (Reason, string) {
+func (p *Planner) appChecks(it scanner.Item, st *makeState, qa *quitApp) (Reason, string) {
 	if p.d.RunningInside == nil {
 		return ReasonOwnerUnknown, "cannot tell whether anything runs from inside the item"
 	}
 	who, running, err := p.d.RunningInside(it.Path)
 	switch {
 	case running:
+		// An app that the person agreed to quit may run: the run quits it first.
+		if qa != nil {
+			if r, detail, ok := qa.accept(p); ok {
+				st.needsQuit = true
+				return "", ""
+			} else if r != "" {
+				return r, detail
+			}
+		}
 		if who == "" {
 			who = "a program"
 		}
@@ -152,7 +161,8 @@ func (s appStops) note(it scanner.Item, r Rejected) {
 	if !IsAppItem(it) || IsBundle(it) || IsLeftover(it) {
 		return
 	}
-	if r.Reason != ReasonOwnerRunning && r.Reason != ReasonOwnerUnknown {
+	if r.Reason != ReasonOwnerRunning && r.Reason != ReasonOwnerUnknown &&
+		r.Reason != ReasonQuitRefused && r.Reason != ReasonThisSession {
 		return
 	}
 	keys := append([]string{it.AppKey}, it.AppKeys...)

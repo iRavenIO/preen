@@ -18,10 +18,12 @@ import (
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/procs"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/startup"
 )
 
 // ScanTTL is how long after a scan ended a plan may still be made from it.
@@ -95,6 +97,10 @@ const (
 type Accepted struct {
 	Item   scanner.Item
 	Action Action
+	// NeedsQuit marks an item of an app in quit_apps that was accepted although
+	// something of the app runs: the run quits the app before it touches the
+	// item (uninstall design 4.2).
+	NeedsQuit bool
 }
 
 // Rejected is an item the plan refused. Path is empty for an unknown id.
@@ -113,6 +119,14 @@ type Plan struct {
 	Removal  Removal
 	Accepted []Accepted
 	Rejected []Rejected
+	// QuitApps and SettingsApps are the app keys the request named, in request
+	// order and once each; execute must restate both. Quits and Settings are
+	// what the plan saw and will do for them (see QuitPlan and SettingsPlan).
+	// All four are empty for a request that named none.
+	QuitApps     []string
+	SettingsApps []string
+	Quits        []QuitPlan
+	Settings     []SettingsPlan
 }
 
 // Request names the items to plan. Confirmed holds the per-item
@@ -128,6 +142,11 @@ type Request struct {
 	// item of another module that every other check accepts is refused with
 	// ReasonNotInScope. Empty means no limit.
 	Scope []string
+	// QuitApps are the app keys the person agreed to quit for an uninstall, and
+	// SettingsApps those whose permissions and settings are handled with it.
+	// Each key needs the app's bundle among Items, or the request is refused.
+	QuitApps     []string
+	SettingsApps []string
 }
 
 // Deps are what a Planner needs. Every field is required.
@@ -169,6 +188,24 @@ type Deps struct {
 	// permanently. Nil means RemovableBundle; tests replace it. Any error
 	// means the bundle keeps the Trash.
 	Removable func(it scanner.Item) error
+
+	// The seams of quit_apps and settings_apps. All are optional and fail
+	// closed: without QuitSet an app in quit_apps is refused, without Jobs no
+	// job is listed (and none is stopped), without Settings the permissions of
+	// an app are listed as unreadable.
+	//
+	// QuitSet works out the running set of an app from a fresh process
+	// snapshot (memory.RunningSet) and reads only. Programs lists the program
+	// names of an app, nil meaning memory.ProgramsOf. ProtectedApp says whether
+	// an id belongs to a protected app, nil meaning the catalogue; an error
+	// there counts as protected. Jobs lists the jobs of the person's domain
+	// tied to the app (startup.JobsOfApp over a startup snapshot). Settings
+	// reads the permissions of one app (SettingsOf over a permissions snapshot).
+	QuitSet      func(app memory.UninstallApp) (memory.QuitSet, error)
+	Programs     func(app memory.UninstallApp) ([]string, error)
+	ProtectedApp func(id string) bool
+	Jobs         func(appID, appPath string) ([]startup.AppJob, error)
+	Settings     func(q SettingsQuery) (SettingsFacts, error)
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -286,6 +323,19 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		list = append(list, found{id, it, ok})
 	}
 
+	// The quit and settings fields are checked against the items of the request
+	// before anything is read from the Mac.
+	var items []scanner.Item
+	for _, f := range list {
+		if f.ok {
+			items = append(items, f.item)
+		}
+	}
+	qs, err := p.newQuitState(req, items)
+	if err != nil {
+		return nil, err
+	}
+
 	// Anything that cannot be read stops the whole plan.
 	checker, err := p.d.NewChecker()
 	if err != nil {
@@ -309,7 +359,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		removal = RemovalTrash
 	}
 	pl := &Plan{ID: id, Session: req.Session, Created: now, Removal: removal}
-	st := &makeState{}
+	st := &makeState{quit: qs}
 	stops := appStops{}
 	selected := map[string]bool{} // app keys of the bundles the request names
 	for _, f := range list {
@@ -321,7 +371,9 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 				Detail: "no such item in this scan"})
 			continue
 		}
+		st.needsQuit = false
 		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id], st)
+		needsQuit := st.needsQuit && rej == nil
 		if rej == nil {
 			// Last, so that every other refusal wins and keeps its order.
 			rej = scopeRefusal(f.item, req.Scope)
@@ -332,14 +384,22 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 			continue
 		}
 		act = p.permanentAction(f.item, act, removal)
-		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act})
+		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act, NeedsQuit: needsQuit})
 	}
 	stops.dropBundles(pl)
+	if qs != nil {
+		qs.resolveAll(pl)
+		qs.dropRefused(pl)
+	}
 	dropShared(pl)
 	if removal.Permanent() {
 		partsFollowBundle(pl, selected)
 	}
+	dropOrphanQuits(pl)
 	pl.Accepted = RunOrder(pl.Accepted)
+	if qs != nil {
+		qs.fill(pl)
+	}
 
 	p.mu.Lock()
 	p.plans[pl.ID] = &stored{plan: clonePlan(pl)}
@@ -477,9 +537,26 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 	if needsRunning && len(it.Owners) == 0 {
 		return rej(ReasonPolicy, "the command needs its owner to run, and the item names none")
 	}
-	// An item with no owners has nothing to ask about.
-	if len(it.Owners) > 0 {
-		running, who, err := p.d.Owners(it.Owners)
+	// An item with no owners has nothing to ask about. For an item of an app that
+	// the person agreed to quit, the owners that are the app's own are asked
+	// apart: what runs for them may be quit; every other owner is checked as
+	// before.
+	owners := it.Owners
+	var covered []string
+	qa := st.quitFor(it)
+	if qa != nil {
+		owners, covered = qa.split(it.Owners)
+	}
+	runningRej := func(who string) (Action, *Rejected) {
+		if p.d.OwnerName != nil {
+			if name := p.d.OwnerName(who); name != "" {
+				return rej(ReasonOwnerRunning, "quit %s to clean (%s is running)", name, who)
+			}
+		}
+		return rej(ReasonOwnerRunning, "%s is running", who)
+	}
+	if len(owners) > 0 {
+		running, who, err := p.d.Owners(owners)
 		switch {
 		case err != nil:
 			return rej(ReasonOwnerUnknown, "could not tell whether the owners run: %v", err)
@@ -493,19 +570,31 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 			return rej(ReasonOwnerNotRunning, "start %s to remove it", name)
 		case needsRunning:
 		case running:
-			if p.d.OwnerName != nil {
-				if name := p.d.OwnerName(who); name != "" {
-					return rej(ReasonOwnerRunning, "quit %s to clean (%s is running)", name, who)
-				}
+			return runningRej(who)
+		}
+	}
+	if len(covered) > 0 {
+		running, who, err := p.d.Owners(covered)
+		switch {
+		case err != nil:
+			return rej(ReasonOwnerUnknown, "could not tell whether the owners run: %v", err)
+		case running:
+			r, detail, ok := qa.accept(p)
+			switch {
+			case ok:
+				st.needsQuit = true
+			case r != "":
+				return rej(r, "%s", detail)
+			default:
+				return runningRej(who)
 			}
-			return rej(ReasonOwnerRunning, "%s is running", who)
 		}
 	}
 
 	// Parts of apps and leftovers: what runs from inside the item, and for a
 	// leftover whether its app has been installed since the scan.
 	if IsAppItem(it) {
-		if r, detail := p.appChecks(it); r != "" {
+		if r, detail := p.appChecks(it, st, qa); r != "" {
 			return rej(r, "%s", detail)
 		}
 	}
@@ -580,5 +669,6 @@ func clonePlan(p *Plan) *Plan {
 		c.Accepted[i] = a
 	}
 	c.Rejected = append([]Rejected(nil), p.Rejected...)
+	cloneQuit(&c, p)
 	return &c
 }
