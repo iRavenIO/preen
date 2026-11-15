@@ -236,7 +236,8 @@ struct AppPartRow: View {
     var body: some View {
         // The app itself has its tick on the app's row. It has one of its own
         // only when the engine marks it never-auto: it then needs its own yes.
-        let tickable = item.part != "bundle" || item.risk == "never-auto"
+        // A file under /Library has none: this program lists it and never moves it.
+        let tickable = (item.part != "bundle" || item.risk == "never-auto") && !AppText.isSystem(item)
         let can = model.canSelect(item)
         HStack(alignment: .top, spacing: Gap.s) {
             if tickable {
@@ -263,6 +264,7 @@ struct AppPartRow: View {
                     Text(r).font(.system(size: 12)).foregroundStyle(Palette.warn)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if AppText.isSystem(item) { SystemFileNote(item: item) }
             }
             Spacer(minLength: Gap.s)
             Text(Format.size(item.sizeOnDisk)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text)
@@ -302,10 +304,14 @@ struct LeftoverRowView: View {
     var body: some View {
         let can = model.canSelect(item)
         HStack(alignment: .top, spacing: Gap.m) {
-            Button { model.toggle(item) } label: { TickBox(state: model.isSelected(item) ? .on : .off, enabled: can) }
-                .buttonStyle(.plain).disabled(!can)
-                .accessibilityLabel("\(item.appName.isEmpty ? item.displayName : item.appName), \(AppText.part(item.part))")
-                .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
+            if AppText.isSystem(item) {
+                Color.clear.frame(width: 22, height: 22)
+            } else {
+                Button { model.toggle(item) } label: { TickBox(state: model.isSelected(item) ? .on : .off, enabled: can) }
+                    .buttonStyle(.plain).disabled(!can)
+                    .accessibilityLabel("\(item.appName.isEmpty ? item.displayName : item.appName), \(AppText.part(item.part))")
+                    .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppText.visible(item.appName.isEmpty ? item.displayName : item.appName))
                     .font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text).lineLimit(1)
@@ -315,6 +321,7 @@ struct LeftoverRowView: View {
                 ForEach(AppText.remarks(item), id: \.self) { r in
                     Text(r).font(.system(size: 12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
                 }
+                if AppText.isSystem(item) { SystemFileNote(item: item) }
             }
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 2) {
@@ -326,5 +333,24 @@ struct LeftoverRowView: View {
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
         .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+    }
+}
+
+/// What a file of an app under /Library says: it needs an administrator, and
+/// the command line removes it. The commands are text that can be selected and
+/// copied; nothing in the window runs them.
+struct SystemFileNote: View {
+    let item: ItemBody
+    var body: some View {
+        let note = AppText.systemNote(item)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(note.text).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(note.commands, id: \.self) { c in
+                Text(c).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.text)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }

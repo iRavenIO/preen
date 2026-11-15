@@ -99,6 +99,10 @@ func TestRootDryRunChangesNothing(t *testing.T) {
 	if r.code != exitFailed || !strings.Contains(r.stdout, "refused (apple)") {
 		t.Errorf("code %d out %q", r.code, r.stdout)
 	}
+	r = runCmd(t, opts{}, "root", "stop-daemon", "--dry-run", "com.apple.x", "com.apple.x")
+	if r.code != exitFailed || !strings.Contains(r.stdout, "refused (apple)") {
+		t.Errorf("stop-daemon: code %d out %q", r.code, r.stdout)
+	}
 }
 
 // Mutation caught: the real run does not move the item, or leaves no lines.
