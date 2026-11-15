@@ -172,3 +172,57 @@ func ForgetSnapshotsForTest() {
 	kept = nil
 	keepMu.Unlock()
 }
+
+var (
+	resetStub func(args []string) (exit int, stderr string, err error)
+	euidStub  *uint32
+)
+
+// runTccutil never starts a program in a test build: the argument list is
+// checked and handed to the stub, which answers an exit status and the text of
+// stderr. With no stub set nothing can be reset.
+func runTccutil(ctx context.Context, service, id string) (runOutput, error) {
+	return runReset(ctx, service, id, func(ctx context.Context, cid cmdID, binary string, args []string) (runOutput, error) {
+		seamMu.Lock()
+		f := resetStub
+		seamMu.Unlock()
+		if f == nil {
+			return runOutput{}, errors.New("perms: no tccutil in a test build")
+		}
+		exit, stderr, err := f(append([]string(nil), args...))
+		if err != nil {
+			return runOutput{}, err
+		}
+		return runOutput{Exit: exit, Stderr: stderr}, nil
+	})
+}
+
+// SetResetForTest sets the answer of every run of tccutil: the exit status, the
+// text of stderr and an error. It sees the argument list that passed the check.
+// No test build ever runs the real program.
+func SetResetForTest(f func(args []string) (exit int, stderr string, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := resetStub
+	resetStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); resetStub = prev; seamMu.Unlock() }
+}
+
+// effectiveUID is the user the engine runs as; a test can set another.
+func effectiveUID() uint32 {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if euidStub != nil {
+		return *euidStub
+	}
+	return uint32(os.Geteuid())
+}
+
+// SetEffectiveUIDForTest sets the user the engine runs as.
+func SetEffectiveUIDForTest(uid uint32) (restore func()) {
+	seamMu.Lock()
+	prev := euidStub
+	euidStub = &uid
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); euidStub = prev; seamMu.Unlock() }
+}

@@ -27,17 +27,30 @@ func runSystem(ctx context.Context, id cmdID) (runOutput, error) {
 	return runCommand(ctx, id, startProgram)
 }
 
-// startProgram starts a program with an argument list that runCommand has
-// accepted. It is called from nowhere else.
+// resetTimeout is how long one reset may take.
+const resetTimeout = 10 * time.Second
+
+// runTccutil runs one reset of one service for one id.
+func runTccutil(ctx context.Context, service, id string) (runOutput, error) {
+	return runReset(ctx, service, id, startProgram)
+}
+
+// startProgram starts a program with an argument list that runCommand or
+// runReset has accepted. It is called from nowhere else.
 func startProgram(ctx context.Context, id cmdID, binary string, args []string) (runOutput, error) {
 	b, err := owner.Resolve(catalogue.Tool{ID: string(id), Binaries: []string{binary}})
 	if err != nil {
 		return runOutput{}, errNoRun
 	}
-	out, err := owner.Run(ctx, b, args, commandEnv, commandTimeout, owner.ListLimit)
+	timeout, limit := commandTimeout, owner.ListLimit
+	if id == cmdTccutil {
+		// A reset gives a line or two: 10 seconds and 64 KiB are plenty.
+		timeout, limit = resetTimeout, owner.LogLimit
+	}
+	out, err := owner.Run(ctx, b, args, commandEnv, timeout, limit)
 	if err != nil {
 		return runOutput{}, errNoRun
 	}
-	bad := out.TimedOut || out.Canceled || out.Signaled || out.Incomplete || out.StdoutCut
-	return runOutput{Exit: out.Exit, Stdout: string(out.Stdout), Bad: bad}, nil
+	bad := out.TimedOut || out.Canceled || out.Signaled || out.Incomplete || out.StdoutCut || out.StderrCut
+	return runOutput{Exit: out.Exit, Stdout: string(out.Stdout), Stderr: string(out.Stderr), Bad: bad}, nil
 }
