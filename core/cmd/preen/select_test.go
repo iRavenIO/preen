@@ -67,8 +67,10 @@ func TestCleanSelectors(t *testing.T) {
 		nothing  bool
 		wantRule string
 	}{
-		{"plain", nil, []string{"plaincache", "com.example.tool", "app.log", "DiagnosticReports"},
+		{"plain", nil, []string{"plaincache", "com.example.tool", "app.log", "DiagnosticReports", "junk.txt", "folder"},
 			nil, false, ""},
+		{"except trash group", []string{"--except-group", "trash"},
+			[]string{"plaincache", "com.example.tool", "app.log", "DiagnosticReports"}, nil, false, ""},
 		{"none", []string{"--none"}, nil, nil, true, ""},
 		{"group", []string{"--none", "--group", "trash"}, []string{"junk.txt", "folder"}, nil, false, ""},
 		{"group adds to the safe items", []string{"--group", "trash"},
@@ -81,12 +83,12 @@ func TestCleanSelectors(t *testing.T) {
 			[]string{"plaincache", "com.example.tool", "app.log", "DiagnosticReports", "junk.txt", "folder", "old.dmg"},
 			map[string]string{"partialcache": "partial", "ABCD": "needs-confirmation"}, false, ""},
 		{"except group", []string{"--except-group", "user-logs"},
-			[]string{"plaincache", "com.example.tool"}, nil, false, ""},
+			[]string{"plaincache", "com.example.tool", "junk.txt", "folder"}, nil, false, ""},
 		{"except rule", []string{"--all", "--except-rule", "cleanup.trash", "--except-rule", "cleanup.installers"},
 			[]string{"plaincache", "com.example.tool", "app.log", "DiagnosticReports"},
 			map[string]string{"partialcache": "partial", "ABCD": "needs-confirmation"}, false, ""},
 		{"except item", []string{"--except-item", filepath.Join(home, "Library/Logs/app.log")},
-			[]string{"plaincache", "com.example.tool", "DiagnosticReports"}, nil, false, ""},
+			[]string{"plaincache", "com.example.tool", "DiagnosticReports", "junk.txt", "folder"}, nil, false, ""},
 		{"except wins over group", []string{"--none", "--group", "trash", "--except-item", filepath.Join(home, ".Trash/junk.txt")},
 			[]string{"folder"}, nil, false, ""},
 	} {
@@ -345,7 +347,7 @@ func TestScanPrintsEveryGroupWithIDs(t *testing.T) {
 	r := runCmd(t, opts{}, "scan")
 	for _, w := range []string{
 		"User caches [user-caches]: 3 items, 28.7 kB (selected: 2 items, 24.6 kB)\n  rules: cleanup.user-caches\n",
-		"Trash [trash]: 2 items, 20.5 kB (selected: 0 items, 0 B)\n  rules: cleanup.trash\n",
+		"Trash [trash]: 2 items, 20.5 kB (selected: 2 items, 20.5 kB)\n  rules: cleanup.trash\n",
 		"Mail downloads [mail-downloads]: nothing found\n  rules: cleanup.mail-downloads\n",
 		"Browser caches [browser-caches]: nothing found\n",
 	} {

@@ -159,7 +159,8 @@ func newCleanCmd(a *app) *cobra.Command {
 			"All but --all and --none can be repeated. A partial item, one whose app is running,\n" +
 			"an ignored or a protected one is refused with its reason, however it was selected.\n" +
 			"A never-auto item is also confirmed one at a time, which needs --apply and a\n" +
-			"terminal; no flag confirms it. The Trash group is emptied only when selected.",
+			"terminal; no flag confirms it. The Trash group is part of a clean and is ticked; it is emptied for good, with its count\n" +
+			"and size said first. Take it out with --except-group trash.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all && none {
 				return usageErr("--all and --none cannot be used together")
@@ -271,8 +272,17 @@ func newCleanCmd(a *app) *cobra.Command {
 					return &exitCode{exitUsage, nil}
 				}
 				lbs := staysBehind(sess, ids, p)
-				if !asJSON {
+				emptied := trashNote(p, apply)
+				if asJSON {
+					if emptied != "" {
+						out.Notes = append(out.Notes, emptied)
+					}
+				} else {
 					a.cleanHeader(apply)
+					if emptied != "" {
+						fmt.Fprintln(a.stdout, emptied)
+						fmt.Fprintln(a.stdout)
+					}
 				}
 				sum, execErr = e.Execute(cmd.Context(), p.ID, !apply, func(r executor.Result) {
 					out.Results = append(out.Results, jsonResult{r.ItemID, r.Path, r.RuleID,
@@ -420,6 +430,28 @@ func (a *app) confirmPrompt(it scanner.Item) string {
 		return fmt.Sprintf("Move %q (%s) to the Trash? %s [y/N] ", it.Path, formatSize(it.SizeOnDisk), confirmViaFinder)
 	}
 	return fmt.Sprintf("Move %q (%s) to the Trash? [y/N] ", it.Path, formatSize(it.SizeOnDisk))
+}
+
+// trashNote says that the Trash is in the plan: it is emptied, how many items
+// and how much, and that this cannot be undone. It is empty when the plan holds
+// no Trash item. A dry run says "would".
+func trashNote(p *plan.Plan, apply bool) string {
+	var n int
+	var size int64
+	for _, ac := range p.Accepted {
+		if ac.Item.Group == catalogue.GroupTrash {
+			n++
+			size += ac.Item.SizeOnDisk
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	verb := "will be emptied"
+	if !apply {
+		verb = "would be emptied"
+	}
+	return fmt.Sprintf("The Trash %s: %s, %s. This cannot be undone.", verb, plural(n, "item"), formatSize(size))
 }
 
 func (a *app) cleanHeader(apply bool) {
