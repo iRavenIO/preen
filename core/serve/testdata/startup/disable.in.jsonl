@@ -1,0 +1,5 @@
+# Disable switches one agent off and stops it; the list read again shows it.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"startup","request_id":"2"}
+{"type":"startup_change","request_id":"3","snapshot":"$SNAP","row":"r2","action":"disable","dry_run":false}
+{"type":"startup","request_id":"4"}

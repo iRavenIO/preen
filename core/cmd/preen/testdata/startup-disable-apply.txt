@@ -1,0 +1,9 @@
+For com.example.alpha, Preen will:
+  1. launchctl disable gui/UID/com.example.alpha
+  2. launchctl bootout gui/UID/com.example.alpha (stops /usr/local/bin/tool)
+  3. read the state of launchd again
+com.example.alpha: switched off, and stopped now.
+Done, in order:
+  1. launchctl disable gui/UID/com.example.alpha (exit status 0)
+  2. launchctl bootout gui/UID/com.example.alpha (exit status 0)
+Read from launchd afterwards: switched off, not loaded.

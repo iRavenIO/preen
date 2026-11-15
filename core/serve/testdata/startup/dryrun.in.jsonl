@@ -1,0 +1,7 @@
+# A dry run makes every check and changes nothing.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"startup","request_id":"2"}
+{"type":"startup_change","request_id":"3","snapshot":"$SNAP","row":"r2","action":"disable","dry_run":true}
+{"type":"startup_change","request_id":"4","snapshot":"$SNAP","row":"r3","action":"enable","dry_run":true}
+{"type":"startup_change","request_id":"5","snapshot":"$SNAP","row":"r4","action":"remove","dry_run":true}
+{"type":"startup","request_id":"6"}

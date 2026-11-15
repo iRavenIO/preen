@@ -78,9 +78,16 @@ func keep(s *Snapshot) {
 func Find(id string) (*Snapshot, bool) {
 	keepMu.Lock()
 	defer keepMu.Unlock()
-	pruneKept(keepClock())
+	now := keepClock()
+	pruneKept(now)
 	for _, k := range kept {
 		if k.snap.ID == id && id != "" {
+			// The age is judged here, by the one clock, on the time the
+			// snapshot was taken: a snapshot Find returns is one an action
+			// accepts.
+			if age := now.Sub(k.snap.Taken); !k.snap.Taken.IsZero() && (age > keepFor || age < -5*time.Second) {
+				return nil, false
+			}
 			return copySnapshot(k.snap), true
 		}
 	}

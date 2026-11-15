@@ -35,6 +35,8 @@ const (
 	codeMemoryFailed     = "memory-failed"
 	codeQuitFailed       = "quit-failed"
 	codeFreeFailed       = "free-failed"
+	codeStartupFailed    = "startup-failed"
+	codeChangeFailed     = "startup-change-failed"
 	codeCancelled        = "cancelled"
 )
 
@@ -59,6 +61,10 @@ type request struct {
 	Snapshot string `json:"snapshot"`
 	Row      string `json:"row"`
 	Force    bool   `json:"force"`
+	// Action is what a startup_change does to the row of a startup snapshot:
+	// disable, enable or remove. The row is named by Snapshot and Row, as for
+	// a quit; no request names a path, a label or a domain.
+	Action string `json:"action"`
 }
 
 // groupRef names a group of a module.
@@ -84,7 +90,8 @@ type helloEvent struct {
 	// LogPath is the operations log the engine writes, as an absolute path.
 	LogPath string `json:"log_path"`
 	// Capabilities lists what the engine offers besides the catalogue's
-	// modules. "memory" means the requests memory, quit and free.
+	// modules. "memory" means the requests memory, quit and free, and
+	// "startup" the requests startup and startup_change.
 	Capabilities []string `json:"capabilities"`
 }
 

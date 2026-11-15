@@ -28,6 +28,7 @@ import (
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/startup"
 )
 
 // Engine is the part of *engine.Engine that serve uses. Tests can stand in
@@ -41,6 +42,10 @@ type Engine interface {
 	MemorySnapshot(ctx context.Context) (*memory.Snapshot, error)
 	MemoryQuit(ctx context.Context, snapshotID, row string, force bool) (memory.Result, error)
 	MemoryFree(ctx context.Context) (memory.FreeResult, error)
+	StartupSnapshot(ctx context.Context) (*startup.Snapshot, error)
+	StartupChange(ctx context.Context, snapshotID, row, action string, dryRun bool) (startup.Result, error)
+	// StartupVisible says whether hello announces the startup requests.
+	StartupVisible() bool
 }
 
 // stagedEngine is an Engine that can tell when a module reaches a stage of its
@@ -256,6 +261,10 @@ func (s *server) handle(line []byte) {
 		s.memoryQuit(req)
 	case "free":
 		s.memoryFree(req)
+	case "startup":
+		s.startupSnapshot(req)
+	case "startup_change":
+		s.startupChange(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -281,7 +290,11 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: []string{"memory"}})
+	caps := []string{"memory"}
+	if s.eng.StartupVisible() {
+		caps = append(caps, "startup")
+	}
+	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 
 // status answers with the Full Disk Access state and the state of each

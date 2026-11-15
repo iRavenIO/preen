@@ -121,6 +121,10 @@ func scanLevel(body []string, want map[string]bool, blocks map[string]bool) (kv 
 	return kv, inner, true
 }
 
+// modeSuffix is the mode that launchctl prints after a program identifier, as
+// in "Contents/MacOS/helper (mode: 1)". It is not part of the path.
+var modeSuffix = regexp.MustCompile(` \(mode: [0-9]+\)$`)
+
 // parseService reads the text of "launchctl print <domain>/<label>" for a
 // service of domain (gui/<uid> or system).
 func parseService(text, domain, label string) (svcInfo, bool) {
@@ -135,7 +139,7 @@ func parseService(text, domain, label string) (svcInfo, bool) {
 	var s svcInfo
 	s.Path, s.HasPath = kv["path"]
 	s.Type, s.State, s.ManagedBy = kv["type"], kv["state"], kv["managed_by"]
-	s.Parent, s.ProgramID = kv["parent bundle identifier"], kv["program identifier"]
+	s.Parent, s.ProgramID = kv["parent bundle identifier"], modeSuffix.ReplaceAllString(kv["program identifier"], "")
 	if v, has := kv["program"]; has && apps.ShownPath(v) {
 		s.Program, s.HasProgram = v, true
 	}

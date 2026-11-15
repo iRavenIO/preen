@@ -61,8 +61,12 @@ type input struct {
 	// Resolve gives the path a program leads to with its links followed; ok is
 	// false when it cannot be told. It may be nil.
 	Resolve func(path string) (string, bool)
-	Self    selfInfo
-	PreenID string
+	// FindHelper looks for the helper bundle of an installed app, in its
+	// LoginItems folder, whose own bundle id is the given one. It says false
+	// when there is none or it cannot be told. It may be nil.
+	FindHelper func(app apps.App, id string) (path string, found bool)
+	Self       selfInfo
+	PreenID    string
 }
 
 // cand is a row on its way: the facts it is built from.
@@ -292,16 +296,27 @@ func (b *builder) first(c *cand) {
 			program = info.Program
 		case info.ProgramID != "" && info.Parent != "":
 			if a := b.appByID(info.Parent); a != nil {
-				if p, ok := relInside(a.Path, info.ProgramID); ok {
-					program = p
-				}
+				program = b.programOfIdentifier(*a, info.ProgramID)
 			}
 		}
 	case r.Kind == KindLoginHelper:
 		program = r.Program
+		if program == "" && c.hasRecord && !strings.HasPrefix(c.recordVal, "/") {
+			if a := b.appByID(c.recordVal); a != nil {
+				program = b.helperPath(*a, r.Label)
+			}
+		}
+	}
+	// A program that was joined from text, or read from a name in a folder, is
+	// kept only when the shown-path rule holds for it, or when it is a path
+	// with plain spaces that is found by handle. Otherwise the row has no
+	// program, and what it runs is not known.
+	hidden := c.keys.ProgramHidden
+	if program != "" && !b.vetProgram(program) {
+		program, hidden = "", true
 	}
 	r.Program, r.Script = program, script
-	r.ProgramHidden = c.keys.ProgramHidden
+	r.ProgramHidden = hidden
 	if c.parsed {
 		r.Starts = startsOf(c.keys)
 	}
@@ -314,12 +329,73 @@ func (b *builder) first(c *cand) {
 		c.scriptSt = b.state(script)
 		states = append(states, c.scriptSt)
 	}
-	if len(states) == 0 {
+	if len(states) == 0 || hidden {
 		r.ProgramState = Unknown
 	} else {
 		r.ProgramState = combineStates(states...)
 	}
 	b.tieApp(c)
+}
+
+// programOfIdentifier gives the program that launchd's program identifier
+// names inside an installed app. With a slash it is a path relative to the
+// bundle. Without one and shaped like a bundle id it is the id of a helper
+// bundle in the app's LoginItems folder. Anything else, or a helper that is not
+// found, gives no program: what it runs is not known.
+func (b *builder) programOfIdentifier(a apps.App, id string) string {
+	if strings.Contains(id, "/") {
+		if p, ok := relInside(a.Path, id); ok {
+			return p
+		}
+		return ""
+	}
+	return b.helperPath(a, id)
+}
+
+// helperPath is the path of the helper bundle of app a that has the bundle id,
+// or "" when the id has not the shape of one or no such helper is found.
+func (b *builder) helperPath(a apps.App, id string) string {
+	if !bundleIDShape(id) || b.in.FindHelper == nil {
+		return ""
+	}
+	if p, ok := b.in.FindHelper(a, id); ok {
+		return p
+	}
+	return ""
+}
+
+// bundleIDShape says whether id looks like a bundle id: at least two parts
+// separated by dots, each of letters, digits, hyphens and underscores.
+func bundleIDShape(id string) bool {
+	parts := strings.Split(id, ".")
+	if len(parts) < 2 || len(id) > 255 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		for _, r := range p {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// vetProgram says whether a program path may be kept and shown.
+func (b *builder) vetProgram(p string) bool {
+	if apps.ShownPath(p) {
+		return true
+	}
+	return spacedProgram(p) && b.in.ProgramState(p) == ProgramPresent
+}
+
+// spacedProgram says whether p is an absolute path that the shown-path rule
+// refuses only because it holds plain spaces.
+func spacedProgram(p string) bool {
+	return strings.Contains(p, " ") && apps.ShownPath(strings.ReplaceAll(p, " ", "_"))
 }
 
 func (b *builder) state(p string) string {

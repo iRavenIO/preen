@@ -147,6 +147,7 @@ func (a *app) root() *cobra.Command {
 		Use:   "preen",
 		Short: "A cleaner for developer machines",
 		Long: "A cleaner for developer machines.\n\nMemory: preen memory shows the figures and the biggest consumers, preen memory quit NAME asks\none app to quit, sudo preen memory free empties the file cache. " + memoryFormulas +
+			"\n\nStartup (new): preen startup lists what starts by itself; preen startup disable, enable and remove NAME change one item, as a dry run unless --apply." +
 			"\n\nAdministrator work: sudo preen root free, remove-system-file and stop-daemon, each also with --dry-run.",
 		Version:       a.version,
 		SilenceUsage:  true,

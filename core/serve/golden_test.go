@@ -29,7 +29,7 @@ var update = flag.Bool("update", false, "rewrite the expected event streams in t
 //	$SESSION    the session of the latest scan_done
 //	$PLAN       the plan of the latest plan_ready
 //	$ITEM[n]    the nth item of the latest scan, in path order
-//	$SNAP       the snapshot of the latest memory event
+//	$SNAP       the snapshot of the latest memory or startup event
 //
 // Events are read after each request until its last event arrives. The same
 // placeholders replace ids and paths in the events before they are compared
@@ -68,6 +68,7 @@ var lastEvent = map[string]string{
 	"hello": "hello", "scan": "scan_done", "plan": "plan_ready",
 	"execute": "run_done", "ignore": "ignore", "roots": "roots", "status": "status",
 	"memory": "memory", "quit": "quit_done", "free": "free_done",
+	"startup": "startup", "startup_change": "startup_done",
 }
 
 type golden struct {
@@ -144,11 +145,15 @@ func (g *golden) norm(v any) any {
 	return v
 }
 
-// path writes the fake home as $HOME and the fake system root as $SYS.
+// path writes the fake home as $HOME, the fake system root as $SYS and the
+// user id in a launchd domain as $UID.
 func (g *golden) path(s string) string {
 	s = strings.ReplaceAll(s, g.home, "$HOME")
 	if goldenSystemRoot != "" {
 		s = strings.ReplaceAll(s, goldenSystemRoot, "$SYS")
+	}
+	if goldenUID != "" {
+		s = strings.ReplaceAll(s, "gui/"+goldenUID, "gui/$UID")
 	}
 	return s
 }
@@ -182,7 +187,7 @@ func (g *golden) learn(evs []event) {
 		case "plan_ready":
 			g.plan = e.str("plan")
 			g.rev[g.plan] = "$PLAN"
-		case "memory":
+		case "memory", "startup":
 			g.snap = e.str("snapshot")
 			g.rev[g.snap] = "$SNAP"
 		}

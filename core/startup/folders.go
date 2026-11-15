@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -314,6 +315,56 @@ func bundleSources(app apps.App) (items []plistItem, helpers []helperItem, notes
 		helpers = append(helpers, helperItem{ID: in.ID, Name: e.Name, Path: app.Path + "/Contents/Library/LoginItems/" + e.Name, App: &a})
 	}
 	return items, helpers, notes, unread
+}
+
+// maxLoginItemEntries bounds how many entries of an app's LoginItems folder
+// are looked at to find a helper by its bundle id.
+const maxLoginItemEntries = 64
+
+// findLoginHelper looks in the Contents/Library/LoginItems folder of an
+// installed app for a helper bundle whose own bundle id is id, compared as ids
+// are compared elsewhere. The app and the folders are opened by handle with no
+// link followed, at most maxLoginItemEntries entries of the folder (by name)
+// are looked at, and only folders ending in .app are read. It says false for
+// anything that cannot be told: the folder is missing or cannot be read, an
+// entry cannot be read, or no bundle has the id.
+func findLoginHelper(app apps.App, id string) (string, bool) {
+	root, err := fsx.OpenRoot(app.Path)
+	if err != nil {
+		return "", false
+	}
+	defer root.Close()
+	if oid, ierr := root.Identity(); ierr != nil || !apps.SameIdentity(oid, app.Identity) {
+		return "", false
+	}
+	li, ok := openPath(root, "Contents", "Library", "LoginItems")
+	if !ok {
+		return "", false
+	}
+	defer li.Close()
+	entries, err := li.List()
+	if err != nil {
+		return "", false
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+	if len(entries) > maxLoginItemEntries {
+		entries = entries[:maxLoginItemEntries]
+	}
+	for _, e := range entries {
+		if e.Type != unix.S_IFDIR || !hasSuffixFold(e.Name, ".app") {
+			continue
+		}
+		hd, err := li.OpenDir(e.Name)
+		if err != nil {
+			continue
+		}
+		in, ierr := apps.ReadInfo(hd)
+		hd.Close()
+		if ierr == nil && in.ID != "" && strings.EqualFold(in.ID, id) {
+			return app.Path + "/Contents/Library/LoginItems/" + e.Name, true
+		}
+	}
+	return "", false
 }
 
 // openPath opens the folders of names below d one after the other with no

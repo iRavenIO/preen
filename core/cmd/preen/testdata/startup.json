@@ -1,0 +1,178 @@
+{
+  "taken": "TIME",
+  "rows": [
+    {
+      "id": "r1",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.apple.thing",
+      "plist": "$HOME/Library/LaunchAgents/com.apple.thing.plist",
+      "state": "ok",
+      "program": "/usr/local/bin/tool",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "yes",
+      "loaded_from": "$HOME/Library/LaunchAgents/com.apple.thing.plist",
+      "running": "yes",
+      "pid": 901,
+      "broken": false,
+      "change": "you",
+      "why_not": "apple",
+      "locks": [
+        "apple"
+      ]
+    },
+    {
+      "id": "r2",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.dup.one",
+      "plist": "$HOME/Library/LaunchAgents/com.dup.one.plist",
+      "state": "ok",
+      "app": "com.dup.app",
+      "app_name": "Dup",
+      "match": "program",
+      "program": "$SYS/Applications/Dup.app/Contents/MacOS/Dup",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "no",
+      "running": "no",
+      "broken": false,
+      "change": "you"
+    },
+    {
+      "id": "r3",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.dup.two",
+      "plist": "$HOME/Library/LaunchAgents/com.dup.two.plist",
+      "state": "ok",
+      "app": "com.dup.app",
+      "app_name": "Dup",
+      "match": "program",
+      "program": "$SYS/Applications/Dup.app/Contents/MacOS/Dup",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "no",
+      "running": "no",
+      "broken": false,
+      "change": "you"
+    },
+    {
+      "id": "r4",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.example.alpha",
+      "plist": "$HOME/Library/LaunchAgents/com.example.alpha.plist",
+      "state": "ok",
+      "program": "/usr/local/bin/tool",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "yes",
+      "loaded_from": "$HOME/Library/LaunchAgents/com.example.alpha.plist",
+      "running": "yes",
+      "pid": 812,
+      "broken": false,
+      "change": "you"
+    },
+    {
+      "id": "r5",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.example.beta",
+      "plist": "$HOME/Library/LaunchAgents/com.example.beta.plist",
+      "state": "ok",
+      "program": "/usr/local/bin/tool",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "off",
+      "loaded": "no",
+      "running": "no",
+      "broken": false,
+      "change": "you"
+    },
+    {
+      "id": "r6",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.example.gamma",
+      "plist": "$HOME/Library/LaunchAgents/com.example.gamma.plist",
+      "state": "ok",
+      "program": "/usr/local/bin/tool",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "yes",
+      "loaded_from": "$HOME/Library/LaunchAgents/com.example.gamma.plist",
+      "running": "yes",
+      "pid": 900,
+      "broken": false,
+      "change": "you"
+    },
+    {
+      "id": "r7",
+      "kind": "agent",
+      "scope": "user",
+      "label": "com.foo.helper",
+      "plist": "$HOME/Library/LaunchAgents/com.foo.helper.plist",
+      "state": "ok",
+      "app": "com.foo.app",
+      "app_name": "Foo",
+      "match": "program",
+      "program": "$SYS/Applications/Foo.app/Contents/MacOS/Foo",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "yes",
+      "loaded_from": "$HOME/Library/LaunchAgents/com.foo.helper.plist",
+      "running": "yes",
+      "pid": 700,
+      "broken": false,
+      "change": "you"
+    },
+    {
+      "id": "r8",
+      "kind": "daemon",
+      "scope": "system",
+      "label": "com.example.daemon",
+      "plist": "$SYS/Library/LaunchDaemons/com.example.daemon.plist",
+      "state": "ok",
+      "program": "/usr/local/bin/tool",
+      "program_state": "present",
+      "starts": [
+        "at load"
+      ],
+      "enabled": "on",
+      "loaded": "no",
+      "running": "no",
+      "broken": false,
+      "change": "administrator"
+    }
+  ],
+  "notes": {
+    "apple_jobs": 0,
+    "apple_jobs_known": true,
+    "stale_overrides": 0,
+    "stale_overrides_known": true,
+    "open_at_login": "Open at Login entries are kept by macOS where only an administrator can read them, so they are not listed here. Open System Settings, General, Login Items to see and change them.",
+    "login_records_unread": 0
+  }
+}
