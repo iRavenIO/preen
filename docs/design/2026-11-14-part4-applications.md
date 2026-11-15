@@ -237,7 +237,11 @@ executor's identity check makes the second removal end as `gone`.
 Until now every `delete` and `trash` item was inside the home. An app bundle in `/Applications` is
 the one exception this part adds. It is narrow:
 
-- Only the action `trash`. A bundle is never deleted.
+- Only the action `trash`, or in a run chosen as "delete permanently" the action
+  `delete-permanently`, and only for a bundle the person owns and can remove alone: the bundle
+  verdict is the plain Trash move (not the Finder) and a read-only walk shows that every entry can
+  be removed (permanent-delete design sections 4 and 6.2). A bundle that needs the Finder or an
+  administrator is never deleted. No bundle is ever removed or moved by root.
 - Only a path of the form `<root>/<name>.app` or `<root>/<folder>/<name>.app`, where `<root>` is
   `/Applications` or `~/Applications` and `<folder>` is not a bundle. No link in any component.
 - Only an item that the app index produced in this scan session, with `part: bundle`. No other
@@ -302,7 +306,7 @@ person knows something stays behind.
 | Leftovers of deleted apps | A list of their own; matching and defaults not documented | Group `leftovers`, by id shape only, never preselected, none while the index is incomplete, never a launch agent |
 | System and Apple apps | Cannot be uninstalled; hidden by default; can be reset | Never offered for uninstall. Their parts are not offered either: they hold system data |
 | App is running | Not documented for uninstall | Every item of the app refused until it is quit |
-| Trash or delete | Not documented | Always the Trash |
+| Trash or delete | Not documented | The Trash by default. In a run chosen as "delete permanently": exact-matched parts, leftovers and a bundle the person can remove alone are deleted; the rest goes to the Trash (section 9) |
 | Administrator password | Asked once for a helper | Never asked in this part. Such apps are listed with `needs-admin` |
 | Unused | Six months | Six months; an unknown date is not unused |
 | Password managers, VPNs | Not documented | `never-auto`, each confirmed alone |
@@ -322,6 +326,13 @@ Services and the 30-day rule; step 9 measures whether that is enough on the refe
 Foundation section 7 stays as it is, with these changes made on purpose:
 
 - A bundle may be moved to the Trash from `/Applications` under the conditions of section 6.
+- In a run chosen as "delete permanently" (design [2026-11-15-permanent-delete.md](2026-11-15-permanent-delete.md)),
+  a bundle, and the parts and leftovers named below, may be deleted instead of moved, with every
+  check of this part unchanged and the added checks of that design. Deleted: parts tied to one
+  app by its id or container (support, container, preferences, caches, logs, saved state, web data,
+  scripts), leftovers, and a bundle that passes the removability walk. Still the Trash: parts matched
+  by name, shared parts, any part with `holds`, launch agents, protected kinds of app, bundles that
+  need the Finder, and system files.
 - One path may be offered by Cleanup and by this module, as section 5 says. Part 3's sentence
   that a plan never sees one path under two modules still holds inside one session.
 - The scan reads the content of two kinds of file besides directory listings: an app's
@@ -337,12 +348,16 @@ Foundation section 7 stays as it is, with these changes made on purpose:
 
 Added rules:
 
-- Nothing in this module is `safe`, preselected or deleted.
+- Nothing in this module is `safe` or preselected, and nothing is deleted except in a run the person chose as "delete permanently".
 - A wrong match is prevented by exact comparison only; a weaker match is never selected for the
   person, and no selector takes all apps at once.
 - A part that holds another module's `never-auto` item is `never-auto` itself.
 - An incomplete app index empties the leftovers group. A leftover is checked again before it goes.
-- All parts first, bundles last, and no bundle after a failed part.
+- All parts first, bundles last, and no bundle after a failed part. In a run chosen as "delete
+  permanently" the order is the other way round for an app whose bundle is deleted: the bundle goes
+  first, and if it does not go, none of the app's parts is touched in that run and the report says
+  the app was not uninstalled. The reason: macOS can refuse to change another developer's signed
+  bundle in a way no file mode shows, so only the attempt proves it can go.
 - No request names a path. Parts are found by the engine at scan time and fixed in the session.
 
 ## 10. Tests

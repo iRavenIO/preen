@@ -2,7 +2,9 @@
 
 Date: 2026-11-15
 Design: [../design/2026-11-15-permanent-delete.md](../design/2026-11-15-permanent-delete.md)
-Status: not started. `.claude/rules/project.md` already carries the rule (design section 15)
+Status: steps P0 to P8 built and committed; P9 (documents) done. The two hand tests under "Not run
+until the owner says yes" are built, not run. `.claude/rules/project.md` already carries the rule
+(design section 15)
 
 ## Outcome
 

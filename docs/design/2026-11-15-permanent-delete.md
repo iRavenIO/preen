@@ -1,7 +1,7 @@
 # Design: delete permanently, as a choice for one run
 
 Date: 2026-11-15
-Status: design, nothing built. Widened the same day for the Applications module (owner's decision)
+Status: built, see the Status section at the end. Widened the same day for the Applications module (owner's decision)
 Builds on: [foundation](2026-11-11-foundation.md) sections 5 to 9, 11 and 17,
 [part 4](2026-11-14-part4-applications.md) sections 3, 6 and 9, [part 5](2026-11-14-part5-root.md)
 sections 3 and 4, [startup](2026-11-15-part6-startup.md) section 5.4,
@@ -92,7 +92,7 @@ allowed kinds below.
 | `review` Xcode archives | Trash | Trash | An archive holds the shipped build and its debug symbols; it cannot be made again identically |
 | `review` Mail downloads | Trash | Trash | An attachment opened from Mail can be edited in place, so the folder may hold the only copy |
 | `never-auto` (virtual machines, AI models, iOS backups) | Trash after a yes each | Trash after a yes each | The person's work or data that cannot be fetched again, and large |
-| Applications part of an installed app, `review`, matched by `id` or `container`, not shared, no `holds`: `support`, `container`, `preferences`, `caches`, `logs`, `saved-state`, `web-data`, `scripts`, `launch-agent` | Trash | **deleted permanently** | Owner's decision: uninstall and reset delete directly, as CleanMyMac's uninstaller does. The exact match keeps another app's data out |
+| Applications part of an installed app, `review`, matched by `id` or `container`, not shared, no `holds`: `support`, `container`, `preferences`, `caches`, `logs`, `saved-state`, `web-data`, `scripts` | Trash | **deleted permanently** | Owner's decision: uninstall and reset delete directly, as CleanMyMac's uninstaller does. The exact match keeps another app's data out |
 | Applications leftover, `review` | Trash | **deleted permanently** | Owner's decision. Every leftover rule of part 4 holds, and Launch Services is asked again right before the delete |
 | App bundle that the person owns and can remove alone (the bundle verdict is a plain Trash move, not the Finder) and that passes the removability walk (section 6.2) | Trash | **deleted permanently** | Owner's decision. Removed through the handle of its app folder, as the person |
 | App bundle that needs the Finder's recycle call or an administrator | Trash through the Finder, or refused | unchanged | The person cannot remove it alone. No bundle is ever removed by root |
@@ -201,9 +201,9 @@ unchanged.
 
 Order and outcome of an uninstall (part 4 section 3) in a permanent run:
 
-- Parts still come before the bundle, and the bundle goes only when every part of its app ended
-  `trashed` or `deleted` with no reason, or `skipped` as `gone` or `ignored` (`noteApp` gains
-  `deleted`). A part that ended `failed`, `incomplete` included, keeps the bundle in place.
+- Replaced by ruling 1 at the end of this document: in a permanent run the bundle goes first, and
+  the parts of an app follow only when its bundle went. Parts of an app whose bundle stayed end as
+  skipped with the reason `app-incomplete`. In a Trash run the order of part 4 is unchanged.
 - New: before the first item of an app whose bundle is deleted permanently in this plan, the
   executor runs the bundle's checks without acting (path, parent, owners, running inside,
   `bundleRecheck`, removability walk). If the bundle would not go, every item of that app is
@@ -450,8 +450,9 @@ Ruled on 2026-11-15:
 6. The choice survives a dry run and resets after a real run.
 7. A declined typed count exits 3.
 
-One reading to confirm: the ruling's list of application parts did not name `launch-agent`. It is
-an exact-id part of risk `review`, so this design allows it with the others.
+Settled by the lead on 2026-11-15: a `launch-agent` part is Trash only, also when it is an exact
+match or a leftover. The project rules keep every startup plist Trash only, and the code
+(`permanentApp` in `core/plan/permanent.go`) does the same.
 
 ## 15. Change to `.claude/rules/project.md`
 
@@ -491,3 +492,22 @@ Settled by the lead on 2026-11-15, binding for P3 and P4:
    accepted and recorded here.
 4. A real permanent uninstall of an app of another developer is a hand test that needs the owner's
    yes. Until it has run, the mode is "built, not run on the reference Mac".
+
+## Status
+
+Updated 2026-11-15.
+
+- Steps P0 to P8 of the plan are built and committed: asked lines, the catalogue flag, the
+  removability walk, the plan, the executor, the engine and protocol, the command line, the app
+  model and the window.
+- Step P9, the documents, is done with this change: foundation sections 7, 9 and 17, part 4
+  sections 6 and 9, the Files design's section 10, and the README.
+- Open hand tests, each "built, not run". They delete real data, so each needs the owner's yes:
+  1. A real permanent delete of the Playwright cache, then read the log:
+     `preen clean developer --rule developer.editors.playwright --delete-permanently --apply`
+     then `preen log`. Built, not run.
+  2. A real permanent uninstall of a small app the owner names and owns, then read the log:
+     `preen clean applications --app <a small app the owner names and owns> --delete-permanently --apply`
+     then `preen log`. Built, not run. This includes the ruling 4 case, an app of another developer.
+- A `launch-agent` part is Trash only, also when it is an exact match or a leftover (section 4 and
+  `permanentApp` in `core/plan/permanent.go` agree).

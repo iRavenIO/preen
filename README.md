@@ -88,6 +88,43 @@ A selector that names no group, rule or item stops the command before anything r
 `preen log` shows one line per item, and after a real run one more line with the counts,
 the space freed and the free space before and after.
 
+## Delete permanently
+
+The Trash is the default. For one run you can choose to delete instead, and nothing is kept in
+the Trash. The choice is never remembered. It is made again for every run.
+
+```
+preen clean ... --delete-permanently            # dry run: says what would be deleted permanently
+preen clean ... --apply --delete-permanently    # the real run
+```
+
+In the window, pick "Delete permanently" next to the Dry run switch. The window then asks for a
+yes that names each app, the number of items and their size, and says it cannot be undone.
+
+Only these kinds are deleted permanently:
+
+- Caches that tools fetch again: Xcode module and documentation caches, Maven, pnpm, CocoaPods
+  and Playwright browsers.
+- Installers and disk images in Downloads that are older than 30 days.
+- In Applications: an app you own and can remove alone, the data that is tied to it by its exact id
+  or sandbox container, and the leftovers of apps that are gone.
+
+Caches and logs that Preen deletes anyway stay deleted, with or without the choice.
+
+Everything else in the same run still goes to the Trash. Never deleted permanently: items marked
+never-auto (virtual machines, AI models, iOS backups), anything that holds your documents, data
+shared by several apps or matched only by name, apps that need the Finder or an administrator,
+files under `/Library`, startup plists, Xcode archives, Mail downloads and everything in the Files
+module.
+
+At a terminal, `--apply --delete-permanently` shows the list and asks you to type the number of
+items. Any other answer stops the run with exit code 3 and deletes nothing. No flag answers for
+you. Without a terminal the command refuses before it scans. It is never done as root.
+
+If a delete stops halfway, the item is reported as failed and what was already deleted stays
+deleted. A failed delete never falls back to the Trash. The log has a line before each permanent
+delete, so a line without an outcome shows where a run stopped.
+
 ## What Cleanup covers
 
 | Group | Risk | Preselected |
@@ -104,8 +141,9 @@ the space freed and the free space before and after.
 Every group is listed, also when it is empty or cannot be read. Nothing found is hidden.
 Only safe items that were read completely and whose app is not running are preselected.
 
-The Trash group empties the Trash for real, so it is only touched when you select it
-(by name or with `--all`). Trash folders on other volumes are not covered yet.
+The Trash group is part of a clean: it is ticked after a scan and a clean empties it for real,
+after the confirmation that gives its count and size. Take it out with `--except-group trash`,
+or untick it in the window. Trash folders on other volumes are not covered yet.
 
 ## Applications
 
@@ -126,8 +164,10 @@ a dry run unless you add `--apply`.
 
 - Uninstall: the app bundle and the parts Preen can tie to it (support files, caches, the sandbox
   container, scripts, saved window state, logs, web data, the app's own preference file and its
-  launch agents). Everything goes to the Trash, never a delete. All parts go first and the app
-  last; if a part did not go, the app stays in place and still starts.
+  launch agents). Everything goes to the Trash, unless you choose to delete permanently (see
+  below). All parts go first and the app last; if a part did not go, the app stays in place and
+  still starts. In a permanent run the app goes first, and if it does not go, none of its data is
+  touched.
 - Reset: the same parts without the app.
 - Leftovers: data of apps that are no longer installed, found by the shape of the app's id and
   only when something shows that the id belonged to an app. Nothing is preselected, and nothing is
@@ -238,8 +278,10 @@ the window says so.
 
 - A dry run is the default. Nothing is removed without `--apply`.
 - Only safe items are preselected. Review items are removed only when you select them,
-  and they go to the Trash so you can put them back.
-- The Trash itself is emptied only when you select it.
+  and they go to the Trash so you can put them back (unless you choose to delete permanently
+  for a kind that allows it).
+- The Trash is ticked like the other safe groups. A clean empties it only after the confirmation
+  that names its count and size.
 - A never-auto item needs a yes for that single item, at a terminal. No flag, `--all`
   included, answers for you.
 - An item whose app is running is refused ("quit the app to clean"). Preen never quits
@@ -254,6 +296,8 @@ the window says so.
 - A plan expires 15 minutes after its scan and runs once.
 - If moving an item to the Trash fails, the item is reported as failed. It is never
   deleted instead.
+- Deleting permanently is a choice for one run, never remembered, never done as root, and
+  confirmed by a count you type. It covers only the kinds listed under Delete permanently.
 - Every action is appended to the operations log at
   `~/Library/Application Support/preen/operations.jsonl`.
 
