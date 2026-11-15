@@ -216,3 +216,26 @@ func logicalPath(p string) string {
 	}
 	return p
 }
+
+var freshStub func(ctx context.Context) (*Snapshot, error)
+
+// freshSnapshot is Take, unless a test set a stand-in.
+func freshSnapshot(ctx context.Context) (*Snapshot, error) {
+	seamMu.Lock()
+	f := freshStub
+	seamMu.Unlock()
+	if f != nil {
+		return f(ctx)
+	}
+	return Take(ctx)
+}
+
+// SetFreshSnapshotForTest sets the snapshot that the second look of a job
+// without a plist is worked out from.
+func SetFreshSnapshotForTest(f func(ctx context.Context) (*Snapshot, error)) (restore func()) {
+	seamMu.Lock()
+	prev := freshStub
+	freshStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); freshStub = prev; seamMu.Unlock() }
+}
