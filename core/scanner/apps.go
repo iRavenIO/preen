@@ -902,7 +902,7 @@ func (r *run) offerLeftover(l *appLocation, lo apps.Leftover) (held bool, err er
 	if !ok || (lo.Part == catalogue.PartPreferences && id.Type != unix.S_IFREG) {
 		return false, nil
 	}
-	holds, never := r.holdsOf(rel, l, lo.Name, false)
+	holds, never := r.holdsOf(rel, l, lo.Name, lo.Part == catalogue.PartContainer)
 	risk := catalogue.RiskReview
 	if lo.Protected != "" || never {
 		risk = catalogue.RiskNeverAuto

@@ -52,6 +52,10 @@ const (
 	// ActionCommand removes through the command of the tool that owns the
 	// data. The engine itself touches nothing.
 	ActionCommand Action = "command"
+	// ActionDeletePermanently deletes the item for good, through the same
+	// handle based delete as ActionDelete. It exists only in a plan made for
+	// RemovalDeletePermanently, and only for what PermanentAllowed names.
+	ActionDeletePermanently Action = "delete-permanently"
 )
 
 // Reason is the code for why an item was rejected.
@@ -102,8 +106,10 @@ type Rejected struct {
 type Plan struct {
 	ID, Session string
 	Created     time.Time
-	Accepted    []Accepted
-	Rejected    []Rejected
+	// Removal is the choice the plan was made for. It cannot change after.
+	Removal  Removal
+	Accepted []Accepted
+	Rejected []Rejected
 }
 
 // Request names the items to plan. Confirmed holds the per-item
@@ -112,6 +118,9 @@ type Request struct {
 	Session   string
 	Items     []string
 	Confirmed map[string]bool
+	// Removal is "trash" (or empty) or "delete-permanently". Anything else
+	// refuses the whole request.
+	Removal Removal
 }
 
 // Deps are what a Planner needs. Every field is required.
@@ -149,6 +158,10 @@ type Deps struct {
 	// IsRoot says whether the engine runs as root. Nil means the real answer
 	// (RunsAsRoot). An app bundle is refused when it does.
 	IsRoot func() bool
+	// Removable is the removability walk of a bundle that may be deleted
+	// permanently. Nil means RemovableBundle; tests replace it. Any error
+	// means the bundle keeps the Trash.
+	Removable func(it scanner.Item) error
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -225,6 +238,18 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if len(req.Items) == 0 {
 		return nil, ErrEmpty
 	}
+	if !req.Removal.Valid() {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownRemoval, string(req.Removal))
+	}
+	if req.Removal.Permanent() {
+		isRoot := p.d.IsRoot
+		if isRoot == nil {
+			isRoot = RunsAsRoot
+		}
+		if isRoot() {
+			return nil, ErrPermanentAsRoot
+		}
+	}
 	sess, ok := p.session(req.Session)
 	if !ok {
 		return nil, ErrUnknownSession
@@ -272,10 +297,18 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plan: id: %w", err)
 	}
-	pl := &Plan{ID: id, Session: req.Session, Created: now}
+	removal := req.Removal
+	if removal == "" {
+		removal = RemovalTrash
+	}
+	pl := &Plan{ID: id, Session: req.Session, Created: now, Removal: removal}
 	st := &makeState{}
 	stops := appStops{}
+	selected := map[string]bool{} // app keys of the bundles the request names
 	for _, f := range list {
+		if f.ok && IsBundle(f.item) && f.item.AppKey != "" {
+			selected[f.item.AppKey] = true
+		}
 		if !f.ok {
 			pl.Rejected = append(pl.Rejected, Rejected{ItemID: f.id, Reason: ReasonUnknownItem,
 				Detail: "no such item in this scan"})
@@ -287,10 +320,14 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 			stops.note(f.item, *rej)
 			continue
 		}
+		act = p.permanentAction(f.item, act, removal)
 		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act})
 	}
 	stops.dropBundles(pl)
 	dropShared(pl)
+	if removal.Permanent() {
+		partsFollowBundle(pl, selected)
+	}
 	pl.Accepted = RunOrder(pl.Accepted)
 
 	p.mu.Lock()
