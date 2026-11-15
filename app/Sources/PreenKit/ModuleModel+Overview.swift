@@ -8,7 +8,10 @@ import Observation
 @Observable
 public final class OverviewSelection {
     public internal(set) var selected: Set<String>
-    public init(_ selected: Set<String> = []) { self.selected = selected }
+    /// True while the ticks may change: the Overview is on its summary with no
+    /// question pending. A module screen opened from the Overview checks it.
+    public internal(set) var isOpen: Bool
+    public init(_ selected: Set<String> = [], isOpen: Bool = true) { self.selected = selected; self.isOpen = isOpen }
 }
 
 /// What the Overview hands to a module screen it opens: the session, the

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PreenKit
 
@@ -317,10 +318,38 @@ struct OverviewStartupRowView: View {
                 ReasonLine(text: row.status, tier: .locked)
             } else {
                 Text("An administrator removes it. Run this in Terminal:").font(Typo.caption).foregroundStyle(Palette.secondary)
-                StartupCommand(command: row.broken.command)
+                OverviewCommand(command: row.broken.command)
             }
         case .cannotRemove:
             ReasonLine(text: row.status, tier: .locked)
+        }
+    }
+}
+
+/// An administrator's command to copy. It is never cut: it wraps onto as many
+/// lines as it needs, in a monospaced font, and the Copy button sits below it.
+struct OverviewCommand: View {
+    let command: String
+    /// "Copied" shows only for the command that was copied last.
+    @State private var copiedCommand: String?
+    private var copied: Bool { copiedCommand == command }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            Text(command).font(Typo.pathLarge).foregroundStyle(Palette.text)
+                .textSelection(.enabled)
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.28)))
+                .recordFrame("overview-command")
+            Button(copied ? StartupText.copied : StartupText.copy) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+                copiedCommand = command
+            }
+            .buttonStyle(ChipButtonStyle())
+            .accessibilityLabel("Copy the command")
         }
     }
 }

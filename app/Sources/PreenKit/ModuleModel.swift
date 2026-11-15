@@ -315,7 +315,7 @@ public final class ModuleModel {
 
     var selectionOpen: Bool {
         switch state {
-        case .results, .review: pendingConfirmations.isEmpty && cleanPrompt == nil
+        case .results, .review: pendingConfirmations.isEmpty && cleanPrompt == nil && (adoption?.selection?.isOpen ?? true)
         default: false
         }
     }

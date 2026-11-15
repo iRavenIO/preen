@@ -91,10 +91,11 @@ func ovSame(_ a: [String: Any], _ b: [String: Any]?) -> Bool {
 // MARK: Builders
 
 @MainActor
-func ovModel(_ e: ScriptedEngine, rec: OvRecording? = nil, clock: Clock = Clock(), dev: Bool = false) -> OverviewModel {
+func ovModel(_ e: ScriptedEngine, rec: OvRecording? = nil, clock: Clock = Clock(), dev: Bool = false,
+             prefs: Preferences? = nil) -> OverviewModel {
     OverviewModel(client: e, modules: rec?.hello?.modules ?? [HelloModule(id: "cleanup", title: "Cleanup"), HelloModule(id: "developer", title: "Developer")],
                   now: { clock.date },
-                  preferences: dev ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                  preferences: prefs ?? (dev ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore())))
 }
 
 /// Scripts the scan, the plan and the run with the events of three recorded requests.
@@ -1048,5 +1049,726 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         var plain = bundles
         plain[0].unused = false
         #expect(AppList.entries(items: plain, filter: .unused, sort: .name).isEmpty)
+    }
+}
+
+// MARK: After the review of the model layer: helpers
+
+/// Gives items of a scanned Overview distinct sizes, by the number of the recorded item.
+@MainActor
+private func ovSized(_ m: OverviewModel, _ sizes: [Int: Int64]) {
+    m.items = m.items.map { it in
+        var i = it
+        for (n, s) in sizes where i.id == ovItem(n) { i.sizeOnDisk = s; i.nominalSize = s }
+        return i
+    }
+}
+
+/// The apps of the tests below stay alive for the whole run: a model holds its app only weakly.
+@MainActor private var ovKeep: [AppModel] = []
+
+/// An app with the Overview built from a recorded stream and its scan finished.
+@MainActor
+private func ovAppModel(_ e: ScriptedEngine, _ rec: OvRecording, clock: Clock = Clock()) async throws -> AppModel {
+    e.helloResult = .success(try #require(rec.hello))
+    ovScript(e, rec)
+    let a = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+    await a.start()
+    await a.overview?.scan()
+    ovKeep.append(a)
+    return a
+}
+
+/// A plan answer that accepts the recorded items and the given startup rows.
+private func ovPlan(_ items: [Int], action: String = "delete", rows: [PlanStartupRow] = [], removal: String = "") -> Step {
+    .event(.planReady(PlanReadyEvent(requestID: "x", plan: ovPlanID,
+                                     accepted: items.map { AcceptedBody(item: ovItem($0), action: action) },
+                                     removal: removal, startup: PlanStartupBody(accepted: rows), expiresInSeconds: 900)))
+}
+
+private func ovPlanRow(_ row: String, snapshot: String = ovSnapshot) -> PlanStartupRow {
+    PlanStartupRow(snapshot: snapshot, row: row, label: "l\(row)", name: "n\(row)", program: "/usr/local/bin/\(row)")
+}
+
+private func ovExecutes(_ e: ScriptedEngine) -> [EngineRequest] { e.requests.filter { $0.type == "execute" } }
+
+@MainActor
+private func ovWaitRunning(_ m: OverviewModel) async {
+    await waitUntil("the Overview runs") { if case .running = m.state { true } else { false } }
+}
+
+private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(String.init) }
+
+// MARK: The figures, with distinct real sizes
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OverviewFigureTests {
+    @Test func theSelectedSizeIsTheSumOfTheTickedStorageItems() async throws {
+        let (m, _, _, _) = try await ovScanned("with-rows")
+        ovSized(m, [0: 100_000, 1: 1_000, 2: 20_000, 3: 300_000, 4: 4_000_000, 5: 50_000_000])
+        #expect(m.selectedCount == 4 && m.selectedSize == 4_321_000)
+        m.toggle(ovItemBody(m, 3))
+        #expect(m.selectedCount == 3 && m.selectedSize == 4_021_000)
+        // An item that asks first counts once it is ticked.
+        m.toggle(ovItemBody(m, 0))
+        #expect(m.selectedCount == 4 && m.selectedSize == 4_121_000)
+        // An app is no storage item: it adds nothing, whatever its size.
+        m.toggle(ovItemBody(m, 5))
+        #expect(m.selectedCount == 4 && m.selectedSize == 4_121_000)
+        #expect(m.selectionLine.hasPrefix("4 items (\(SizeText.format(4_121_000)))"))
+        m.toggleStartup()
+        #expect(m.mainButtonLabel == "Clean \(SizeText.format(4_121_000))")
+        #expect(!m.mainButtonLabel.contains(SizeText.format(4096 * 4)))
+    }
+
+    @Test func theCleanPromptSplitsTheBytesByKind() {
+        func make(_ id: String, _ size: Int64, remove: String, group: String = "g1") -> ItemBody {
+            var i = item(id, group: group, size: size)
+            i.remove = remove
+            return i
+        }
+        let p = CleanPrompt(items: [
+            make("a", 1_000, remove: "delete"), make("b", 20_000, remove: "delete"),
+            make("c", 300_000, remove: "trash"),
+            make("d", 4_000_000, remove: "delete", group: "trash"),
+            make("e", 50_000_000, remove: "command"),
+            make("f", 600_000_000, remove: "mystery"),
+        ])
+        #expect(p.deleted.count == 2 && p.deleted.bytes == 21_000)
+        #expect(p.trashed.count == 1 && p.trashed.bytes == 300_000)
+        #expect(p.emptied.count == 1 && p.emptied.bytes == 4_000_000)
+        #expect(p.command.count == 1 && p.command.bytes == 50_000_000)
+        #expect(p.refused.count == 1 && p.refused.bytes == 600_000_000)
+        // The refused item is not part of what the clean acts on.
+        #expect(p.count == 5 && p.bytes == 54_321_000)
+        #expect(p.title == "Clean \(SizeText.format(54_321_000))?" && p.buttonLabel == "Clean \(SizeText.format(54_321_000))")
+        #expect(p.lines.contains("Deleted: 2 items (\(SizeText.format(21_000))). Not moved to the Trash, so they cannot be put back."))
+        #expect(p.lines.contains("Emptied from the Trash: 1 item (\(SizeText.format(4_000_000))). This cannot be undone."))
+        #expect(p.lines.contains { $0.hasPrefix("Moved to the Trash: 1 item (\(SizeText.format(300_000)))") })
+        #expect(p.lines.contains { $0.hasPrefix("Removed by its own tool: 1 item (\(SizeText.format(50_000_000)))") })
+    }
+
+    @Test func theConfirmationTitleAndButtonCarryTheSizeOfWhatThePlanAccepted() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        ovSized(m, [1: 1_000, 2: 20_000, 3: 300_000, 4: 4_000_000])
+        m.toggleStartup()
+        // The plan leaves item 4 out: the size is of the three it accepted.
+        e.script("plan", [ovPlan([1, 2, 3])])
+        await m.clean()
+        guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(c.storage?.bytes == 321_000 && c.title == "Clean \(SizeText.format(321_000))?")
+        #expect(c.buttonLabel == "Clean \(SizeText.format(321_000))")
+        // With startup rows the same size stands in the title and the button.
+        m.backFromConfirm()
+        e.script("plan", [ovPlan([1, 2, 3, 4], rows: [ovPlanRow("r4")])])
+        m.toggleStartup()
+        await m.clean()
+        guard case .confirm(let d) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(d.title == "Clean \(SizeText.format(4_321_000)) and remove 1 startup item?")
+        #expect(d.buttonLabel == "Clean \(SizeText.format(4_321_000)) and Remove 1 Startup Item")
+    }
+
+    @Test func theFiguresOfASummaryLoseOnlyWhatWasRemovedFromEachPlace() {
+        func make(_ id: String, _ size: Int64, module: String = "cleanup", group: String = "g1", pre: Bool = true) -> ItemBody {
+            var i = item(id, group: group, size: size, pre: pre)
+            i.module = module
+            return i
+        }
+        var s = OverviewSummary()
+        s.storage.ready = OverviewReady(items: 3, size: 7_000, modules: [
+            OverviewModuleCount(module: "cleanup", items: 2, size: 3_000),
+            OverviewModuleCount(module: "developer", items: 1, size: 4_000)])
+        s.storage.look = OverviewLook(items: 3, size: 70_000, groups: [
+            OverviewLookGroup(group: "hf", module: "ai-models", items: 2, size: 50_000),
+            OverviewLookGroup(group: "vm", module: "virtual-machines", items: 1, size: 20_000)])
+        // A ready item of Junk Files goes: the totals and its own module lose it, the other module does not.
+        var t = OverviewAdjust.apply(s, removed: [make("a", 1_000)], rows: [])
+        #expect(t.storage.ready.items == 2 && t.storage.ready.size == 6_000)
+        #expect(t.storage.ready.modules.map(\.module) == ["cleanup", "developer"])
+        #expect(t.storage.ready.modules.map(\.items) == [1, 1] && t.storage.ready.modules.map(\.size) == [2_000, 4_000])
+        #expect(t.storage.look == s.storage.look)
+        // The only ready item of a module goes: its row is dropped.
+        t = OverviewAdjust.apply(s, removed: [make("b", 4_000, module: "developer")], rows: [])
+        #expect(t.storage.ready.items == 2 && t.storage.ready.size == 3_000)
+        #expect(t.storage.ready.modules.map(\.module) == ["cleanup"])
+        // An item to look at goes: the look totals and its group lose it, never the ready figures.
+        t = OverviewAdjust.apply(s, removed: [make("c", 30_000, module: "ai-models", group: "hf", pre: false)], rows: [])
+        #expect(t.storage.look.items == 2 && t.storage.look.size == 40_000)
+        #expect(t.storage.look.groups.map(\.group) == ["hf", "vm"])
+        #expect(t.storage.look.groups.map(\.items) == [1, 1] && t.storage.look.groups.map(\.size) == [20_000, 20_000])
+        #expect(t.storage.ready == s.storage.ready)
+        // The last item of a group goes: the group is dropped.
+        t = OverviewAdjust.apply(s, removed: [make("d", 20_000, module: "virtual-machines", group: "vm", pre: false)], rows: [])
+        #expect(t.storage.look.items == 2 && t.storage.look.size == 50_000 && t.storage.look.groups.map(\.group) == ["hf"])
+        // Nothing goes below zero.
+        t = OverviewAdjust.apply(s, removed: [make("e", 99_000_000)], rows: [])
+        #expect(t.storage.ready.size == 0 && t.storage.ready.items == 2)
+    }
+
+    @Test func theAppsFiguresLoseTheUnusedAppsOwnSizeAndTheLeftoversTheirs() {
+        var s = OverviewSummary()
+        s.apps.unused = [OverviewUnusedApp(appKey: "kA", size: 9_000_000), OverviewUnusedApp(appKey: "kB", size: 80_000_000)]
+        s.apps.unusedCount = 2
+        s.apps.unusedSize = 89_000_000
+        s.apps.leftovers = OverviewCount(items: 2, size: 600)
+        var bundle = item("bB", size: 70_000_000)
+        bundle.module = "applications"; bundle.part = "bundle"; bundle.appKey = "kB"; bundle.group = "installed-apps"
+        var leftover = item("lo", group: "leftovers", size: 100)
+        leftover.module = "applications"
+        let t = OverviewAdjust.apply(s, removed: [bundle, leftover], rows: [])
+        // The card says what the app was counted at, not the size of the item that went.
+        #expect(t.apps.unusedCount == 1 && t.apps.unusedSize == 9_000_000 && t.apps.unused.map(\.appKey) == ["kA"])
+        #expect(t.apps.leftovers.items == 1 && t.apps.leftovers.size == 500)
+    }
+
+    @Test func theStartupFiguresLoseEachRowInItsOwnCount() {
+        func broken(_ row: String, outcome: String, change: String, whyNot: String = "") -> OverviewBrokenRow {
+            OverviewBrokenRow(row: row, change: change, whyNot: whyNot, outcome: outcome)
+        }
+        let r1 = broken("r1", outcome: "removable", change: "you")
+        let r2 = broken("r2", outcome: "needs-admin", change: "administrator")
+        let r3 = broken("r3", outcome: "cannot-remove", change: "nobody", whyNot: "apple")
+        var s = OverviewSummary()
+        s.startup = OverviewStartup(broken: [r1, r2, r3], brokenCount: 3, brokenActionable: 2, removableCount: 1, needsAdminCount: 1, cannotCount: 1)
+        var t = OverviewAdjust.apply(s, removed: [], rows: [r1])
+        #expect(t.startup.broken.map(\.row) == ["r2", "r3"] && t.startup.brokenCount == 2 && t.startup.brokenActionable == 1)
+        #expect(t.startup.removableCount == 0 && t.startup.needsAdminCount == 1 && t.startup.cannotCount == 1)
+        t = OverviewAdjust.apply(s, removed: [], rows: [r2, r3, r3])
+        #expect(t.startup.broken.map(\.row) == ["r1"] && t.startup.brokenCount == 1 && t.startup.brokenActionable == 1)
+        #expect(t.startup.removableCount == 1 && t.startup.needsAdminCount == 0 && t.startup.cannotCount == 0)
+        // A row the summary does not hold changes nothing.
+        t = OverviewAdjust.apply(s, removed: [], rows: [broken("zz", outcome: "removable", change: "you")])
+        #expect(t.startup == s.startup)
+    }
+
+    @Test func aRunThatEndsWithoutAnAnswerCountsFreedAndTrashedBytesByState() async throws {
+        let (m, e, clock, _) = try await ovScanned("with-rows")
+        e.script("execute", [
+            result(ovItem(1), "deleted", bytes: 1_000, dry: false),
+            result(ovItem(2), "trashed", bytes: 20_000, dry: false),
+            result(ovItem(3), "deleted", bytes: 300_000, dry: false),
+            result(ovItem(4), "skipped", bytes: 4_000_000, dry: false),
+            result(ovItem(0), "failed", bytes: 50_000_000, dry: false),
+        ])
+        await ovCleanReal(m, clock)
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.interrupted != nil && r.isPartial)
+        let s = r.storage
+        #expect(s.deleted == 2 && s.freedBytes == 301_000)
+        #expect(s.trashed == 1 && s.trashedBytes == 20_000)
+        #expect(s.skipped == 1 && s.failed == 1 && s.results.count == 5)
+    }
+
+    @Test func theStartupTotalsAreCountedFromTheRowsWhenTheEngineSendsNone() {
+        func out(_ row: String, _ state: String) -> OverviewStartupOutcome {
+            OverviewStartupOutcome(row: row, label: row, name: row, program: "", state: state, reason: "", detail: "",
+                                   trashedTo: "", dryRun: false, would: [])
+        }
+        let storage = DoneReport(deleted: 0, trashed: 0, skipped: 0, failed: 0, freedBytes: 0, trashedBytes: 0, dryRun: false,
+                                 results: [], rejections: [], freeBefore: nil, freeAfter: nil)
+        var r = OverviewReport(storage: storage)
+        #expect(r.startupTotals == nil)
+        r.startup = ["done", "done", "done", "would", "refused", "refused", "not-run", "failed", "something-else"].enumerated()
+            .map { out("r\($0.offset)", $0.element) }
+        #expect(r.startupTotals == StartupTotals(removed: 3, wouldRemove: 1, refused: 2, failed: 2, notRun: 1))
+        // The engine's own count wins when it sends one.
+        r.engineStartupTotals = StartupTotals(removed: 9, wouldRemove: 8, refused: 7, failed: 6, notRun: 5)
+        #expect(r.startupTotals == StartupTotals(removed: 9, wouldRemove: 8, refused: 7, failed: 6, notRun: 5))
+    }
+}
+
+// MARK: The plan: the setting, a late answer, an engine that goes, a plan that asks too much
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OverviewPlanGuardTests {
+    /// Holds the plan, flips developer mode while it is made, then answers it.
+    private func flipWhilePlanning(startDeveloper: Bool) async throws {
+        let rec = try ovRecording("with-rows")
+        let e = ScriptedEngine()
+        ovScript(e, rec)
+        let prefs = Preferences(store: MemoryPreferenceStore([Preferences.developerModeKey: startDeveloper]))
+        let m = ovModel(e, rec: rec, clock: Clock(), prefs: prefs)
+        await m.scan()
+        #expect(m.dryRun == startDeveloper)
+        e.script("plan", [.hold])
+        let t = Task { await m.clean() }
+        await ovWaitRunning(m)
+        prefs.developerMode = !startDeveloper
+        #expect(m.dryRun == !startDeveloper)
+        for s in rec.steps("3") { if case .event(let ev) = s { e.push(ev) } }
+        e.finishHeld()
+        await finish(t)
+        // The plan was made for the other setting: it is dropped, nothing runs, the person is told.
+        #expect(m.state == .summary && m.notice == OverviewText.settingChanged)
+        #expect(ovExecutes(e).isEmpty && !m.canConfirmPlan)
+    }
+
+    @Test func aRealPlanWhoseSettingChangedWhileItWasMadeIsDroppedAndNeverRunsAsAReal() async throws {
+        try await flipWhilePlanning(startDeveloper: false)
+    }
+
+    @Test func aDryPlanWhoseSettingChangedWhileItWasMadeIsDropped() async throws {
+        try await flipWhilePlanning(startDeveloper: true)
+    }
+
+    @Test func twoYesesInARowSendOneExecute() async throws {
+        let (m, e, clock, _) = try await ovScanned("with-rows")
+        await m.clean()
+        clock.advance(1)
+        m.refreshArming()
+        e.script("execute", [.hold])
+        let first = Task { await m.confirmPlan() }
+        let second = Task { await m.confirmPlan() }
+        await waitUntil("the execute request") { !ovExecutes(e).isEmpty }
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(ovExecutes(e).count == 1)
+        e.push(.runDone(RunDoneEvent(requestID: "x", summary: SummaryBody())))
+        e.finishHeld()
+        await finish(first)
+        await finish(second)
+        #expect(ovExecutes(e).count == 1)
+        // A yes on the report does nothing either.
+        await m.confirmPlan()
+        #expect(ovExecutes(e).count == 1)
+    }
+
+    @Test func aPlanAnswerThatComesAfterTheScreenWasLeftChangesNothing() async throws {
+        let (m, e, clock, rec) = try await ovScanned("with-rows")
+        e.script("plan", [.hold])
+        let t = Task { await m.clean() }
+        await ovWaitRunning(m)
+        // The engine is reported gone while the plan is made; the person starts over.
+        await m.engineDidExit(EngineExit(status: 3))
+        guard case .failed = m.state else { Issue.record("not failed: \(m.state)"); return }
+        m.startOver()
+        #expect(m.state == .start)
+        // The old plan answer arrives late.
+        for s in rec.steps("3") { if case .event(let ev) = s { e.push(ev) } }
+        e.finishHeld()
+        await finish(t)
+        #expect(m.state == .start && m.steps.isEmpty && m.items.isEmpty)
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        #expect(m.state == .start && ovExecutes(e).isEmpty)
+    }
+
+    @Test func theEngineExitingInTheConfirmationFailsAndRunsNothing() async throws {
+        let (m, e, clock, _) = try await ovScanned("with-rows")
+        await m.clean()
+        guard case .confirm = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        e.exitEngine(EngineExit(status: 2))
+        await m.engineDidExit(EngineExit(status: 2))
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message == "The engine stopped unexpectedly (exit status 2).")
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        guard case .failed = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(ovExecutes(e).isEmpty && !m.isBusy)
+    }
+
+    @Test func theEngineExitingWhileThePlanIsMadeFailsAndRunsNothing() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        e.script("plan", [.hold])
+        let t = Task { await m.clean() }
+        await ovWaitRunning(m)
+        e.exitEngine(EngineExit(status: 4))
+        await m.engineDidExit(EngineExit(status: 4))
+        await finish(t)
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message == "The engine stopped unexpectedly (exit status 4).")
+        #expect(ovExecutes(e).isEmpty && m.pendingConfirmations.isEmpty)
+    }
+
+    @Test func aPlanWithARowThatWasNotAskedForIsRefused() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        e.script("plan", [ovPlan([1], rows: [ovPlanRow("r4"), ovPlanRow("r99")])])
+        await m.clean()
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message == "The engine made a plan with something that was not asked for. Nothing was changed.")
+        #expect(ovExecutes(e).isEmpty)
+    }
+
+    @Test func aPlanRowOfAnotherListIsRefused() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        e.script("plan", [ovPlan([1], rows: [ovPlanRow("r4", snapshot: "another-list")])])
+        await m.clean()
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message.contains("not asked for"))
+        #expect(ovExecutes(e).isEmpty)
+    }
+
+    @Test func aPlanThatNamesTheSameItemOrRowTwiceIsRefused() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        e.script("plan", [ovPlan([1, 1])])
+        await m.clean()
+        guard case .failed(let twiceItem, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(twiceItem == "The engine made a plan that lists the same item twice. Nothing was changed.")
+        m.startOver()
+        await m.scan()
+        e.script("plan", [ovPlan([1], rows: [ovPlanRow("r4"), ovPlanRow("r4")])])
+        await m.clean()
+        guard case .failed(let twiceRow, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(twiceRow.contains("twice"))
+        #expect(ovExecutes(e).isEmpty)
+    }
+
+    @Test func aPermanentActionIsRefusedEvenWhenThePlanSaysNothingOfRemoval() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        e.script("plan", [ovPlan([1], action: PlanReadyEvent.permanentAction, removal: "")])
+        await m.clean()
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message.contains("deletes for good"))
+        #expect(ovExecutes(e).isEmpty)
+    }
+
+    @Test func aPlanThatAcceptsNothingIsTitledNothingRan() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: ovPlanID, accepted: [],
+                                                           rejected: [RejectedBody(item: ovItem(1), reason: "protected")],
+                                                           startup: PlanStartupBody(), expiresInSeconds: 900)))])
+        await m.clean()
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.nothingAccepted && !r.cancelledBeforeRun && !r.isPartial)
+        #expect(OverviewText.doneTitle(r) == "Nothing ran")
+        #expect(OverviewText.doneLines(r) == ["Nothing was removed."])
+        #expect(ovExecutes(e).isEmpty)
+        // A finished clean keeps its own title.
+        let storage = DoneReport(deleted: 0, trashed: 1, skipped: 0, failed: 0, freedBytes: 0, trashedBytes: 5, dryRun: false,
+                                 results: [], rejections: [], freeBefore: nil, freeAfter: nil)
+        #expect(OverviewText.doneTitle(OverviewReport(storage: storage)) == "Clean finished")
+    }
+}
+
+// MARK: Steps: an unknown state, a skip that did not work
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OverviewStepWordTests {
+    @Test func aStateTheAppDoesNotKnowIsNotShownAsAFailure() async throws {
+        let e = ScriptedEngine()
+        let m = ovModel(e)
+        e.script("scan", [.event(ovStep("cleanup", "never-heard-of")), .hold])
+        let t = Task { await m.scan() }
+        await waitUntil("the step") { m.steps.first { $0.id == "cleanup" }?.state == .unrecognised }
+        let row = try #require(m.steps.first { $0.id == "cleanup" })
+        let line = m.line(for: row)
+        #expect(line == "The engine reported a state this version of Preen does not know. What it found is kept.")
+        #expect(!line.contains("Could not finish") && row.state != .failed && !row.canSkip)
+        e.onCancel = [scanDone(state: "cancelled")]
+        await m.cancel()
+        await finish(t)
+    }
+
+    @Test func aSkipThatFailedIsWordedForWhatHappened() async throws {
+        let e = ScriptedEngine()
+        let m = ovModel(e)
+        e.script("scan", [.event(ovStep("cleanup", "running")), .hold])
+        let t = Task { await m.scan() }
+        await waitUntil("the running step") { m.steps.first { $0.id == "cleanup" }?.state == .running }
+        // The step ended: the engine says so.
+        e.stepCancelError = .engine(code: "unknown-target", message: "")
+        await m.skip("cleanup")
+        #expect(m.notice == "That step has already ended, so there was nothing to skip.")
+        // The engine does not offer the Overview: that is not "already ended".
+        e.stepCancelError = .engine(code: "unsupported", message: "no")
+        await m.skip("cleanup")
+        #expect(m.notice == "This engine does not offer the Overview.")
+        // The request never arrived.
+        e.stepCancelError = .engineExited(EngineExit(status: 1))
+        await m.skip("cleanup")
+        #expect(m.notice == "The request to skip Junk Files did not reach the engine.")
+        #expect(!(m.notice ?? "").contains("already ended"))
+        e.stepCancelError = nil
+        e.onCancel = [scanDone(state: "cancelled")]
+        await m.cancel()
+        await finish(t)
+    }
+}
+
+// MARK: The real client behind the protocol
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OverviewProtocolTests {
+    @Test func theOverviewRequestsReachTheRealClientThroughTheProtocol() async throws {
+        for withCapability in [true, false] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("preen-ovp-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let log = dir.appendingPathComponent("requests.log")
+            let script = dir.appendingPathComponent("engine.sh")
+            let caps = withCapability ? #","capabilities":["overview"]"# : ""
+            let body = """
+            #!/bin/sh
+            while IFS= read -r line; do
+              printf '%s\\n' "$line" >> "\(log.path)"
+              id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\\([^"]*\\)".*/\\1/p')
+              type=$(printf '%s' "$line" | sed -n 's/.*"type":"\\([^"]*\\)".*/\\1/p')
+              case "$type" in
+              hello) printf '{"type":"hello","request_id":"%s","protocol":1,"version":"fake"\(caps)}\\n' "$id";;
+              scan) printf '{"type":"scan_done","request_id":"%s","session":"s","state":"finished"}\\n' "$id";;
+              plan) printf '{"type":"plan_ready","request_id":"%s","plan":"p"}\\n' "$id";;
+              execute) printf '{"type":"run_done","request_id":"%s","summary":{"dry_run":false}}\\n' "$id";;
+              esac
+            done
+
+            """
+            try body.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            let client = EngineClient(executable: script, grace: .seconds(60))
+            _ = try await client.hello()
+            // Every call goes through the protocol, as the models make it.
+            let s: any EngineService = client
+            let startup = OverviewStartupRequest(snapshot: "n", rows: ["r1"], count: 1)
+            if withCapability {
+                let scan = try await s.scanOverview(skip: ["memory"])
+                for try await _ in scan.events {}
+                try await s.cancel(scan.id, step: "memory")
+                let plan = try await s.planOverview(session: "s", items: ["a"], confirmed: ["a": true], startup: startup)
+                for try await _ in plan.events {}
+                let run = try await s.executeOverview(plan: "p", dryRun: false, startupCount: 1)
+                for try await _ in run.events {}
+            } else {
+                var codes: [String] = []
+                func code(_ e: Error) -> String { if case .engine(let c, _)? = e as? EngineError { c } else { "other: \(e)" } }
+                do { _ = try await s.scanOverview(skip: ["memory"]) } catch { codes.append(code(error)) }
+                do { try await s.cancel("1", step: "memory") } catch { codes.append(code(error)) }
+                do { _ = try await s.planOverview(session: "s", items: ["a"], confirmed: [:], startup: startup) } catch { codes.append(code(error)) }
+                do { _ = try await s.executeOverview(plan: "p", dryRun: true, startupCount: nil) } catch { codes.append(code(error)) }
+                #expect(codes == ["unsupported", "unsupported", "unsupported", "unsupported"], "\(codes)")
+            }
+            await client.stop()
+            let seen = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let sent = ovLines(seen)
+            #expect(sent.contains { $0.contains(#""type":"hello""#) })
+            #expect(sent.contains { $0.contains(#""overview":true"#) && $0.contains(#""skip":["memory"]"#) } == withCapability)
+            #expect(sent.contains { $0.contains(#""type":"cancel""#) && $0.contains(#""step":"memory""#) } == withCapability)
+            #expect(sent.contains { $0.contains(#""scope":"overview""#) && $0.contains(#""confirmed":{"a":true}"#)
+                && $0.contains(#""startup":{"count":1,"rows":["r1"],"snapshot":"n"}"#) } == withCapability)
+            #expect(sent.contains { $0.contains(#""type":"execute""#) && $0.contains(#""startup_count":1"#) && $0.contains(#""dry_run":false"#) } == withCapability)
+            if !withCapability { #expect(sent.count == 1) }
+        }
+    }
+}
+
+// MARK: Module screens and the Overview's run
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OverviewModeTests {
+    /// The Overview with the Junk Files screen showing its scan.
+    private func inMode(clock: Clock = Clock()) async throws -> (AppModel, OverviewModel, ModuleModel, ScriptedEngine, OvRecording) {
+        let rec = try ovRecording("with-rows")
+        let e = ScriptedEngine()
+        let a = try await ovAppModel(e, rec, clock: clock)
+        let o = try #require(a.overview)
+        #expect(a.openFromOverview(module: "cleanup") == .opened)
+        let m = try #require(a.modules.first { $0.id == "cleanup" })
+        #expect(m.isFromOverview)
+        return (a, o, m, e, rec)
+    }
+
+    @Test func aRunOfTheOverviewSendsTheModulesBackToStart() async throws {
+        let clock = Clock()
+        let (a, o, m, e, _) = try await inMode(clock: clock)
+        a.backToOverview()
+        await o.clean()
+        guard case .confirm = o.state else { Issue.record("not confirm: \(o.state)"); return }
+        // The plan is only shown: the screen still shows the scan.
+        #expect(m.isFromOverview)
+        clock.advance(1)
+        o.refreshArming()
+        await o.confirmPlan()
+        guard case .done = o.state else { Issue.record("not done: \(o.state)"); return }
+        #expect(!m.isFromOverview && m.state == .start && m.items.isEmpty)
+    }
+
+    @Test func aDryRunOfTheOverviewSendsTheModulesBackToStartToo() async throws {
+        let rec = try ovRecording("with-rows")
+        let e = ScriptedEngine()
+        e.helloResult = .success(try #require(rec.hello))
+        ovScript(e, rec)
+        let a = AppModel(client: e, now: { Date(timeIntervalSince1970: 1_000_000) }, preferences: kitDevPrefs())
+        await a.start()
+        let o = try #require(a.overview)
+        await o.scan()
+        #expect(a.openFromOverview(module: "cleanup") == .opened)
+        let m = try #require(a.modules.first { $0.id == "cleanup" })
+        e.script("execute", rec.steps("4").map { step in
+            // The recorded run is a real one; a dry run answers with dry results.
+            if case .event(.runDone(var d)) = step { d.summary.dryRun = true; return .event(.runDone(d)) }
+            if case .event(.result(var r)) = step { r.dryRun = true; return .event(.result(r)) }
+            if case .event(.startupResult(var r)) = step { r.dryRun = true; r.state = r.state == "done" ? "would" : r.state; return .event(.startupResult(r)) }
+            return step
+        })
+        await o.clean()
+        guard case .done = o.state else { Issue.record("not done: \(o.state)"); return }
+        #expect(!m.isFromOverview && m.state == .start)
+    }
+
+    @Test func startingOverSendsTheModulesBackToStart() async throws {
+        let (_, o, m, _, _) = try await inMode()
+        #expect(m.isFromOverview)
+        o.startOver()
+        #expect(o.state == .start && !m.isFromOverview && m.state == .start)
+    }
+
+    @Test func aFailureSendsTheModulesBackToStart() async throws {
+        let (_, o, m, _, _) = try await inMode()
+        await o.engineDidExit(EngineExit(status: 9))
+        guard case .failed = o.state else { Issue.record("not failed: \(o.state)"); return }
+        #expect(!m.isFromOverview && m.state == .start)
+    }
+
+    @Test func aScanThatIsTooOldSendsTheModulesBackToStart() async throws {
+        let clock = Clock()
+        let (_, o, m, _, _) = try await inMode(clock: clock)
+        clock.advance(enginePlanLimit + 1)
+        await o.clean()
+        #expect(o.state == .needsNewScan(.scanTooOld))
+        #expect(!m.isFromOverview && m.state == .start)
+    }
+
+    @Test func aPlanThatRanOutSendsTheModulesBackToStart() async throws {
+        let clock = Clock()
+        let (_, o, m, e, rec) = try await inMode(clock: clock)
+        var events = rec.events["3"] ?? []
+        for i in events.indices {
+            if case .planReady(var p) = events[i] { p.expiresInSeconds = 30; events[i] = .planReady(p) }
+        }
+        e.script("plan", events.map { Step.event($0) })
+        await o.clean()
+        clock.advance(31)
+        o.refreshArming()
+        await o.confirmPlan()
+        #expect(o.state == .needsNewScan(.planExpired) && !m.isFromOverview)
+    }
+
+    @Test func theRowsAStartupBatchRemovedGoOutOfTheOverviewsFigures() async throws {
+        let clock = Clock()
+        let rec = try ovRecording("with-rows")
+        let e = ScriptedEngine()
+        let a = try await ovAppModel(e, rec, clock: clock)
+        let o = try #require(a.overview)
+        let s = try #require(a.startup)
+        #expect(o.startupRows.map(\.id).contains("r5") && o.adjustedSummary?.startup.brokenCount == 5)
+        #expect(a.openFromOverview(module: "startup", group: "broken") == .opened)
+        func done(_ label: String, _ state: String) -> [Step] {
+            [.event(.startupDone(StartupDoneEvent(requestID: "x", action: "remove", state: state, reason: state == "done" ? "" : "changed",
+                                                  label: label, kind: "agent", scope: "user",
+                                                  trashedTo: state == "done" ? "/Users/test/.Trash/\(label)" : "")))]
+        }
+        e.scriptEach("startup_change", [done("a", "refused"), done("b", "done"), done("c", "done"), done("d", "done")])
+        e.script("startup", [.event(.startup(StartupEvent(requestID: "x", snapshot: "fresh", rows: [])))])
+        s.askRemoveBroken()
+        #expect(s.batchPending?.rows.count == 4)
+        clock.advance(1)
+        s.refreshArming()
+        await s.confirmRemoveBroken()
+        #expect(s.batchOutcomes.map(\.state) == ["refused", "done", "done", "done"])
+        // The three that went are out of the Overview; the one that was refused is still there.
+        let gone = s.batchOutcomes.filter { $0.state == "done" }.map(\.rowID)
+        #expect(gone.count == 3)
+        for id in gone { #expect(!o.startupRows.map(\.id).contains(id)) }
+        #expect(o.startupRows.map(\.id).contains(s.batchOutcomes[0].rowID))
+        #expect(o.afterCleaning && o.adjustedSummary?.startup.brokenCount == 2)
+        // A list of another name is not the Overview's: its rows are left alone.
+        let before = o.startupRows.map(\.id)
+        o.startupRowsRemoved(snapshot: "fresh", rows: Set(before))
+        #expect(o.startupRows.map(\.id) == before)
+    }
+
+    @Test func aModuleOpenedFromTheOverviewCannotChangeTheTicksWhileTheOverviewAsks() async throws {
+        let clock = Clock()
+        let (a, o, m, e, _) = try await inMode(clock: clock)
+        a.backToOverview()
+        let ai = ovItemBody(o, 0)
+        o.toggle(ai)
+        #expect(o.selection.isOpen)
+        await o.clean()
+        // A question about the item that asks first is open: the ticks are shut.
+        #expect(o.currentConfirmation?.itemID == ai.id && !o.selection.isOpen)
+        let before = o.selection.selected
+        let first = try #require(m.items.first { $0.id == ovItem(1) })
+        m.toggle(first)
+        m.toggleGroup("user-caches")
+        #expect(o.selection.selected == before && m.selected == before)
+        // And a stray write to the selection cannot change what was asked about.
+        o.selection.selected.remove(ovItem(2))
+        o.selection.selected.insert(ovItem(5))
+        clock.advance(1)
+        o.refreshArming()
+        e.script("plan", [ovPlan([0, 1, 2, 3, 4], action: "trash")])
+        await o.answerConfirmation(itemID: ai.id, yes: true)
+        guard case .overviewPlan(_, let ids, let confirmed, let startup) = e.requests.last(where: { $0.type == "plan" }) ?? .free else {
+            Issue.record("no plan request"); return
+        }
+        #expect(ids == [0, 1, 2, 3, 4].map(ovItem) && confirmed == [ai.id: true] && startup?.rows.count == 4)
+        // The plan is on screen: the ticks stay shut until the person goes back.
+        guard case .confirm = o.state else { Issue.record("not confirm: \(o.state)"); return }
+        #expect(!o.selection.isOpen)
+        let shown = o.selection.selected
+        m.toggle(first)
+        #expect(o.selection.selected == shown)
+        o.backFromConfirm()
+        #expect(o.selection.isOpen)
+        m.toggle(first)
+        #expect(o.selection.selected != shown)
+    }
+
+    @Test func aNoToTheQuestionTakesTheItemOutOfThePlanRequest() async throws {
+        let clock = Clock()
+        let (_, o, _, e, _) = try await inMode(clock: clock)
+        let ai = ovItemBody(o, 0)
+        o.toggle(ai)
+        await o.clean()
+        clock.advance(1)
+        o.refreshArming()
+        await o.answerConfirmation(itemID: ai.id, yes: false)
+        guard case .overviewPlan(_, let ids, _, _) = e.requests.last(where: { $0.type == "plan" }) ?? .free else {
+            Issue.record("no plan request"); return
+        }
+        #expect(ids == [1, 2, 3, 4].map(ovItem))
+    }
+
+    @Test func aScreenIsNotOpenedFromTheOverviewWhileItAsksAQuestion() async throws {
+        let (a, o, m, _, _) = try await inMode()
+        a.backToOverview()
+        m.startOver()
+        o.toggle(ovItemBody(o, 0))
+        await o.clean()
+        #expect(o.currentConfirmation != nil && o.state == .summary && o.isBusy)
+        let r = a.openFromOverview(module: "cleanup")
+        guard case .busy(let text) = r else { Issue.record("not busy: \(r)"); return }
+        #expect(text == "Overview is busy with a scan or a clean of its own. Wait until it is finished.")
+        #expect(a.overviewNotice == text && !m.isFromOverview && a.overviewSelected)
+        #expect(a.openFromOverview(module: "memory") == .busy(text))
+        // Once the question is answered the screens open again.
+        o.cancelConfirmations()
+        #expect(a.openFromOverview(module: "cleanup") == .opened)
+    }
+
+    @Test func aRealRunOfApplicationsGivesItsResultsBackToTheOverview() async throws {
+        let clock = Clock()
+        let rec = try ovRecording("with-rows")
+        let e = ScriptedEngine()
+        let a = try await ovAppModel(e, rec, clock: clock)
+        let o = try #require(a.overview)
+        #expect(a.openFromOverview(module: "applications", group: "unused") == .opened)
+        let m = try #require(a.modules.first { $0.id == "applications" })
+        let app = try #require(m.appRows.first)
+        m.toggleUninstall(app)
+        #expect(!m.dryRun && m.selected.contains(ovItem(5)))
+        e.script("plan", [planReady(accepted: m.selected.sorted())])
+        e.script("execute", [
+            result(ovItem(5), "trashed", bytes: 7_000, dry: false),
+            runDone(SummaryBody(trashed: 1, trashedBytes: 7_000)),
+        ])
+        await m.clean()
+        clock.advance(1)
+        await m.confirmPlan()
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.trashed == 1 && !r.dryRun)
+        // The item that went is out of the Overview.
+        #expect(!o.items.contains { $0.id == ovItem(5) } && o.afterCleaning)
     }
 }

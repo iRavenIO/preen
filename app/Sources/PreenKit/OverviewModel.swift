@@ -102,6 +102,8 @@ public struct OverviewReport: Equatable, Sendable {
     public var startupShown = 0
     /// Set when the run ended without the engine's answer.
     public var interrupted: String?
+    /// True when the engine's plan accepted nothing, so nothing could run.
+    public var nothingAccepted = false
 
     public var dryRun: Bool { storage.dryRun }
     public var cancelledBeforeRun: Bool { storage.cancelledBeforeRun }
@@ -164,7 +166,7 @@ public final class OverviewModel {
 
     // MARK: Published
 
-    public private(set) var state: State = .start
+    public private(set) var state: State = .start { didSet { syncSelectionOpen() } }
     /// The steps with their states, counts and figures. Filled when the scan starts.
     public private(set) var steps: [OverviewStepRow] = []
     public private(set) var scanItems = 0
@@ -175,7 +177,7 @@ public final class OverviewModel {
     /// Every item of the scan that is still shown, of every module.
     public internal(set) var items: [ItemBody] = []
     /// The one selection of the four storage modules.
-    public let selection = OverviewSelection()
+    public let selection = OverviewSelection(isOpen: false)
     public private(set) var notes: [NoteBody] = []
     public private(set) var groups: [GroupBody] = []
     public private(set) var free = FreeBody()
@@ -191,7 +193,7 @@ public final class OverviewModel {
     /// A line about the last action that is not an outcome (a skip that came
     /// too late, an engine that was busy).
     public private(set) var notice: String?
-    public private(set) var pendingConfirmations: [Confirmation] = []
+    public private(set) var pendingConfirmations: [Confirmation] = [] { didSet { syncSelectionOpen() } }
     public private(set) var confirmationShownAt: Date?
     /// Touched by `refreshArming()` so a view reading `canAnswerYes` redraws.
     public private(set) var armingTick = 0
@@ -201,8 +203,10 @@ public final class OverviewModel {
     public let startSteps: [OverviewStartStep]
     public let preferences: Preferences
 
-    /// Called when a new scan starts, so modules that show the old one return to Start.
-    @ObservationIgnored var onScanStart: (@MainActor () -> Void)?
+    /// Called when the Overview's scan stops being the one to show (a new scan,
+    /// a run, Start Over, a failure or a scan that is too old), so modules that
+    /// show it return to Start.
+    @ObservationIgnored var onRelease: (@MainActor () -> Void)?
 
     // MARK: Private
 
@@ -225,6 +229,9 @@ public final class OverviewModel {
     @ObservationIgnored private var removedRows: [OverviewBrokenRow] = []
     @ObservationIgnored private var dryRunSetting = true
     @ObservationIgnored private var runDry = true
+    /// What the questions of a clean were asked about, taken when the main
+    /// button was pressed. The plan request is made from exactly this.
+    @ObservationIgnored private var frozen: (ids: [String], rows: [OverviewBrokenRow])?
 
     private struct PendingPlan {
         var plan: PlanReadyEvent
@@ -277,10 +284,38 @@ public final class OverviewModel {
     }
 
     /// Developer mode changed: the questions of a real clean were asked under
-    /// the old setting and are closed. Nothing is sent.
+    /// the old setting and are closed. Nothing is sent. A plan that is still
+    /// being made is checked again when it is ready (`dryRunStillMatches`).
     private func developerModeChanged() {
         cancelConfirmations()
         if case .confirm = state { state = .summary; pending = nil; planShownAt = nil }
+    }
+
+    /// True when the Dry run setting is still the one the plan was made under.
+    /// If not, the plan is dropped and the person is back on the summary:
+    /// a yes given on a screen that showed another setting never runs.
+    private func dryRunStillMatches(_ dry: Bool) -> Bool {
+        guard dry == dryRun else {
+            pending = nil; planShownAt = nil
+            notice = OverviewText.settingChanged
+            state = .summary
+            return false
+        }
+        return true
+    }
+
+    /// The ticks of the storage items are open to change only on the summary
+    /// with no question pending; the module screens opened from the Overview read this.
+    private func syncSelectionOpen() {
+        let open = selectionOpen
+        if selection.isOpen != open { selection.isOpen = open }
+    }
+
+    private func release() { onRelease?() }
+
+    private func needNewScan(_ reason: NewScanReason) {
+        state = .needsNewScan(reason)
+        release()
     }
 
     // MARK: Steps and scanning
@@ -317,7 +352,7 @@ public final class OverviewModel {
         default: break
         }
         guard pendingConfirmations.isEmpty else { return }
-        onScanStart?()
+        release()
         generation += 1
         let g = generation
         reset()
@@ -369,7 +404,7 @@ public final class OverviewModel {
     }
 
     private func apply(_ b: StepBody) {
-        let st = b.stepState ?? .failed
+        let st = b.stepState ?? .unrecognised
         if let i = steps.firstIndex(where: { $0.id == b.step }) {
             steps[i].state = st
             if !b.title.isEmpty { steps[i].title = OverviewText.stepName(b.step, fallback: b.title) }
@@ -440,7 +475,11 @@ public final class OverviewModel {
             return
         }
         do { try await client.cancel(id, step: step) } catch {
-            notice = OverviewText.errorText(code: "unknown-target", message: "")
+            if case .engine(let code, let message)? = error as? EngineError {
+                notice = OverviewText.errorText(code: code, message: message)
+            } else {
+                notice = "The request to skip \(row.title) did not reach the engine."
+            }
         }
     }
 
@@ -454,6 +493,7 @@ public final class OverviewModel {
         generation += 1
         reset()
         state = .start
+        release()
     }
 
     private func reset() {
@@ -463,7 +503,7 @@ public final class OverviewModel {
         pendingConfirmations = []; confirmationShownAt = nil; planShownAt = nil; confirmed = [:]
         session = ""; currentCallID = nil; cancelRequested = false; queuedSkips = []
         lastEventAt = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
-        pending = nil; removedItems = []; removedRows = []
+        pending = nil; removedItems = []; removedRows = []; frozen = nil
     }
 
     // MARK: What the screen shows
@@ -610,11 +650,14 @@ public final class OverviewModel {
     /// the one confirmation, a dry run goes on.
     public func clean() async {
         guard case .summary = state, pendingConfirmations.isEmpty, canRun else { return }
-        if isScanExpired { state = .needsNewScan(.scanTooOld); return }
+        if isScanExpired { needNewScan(.scanTooOld); return }
         runDry = dryRun
         confirmed = [:]
         notice = nil
-        pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" || $0.viaFinder }.map {
+        // From here the plan is asked for exactly these, whatever happens to the ticks.
+        let asked = selectedItems
+        frozen = (asked.map(\.id), tickedRows.map(\.broken))
+        pendingConfirmations = asked.filter { $0.risk == "never-auto" || $0.viaFinder }.map {
             Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
                          label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool,
                          viaFinder: $0.viaFinder)
@@ -630,10 +673,13 @@ public final class OverviewModel {
         if yes && !canAnswerYes { return }
         pendingConfirmations.removeFirst()
         confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
-        if yes { confirmed[c.itemID] = true } else { selection.selected.remove(c.itemID) }
+        if yes { confirmed[c.itemID] = true } else {
+            selection.selected.remove(c.itemID)
+            frozen?.ids.removeAll { $0 == c.itemID }
+        }
         if pendingConfirmations.isEmpty {
-            if selectedCount == 0 && tickedRows.isEmpty { confirmed = [:]; return }
-            if isScanExpired { state = .needsNewScan(.scanTooOld); confirmed = [:]; return }
+            if (frozen?.ids.isEmpty ?? true) && (frozen?.rows.isEmpty ?? true) { confirmed = [:]; frozen = nil; return }
+            if isScanExpired { needNewScan(.scanTooOld); confirmed = [:]; frozen = nil; return }
             await makePlan()
         }
     }
@@ -643,6 +689,7 @@ public final class OverviewModel {
         pendingConfirmations = []
         confirmationShownAt = nil
         confirmed = [:]
+        frozen = nil
     }
 
     // MARK: Plan
@@ -650,8 +697,9 @@ public final class OverviewModel {
     private func makePlan() async {
         generation += 1
         let g = generation
-        let ids = selectedItems.map(\.id)
-        let rows = tickedRows.map(\.broken)
+        let ids = frozen?.ids ?? selectedItems.map(\.id)
+        let rows = frozen?.rows ?? tickedRows.map(\.broken)
+        frozen = nil
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let yes = confirmed.filter { ids.contains($0.key) }
         let dry = runDry
@@ -692,9 +740,15 @@ public final class OverviewModel {
             }
             // The plan may hold only what was asked for.
             let askedRows = Set(rows.map(\.row)), askedItems = Set(ids)
+            let acceptedRows = ready.startup?.accepted ?? []
+            let askedSnapshot = startupReq?.snapshot ?? ""
             if ready.accepted.contains(where: { !askedItems.contains($0.item) })
-                || (ready.startup?.accepted ?? []).contains(where: { !askedRows.contains($0.row) }) {
+                || acceptedRows.contains(where: { !askedRows.contains($0.row) || $0.snapshot != askedSnapshot }) {
                 await fail(message: "The engine made a plan with something that was not asked for. Nothing was changed.", generation: g)
+                return
+            }
+            if Set(ready.accepted.map(\.item)).count != ready.accepted.count || Set(acceptedRows.map(\.row)).count != acceptedRows.count {
+                await fail(message: "The engine made a plan that lists the same item twice. Nothing was changed.", generation: g)
                 return
             }
             got = ready
@@ -721,6 +775,7 @@ public final class OverviewModel {
             d.cancelledBeforeRun = cancelRequested
             var r = OverviewReport(storage: d)
             r.startupRejections = rejectedRows
+            r.nothingAccepted = !cancelRequested
             state = .done(r)
             return
         }
@@ -728,7 +783,8 @@ public final class OverviewModel {
         let ready = PendingPlan(plan: got, confirmation: confirmation, byID: byID, dry: dry, freeBefore: freeBefore,
                                 deadline: now().addingTimeInterval(TimeInterval(seconds)), rows: acceptedRows)
         pending = ready
-        if seconds <= 0 { pending = nil; state = .needsNewScan(.planExpired); return }
+        if seconds <= 0 { pending = nil; needNewScan(.planExpired); return }
+        guard dryRunStillMatches(dry) else { return }
         if dry {
             await execute(ready, generation: g)
             return
@@ -748,10 +804,10 @@ public final class OverviewModel {
         switch e.code {
         case "unknown-session", "scan-not-finished", "scan-expired", "not-overview-session":
             generation += 1
-            state = .needsNewScan(.scanTooOld)
+            needNewScan(.scanTooOld)
         case "unknown-snapshot":
             generation += 1
-            state = .needsNewScan(.startupListOld)
+            needNewScan(.startupListOld)
         case "busy":
             generation += 1
             notice = OverviewText.errorText(code: e.code, message: e.message)
@@ -773,9 +829,10 @@ public final class OverviewModel {
     /// button calls it. A plan whose time ran out is not run.
     public func confirmPlan() async {
         guard case .confirm = state, let ready = pending, canConfirmPlan else { return }
+        guard dryRunStillMatches(ready.dry) else { return }
         if now() >= ready.deadline {
             pending = nil; planShownAt = nil
-            state = .needsNewScan(.planExpired)
+            needNewScan(.planExpired)
             return
         }
         generation += 1
@@ -789,6 +846,7 @@ public final class OverviewModel {
         let total = plan.accepted.count + ready.rows.count
         let namesByRow = Dictionary(ready.rows.map { ($0.row, $0) }, uniquingKeysWith: { a, _ in a })
         state = .running(done: 0, total: total, current: "", dryRun: dry)
+        release()
         executeSent = true
         runOutcomes = []
         startupOutcomes = []
@@ -880,7 +938,7 @@ public final class OverviewModel {
         case "plan-expired", "unknown-plan", "plan-used":
             generation += 1
             pending = nil
-            state = .needsNewScan(.planExpired)
+            needNewScan(.planExpired)
         case "busy":
             generation += 1
             pending = nil
@@ -952,6 +1010,13 @@ public final class OverviewModel {
     public func applyModuleResults(_ outcomes: [ItemOutcome], dryRun: Bool) {
         guard !dryRun else { return }
         takeOut(itemIDs: Set(outcomes.filter { Self.isGone($0.state) }.map(\.itemID)), rowIDs: [])
+    }
+
+    /// Rows the Startup screen's batch removed from the list the Overview took.
+    /// Rows of another list are not touched.
+    func startupRowsRemoved(snapshot: String, rows: Set<String>) {
+        guard !rows.isEmpty, let list = startupList, list.snapshot == snapshot else { return }
+        takeOut(itemIDs: [], rowIDs: rows)
     }
 
     private func takeOut(itemIDs: Set<String>, rowIDs: Set<String>) {
@@ -1026,7 +1091,9 @@ public final class OverviewModel {
         generation += 1
         pendingConfirmations = []; confirmationShownAt = nil
         pending = nil
+        frozen = nil
         state = .failed(message: message, logTail: tail)
+        release()
     }
 }
 

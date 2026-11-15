@@ -197,4 +197,87 @@ private func bReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .sta
         m.askRemoveBroken()
         #expect(!m.adopt(snapshot: OverviewStartupList(snapshot: "other"), at: Date()) && m.snapshot?.id == "ov-snap")
     }
+
+    @Test func aRowWithALockButNoReasonStaysOutOfTheBatch() async {
+        var locked = bRow("b9", label: "com.example.locked")
+        locked.locks = ["loaded"]
+        #expect(locked.whyNot.isEmpty && !locked.locks.isEmpty)
+        #expect(StartupModel.isBatchRemovable(bRemovable1) && !StartupModel.isBatchRemovable(locked))
+        let e = ScriptedEngine()
+        e.script("startup", [bList([bRemovable1, locked])])
+        let m = StartupModel(client: e, now: { Date(timeIntervalSince1970: 1_000_000) })
+        await m.screenAppeared()
+        m.filter = .broken
+        #expect(m.removableBrokenRows.map(\.id) == ["b1"] && m.batchButtonTitle == "Remove 1 Broken Item")
+    }
+
+    @Test func aReadWhileTheBatchWaitsForTheYesKeepsTheListItIsAbout() async throws {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        m.askRemoveBroken()
+        #expect(m.batchPending?.rows.map(\.id) == ["b1", "b2"])
+        // A fresh list arrives while the question is open.
+        e.script("startup", [.event(.startup(StartupEvent(requestID: "x", snapshot: "snap2", taken: "2026-11-15T11:00:00Z",
+                                                          rows: [bRemovable1])))])
+        await m.load()
+        #expect(m.snapshot?.id == "snap1" && m.total == 8)
+        #expect(m.batchPending?.rows.map(\.id) == ["b1", "b2"])
+        // The yes is about the list it was asked on: the requests name its snapshot and both rows.
+        e.scriptEach("startup_change", [bDone("com.example.alpha"), bDone("com.example.beta")])
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmRemoveBroken()
+        #expect(bChanges(e) == [.startupChange(snapshot: "snap1", row: "b1", action: .remove, dryRun: false),
+                                .startupChange(snapshot: "snap1", row: "b2", action: .remove, dryRun: false)])
+        // After the batch the screen shows what the engine says now.
+        #expect(m.snapshot?.id == "snap2")
+    }
+
+    @Test func aListHandedOverToAScreenThatIsAlreadyShowingDoesNotSkipTheNextRead() async {
+        let e = ScriptedEngine()
+        e.script("startup", [bList()])
+        let m = StartupModel(client: e, now: { Date(timeIntervalSince1970: 1_000_000) })
+        await m.screenAppeared()
+        #expect(bReads(e) == 1)
+        let list = OverviewStartupList(snapshot: "ov-snap", taken: "2026-11-15T10:00:00Z", rows: [bRemovable1])
+        #expect(m.adopt(snapshot: list, at: Date()) && m.snapshot?.id == "ov-snap")
+        // The screen is left and comes back: it reads, as it always does.
+        m.screenLeft()
+        e.script("startup", [bList([bRemovable1, bRemovable2])])
+        await m.screenAppeared()
+        #expect(bReads(e) == 2 && m.snapshot?.id == "snap1" && m.total == 2 && m.fromOverviewAt == nil)
+    }
+
+    @Test func aBatchThatIsGoingCountsAsBusyAsARealRunAndIsStoppedOnQuit() async throws {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t",
+                                            modules: [HelloModule(id: "cleanup", title: "Cleanup")], capabilities: ["startup"]))
+        let a = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        await a.start()
+        let s = try #require(a.startup)
+        #expect(!a.anyBusy && a.quitDecision == .quitNow && a.closingLastWindowQuits)
+        e.script("startup", [bList()])
+        await s.screenAppeared()
+        s.filter = .broken
+        e.scriptEach("startup_change", [bDone("com.example.alpha"), bDone("com.example.beta")])
+        e.gateStartupChange()
+        s.askRemoveBroken()
+        clock.advance(1)
+        s.refreshArming()
+        let batch = Task { await s.confirmRemoveBroken() }
+        await waitUntil("the batch") { if case .removingBroken(0, 2, _) = s.activity { true } else { false } }
+        #expect(a.anyBusy && a.quitDecision == .askToStop && !a.closingLastWindowQuits)
+        // Quitting stops the batch before its next row and waits for the row that is being changed.
+        let quit = Task { await a.stopForQuit(limit: .seconds(30)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(a.quitting && s.isRemovingBroken)
+        e.releaseStartupChange()
+        await finish(batch)
+        await finish(quit)
+        #expect(bChanges(e).count == 1 && !s.isRemovingBroken)
+        #expect(s.batchOutcomes.map(\.state) == ["done", "not-run"])
+        #expect(!a.anyBusy)
+    }
 }

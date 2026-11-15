@@ -80,6 +80,7 @@ public enum OverviewText {
         case .skipped: return "Skipped"
         case .busy: return "Busy: a clean of this module is running"
         case .cancelled: return "Cancelled"
+        case .unrecognised: return "The engine reported a state this version of Preen does not know. What it found is kept."
         }
     }
 
@@ -160,6 +161,7 @@ public enum OverviewText {
         case .skipped?: return "Skipped"
         case .busy?: return "Busy: a clean of this module is running"
         case .cancelled?: return "Cancelled"
+        case .unrecognised?: return "The engine reported a state this version of Preen does not know."
         case .waiting?, .running?: return "Not finished"
         case .done?, nil: return ""
         }
@@ -536,6 +538,8 @@ public enum OverviewText {
         return "From the Overview scan at \(f.string(from: date))"
     }
 
+    /// Shown when the Dry run setting changed while the plan was being made.
+    public static let settingChanged = "The Dry run setting changed while the plan was made, so the plan was dropped and nothing was changed. Press the button again."
     public static let tooOld = "This scan is too old to clean from. Scan again."
     public static let planExpired = "The plan was too old to run, so nothing was changed. Scan again."
 
@@ -578,7 +582,7 @@ public enum OverviewText {
     /// The headline of the Done screen.
     public static func doneTitle(_ r: OverviewReport) -> String {
         if r.isPartial { return r.dryRun ? "The dry run stopped early" : "The clean stopped early" }
-        if r.cancelledBeforeRun { return "Nothing ran" }
+        if r.cancelledBeforeRun || r.nothingAccepted { return "Nothing ran" }
         return r.dryRun ? "Dry run finished" : "Clean finished"
     }
 

@@ -94,6 +94,10 @@ public final class StartupModel {
     /// When the list on screen is the Overview's, the time it was taken from.
     public private(set) var fromOverviewAt: Date?
     @ObservationIgnored private var skipNextRead = false
+    /// Called when a batch has moved rows out of the list it was started on:
+    /// the snapshot's name and the ids of the rows that were removed. The app
+    /// hands them to the Overview, which took the same list.
+    @ObservationIgnored var onBatchRemoved: (@MainActor (_ snapshot: String, _ rows: Set<String>) -> Void)?
     @ObservationIgnored private var batchStopRequested = false
 
     public var filter: StartupText.Filter = .all
@@ -132,7 +136,8 @@ public final class StartupModel {
         outcome = nil; notice = nil; batchOutcomes = []
         filter = openOnBroken ? .broken : .all
         fromOverviewAt = at
-        skipNextRead = true
+        // A screen that is already showing is not going to appear again: nothing is left to skip.
+        skipNextRead = !visible
         return true
     }
 
@@ -145,6 +150,12 @@ public final class StartupModel {
     }
 
     public var busy: Bool { activity != .idle }
+
+    /// True while the batch "Remove N Broken Items" is going.
+    public var isRemovingBroken: Bool {
+        if case .removingBroken = activity { return true }
+        return false
+    }
 
     /// Reads the list again. Never while another request waits.
     public func load() async {
@@ -375,7 +386,7 @@ public final class StartupModel {
     /// none. This is the Overview's rule (design section 19); the engine
     /// checks each row again when it is asked.
     public static func isBatchRemovable(_ r: StartupRowBody) -> Bool {
-        guard passes(r, filter: .broken), r.state == "ok", r.app.isEmpty, r.apps.isEmpty else { return false }
+        guard passes(r, filter: .broken), r.state == "ok", r.app.isEmpty, r.apps.isEmpty, r.locks.isEmpty else { return false }
         return offers(StartupText.control(r), .remove)
     }
 
@@ -458,6 +469,8 @@ public final class StartupModel {
             if o.state == "refused" && !stale { changedRows += 1 }
         }
         batchOutcomes = outcomes
+        let removed = Set(outcomes.filter { $0.state == "done" }.map(\.rowID))
+        if !removed.isEmpty { onBatchRemoved?(snap.id, removed) }
         activity = .reading
         await read()
         if staleList {

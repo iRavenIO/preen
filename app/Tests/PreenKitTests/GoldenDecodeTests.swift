@@ -343,7 +343,9 @@ private func fill(_ line: String) -> String {
 
 @Test func theOverviewScanStreamDecodesIntoSteps() throws {
     let rec = try ovRecording("scan")
-    #expect(rec.hello?.capabilities == ["memory", "startup", "delete-permanently", "overview"])
+    // The engine may offer more than these; a later capability must not break the window.
+    let caps = Set(rec.hello?.capabilities ?? [])
+    #expect(caps.isSuperset(of: ["memory", "startup", "delete-permanently", "overview"]))
     let evs = rec.events["2"] ?? []
     let steps = evs.compactMap { if case .step(let s) = $0 { s.body } else { nil } }
     // Seven steps, each announced, started and ended, in order.
