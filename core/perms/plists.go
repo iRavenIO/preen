@@ -50,7 +50,8 @@ static void preen_free_ids(char **ids, long count) {
 // list of Location Services: a dictionary whose values are dictionaries, each
 // with a string BundleId and a boolean Authorized. Mode 1 is the notification
 // settings: a dictionary with the array "apps" of dictionaries, each with a
-// string "bundle-id". Only those keys are looked at.
+// string "bundle-id". Only those keys are looked at. In mode 0 a value that is
+// not a dictionary is counted as skipped, as long as some value is a dictionary.
 //
 // It returns
 //   0 ok: *ids holds *count ids and *auth the matching Authorized values
@@ -124,14 +125,21 @@ static int preen_entries(const UInt8 *bytes, long n, int mode, long max,
 		CFRelease(plist);
 		return 4;
 	}
-	long m = 0, skip = 0;
+	long m = 0, skip = 0, dicts = 0;
 	CFStringRef idKey = mode == 0 ? CFSTR("BundleId") : CFSTR("bundle-id");
 	for (CFIndex i = 0; i < total; i++) {
 		CFTypeRef e = mode == 0 ? (CFTypeRef)vals[i] : CFArrayGetValueAtIndex(list, i);
+		if (e != NULL && CFGetTypeID(e) != CFDictionaryGetTypeID() && mode == 0) {
+			// Location Services keeps a number or two among its entries (the
+			// real list has one float); such a value is no entry, and is counted.
+			skip++;
+			continue;
+		}
 		if (e == NULL || CFGetTypeID(e) != CFDictionaryGetTypeID()) {
 			rc = 2;
 			break;
 		}
+		dicts++;
 		char *id = NULL;
 		if (preen_copy_string(CFDictionaryGetValue((CFDictionaryRef)e, idKey), &id) != 0) {
 			skip++;
@@ -150,6 +158,9 @@ static int preen_entries(const UInt8 *bytes, long n, int mode, long max,
 	}
 	free(vals);
 	CFRelease(plist);
+	if (rc == 0 && total > 0 && dicts == 0) {
+		rc = 2; // nothing in the list is an entry: not the shape of the list
+	}
 	if (rc != 0) {
 		preen_free_ids(out, m);
 		free(au);

@@ -60,7 +60,7 @@ type SysExt struct {
 var (
 	extCountLine = regexp.MustCompile(`^(\d{1,5}) extension\(s\)$`)
 	extBundle    = regexp.MustCompile(`^([A-Za-z0-9._-]+) \([^()\t]*\)$`)
-	extCategory  = regexp.MustCompile(`^--- ([A-Za-z0-9._-]{1,200})$`)
+	extCategory  = regexp.MustCompile(`^--- ([A-Za-z0-9._-]{1,200})(?: \([^\t]*\))?$`)
 )
 
 const extCategoryPrefix = "com.apple.system_extension."
