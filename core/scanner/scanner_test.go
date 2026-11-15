@@ -783,7 +783,8 @@ func TestDefaultCatalogueOnAFakeHome(t *testing.T) {
 		t.Errorf("items by rule:\n got %v\nwant %v", got, want)
 	}
 	for _, it := range s.Items() {
-		if it.Preselected != (it.Risk == catalogue.RiskSafe) {
+		// Only safe items and the Trash group are ticked.
+		if it.Preselected != (it.Risk == catalogue.RiskSafe || it.Group == catalogue.GroupTrash) {
 			t.Errorf("%s: preselected %v for risk %s", it.Path, it.Preselected, it.Risk)
 		}
 	}

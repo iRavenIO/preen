@@ -492,6 +492,9 @@ func (r *run) releaseHeld() {
 			it.Preselected = false // the newest, or a name that shows no version
 		}
 		r.sess.add(it)
+		if r.onItem != nil {
+			r.onItem(it)
+		}
 		if r.emit != nil {
 			r.emit(it.clone())
 		}

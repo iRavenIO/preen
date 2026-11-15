@@ -16,7 +16,7 @@ type Item struct {
 	ID, Session, Path, RuleID, Module, Group, Title string
 	Risk                                            catalogue.Risk
 	Remove                                          catalogue.Remove
-	Preselected                                     bool // risk safe, not the Trash, fully read and not blocked
+	Preselected                                     bool // risk safe or the Trash group, fully read and not blocked
 	SizeOnDisk, NominalSize                         int64
 	LastUsed                                        time.Time // zero means unknown
 	Partial                                         bool
@@ -83,6 +83,10 @@ type Item struct {
 	// ticked with its app. Note is the short sentence that says so.
 	ViaFinder bool
 	Note      string
+	// Unused is set on an app bundle whose last-opened date is known and is more
+	// than six calendar months before the scan (apps.Unused). It is the rule
+	// only: whether the app is worth suggesting is decided elsewhere.
+	Unused bool
 }
 
 // NoteViaFinder is the Note of a bundle that goes through the Finder.
@@ -218,6 +222,11 @@ const (
 	// the bundle path check refused them. Detail gives the count and the
 	// reasons.
 	ReasonBundleRefused = "bundle-refused"
+	// ReasonStepStopped says a step of a step-mode scan ended before it had
+	// looked at everything: the rule id is the step's module and Detail the
+	// state it ended in (failed, timed-out or skipped). What the step had not
+	// reached is not listed.
+	ReasonStepStopped = "step-stopped"
 	// ReasonSystemHeld says files of apps under /Library were not offered. The
 	// note's path is the folder, Detail gives the count and the cause.
 	ReasonSystemHeld = "system-held"
@@ -271,6 +280,7 @@ type Session struct {
 	notes  []RuleNote
 	groups []groupDef
 	index  []IndexApp
+	steps  []StepRecord
 }
 
 // groupDef is a group of the scanned modules and the ids of its rules.
@@ -446,6 +456,47 @@ func (s *Session) Groups() []GroupSummary {
 		}
 	}
 	return out
+}
+
+// Steps returns the record of each step of a step-mode scan, in order. It is
+// empty for a plain scan.
+func (s *Session) Steps() []StepRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]StepRecord(nil), s.steps...)
+}
+
+func (s *Session) addStep(rec StepRecord) StepRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steps = append(s.steps, rec)
+	return rec
+}
+
+// setStep changes the record of a step and returns the new record.
+func (s *Session) setStep(id string, f func(*StepRecord)) StepRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.steps {
+		if s.steps[i].ID == id {
+			f(&s.steps[i])
+			return s.steps[i]
+		}
+	}
+	return StepRecord{}
+}
+
+// countStep adds one item of the given size to the counters of a step.
+func (s *Session) countStep(id string, size int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.steps {
+		if s.steps[i].ID == id {
+			s.steps[i].Items++
+			s.steps[i].Bytes += size
+			return
+		}
+	}
 }
 
 func (s *Session) add(it Item) {

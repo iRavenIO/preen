@@ -133,6 +133,8 @@ type appFields struct {
 	// bundle.
 	blocked, blockedBy string
 	lastOpened         time.Time
+	// unused is the six-month rule applied to lastOpened at the scan's time.
+	unused bool
 	// viaFinder is set on a bundle whose only obstacle is its ownership: the
 	// Finder moves it, after asking for a password. It is not blocked.
 	viaFinder bool
@@ -150,6 +152,7 @@ func (f *appFields) finish(it *Item) {
 	}
 	it.AppDefault = it.Blocked == "" && !it.Partial && it.Risk == catalogue.RiskReview && !it.ViaFinder
 	it.LastUsed = f.lastOpened
+	it.Unused = f.unused
 }
 
 func (f *appFields) apply(it *Item) {
@@ -500,7 +503,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		f := &appFields{
 			key: appKey(r.sess.id, pos), app: a.BundleID, name: appName(a),
 			part: catalogue.PartBundle, match: MatchBundle,
-			blocked: reason, blockedBy: by, lastOpened: a.LastOpened, viaFinder: via,
+			blocked: reason, blockedBy: by, lastOpened: a.LastOpened, unused: apps.Unused(a.LastOpened, r.now), viaFinder: via,
 		}
 		risk := catalogue.RiskReview
 		if protected {
@@ -696,7 +699,9 @@ func (r *run) locPath(rel []string) string {
 // of rel, by the catalogue's rules, and which module.
 func (r *run) elsewhere(rel []string) (string, bool) {
 	c, ok := r.cat.Claim(rel)
-	if !ok || !r.scanned[c.Module] || c.Module == appsModule {
+	// A module whose step ended without finishing does not own the path for
+	// this session: nothing may be hidden behind it.
+	if !ok || !r.scanned[c.Module] || c.Module == appsModule || r.unowned[c.Module] {
 		return "", false
 	}
 	return c.Module, true

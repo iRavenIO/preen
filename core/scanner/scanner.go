@@ -171,6 +171,9 @@ type run struct {
 
 	plainHome    string
 	resolvedHome string
+	// now is the scan's clock, read once in begin. The unused rule of app
+	// bundles uses it, so that every bundle is judged at the same moment.
+	now time.Time
 
 	owners    OwnerCheck // set when ownersOn
 	ownersOn  bool
@@ -187,6 +190,12 @@ type run struct {
 	lists        map[listKey]*listResult // one run of each list per scan
 	wg           sync.WaitGroup          // the list runs
 	modelDigests map[string][]string     // item path -> blob digests of an Ollama model
+
+	// unowned holds the modules of a step-mode scan whose step ended skipped,
+	// failed or timed out. The app source does not leave paths to them.
+	unowned map[string]bool
+
+	onItem func(Item) // called for each item as it is added to the session; step mode counts with it
 }
 
 // at tells the stage hook that a module has reached a stage.
@@ -197,6 +206,16 @@ func (r *run) at(module, stage string) {
 }
 
 func (r *run) scan(entries []catalogue.Entry) error {
+	if err := r.begin(); err != nil {
+		return err
+	}
+	return r.scanSet(entries, "")
+}
+
+// begin does what a scan needs once, before its first module: the home
+// folder, the path checker and the process snapshot.
+func (r *run) begin() error {
+	r.now = r.sc.now()
 	plain, err := paths.Expand("~")
 	if err != nil {
 		return err
@@ -216,6 +235,16 @@ func (r *run) scan(entries []catalogue.Entry) error {
 			r.ownersErr = errors.New("scanner: no owner check")
 		}
 	}
+	return nil
+}
+
+// scanSet scans the given entries: the walked ones, the listed ones, the
+// found ones, the app source and the notes that look across items. With
+// module empty it does all of that, as a plain scan does. With a module it
+// does the app source only for the applications module and the stored-twice
+// check only for the AI models module, so that a step of one module does the
+// work of that module alone.
+func (r *run) scanSet(entries []catalogue.Entry, module string) error {
 	// The lists run beside the walks. Walked entries go first, so a slow tool
 	// holds back only the items that come from it.
 	lctx, cancel := context.WithCancel(r.ctx)
@@ -237,11 +266,16 @@ func (r *run) scan(entries []catalogue.Entry) error {
 	if err := r.scanFound(entries); err != nil {
 		return err
 	}
-	if err := r.scanApps(); err != nil {
-		return err
+	if module == "" || module == appsModule {
+		if err := r.scanApps(); err != nil {
+			return err
+		}
 	}
 	r.noteOtherVolumes(entries)
-	return r.noteStoredTwice()
+	if module == "" || module == aiModelsModule {
+		return r.noteStoredTwice()
+	}
+	return nil
 }
 
 // noteOtherVolumes says, for each trash rule of the scan, which other
@@ -741,8 +775,9 @@ func (r *run) itemExt(e catalogue.Entry, dir *fsx.Dir, dev uint64, rel []string,
 	if !e.NeedsRunning {
 		r.markBlocked(&it)
 	}
-	// The Trash is never preselected, whatever risk its entry declares.
-	it.Preselected = e.Risk == catalogue.RiskSafe && e.Group != catalogue.GroupTrash && !e.NoPreselect &&
+	// The Trash is part of a clean: its group is preselected although its
+	// entry is review. No other review entry is.
+	it.Preselected = (e.Risk == catalogue.RiskSafe || e.Group == catalogue.GroupTrash) && !e.NoPreselect &&
 		!it.Partial && it.Blocked == "" && !it.ToolRefuses
 	switch id.Type {
 	case unix.S_IFDIR:
@@ -791,6 +826,9 @@ func (r *run) offerItem(it Item) {
 		return
 	}
 	r.sess.add(it)
+	if r.onItem != nil {
+		r.onItem(it)
+	}
 	if r.emit != nil {
 		r.emit(it.clone())
 	}
