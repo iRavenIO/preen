@@ -384,6 +384,7 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 		}
 		fmt.Fprintln(a.stdout)
 	}
+	a.printSystemCommands(items)
 }
 
 // commandText words an owner command for the person: the tool's name and its

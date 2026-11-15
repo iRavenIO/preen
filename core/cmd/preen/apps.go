@@ -61,6 +61,20 @@ func appReasonText(rule, reason string) string {
 	return ""
 }
 
+// systemFileSentence is what Preen says about a file of an app under /Library:
+// the window says the same words.
+const systemFileSentence = "This file is for all users of the Mac. It needs an administrator, so Preen only lists it. Preen's command line removes it, once its app is gone."
+
+// appRejectText is appReasonText plus the one reason of a part that has words
+// of its own: needs-admin on a file of an app under /Library, which only such a
+// file can have outside the bundle rule.
+func appRejectText(rule, reason string) string {
+	if rule != plan.RuleBundle && reason == "needs-admin" {
+		return systemFileSentence
+	}
+	return appReasonText(rule, reason)
+}
+
 // visible makes text that was read from disk safe to print: a control
 // character (C0 or C1), a bidirectional override or isolate and a zero-width
 // character become a question mark.
@@ -108,6 +122,8 @@ func appNoteText(n scanner.RuleNote) (string, bool) {
 		return n.Detail + ", so it is not offered a second time here", true
 	case scanner.ReasonTooRecent:
 		return said(n.Detail + ". Preen offers them once nothing in them has changed for that long"), true
+	case scanner.ReasonSystemHeld:
+		return said(n.Detail + ". Preen does not offer them"), true
 	}
 	return "", false
 }
@@ -143,6 +159,14 @@ func appWords(it scanner.Item) []string {
 	}
 	switch it.Blocked {
 	case "":
+	case scanner.BlockedNeedsAdmin:
+		if it.Part == scanner.PartSystem {
+			w = append(w, visible(it.BlockedBy), "needs an administrator")
+		} else if s := appReasonText(it.RuleID, it.Blocked); s != "" {
+			w = append(w, s)
+		} else {
+			w = append(w, "blocked: "+it.Blocked)
+		}
 	case scanner.BlockedOwnerRunning:
 		w = append(w, "quit "+visible(it.BlockedBy)+" to clean")
 	case scanner.BlockedOwnerUnknown:
@@ -358,4 +382,40 @@ func settle(lbs []leftBehind, results []jsonResult, dry bool) {
 		}
 		sort.Slice(lb.Refused, func(i, j int) bool { return lb.Refused[i].Path < lb.Refused[j].Path })
 	}
+}
+
+// printSystemCommands prints, after the list, how to remove what needs an
+// administrator. For a file of an app that is gone it prints the commands of
+// the command line, each on its own line; for a file of an installed app it
+// says that the file goes after the app is uninstalled. The commands are text:
+// nothing here runs them.
+func (a *app) printSystemCommands(items []scanner.Item) {
+	var sys []scanner.Item
+	for _, it := range items {
+		if plan.IsSystem(it) {
+			sys = append(sys, it)
+		}
+	}
+	if len(sys) == 0 {
+		return
+	}
+	sort.SliceStable(sys, func(i, j int) bool { return sys[i].Path < sys[j].Path })
+	fmt.Fprintln(a.stdout, "To remove what needs an administrator")
+	for _, it := range sys {
+		if plan.IsLeftover(it) {
+			fmt.Fprintln(a.stdout, "  Each command checks again whether the program still runs.")
+			break
+		}
+	}
+	for _, it := range sys {
+		if !plan.IsLeftover(it) {
+			fmt.Fprintf(a.stdout, "  %s  goes after the app is uninstalled\n", visible(it.Path))
+			continue
+		}
+		fmt.Fprintf(a.stdout, "  %s\n", visible(it.Path))
+		for _, c := range plan.SystemCommands(it) {
+			fmt.Fprintf(a.stdout, "    %s\n", c)
+		}
+	}
+	fmt.Fprintln(a.stdout)
 }

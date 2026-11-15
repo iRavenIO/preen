@@ -287,6 +287,12 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	if plan.KindGuard(it) != "" {
 		return r.fail(it, ReasonPolicy)
 	}
+	// A file of an app under /Library is never removed here, whatever the plan
+	// says. This comes before every check that treats an item as one of the
+	// home.
+	if plan.IsSystem(it) {
+		return r.skip(it, ReasonNeedsAdmin)
+	}
 	// An item of the applications module only ever goes to the Trash, and a
 	// bundle goes only when every part of its app that was in the plan went.
 	if plan.IsAppItem(it) {

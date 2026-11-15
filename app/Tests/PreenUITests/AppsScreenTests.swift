@@ -63,6 +63,25 @@ struct AppsScreenTests {
         try await snapshot("42-apps-list-expanded", window(app), tall: true)
     }
 
+    @Test func systemFilesUnderAnAppAndAmongTheLeftovers() async throws {
+        let items = Recorded.appItemsWithSystem
+        let (_, app, m) = await scannedApps(steps: Recorded.appsScan(items: items, groups: [
+            GroupBody(id: "installed-apps", title: "Installed apps", rules: ["apps.bundle", "apps.part"],
+                      items: items.filter { $0.group == "installed-apps" }.count,
+                      size: items.filter { $0.group == "installed-apps" }.reduce(0) { $0 + $1.sizeOnDisk }),
+            GroupBody(id: "leftovers", title: "Leftovers of removed apps", rules: ["apps.leftover"],
+                      items: items.filter { $0.group == "leftovers" }.count,
+                      size: items.filter { $0.group == "leftovers" }.reduce(0) { $0 + $1.sizeOnDisk }),
+        ]))
+        m.openReview(group: "installed-apps")
+        m.expandedApps = ["k1"]
+        let sys = try #require(items.first { $0.id == "sys1" })
+        #expect(!m.canSelect(sys))
+        m.toggle(sys)
+        #expect(m.selected.isEmpty)
+        try await snapshot("53-apps-system-files", window(app), tall: true)
+    }
+
     @Test func blockedApps() async throws {
         let (_, app, m) = await scannedApps()
         m.openReview(group: "installed-apps")

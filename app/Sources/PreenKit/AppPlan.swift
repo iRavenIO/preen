@@ -274,6 +274,15 @@ public enum AppPlan {
             }
             let mine = partsOf(key, in: items)
             for it in mine {
+                // A file under /Library is never moved by this program: it always
+                // stays behind, with the plan's words for it.
+                if AppText.isSystem(it), !it.appKey.isEmpty {
+                    handled.insert(it.id)
+                    refused.append(no[it.id].map { stay(it, $0) }
+                        ?? StayPart(id: it.id, part: AppText.part(it.part), path: it.path, reason: "needs-admin",
+                                    text: AppText.systemFileSentence))
+                    continue
+                }
                 if !it.appKey.isEmpty {
                     handled.insert(it.id)
                     if ok.contains(it.id) { ids.append(it.id); bytes += it.sizeOnDisk }

@@ -110,6 +110,10 @@ const (
 	BlockedProtected = "protected"
 )
 
+// PartSystem is the Part of an item that is a file of an app under /Library,
+// for all users of the Mac. This program lists it and never removes it.
+const PartSystem = "system"
+
 func (it Item) clone() Item {
 	it.Owners = append([]string(nil), it.Owners...)
 	it.Command = append([]string(nil), it.Command...)
@@ -204,6 +208,9 @@ const (
 	// the bundle path check refused them. Detail gives the count and the
 	// reasons.
 	ReasonBundleRefused = "bundle-refused"
+	// ReasonSystemHeld says files of apps under /Library were not offered. The
+	// note's path is the folder, Detail gives the count and the cause.
+	ReasonSystemHeld = "system-held"
 )
 
 // RuleNote tells why a rule offered nothing for a place, so that the absence

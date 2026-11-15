@@ -297,6 +297,12 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		return "", &Rejected{ItemID: it.ID, Path: it.Path, Reason: r, Detail: fmt.Sprintf(format, args...)}
 	}
 
+	// A file of an app under /Library is never removed by this program: the
+	// plan refuses it before any other check and names the command that does.
+	if KindGuard(it) == "" && IsSystem(it) {
+		return rej(ReasonNeedsAdmin, "%s", systemRefusal(it))
+	}
+
 	// A command item that is partial could not be read in full, but the tool
 	// removes it by its own index; every other item keeps the rule.
 	if it.Partial && it.Remove != catalogue.RemoveCommand {

@@ -21,6 +21,10 @@ const (
 // PartPreferences is the Part of an item that is one preference file of an app.
 const PartPreferences = catalogue.PartPreferences
 
+// PartSystem is the Part of an item that is a file of an app under /Library.
+// The plan always refuses it: this program lists it and does not remove it.
+const PartSystem = scanner.PartSystem
+
 // IsAppItem reports whether an item belongs to the applications module: a part
 // of an installed app, a leftover of a removed one, or a bundle. These items
 // get the checks of design part 4 on top of every other check. The test is
@@ -49,9 +53,18 @@ func KindGuard(it scanner.Item) string {
 		return "an item of the bundle rule must be a bundle"
 	case it.Part == PartPreferences && it.RuleID != scanner.RulePart && it.RuleID != scanner.RuleLeftover:
 		return "an item with the part preferences must be a part or a leftover of an app"
+	case it.Part == PartSystem && (it.RuleID != scanner.RulePart && it.RuleID != scanner.RuleLeftover):
+		return "an item with the part system must be a part or a leftover of an app"
+	case it.Part == PartSystem && it.Module != "applications":
+		return "an item with the part system must be in the applications module"
+	case it.Part == PartSystem && !scanner.IsSystemEntry(it.Path):
+		return "an item with the part system must be one entry of a folder under /Library that holds files of apps"
 	}
 	return ""
 }
+
+// IsSystem reports whether an item is a file of an app under /Library.
+func IsSystem(it scanner.Item) bool { return IsAppItem(it) && it.Part == PartSystem }
 
 // IsLeftover reports whether an item is a leftover of an app that is gone.
 func IsLeftover(it scanner.Item) bool {

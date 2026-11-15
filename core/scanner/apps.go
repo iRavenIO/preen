@@ -35,9 +35,10 @@ const (
 	// MatchBundle is the Match of a bundle item.
 	MatchBundle = "bundle"
 
-	// bundleMark starts the rel of a bundle item, which lies outside the home:
-	// the components after it are the bundle's absolute path. No path below the
-	// home starts with it, so a bundle never collides with a home item.
+	// bundleMark starts the rel of a bundle item, and of a system file item,
+	// which lie outside the home: the components after it are the absolute
+	// path. No path below the home starts with it, so neither collides with a
+	// home item.
 	bundleMark = "\x00bundle"
 
 	// leftoverQuietDays is how long nothing inside a leftover may have changed
@@ -111,6 +112,14 @@ func (r *run) itemPathAllowed(e catalogue.Entry, ext *listedExt, rel []string, f
 		v := paths.CheckBundle(full)
 		return v.Allowed || (v.Reason == paths.ReasonOtherDevice && ext.app.blocked == BlockedOtherDevice)
 	}
+	// A file of an app under /Library lies outside the home too. It is listed
+	// only: the same keying (the app fields, the part system, one of the two
+	// applications rules, the module, a rel that starts with bundleMark), and
+	// the path must be a direct entry of one of the four folders.
+	if ext != nil && ext.app != nil && ext.app.part == PartSystem &&
+		e.Module == appsModule && (e.ID == RulePart || e.ID == RuleLeftover) && len(rel) > 1 && rel[0] == bundleMark {
+		return IsSystemEntry(full)
+	}
 	return r.checker.Check(full).Allowed
 }
 
@@ -158,7 +167,7 @@ func (f *appFields) apply(it *Item) {
 	// Nothing in this module is ticked for the person. An item that is ticked
 	// with its app is a different thing, and says so in AppDefault.
 	it.Preselected = false
-	it.AppDefault = !f.isBundle() && (f.match == apps.MatchID || f.match == apps.MatchContainer) &&
+	it.AppDefault = !f.isBundle() && f.part != PartSystem && (f.match == apps.MatchID || f.match == apps.MatchContainer) &&
 		it.Risk == catalogue.RiskReview && it.Holds == "" && !f.shared && !it.Partial
 }
 
@@ -360,6 +369,9 @@ func (r *run) scanApps() error {
 		r.addNote(RuleNote{RuleID: RuleLeftover, Path: r.locPath(l.rel), Reason: ReasonTooRecent,
 			Detail: fmt.Sprintf("%d held back: something inside changed in the last %d days, or could not be read in full",
 				held[l.loc.Location], leftoverQuietDays)})
+	}
+	if err := r.scanSystem(ix, list); err != nil {
+		return err
 	}
 	return r.scanBundles(list, carried)
 }

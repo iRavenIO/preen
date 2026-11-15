@@ -85,6 +85,29 @@ extension Recorded {
         leftover("l3", "com.gone.virtualbox", "container", "Containers", mb: 1_400, days: 200, risk: "never-auto", holds: "large"),
     ]
 
+    private static func systemFile(_ id: String, _ key: String, _ name: String, _ appID: String, _ path: String,
+                                   by: String, mb: Double, leftover: Bool) -> ItemBody {
+        let size = Int64(mb * 1_000_000)
+        return ItemBody(id: id, path: path, rule: leftover ? "apps.leftover" : "apps.part", module: "applications",
+                        group: leftover ? "leftovers" : "installed-apps", title: (path as NSString).lastPathComponent,
+                        risk: "never-auto", remove: "trash", sizeOnDisk: size, nominalSize: size, lastUsed: ago(40),
+                        blocked: "needs-admin", blockedBy: by, appKey: leftover ? "" : key, app: appID, appName: name,
+                        part: "system", match: leftover ? "" : "id")
+    }
+
+    /// The apps of `appItems` with files of apps under /Library: two under an
+    /// installed app, and two of an app that is gone.
+    static let appItemsWithSystem: [ItemBody] = appItems + [
+        systemFile("sys1", "k1", "Pixel Studio", "com.example.pixelstudio",
+                   "/Library/LaunchDaemons/com.example.pixelstudio.helper.plist", by: "a launch daemon", mb: 0.004, leftover: false),
+        systemFile("sys2", "k1", "Pixel Studio", "com.example.pixelstudio",
+                   "/Library/PrivilegedHelperTools/com.example.pixelstudio.helper", by: "a privileged helper tool", mb: 1.8, leftover: false),
+        systemFile("sys3", "", "com.gone.render", "com.gone.render", "/Library/LaunchDaemons/com.gone.render.plist",
+                   by: "a launch daemon", mb: 0.004, leftover: true),
+        systemFile("sys4", "", "com.gone.render", "com.gone.render", "/Library/Application Support/com.gone.render",
+                   by: "a support folder for all users", mb: 36, leftover: true),
+    ]
+
     static let appNotes: [NoteBody] = [
         NoteBody(rule: "apps.bundle", path: "", reason: "bundle-refused", detail: "2 apps (1 owned by root, 1 on another volume)"),
         NoteBody(rule: "apps.leftover", path: home + "/Library/Application Support", reason: "no-evidence",

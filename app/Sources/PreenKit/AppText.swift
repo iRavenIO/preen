@@ -20,6 +20,7 @@ public enum AppText {
         case "web-data": "Web data"
         case "preferences": "Preferences"
         case "launch-agent": "Launch agent"
+        case "system": "System file"
         case "": "Item"
         default: part
         }
@@ -47,6 +48,54 @@ public enum AppText {
         }
     }
 
+    // MARK: System files
+
+    /// The sentence for the plan's reason `needs-admin` on a file of an app
+    /// under /Library. The command line says the same words.
+    public static let systemFileSentence =
+        "This file is for all users of the Mac. It needs an administrator, so Preen only lists it. Preen's command line removes it, once its app is gone."
+
+    /// True for a file of an app under /Library. It has no tick: this program
+    /// lists it and never removes it.
+    public static func isSystem(_ item: ItemBody) -> Bool { item.part == "system" }
+
+    /// A word quoted for a shell when it holds anything but letters, digits
+    /// and a few safe signs.
+    public static func shellQuote(_ s: String) -> String {
+        let safe = !s.isEmpty && s.unicodeScalars.allSatisfy {
+            $0.value < 128 && (CharacterSet.alphanumerics.contains($0) || "_./:@%+=,-".unicodeScalars.contains($0))
+        }
+        return safe ? s : "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// The command lines of Preen's command line that remove the file of an
+    /// app that is gone, in the order to run them: stop-daemon for a launch
+    /// daemon, then remove-system-file. They are text to read and copy; the
+    /// window never runs them. A file of an installed app has none: it goes
+    /// after the app is uninstalled.
+    public static func systemCommands(_ item: ItemBody) -> [String] {
+        guard isSystem(item), AppList.isLeftover(item), !item.app.isEmpty else { return [] }
+        let id = shellQuote(item.app)
+        var out: [String] = []
+        let url = URL(fileURLWithPath: item.path)
+        if url.deletingLastPathComponent().path.hasSuffix("/Library/LaunchDaemons") {
+            let label = url.lastPathComponent.hasSuffix(".plist") ? String(url.lastPathComponent.dropLast(6)) : url.lastPathComponent
+            out.append("sudo preen root stop-daemon \(id) \(shellQuote(label))")
+        }
+        out.append("sudo preen root remove-system-file \(id) \(shellQuote(item.path))")
+        return out
+    }
+
+    /// What a row of a system file says about it, and the commands to show
+    /// under it. The text is the lead-in of the commands.
+    public static func systemNote(_ item: ItemBody) -> (text: String, commands: [String]) {
+        let cmds = systemCommands(item)
+        if cmds.isEmpty {
+            return ("Needs an administrator. It goes after the app is uninstalled. Then Preen's command line removes it.", [])
+        }
+        return ("Needs an administrator. Preen's command line removes it:", cmds)
+    }
+
     // MARK: Reasons
 
     /// The sentence the command line has for a reason of the applications
@@ -66,6 +115,7 @@ public enum AppText {
         }
         if !isBundle {
             switch reason {
+            case "needs-admin": return systemFileSentence
             case "other-device": return "This folder is on another volume than the one it was found on, so Preen leaves it alone."
             case "changed": return "This folder changed after the scan, so Preen left it alone. Scan again."
             case "protected": return "This folder is protected, so Preen never touches it."
@@ -90,6 +140,13 @@ public enum AppText {
     /// The order is the command line's.
     public static func remarks(_ item: ItemBody) -> [String] {
         var out: [String] = []
+        if isSystem(item) {
+            // It can never be ticked here, so there is no "asked about one at a
+            // time"; the row's note says what to do.
+            if item.partial { out.append("Part of it could not be read") }
+            if !item.blockedBy.isEmpty { out.append(item.blockedBy.prefix(1).uppercased() + item.blockedBy.dropFirst()) }
+            return out
+        }
         if item.risk == "never-auto" { out.append("Asked about one at a time") }
         if item.partial { out.append("Part of it could not be read") }
         let h = holds(item.holds)
@@ -171,6 +228,8 @@ public enum AppText {
             return detail + ", so it is not offered a second time here"
         case "too-recent":
             return said(detail + ". Preen offers them once nothing in them has changed for that long")
+        case "system-held":
+            return said(detail + ". Preen does not offer them")
         default:
             return nil
         }

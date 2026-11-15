@@ -470,7 +470,7 @@ func (a *app) printStaysBehind(apps []jsonAppLeft, stays []jsonStayInstalled, ap
 		fmt.Fprintf(w, "  %s; these parts stay behind:\n", head)
 		for _, p := range al.Refused {
 			line := fmt.Sprintf("    %-13s %s  (%s)", p.Part, visible(p.Path), p.Reason)
-			if t := appReasonText("apps.part", p.Reason); t != "" {
+			if t := appRejectText("apps.part", p.Reason); t != "" {
 				line += "  " + t
 			}
 			fmt.Fprintln(w, line)
@@ -604,7 +604,7 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 		}
 		fmt.Fprintf(w, "  %-13s %-17s %10s  %s\n", state, reason, formatSize(r.Bytes), r.Path)
 		if isAppRule(r.Rule) {
-			if t := appReasonText(r.Rule, r.Reason); t != "" {
+			if t := appRejectText(r.Rule, r.Reason); t != "" {
 				fmt.Fprintf(w, "      %s\n", t)
 			}
 		}
@@ -637,7 +637,7 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 			}
 			fmt.Fprintln(w, line)
 			if isAppRule(r.rule) {
-				if t := appReasonText(r.rule, r.Reason); t != "" {
+				if t := appRejectText(r.rule, r.Reason); t != "" {
 					fmt.Fprintf(w, "      %s\n", t)
 				}
 			}

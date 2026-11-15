@@ -131,6 +131,12 @@ a dry run unless you add `--apply`.
   only when something shows that the id belonged to an app. Nothing is preselected, and nothing is
   offered while the list of installed apps cannot be trusted or when something inside changed in
   the last 30 days.
+- Files for all users: launch daemons, launch agents, privileged helper tools and support folders
+  under `/Library` that are named by an app's id are listed as `System file`, under the app or among
+  the leftovers. They need an administrator, so Preen only lists them: no selector takes them and a
+  plan always refuses them. For an app that is gone, `preen scan applications` prints the commands
+  (`sudo preen root stop-daemon` and `sudo preen root remove-system-file`); for an installed app
+  the files go after the app is uninstalled. The window shows the same commands as text to copy.
 - Last opened and Unused: an app not opened for six months is unused. An app with no last-opened
   date is never called unused.
 

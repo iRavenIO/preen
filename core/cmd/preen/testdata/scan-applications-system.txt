@@ -1,0 +1,33 @@
+Installed apps [installed-apps]: 7 items, 28.7 kB (selected: 0 items, 0 B)
+  rules: apps.bundle, apps.part
+  Acme Foo (com.acme.foo)  28.7 kB  last opened DATE
+      bundle        bundle        4.1 kB  $SYS/Applications/Acme Foo.app
+      support       name          4.1 kB  $HOME/Library/Application Support/Acme Foo
+      support       id            4.1 kB  $HOME/Library/Application Support/com.acme.foo
+      caches        id            4.1 kB  $HOME/Library/Caches/com.acme.foo
+      system        id            4.1 kB  $SYS/Library/Application Support/com.acme.foo  never-auto: asked about one at a time; a support folder for all users; needs an administrator
+      system        id            4.1 kB  $SYS/Library/LaunchDaemons/com.acme.foo.plist  never-auto: asked about one at a time; a launch daemon; needs an administrator
+      system        id            4.1 kB  $SYS/Library/PrivilegedHelperTools/com.acme.foo  never-auto: asked about one at a time; a privileged helper tool; needs an administrator
+
+Leftovers of removed apps [leftovers]: 5 items, 20.5 kB (selected: 0 items, 0 B)
+  rules: apps.leftover
+  [ ]     4.1 kB  last used DATE  review  $HOME/Library/Application Scripts/com.gone.old.app  name: com.gone.old.app  app: com.gone.old.app
+  [ ]     4.1 kB  last used DATE  review  $HOME/Library/Application Support/com.gone.old.app  name: com.gone.old.app  app: com.gone.old.app
+  [-]     4.1 kB  last used DATE  never-auto  $SYS/Library/Application Support/com.gone.old.app  name: com.gone.old.app  app: com.gone.old.app  never-auto: asked about one at a time; a support folder for all users; needs an administrator
+  [-]     4.1 kB  last used DATE  never-auto  $SYS/Library/LaunchDaemons/com.gone.old.app.plist  name: com.gone.old.app  app: com.gone.old.app  never-auto: asked about one at a time; a launch daemon; needs an administrator
+  [-]     4.1 kB  last used DATE  never-auto  $SYS/Library/PrivilegedHelperTools/com.gone.old.app  name: com.gone.old.app  app: com.gone.old.app  never-auto: asked about one at a time; a privileged helper tool; needs an administrator
+
+To remove what needs an administrator
+  Each command checks again whether the program still runs.
+  $SYS/Library/Application Support/com.acme.foo  goes after the app is uninstalled
+  $SYS/Library/Application Support/com.gone.old.app
+    sudo preen root remove-system-file com.gone.old.app '$SYS/Library/Application Support/com.gone.old.app'
+  $SYS/Library/LaunchDaemons/com.acme.foo.plist  goes after the app is uninstalled
+  $SYS/Library/LaunchDaemons/com.gone.old.app.plist
+    sudo preen root stop-daemon com.gone.old.app com.gone.old.app
+    sudo preen root remove-system-file com.gone.old.app $SYS/Library/LaunchDaemons/com.gone.old.app.plist
+  $SYS/Library/PrivilegedHelperTools/com.acme.foo  goes after the app is uninstalled
+  $SYS/Library/PrivilegedHelperTools/com.gone.old.app
+    sudo preen root remove-system-file com.gone.old.app $SYS/Library/PrivilegedHelperTools/com.gone.old.app
+
+Free space: 100.0 GB, 120.0 GB including purgeable
