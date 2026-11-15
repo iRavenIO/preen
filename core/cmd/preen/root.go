@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,7 +26,9 @@ func newRootCmd(a *app) *cobra.Command {
 			"the user that ran sudo. " + rootNothingDeleted + "\n\n" +
 			"  sudo preen root free                          empty the file cache (the same as sudo preen memory free)\n" +
 			"  sudo preen root remove-system-file ID PATH    move one file an app left under /Library to your Trash\n" +
-			"  sudo preen root stop-daemon ID LABEL          stop one launch daemon of an app\n\n" +
+			"  sudo preen root stop-daemon ID LABEL          stop one launch daemon of an app\n" +
+			"  sudo preen root disable-daemon LABEL          keep one launch daemon off, also after a restart\n" +
+			"  sudo preen root enable-daemon LABEL           switch that daemon on again and load it\n\n" +
 			"Each has --dry-run: it makes every check, says what it would do, and changes nothing. A dry run\n" +
 			"needs no root.",
 		Args: noArgs,
@@ -34,7 +37,7 @@ func newRootCmd(a *app) *cobra.Command {
 			return &exitCode{exitUsage, nil}
 		},
 	}
-	cmd.AddCommand(a.newRootFreeCmd(), a.newRootRemoveCmd(), a.newRootStopCmd())
+	cmd.AddCommand(a.newRootFreeCmd(), a.newRootRemoveCmd(), a.newRootStopCmd(), a.newRootDisableCmd(), a.newRootEnableCmd())
 	return cmd
 }
 
@@ -102,6 +105,11 @@ func (a *app) printRootResult(res rootengine.Result, what string) error {
 				fmt.Fprintf(w, "The launch daemon %s was stopped.\n", res.Label)
 			} else {
 				fmt.Fprintf(w, "The launch daemon %s is not loaded, so there was nothing to stop.\n", res.Label)
+			}
+		case rootengine.ActionDisableDaemon, rootengine.ActionEnableDaemon:
+			fmt.Fprintf(w, "The launch daemon %s: %s.\n", res.Label, res.Detail)
+			if res.Enabled != "" || res.Loaded != "" {
+				fmt.Fprintf(w, "Read from launchd afterwards: switched %s, loaded %s.\n", res.Enabled, res.Loaded)
 			}
 		default:
 			fmt.Fprintf(w, "%s was moved to your Trash: %s\n", res.Path, res.TrashedTo)
@@ -226,6 +234,62 @@ func (a *app) newRootStopCmd() *cobra.Command {
 				return err
 			}
 			perr := a.printRootResult(res, "stopping "+visible(args[1]))
+			a.printRootEnd(path)
+			return perr
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "make every check and say what would happen; change nothing")
+	return cmd
+}
+
+func (a *app) newRootDisableCmd() *cobra.Command {
+	return a.newRootSwitchCmd("disable-daemon", "Keep one launch daemon off, also after a restart (needs root)",
+		"Switch the launch daemon LABEL off with launchctl disable system/LABEL, then stop it with launchctl bootout\n"+
+			"system/LABEL when it is loaded from its plist. Disable keeps the daemon off after a restart until you run\n"+
+			"Enable. The plist must be /Library/LaunchDaemons/LABEL.plist, owned by root and closed to the group and to\n"+
+			"others, in a folder that only root can write, with the Label LABEL. Preen refuses Apple's daemons, its own,\n"+
+			"those of protected apps (password managers, VPNs, security tools), and those whose program is in a folder\n"+
+			"of macOS (an interpreter such as sh or python is judged by its script). It also refuses a daemon whose\n"+
+			"program or script it cannot find out, such as sh -c with a command line, and one that carries this\n"+
+			"session, the engine or a program above it. It builds the list of installed\n"+
+			"apps itself, and refuses when that list is not complete. Nothing is removed. Run it as sudo preen root\n"+
+			"disable-daemon LABEL. With --dry-run it makes every check and changes nothing; it needs no root.",
+		"disabling", rootengine.DisableDaemon)
+}
+
+func (a *app) newRootEnableCmd() *cobra.Command {
+	return a.newRootSwitchCmd("enable-daemon", "Switch a disabled launch daemon on again (needs root)",
+		"Take the override of Disable away with launchctl enable system/LABEL, then load the plist with launchctl\n"+
+			"bootstrap system /Library/LaunchDaemons/LABEL.plist when the daemon is not loaded. The checks are those of\n"+
+			"disable-daemon. Run it as sudo preen root enable-daemon LABEL. With --dry-run it makes every check and\n"+
+			"changes nothing; it needs no root. It also refuses a program that another user could replace: the program\n"+
+			"must be owned by root and closed to the group and to others, and so must its folder.",
+		"enabling", rootengine.EnableDaemon)
+}
+
+// newRootSwitchCmd is the command of disable-daemon and of enable-daemon: one
+// label, the checks of the root engine, and the state read again.
+func (a *app) newRootSwitchCmd(name, short, long, what string,
+	act func(ctx context.Context, log rootengine.Logger, label string, o rootengine.Options) (rootengine.Result, error)) *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   name + " LABEL",
+		Short: short,
+		Long:  long,
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !dry && !a.isRoot() {
+				return needsSudo(cmd, "preen root "+name+" "+shellWord(args[0]))
+			}
+			log, path, err := rootStart(dry)
+			if err != nil {
+				return err
+			}
+			res, err := act(a.context(), log, args[0], rootengine.Options{DryRun: dry})
+			if err := rootErr(err, res); err != nil {
+				return err
+			}
+			perr := a.printRootResult(res, what+" "+visible(args[0]))
 			a.printRootEnd(path)
 			return perr
 		},

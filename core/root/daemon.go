@@ -27,7 +27,7 @@ func bootoutArgs(label string) ([]string, error) {
 	if err := validLabel(label); err != nil {
 		return nil, err
 	}
-	return []string{"bootout", systemDomain + label}, nil
+	return []string{verbBootout, systemDomain + label}, nil
 }
 
 // printArgs is the argument list of the question whether a service is loaded.
@@ -35,7 +35,132 @@ func printArgs(label string) ([]string, error) {
 	if err := validLabel(label); err != nil {
 		return nil, err
 	}
-	return []string{"print", systemDomain + label}, nil
+	return []string{verbPrint, systemDomain + label}, nil
+}
+
+// The verbs of launchctl that the root engine uses, and the system domain by
+// its bare name. They are named in this file and nowhere else.
+const (
+	verbBootout       = "bootout"
+	verbPrint         = "print"
+	verbDisable       = "disable"
+	verbEnable        = "enable"
+	verbBootstrap     = "bootstrap"
+	verbPrintDisabled = "print-disabled"
+	domainSystem      = "system"
+)
+
+// daemonForm is one of the forms the switch actions run.
+type daemonForm int
+
+const (
+	formDisable daemonForm = iota
+	formEnable
+	formBootstrap
+	formPrintDisabled
+	formPrint
+)
+
+// caller says which action asks for a form. Each may run only its own forms.
+type caller int
+
+const (
+	callerStop caller = iota
+	callerDisable
+	callerEnable
+)
+
+// callerVerbs are the verbs each caller may run: its own changing forms and
+// the read forms.
+var callerVerbs = map[caller]map[string]bool{
+	callerStop:    {verbBootout: true, verbPrint: true},
+	callerDisable: {verbDisable: true, verbBootout: true, verbPrint: true, verbPrintDisabled: true},
+	callerEnable:  {verbEnable: true, verbBootstrap: true, verbPrint: true, verbPrintDisabled: true},
+}
+
+// disableArgs is the argument list that switches a daemon off for good, until
+// it is enabled again.
+func disableArgs(label string) ([]string, error) {
+	if err := validLabel(label); err != nil {
+		return nil, err
+	}
+	return []string{verbDisable, systemDomain + label}, nil
+}
+
+// enableArgs is the argument list that takes the override of disable away.
+func enableArgs(label string) ([]string, error) {
+	if err := validLabel(label); err != nil {
+		return nil, err
+	}
+	return []string{verbEnable, systemDomain + label}, nil
+}
+
+// bootstrapArgs is the argument list that loads the plist that is named after
+// the label, in the folder of the launch daemons, into the system domain.
+func bootstrapArgs(label string) ([]string, error) {
+	if err := validLabel(label); err != nil {
+		return nil, err
+	}
+	return []string{verbBootstrap, domainSystem, daemonFolder + "/" + label + ".plist"}, nil
+}
+
+// printDisabledArgs is the argument list of the question which services of the
+// system domain are switched off or on by an override. It names no label.
+func printDisabledArgs() []string { return []string{verbPrintDisabled, domainSystem} }
+
+// formArgs builds the argument list of one form of the switch actions.
+func formArgs(f daemonForm, label string) ([]string, error) {
+	switch f {
+	case formDisable:
+		return disableArgs(label)
+	case formEnable:
+		return enableArgs(label)
+	case formBootstrap:
+		return bootstrapArgs(label)
+	case formPrintDisabled:
+		return printDisabledArgs(), nil
+	case formPrint:
+		return printArgs(label)
+	}
+	return nil, errors.New("root: unknown launchctl form")
+}
+
+// vetArgs says whether args is exactly one of the forms the root engine runs:
+// bootout and print of one service of the system domain, disable and enable of
+// one service, bootstrap of the plist named after a label, and print-disabled
+// of the system domain, and only a form of the verbs the caller may run. The
+// runner asks it right before it starts launchctl, so no other argument list
+// can run whatever the caller built.
+func vetArgs(c caller, args []string) error {
+	if len(args) == 0 || !callerVerbs[c][args[0]] {
+		return errors.New("root: this form is not one that the action may run")
+	}
+	bad := errors.New("root: this argument list is not one of the forms the root engine runs")
+	label := func(domain string) (string, bool) {
+		l, ok := strings.CutPrefix(domain, systemDomain)
+		return l, ok && validLabel(l) == nil
+	}
+	switch len(args) {
+	case 2:
+		switch args[0] {
+		case verbBootout, verbPrint, verbDisable, verbEnable:
+			if _, ok := label(args[1]); ok {
+				return nil
+			}
+		case verbPrintDisabled:
+			if args[1] == domainSystem {
+				return nil
+			}
+		}
+	case 3:
+		if args[0] == verbBootstrap && args[1] == domainSystem {
+			if l, ok := strings.CutSuffix(strings.TrimPrefix(args[2], daemonFolder+"/"), ".plist"); ok &&
+				strings.HasPrefix(args[2], daemonFolder+"/") && validLabel(l) == nil {
+				return nil
+			}
+		}
+	}
+	return bad
 }
 
 // parsePrintPath finds the path of the plist a service was loaded from in the
@@ -46,10 +171,15 @@ func parsePrintPath(text string) (string, bool) { return launchd.ParsePrintPath(
 // plist. It returns loaded false when the service is not loaded, and a problem
 // when it cannot be told or the service was loaded from somewhere else.
 func loadedFromPlist(ctx context.Context, t *target) (bool, *problem) {
+	return loadedFor(ctx, callerStop, t)
+}
+
+// loadedFor is loadedFromPlist asked for by the action c.
+func loadedFor(ctx context.Context, c caller, t *target) (bool, *problem) {
 	if err := validLabel(t.label); err != nil {
 		return false, problemf(ReasonLabel, "%v", err)
 	}
-	loaded, path, err := launchctlLoaded(ctx, t.label)
+	loaded, path, err := launchctlLoaded(ctx, c, t.label)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return false, problemf(ReasonCancelled, "the caller stopped waiting")
@@ -146,7 +276,7 @@ func (r *run) stop(ctx context.Context, t *target) (Result, error) {
 	if _, err := bootoutArgs(t.label); err != nil {
 		return r.refuse(ReasonLabel, err.Error())
 	}
-	exit, tail, err := launchctlBootout(ctx, t.label)
+	exit, tail, err := launchctlBootout(ctx, callerStop, t.label)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return r.fail(ReasonCancelled, "the caller stopped waiting")

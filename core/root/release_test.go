@@ -3,6 +3,7 @@
 package root
 
 import (
+	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -24,7 +25,16 @@ const (
 	launchctlFile = "launchctl_release.go"
 	daemonFile    = "daemon.go"
 	handleFile    = "handle.go"
+	runnerFile    = "runner.go"
 )
+
+// launchctlWords are the verbs of launchctl that the root engine uses and the
+// name of the system domain. No string of a release file is one, except in the
+// one file that builds argument lists.
+var launchctlWords = map[string]bool{
+	"bootout": true, "print": true, "disable": true, "enable": true, "bootstrap": true,
+	"print-disabled": true, "system": true,
+}
 
 const unixPkg = "golang.org/x/sys/unix"
 
@@ -116,7 +126,22 @@ var allowedImports = map[string]bool{
 	"gitlab.com/koushamad/preen/core/progpath":  true,
 	"gitlab.com/koushamad/preen/core/procs":     true,
 	"gitlab.com/koushamad/preen/core/records":   true,
+	"gitlab.com/koushamad/preen/core/startup":   true,
 }
+
+const startupPkg = "gitlab.com/koushamad/preen/core/startup"
+
+// allowedStartup are the only names of package startup the root engine may
+// use: the pure rules of the list and the words of its locks. The functions of
+// package startup that change anything, or list, are not among them.
+var allowedStartup = map[string]bool{
+	"ParseDaemonKeys": true, "ParseDisabledOverrides": true, "SystemProgram": true, "JudgeDaemon": true,
+	"DaemonFacts": true, "DaemonJudgement": true, "WalkAncestors": true, "ParseDaemonRun": true,
+	"ReasonApple": true, "ReasonPreen": true, "ReasonProtected": true, "ReasonIndexUnsure": true,
+}
+
+// bannedStartup are named, so that the message says why.
+var bannedStartup = map[string]bool{"Remove": true, "Disable": true, "Enable": true, "Take": true}
 
 func importLocal(imp *ast.ImportSpec) (local, path string) {
 	p, _ := strconv.Unquote(imp.Path.Value)
@@ -177,6 +202,14 @@ func problems(name string, src []byte) []string {
 			if !ok {
 				break
 			}
+			if imports[id.Name] == startupPkg {
+				switch {
+				case bannedStartup[x.Sel.Name]:
+					out = append(out, "uses startup."+x.Sel.Name+", which changes things")
+				case !allowedStartup[x.Sel.Name]:
+					out = append(out, "uses startup."+x.Sel.Name+", which is not on the list")
+				}
+			}
 			if imports[id.Name] == unixPkg && bannedFlags[x.Sel.Name] {
 				out = append(out, "uses the flag "+x.Sel.Name)
 			}
@@ -223,6 +256,9 @@ func problems(name string, src []byte) []string {
 			v, _ := strconv.Unquote(x.Value)
 			if strings.Contains(v, "/launchctl") && name != daemonFile && name != launchctlFile {
 				out = append(out, fmt.Sprintf("string %q names launchctl outside %s", v, daemonFile))
+			}
+			if name != daemonFile && launchctlWords[strings.ToLower(v)] {
+				out = append(out, fmt.Sprintf("string %q is a word of launchctl outside %s", v, daemonFile))
 			}
 			if name != launchctlFile && strings.Contains(v, "PATH=") {
 				out = append(out, "sets an environment outside "+launchctlFile)
@@ -337,7 +373,7 @@ func TestReleaseHooksDoNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"beforeMove": true, "afterEntryStat": true, "afterEntryOpen": true, "afterItemMoved": true}
+	want := map[string]bool{"beforeMove": true, "afterEntryStat": true, "afterEntryOpen": true, "afterItemMoved": true, "beforeLoad": true}
 	for _, d := range f.Decls {
 		fd, ok := d.(*ast.FuncDecl)
 		if !ok || !want[fd.Name.Name] {
@@ -506,5 +542,279 @@ func TestLaunchctlFileUsesTheCheckedArguments(t *testing.T) {
 	}
 	if n := strings.Count(src, "launchctlRun("); n != 3 { // the definition and the two callers
 		t.Errorf("%s: launchctlRun is used %d times, want 3", launchctlFile, n)
+	}
+}
+
+// The seam of a release build gives the user a launch daemon's plist must belong
+// to as root, and no other.
+// rootSeams are the seams that say which user a file or folder must belong to.
+var rootSeams = map[string]bool{"plistOwner": true, "folderOwner": true, "programOwner": true}
+
+func TestReleasePlistOwnerIsRoot(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), seamFile, sources(t)[seamFile], 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || !rootSeams[fd.Name.Name] {
+			continue
+		}
+		found++
+		if fd.Body == nil || len(fd.Body.List) != 1 {
+			t.Fatal(fd.Name.Name + " does more than answer")
+		}
+		ret, ok := fd.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			t.Fatal(fd.Name.Name + " does not return one value")
+		}
+		if lit, ok := ret.Results[0].(*ast.BasicLit); !ok || lit.Value != "0" {
+			t.Error(fd.Name.Name + " does not answer 0 (root)")
+		}
+	}
+	if found != len(rootSeams) {
+		t.Errorf("%d of the %d owner seams are in %s", found, len(rootSeams), seamFile)
+	}
+}
+
+// recorder is a stand-in for the step that starts launchctl. It records the
+// lists it is given and starts nothing.
+type recorder struct{ got [][]string }
+
+func (r *recorder) start(_ context.Context, args []string) (runOutput, error) {
+	r.got = append(r.got, append([]string(nil), args...))
+	return runOutput{Stdout: "ran"}, nil
+}
+
+const lab = "com.example.daemon"
+
+// The runner hands the program step a list that passed the check, once, and a
+// list that did not pass never reaches it. Nothing here starts launchctl: the
+// step is a recorder.
+// Mutation caught: the check made inert (vetArgs always nil), or moved after the
+// step, or loosened so that another verb, another domain or another plist
+// passes.
+func TestTheRunnerChecksBeforeItStarts(t *testing.T) {
+	all := [][]string{
+		{"bootout", "system/" + lab}, {"print", "system/" + lab}, {"disable", "system/" + lab},
+		{"enable", "system/" + lab}, {"bootstrap", "system", "/Library/LaunchDaemons/" + lab + ".plist"},
+		{"print-disabled", "system"},
+	}
+	for _, a := range all {
+		r := &recorder{}
+		if _, err := runVetted(context.Background(), callerEnable|callerDisable|callerStop, a, r.start); err == nil && len(r.got) != 0 {
+			t.Errorf("an unknown caller ran %v", a)
+		}
+	}
+	// Each caller runs its own forms and the reads, and no other form reaches
+	// the step that starts the program.
+	own := map[caller][]string{
+		callerStop:    {"bootout", "print"},
+		callerDisable: {"disable", "bootout", "print", "print-disabled"},
+		callerEnable:  {"enable", "bootstrap", "print", "print-disabled"},
+	}
+	for c, verbs := range own {
+		for _, a := range all {
+			r := &recorder{}
+			_, err := runVetted(context.Background(), c, a, r.start)
+			want := false
+			for _, v := range verbs {
+				want = want || v == a[0]
+			}
+			if want && (err != nil || len(r.got) != 1 || strings.Join(r.got[0], " ") != strings.Join(a, " ")) {
+				t.Errorf("caller %d, %v: %v %v", c, a, r.got, err)
+			}
+			if !want && (err == nil || len(r.got) != 0) {
+				t.Errorf("caller %d ran %v: %v %v", c, a, r.got, err)
+			}
+		}
+	}
+	bad := [][]string{
+		nil, {"help"}, {"list"}, {"print"}, {"print", "system"}, {"print-disabled"}, {"print-disabled", "system/" + lab},
+		{"print-disabled", "gui/501"}, {"disable", "gui/501/" + lab}, {"enable", "gui/501/" + lab}, {"disable", "system"},
+		{"disable", "system/"}, {"disable", "system/a.b"}, {"disable", "system/" + lab, "extra"}, {"bootout", "gui/501/" + lab},
+		{"bootout", "system"}, {"kickstart", "system/" + lab}, {"kill", "9", "system/" + lab}, {"load", "/Library/LaunchDaemons/" + lab + ".plist"},
+		{"unload", "/Library/LaunchDaemons/" + lab + ".plist"}, {"remove", lab}, {"bootstrap", "gui/501", "/Library/LaunchDaemons/" + lab + ".plist"},
+		{"bootstrap", "system"}, {"bootstrap", "system", "/tmp/" + lab + ".plist"},
+		{"bootstrap", "system", "/Library/LaunchAgents/" + lab + ".plist"},
+		{"bootstrap", "system", "/Library/LaunchDaemons/../../tmp/" + lab + ".plist"},
+		{"bootstrap", "system", "/Library/LaunchDaemons/sub/" + lab + ".plist"},
+		{"bootstrap", "system", "/Library/LaunchDaemons/" + lab},
+		{"bootstrap", "system", "/Library/LaunchDaemons/.plist"},
+		{"bootstrap", "system", "/Library/LaunchDaemons/a b.c.d.plist"},
+		{"bootstrap", "system", "/Library/LaunchDaemons/" + lab + ".plist", "extra"},
+		{"disable", "system/a b.c.d"}, {"disable", "system/" + lab + "\n"},
+	}
+	for _, a := range bad {
+		r := &recorder{}
+		if _, err := runVetted(context.Background(), callerDisable, a, r.start); err == nil || len(r.got) != 0 {
+			t.Errorf("%q: err %v, the step was called with %v", a, err, r.got)
+		}
+	}
+}
+
+// runForm builds each form from the label alone and hands it to the step, and a
+// label that fails the rule never reaches it.
+// Mutation caught: a form built with another verb or domain; a form that skips
+// the label rule.
+func TestEachFormIsBuiltFromTheLabelAlone(t *testing.T) {
+	want := map[daemonForm]string{
+		formDisable:       "disable system/" + lab,
+		formEnable:        "enable system/" + lab,
+		formBootstrap:     "bootstrap system /Library/LaunchDaemons/" + lab + ".plist",
+		formPrintDisabled: "print-disabled system",
+	}
+	callers := map[daemonForm]caller{formDisable: callerDisable, formEnable: callerEnable, formBootstrap: callerEnable, formPrintDisabled: callerDisable}
+	for f, line := range want {
+		r := &recorder{}
+		if _, err := runForm(context.Background(), callers[f], f, lab, r.start); err != nil || len(r.got) != 1 || strings.Join(r.got[0], " ") != line {
+			t.Errorf("form %d: %v %v, want %q", f, r.got, err, line)
+		}
+	}
+	for _, f := range []daemonForm{formDisable, formEnable, formBootstrap} {
+		for _, l := range []string{"", "a.b", "com.x.y/../z", "com.x.y z", "system/com.x.y", "../com.x.y"} {
+			r := &recorder{}
+			if _, err := runForm(context.Background(), callers[f], f, l, r.start); err == nil || len(r.got) != 0 {
+				t.Errorf("form %d with %q: %v %v", f, l, r.got, err)
+			}
+		}
+	}
+	r := &recorder{}
+	if _, err := runForm(context.Background(), callerDisable, daemonForm(99), lab, r.start); err == nil || len(r.got) != 0 {
+		t.Error("an unknown form was run")
+	}
+}
+
+// The check stands before the step that starts the program, in the runner, and
+// the release file starts launchctl only through the runner.
+// Mutation caught: vetArgs called after start, or dropped; a second place that
+// calls startLaunchctl.
+func TestTheCheckStandsBeforeTheStart(t *testing.T) {
+	src := sources(t)
+	body := string(src[runnerFile])
+	i := strings.Index(body, "func runVetted(")
+	if i < 0 {
+		t.Fatal("runVetted is missing")
+	}
+	body = body[i:]
+	v, st := strings.Index(body, "vetArgs(c, args)"), strings.Index(body, "start(ctx")
+	if v < 0 || st < 0 || v > st {
+		t.Error("runVetted does not check with vetArgs before it starts the program")
+	}
+	if strings.Contains(string(src[runnerFile]), "core/owner") {
+		t.Error("the runner imports owner")
+	}
+	rel := string(src[launchctlFile])
+	for _, want := range []string{"return runVetted(ctx, c, args, startLaunchctl)", "return runForm(ctx, c, f, label, startLaunchctl)"} {
+		if strings.Count(rel, want) != 1 {
+			t.Errorf("%s: %q is not there exactly once", launchctlFile, want)
+		}
+	}
+	n := 0
+	for _, line := range strings.Split(rel, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "//") {
+			n += strings.Count(line, "startLaunchctl")
+		}
+	}
+	if n != 3 { // two uses and the definition
+		t.Errorf("%s: startLaunchctl is named %d times outside comments, want 3", launchctlFile, n)
+	}
+	for name, s := range src {
+		if name == launchctlFile || strings.HasPrefix(string(s), "//go:build preentest\n") {
+			continue
+		}
+		if strings.Contains(string(s), "startLaunchctl") || strings.Contains(string(s), "launchctlRun(") || strings.Contains(string(s), "owner.Run") {
+			t.Errorf("%s starts or names the program step", name)
+		}
+	}
+}
+
+// Only the file that builds argument lists names a verb of launchctl or the
+// system domain.
+// Mutation caught: a verb or the domain written as a string in another file.
+func TestOnlyTheArgumentFileNamesTheVerbs(t *testing.T) {
+	for _, w := range []string{"disable", "enable", "bootstrap", "bootout", "print", "print-disabled", "system", "System"} {
+		src := []byte(`package p; var v = "` + w + `"`)
+		if len(problems("switch.go", src)) == 0 || len(problems(launchctlFile, src)) == 0 || len(problems(seamFile, src)) == 0 {
+			t.Errorf("%q is not seen outside %s", w, daemonFile)
+		}
+		if p := problems(daemonFile, src); len(p) != 0 {
+			t.Errorf("%q in %s: %v", w, daemonFile, p)
+		}
+	}
+	if p := problems("switch.go", []byte(`package p; var v = "system-root"`)); len(p) != 0 {
+		t.Errorf("an unrelated word is reported: %v", p)
+	}
+}
+
+// The guard lets root use only the listed names of package startup, and names
+// each of the four that change things; trash, the file writers of fsx and owner
+// outside the one runner file are refused too.
+// Mutation caught: the list is dropped, or a name is added to it that changes
+// things.
+func TestGuardLimitsWhatRootUsesOfStartup(t *testing.T) {
+	const imp = `import "gitlab.com/koushamad/preen/core/startup"; `
+	for _, name := range []string{"Remove", "Disable", "Enable", "Take"} {
+		if got := problems("switch.go", []byte(`package p; `+imp+`var _ = startup.`+name)); !strings.Contains(strings.Join(got, "\n"), "which changes things") {
+			t.Errorf("startup.%s is not seen: %v", name, got)
+		}
+	}
+	for _, name := range []string{"Snapshot", "Result", "Logger", "ErrLog", "SetKeepClockForTest", "Row"} {
+		if got := problems("switch.go", []byte(`package p; `+imp+`var _ = startup.`+name)); !strings.Contains(strings.Join(got, "\n"), "not on the list") {
+			t.Errorf("startup.%s is not seen: %v", name, got)
+		}
+	}
+	for name := range allowedStartup {
+		if got := problems("switch.go", []byte(`package p; `+imp+`var _ = startup.`+name)); len(got) != 0 {
+			t.Errorf("startup.%s is refused: %v", name, got)
+		}
+	}
+	if got := problems("switch.go", []byte(`package p; import st "gitlab.com/koushamad/preen/core/startup"; var _ = st.Remove`)); len(got) == 0 {
+		t.Error("an alias hides startup.Remove")
+	}
+	for name, src := range map[string]string{
+		"trash":                `package p; import "gitlab.com/koushamad/preen/core/trash"; var _ = trash.Default`,
+		"fsx":                  `package p; import "gitlab.com/koushamad/preen/core/fsx"; var _ = fsx.Open`,
+		"owner":                `package p; import "gitlab.com/koushamad/preen/core/owner"; var _ = owner.Run`,
+		"an import not listed": `package p; import "gitlab.com/koushamad/preen/core/executor"; var _ = 1`,
+	} {
+		if len(problems("switch.go", []byte(src))) == 0 {
+			t.Errorf("%s is not seen", name)
+		}
+	}
+	if p := problems(launchctlFile, []byte(`package p; import "gitlab.com/koushamad/preen/core/owner"; var _ = owner.Run`)); len(p) != 0 {
+		t.Errorf("the runner file is refused: %v", p)
+	}
+	// What the root files really use is on the list.
+	for name, s := range sources(t) {
+		if strings.HasPrefix(string(s), "//go:build preentest\n") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, s, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if x, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := x.X.(*ast.Ident); ok && id.Name == "startup" && !allowedStartup[x.Sel.Name] {
+					t.Errorf("%s uses startup.%s", name, x.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+}
+
+// Every name on the list is used, so that the list does not grow beyond need.
+func TestEveryAllowedStartupNameIsUsed(t *testing.T) {
+	var all strings.Builder
+	for _, s := range sources(t) {
+		all.Write(s)
+	}
+	for name := range allowedStartup {
+		if !strings.Contains(all.String(), "startup."+name) {
+			t.Errorf("startup.%s is on the list and not used", name)
+		}
 	}
 }

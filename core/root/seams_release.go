@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -79,10 +80,54 @@ func afterEntryOpen(string) {}
 func afterItemMoved(string) {}
 
 // The two launchctl questions are answered by launchctl_release.go.
-func launchctlBootout(ctx context.Context, label string) (exit int, tail string, err error) {
-	return runBootout(ctx, label)
+func launchctlBootout(ctx context.Context, c caller, label string) (exit int, tail string, err error) {
+	return runBootout(ctx, c, label)
 }
 
-func launchctlLoaded(ctx context.Context, label string) (bool, string, error) {
-	return runLoaded(ctx, label)
+func launchctlLoaded(ctx context.Context, c caller, label string) (bool, string, error) {
+	return runLoaded(ctx, c, label)
+}
+
+// launchctlForm runs one form of the switch actions: disable, enable, bootstrap
+// or the read of the overrides of the system domain.
+func launchctlForm(ctx context.Context, c caller, f daemonForm, label string) (runOutput, error) {
+	return runSwitchForm(ctx, c, f, label)
+}
+
+// beforeLoad is called right before the plist of an enabled daemon is looked at
+// again for the last time before it is loaded. It does nothing.
+func beforeLoad() {}
+
+// plistOwner is the user a launch daemon's plist must belong to: root.
+func plistOwner() uint32 { return 0 }
+
+// folderOwner and programOwner are the users the folders of the launch daemons
+// and the program of a daemon must belong to: root.
+func folderOwner(string) uint32 { return 0 }
+
+func programOwner(string) uint32 { return 0 }
+
+// selfPID is the engine's own process id, and parentPID gives the parent of
+// any process, whoever owns it.
+func selfPID() int { return os.Getpid() }
+
+func parentPID(pid int) (int, error) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0, err
+	}
+	return int(kp.Eproc.Ppid), nil
+}
+
+// selfExe is the path of the engine's own executable with its links followed,
+// "" when it cannot be told.
+func selfExe() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = r
+	}
+	return filepath.Clean(exe)
 }

@@ -1,8 +1,9 @@
 // Package root is the engine's mode for work that needs an administrator. It
 // does something only when the engine runs as root, and only one of a fixed
 // list of typed actions: free (empty the file cache), remove-system-file
-// (move one file or folder an app left under /Library to the person's Trash)
-// and stop-daemon (stop one launch daemon). No action takes a command or a
+// (move one file or folder an app left under /Library to the person's Trash),
+// stop-daemon (stop one launch daemon), and disable-daemon and enable-daemon
+// (keep one launch daemon off across restarts, or switch it on again). No action takes a command or a
 // free path, every argument is checked from scratch, and nothing is ever
 // deleted: an item is only renamed into the person's Trash.
 //
@@ -31,6 +32,8 @@ const (
 	ActionFree             = "free"
 	ActionRemoveSystemFile = "remove-system-file"
 	ActionStopDaemon       = "stop-daemon"
+	ActionDisableDaemon    = "disable-daemon"
+	ActionEnableDaemon     = "enable-daemon"
 )
 
 // States of a Result. StateWould comes only from a dry run and is never
@@ -78,6 +81,24 @@ const (
 	ReasonCancelled       = "cancelled"             // the caller stopped waiting
 	ReasonRunError        = "run-error"             // launchctl could not be run
 	ReasonSystemRoot      = "system-root"           // the system folders cannot be named
+
+	// The reasons of disable-daemon and enable-daemon, besides the ones above.
+	ReasonBadLabel              = "bad-label"        // not a label launchctl may be given
+	ReasonPreen                 = "preen"            // Preen's own label or program
+	ReasonProtected             = "protected"        // the daemon belongs to a protected app
+	ReasonNotRoot               = "not-root"         // the plist is not owned by root
+	ReasonWritable              = "writable"         // the plist can be written by the group or others
+	ReasonHardLinks             = "hard-links"       // the plist has more than one hard link
+	ReasonTooBig                = "too-big"          // the plist is larger than the cap
+	ReasonDaemonLoadedElsewhere = "loaded-elsewhere" // the daemon is loaded from another plist
+	ReasonDisableFailed         = "disable-failed"   // launchd did not take the override
+	ReasonEnableFailed          = "enable-failed"    // launchd did not take the override
+	ReasonLoadFailed            = "load-failed"      // the plist was not loaded
+	ReasonUnverified            = "unverified"       // the state could not be read after the forms
+	ReasonProgramUnknown        = "program-unknown"  // what the daemon runs cannot be judged
+	ReasonFolderNotSafe         = "folder-not-safe"  // a folder of the plist is not root's alone
+	ReasonThisSession           = "this-session"     // the daemon runs the engine or one of its ancestors
+	ReasonProgramNotSafe        = "program-not-safe" // the program can be replaced by another user
 )
 
 // ErrLog is wrapped by the error of an action when a line of the operations
@@ -140,6 +161,16 @@ type Result struct {
 	Free *memory.FreeResult
 	// Person is the user id the action was for, 0 when it was not known.
 	Person uint32
+	// Runs lists the forms of launchctl that were run, in order, with their
+	// exit status.
+	Runs []records.StartupRun
+	// Enabled and Loaded are the state of the daemon read again after the
+	// forms: on, off or unknown; yes, no or unknown. They are empty when it
+	// was not read.
+	Enabled string
+	Loaded  string
+	// App is the bundle id of the app the plist was tied to, "" for none.
+	App string
 }
 
 // OpenLog opens the engine's own operations log: the one in the home of the
@@ -214,9 +245,12 @@ func resolvePerson() (Person, string) {
 
 // run is one action in progress.
 type run struct {
-	log Logger
-	rec records.RootRecord
-	res Result
+	log  Logger
+	rec  records.RootRecord
+	res  Result
+	runs []records.StartupRun
+	// who is the action that asks for the forms of launchctl.
+	who caller
 }
 
 func newRun(log Logger, action, id, path, label string) *run {
@@ -232,6 +266,7 @@ func (r *run) line(state records.RootState) error {
 	rec.State = state
 	rec.Person = r.res.Person
 	rec.Reason, rec.Detail, rec.TrashedTo = r.res.Reason, r.res.Detail, r.res.TrashedTo
+	rec.Runs = append([]records.StartupRun(nil), r.runs...)
 	return r.log.AppendRoot(rec)
 }
 
@@ -240,6 +275,7 @@ func (r *run) line(state records.RootState) error {
 // ErrLog.
 func (r *run) end(state, reason, detail string) (Result, error) {
 	r.res.State, r.res.Reason, r.res.Detail = state, reason, detail
+	r.res.Runs = append([]records.StartupRun(nil), r.runs...)
 	if err := r.line(records.RootState(state)); err != nil {
 		note := "the operations log could not be written: " + err.Error()
 		if r.res.Detail != "" {
