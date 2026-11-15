@@ -234,7 +234,9 @@ Removal mechanics:
   skipped.
 - Immediately before removal each item is checked against what the scan saw: device, inode, file
   type and creation time. A mismatch rejects the item.
-- A failed move to the Trash ends the item as failed. It never falls back to delete.
+- A failed move to the Trash ends the item as failed. It never falls back to delete. A failed delete
+  in a permanent run (below) ends the item as failed too. It never falls back to the Trash and is
+  never tried twice.
 
 Windows that remain. macOS has no call that removes an open file by its handle, so three narrow
 races cannot be closed and are accepted:
@@ -263,7 +265,32 @@ Confirmation:
   the command line, or `confirmed: true` for that item in the plan request. The engine rejects a
   `never-auto` item without it. No selector, `--all` included, confirms anything.
 - `review` and `never-auto` items go to the Trash so they can be restored. Only `safe` items are
-  deleted directly, with the one exception of the Trash group (section 11).
+  deleted directly, with two exceptions: the Trash group (section 11), and the kinds that a run
+  chosen as "delete permanently" deletes (below).
+
+Delete permanently (design [2026-11-15-permanent-delete.md](2026-11-15-permanent-delete.md)). The
+Trash is the default. For one run the person may choose "Delete permanently": in the window next to
+the Dry run switch, on the command line with `--delete-permanently`. The choice is never stored and
+never remembered.
+
+- Only the kinds that one function, `plan.PermanentAllowed`, names are deleted: `review` items
+  whose catalogue entry carries `can_delete_permanently` (the Xcode module and documentation
+  caches, Maven, pnpm, CocoaPods, Playwright, old installers and disk images in Downloads), and in
+  the Applications module an app's bundle, its exact-matched parts and its leftovers. Every other
+  selected item of the same run still goes to the Trash, to its tool's command or to the Finder, as
+  before. Never deleted this way: `never-auto` items, items that hold documents, shared and
+  name-matched app parts, bundles that need the Finder or an administrator, system files, startup
+  plists, Xcode archives, Mail downloads and everything in the Files module.
+- Every check above holds, in the same order, and permanent delete adds checks. The delete goes
+  through the parent's handle, the same call the safe deletes use. A bundle is first walked read-only
+  to prove the person can remove every entry; a bundle that fails the walk is not deleted.
+- The plan fixes the choice and the way of each item. The `execute` request must state the same
+  choice, and for a real run the number of items to be deleted permanently, which the engine
+  compares with the plan. A mismatch refuses the run and spends the plan.
+- The yes names the apps, the count and the size, and says it cannot be undone and that the Trash
+  keeps no copy. On the command line the count is typed at a terminal and no flag stands for it.
+- Never as root. Before each real delete of this kind an `asked` line is written to the operations
+  log; a line with no outcome after it means the run stopped during that delete.
 
 Test root. The setting that points the engine at a fake home exists only in test builds. Release
 builds have no setting, environment variable or request that changes where paths resolve.
@@ -320,6 +347,14 @@ One JSON object per line on the child process's stdin and stdout.
 - `execute` carries a plan id and `dry_run`. A dry run performs every check and reports what would
   happen without removing anything. `dry_run` is required: an `execute` without it is refused, so a
   missing field never means a real run.
+- Delete permanently adds fields and no new version (all additive; an old app sends none of them
+  and gets today's events): `hello` lists the capability `delete-permanently`; `item` may carry
+  `can_delete_permanently`; `plan` and `execute` carry `removal` (`trash` when absent, or
+  `delete-permanently`); `execute` also carries `confirmed_permanent`; `plan_ready` carries the
+  removal, totals per action and totals per app; `result` carries the item's `action`; `run_done`
+  carries `deleted_permanently` and its bytes, a part of the deleted totals. New error codes:
+  `removal-mismatch`, `confirm-mismatch`, `permanent-as-root`. New skip reason: `not-removable`.
+  A permanent delete is reported as `deleted` with the action `delete-permanently`.
 - An `execute` ends with exactly one event: `error` when nothing was run (unknown, used or expired
   plan, engine busy, a failure before the first item), or `run_done` once any item was reported.
   A run that fails after items were reported ends with `run_done` carrying the totals so far and an
@@ -555,7 +590,7 @@ Part 4 (design [2026-11-14-part4-applications.md](2026-11-14-part4-applications.
 | Leftovers of deleted apps | A list of their own; matching and defaults not documented | Group `leftovers`, by id shape only, never preselected, none while the index is incomplete, never a launch agent | https://macpaw.com/support/cleanmymac/knowledgebase/my-tools ; https://cleanmymac.com/blog/remove-app-leftovers-mac |
 | System and Apple apps | Cannot be uninstalled; hidden by default; can be reset | Never offered for uninstall. Their parts are not offered either: they hold system data | https://macpaw.com/support/cleanmymac/knowledgebase/ignore-lists ; https://macpaw.com/support/cleanmymac-x/knowledgebase/uninstaller |
 | App is running | Not documented for uninstall | Every item of the app refused until it is quit | https://macpaw.com/support/cleanmymac/knowledgebase/safety-database (cache cleaning only) |
-| Trash or delete | Not documented | Always the Trash | none found |
+| Trash or delete | Not documented | The Trash by default. In a run chosen as "delete permanently", the kinds of the permanent-delete design are deleted; the rest still goes to the Trash (part 4 sections 6 and 9) | none found |
 | Administrator password | Asked once for a helper | Never asked in this part. Such apps are listed with `needs-admin` | https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-agent |
 | Unused | Six months | Six months; an unknown date is not unused | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
 | Password managers, VPNs | Not documented | `never-auto`, each confirmed alone | none found |
@@ -571,6 +606,16 @@ Part 6, Memory (design [2026-11-14-part6-memory.md](2026-11-14-part6-memory.md))
 | Quit | Per row; graceful or forced not documented | Graceful first; Force Quit separate and confirmed | https://macpaw.com/support/cleanmymac/knowledgebase/ram-intensive-apps ; https://developer.apple.com/forums/thread/768174 |
 | Free up | A button in the older version; a maintenance task on Intel only in version 5; what it does is not documented | Empties the file cache through the helper, with measured before and after and a note that it is temporary | https://macpaw.com/support/cleanmymac-x/knowledgebase/ram-monitoring ; https://macpaw.com/support/cleanmymac/knowledgebase/maintenance-tasks |
 | Automatic freeing | Not documented | None. Nothing is quit or purged without a click | none found |
+
+Delete permanently (design [2026-11-15-permanent-delete.md](2026-11-15-permanent-delete.md)):
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| Large and old files | Removal is permanent and bypasses the Trash | Trash, also in a permanent run. Preen safety rule wins | https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old |
+| Duplicates | Permanent; Photos items go to Recently Deleted | Trash in this version; later with a fresh hash of the kept copy | https://macpaw.com/support/cleanmymac/knowledgebase/duplicate-files |
+| Downloads | Permanent | Installers older than 30 days can be deleted permanently; the Files module's Downloads review stays Trash | https://macpaw.com/support/cleanmymac/knowledgebase/downloads |
+| Default and option | The older guide: removal skips the Trash by default, with an option to use the Trash | The other way round: Trash by default, permanent as a choice for one run, never remembered. Owner's ruling | https://dl.macpaw.com/manuals/CleanMyMacUserGuide.pdf |
+| Uninstaller | Removes the app and its related files; Trash or delete not documented | Owner's decision: in a permanent run the app's exact-matched parts, its leftovers and a bundle the person can remove alone are deleted; name matches, shared parts, parts holding documents and bundles that need the Finder go to the Trash | https://macpaw.com/how-to/uninstall-apps-on-mac |
 
 ## Appendix: feature list for later parts
 
