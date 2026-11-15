@@ -135,7 +135,7 @@ func takeWith(ctx context.Context, uid uint32, self selfInfo, ix appView, protec
 
 	rows := buildRows(input{
 		Items: items, Helpers: helpers, Records: records, LD: ld, Index: ix,
-		Protected: protected, ProgramState: programStateOf, Resolve: programResolve, Self: self, PreenID: apps.PreenID,
+		Protected: protected, ProgramState: programStateOf, Resolve: programResolve, FindHelper: findLoginHelper, Self: self, PreenID: apps.PreenID,
 	})
 	notes.IndexIncomplete = ix.Incomplete()
 	notes.StaleOverrides, notes.StaleKnown = staleOverrides(ld, rows, items)

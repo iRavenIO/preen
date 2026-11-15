@@ -1,0 +1,38 @@
+Startup items   8 listed
+
+Login items (0)
+  none
+
+Launch agents (7)
+  com.apple.thing
+      App: no app.  Program: /usr/local/bin/tool.
+      State: on, loaded, running (pid 901).  Can be changed by: you.
+      Locked (apple): It belongs to macOS or to Apple, so Preen does not change it.
+  com.dup.one
+      App: Dup (com.dup.app).  Program: $SYS/Applications/Dup.app/Contents/MacOS/Dup.
+      State: on, not loaded.  Can be changed by: you.
+  com.dup.two
+      App: Dup (com.dup.app).  Program: $SYS/Applications/Dup.app/Contents/MacOS/Dup.
+      State: on, not loaded.  Can be changed by: you.
+  com.example.alpha
+      App: no app.  Program: /usr/local/bin/tool.
+      State: on, loaded, running (pid 812).  Can be changed by: you.
+  com.example.beta
+      App: no app.  Program: /usr/local/bin/tool.
+      State: off, not loaded.  Can be changed by: you.
+  com.example.gamma
+      App: no app.  Program: /usr/local/bin/tool.
+      State: on, loaded, running (pid 900).  Can be changed by: you.
+  com.foo.helper
+      App: Foo (com.foo.app).  Program: $SYS/Applications/Foo.app/Contents/MacOS/Foo.
+      State: on, loaded, running (pid 700).  Can be changed by: you.
+
+Launch daemons (1)
+  com.example.daemon
+      App: no app.  Program: /usr/local/bin/tool.
+      State: on, not loaded.  Can be changed by: an administrator (sudo).
+
+Not listed
+  0 jobs of Apple's in /System/Library are macOS and are not listed.
+  0 launchd overrides belong to items that no longer exist. They do nothing and are not listed.
+  Open at Login entries are kept by macOS where only an administrator can read them, so they are not listed here. Open System Settings, General, Login Items to see and change them.

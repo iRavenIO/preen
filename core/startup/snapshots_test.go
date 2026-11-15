@@ -89,3 +89,28 @@ func TestKeepFindCopiesAndRefusesStrangers(t *testing.T) {
 		t.Errorf("%d kept", len(kept))
 	}
 }
+
+// The age of a snapshot is judged once, by Find, on the time it was taken: one
+// that is older than 15 minutes is never found, whatever time it was kept at,
+// so every caller gets the same answer.
+func TestFindJudgesTheAgeOnTheTimeTaken(t *testing.T) {
+	now := resetKept(t)
+	old := snapOf("old")
+	old.Taken = now.Add(-16 * time.Minute)
+	keep(old)
+	if _, ok := Find("old"); ok {
+		t.Error("a snapshot taken 16 minutes ago was found")
+	}
+	fresh := snapOf("fresh")
+	fresh.Taken = now.Add(-14 * time.Minute)
+	keep(fresh)
+	if _, ok := Find("fresh"); !ok {
+		t.Error("a snapshot taken 14 minutes ago was not found")
+	}
+	future := snapOf("future")
+	future.Taken = now.Add(time.Minute)
+	keep(future)
+	if _, ok := Find("future"); ok {
+		t.Error("a snapshot from the future was found")
+	}
+}

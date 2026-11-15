@@ -33,3 +33,7 @@ func isRoot() bool { return plan.RunsAsRoot() }
 // engineExe says which executable runs the engine. A release build asks the
 // system and nothing can change the answer.
 func engineExe() (string, error) { return realExe() }
+
+// startupVisible is false in a release build: the startup module is not
+// announced to the app, with no setting that changes it.
+func startupVisible() bool { return false }

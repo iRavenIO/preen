@@ -66,3 +66,15 @@ func TestReleaseRefusesAModuleThatIsNotReady(t *testing.T) {
 		t.Errorf("unknown module: %v", err)
 	}
 }
+
+// A release build does not announce the startup module, with no setting that
+// changes it.
+func TestReleaseHidesTheStartupModule(t *testing.T) {
+	if startupVisible() {
+		t.Fatal("a release build announces the startup module")
+	}
+	e := &Engine{}
+	if e.StartupVisible() {
+		t.Error("StartupVisible is true in a release build")
+	}
+}

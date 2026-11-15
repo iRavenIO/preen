@@ -1,0 +1,2 @@
+{"code":"hello-required","message":"the first request must be hello","request_id":"1","type":"error"}
+{"code":"hello-required","message":"the first request must be hello","request_id":"2","type":"error"}

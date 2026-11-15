@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -60,6 +61,10 @@ func newLogCmd(a *app) *cobra.Command {
 				}
 				if en.Root != nil {
 					printRoot(a.stdout, *en.Root)
+					continue
+				}
+				if en.Startup != nil {
+					printStartupLine(a.stdout, *en.Startup)
 					continue
 				}
 				r := en.Record
@@ -179,12 +184,96 @@ func printRoot(w io.Writer, r records.RootRecord) {
 	default:
 		what = string(r.State) + " " + what
 	}
+	what += rootSwitchWords(r) + launchctlForms(r.Runs)
 	fmt.Fprintln(w, logLine(r.Time, "root", what, r.Reason, r.Detail))
+}
+
+// rootSwitchWords says in plain words what disable-daemon and enable-daemon
+// did or were asked to do, as a note after the action's name. The other actions
+// have none.
+func rootSwitchWords(r records.RootRecord) string {
+	var verb, done string
+	switch r.Action {
+	case "disable-daemon":
+		verb, done = "to switch it off", "switched off"
+	case "enable-daemon":
+		verb, done = "to switch it on", "switched on"
+	default:
+		return ""
+	}
+	if r.State == records.RootAsked {
+		return " (asked " + verb + ")"
+	}
+	if r.State == records.RootDone {
+		return " (" + done + ")"
+	}
+	return " (" + verb + ")"
+}
+
+// launchctlForms lists the forms of launchctl an action ran, in order, each
+// with its exit status. It is empty when the action ran none. A form is the
+// verb and the label or the plist, never anything of the job's arguments.
+func launchctlForms(runs []records.StartupRun) string {
+	if len(runs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(runs))
+	for _, r := range runs {
+		parts = append(parts, fmt.Sprintf("launchctl %s (exit status %d)", visible(r.Form), r.Exit))
+	}
+	return ", ran " + strings.Join(parts, ", ")
+}
+
+// startupWords gives the two forms of an action on a startup item that a line
+// of the log uses: what was asked and what was done.
+func startupWords(action string) (ask, done string) {
+	switch action {
+	case "off":
+		return "switch off", "switched off"
+	case "on":
+		return "switch on", "switched on"
+	case "remove":
+		return "move to the Trash", "moved to the Trash"
+	}
+	return action, action + " done"
+}
+
+// printStartupLine shows the line of one action on a startup item: what was
+// asked, of which item, what came of it and the forms of launchctl that ran.
+// The arguments of the job are never in a line.
+func printStartupLine(w io.Writer, s records.StartupRecord) {
+	ask, done := startupWords(s.Action)
+	who := visible(s.Label)
+	if s.App != "" {
+		who += " (" + visible(s.App) + ")"
+	}
+	var what string
+	switch s.State {
+	case records.StartupAsked:
+		what = "asked to " + ask + " " + who
+	case records.StartupDone:
+		what = who + " was " + done
+		if s.TrashedTo != "" {
+			what += " (now " + visible(s.TrashedTo) + ")"
+		}
+	case records.StartupRefused:
+		what = "the request to " + ask + " " + who + " was refused"
+	case records.StartupFailed:
+		what = "the request to " + ask + " " + who + " failed"
+		if s.TrashedTo != "" {
+			what += " (the plist is " + visible(s.TrashedTo) + ")"
+		}
+	default:
+		what = string(s.State) + " " + ask + " " + who
+	}
+	what += launchctlForms(s.Runs)
+	fmt.Fprintln(w, logLine(s.Time, "startup", what, s.Reason, s.Detail))
 }
 
 // logLine is the time, the kind of line, what happened, and the reason and
 // detail when there are any.
 func logLine(t time.Time, kind, what, reason, detail string) string {
+	reason, detail = visible(reason), visible(detail)
 	line := fmt.Sprintf("%s  %-5s %s", t.Local().Format("2006-01-02 15:04:05"), kind, what)
 	switch {
 	case reason != "" && detail != "":

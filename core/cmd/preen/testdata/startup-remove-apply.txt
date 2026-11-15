@@ -1,0 +1,9 @@
+For com.example.gamma, Preen will:
+  1. launchctl bootout gui/UID/com.example.gamma (stops /usr/local/bin/tool)
+  2. move $HOME/Library/LaunchAgents/com.example.gamma.plist to your Trash
+  3. write no override
+com.example.gamma: the plist is in your Trash; Put Back in Finder restores it, and Enable then loads it; the job was stopped.
+Done, in order:
+  1. launchctl bootout gui/UID/com.example.gamma (exit status 0)
+The plist is in your Trash: $HOME/.Trash/com.example.gamma.plist
+Read from launchd afterwards: switched on, not loaded.

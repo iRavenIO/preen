@@ -21,6 +21,7 @@ import (
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/startup"
 )
 
 // fakeEngine lets a test decide what each call does.
@@ -35,6 +36,12 @@ type fakeEngine struct {
 	memSnap func(ctx context.Context) (*memory.Snapshot, error)
 	memQuit func(ctx context.Context, snapshot, row string, force bool) (memory.Result, error)
 	memFree func(ctx context.Context) (memory.FreeResult, error)
+
+	// The startup calls; a nil one answers that the engine has no startup.
+	// startVisible is what hello is told about the module.
+	startSnap    func(ctx context.Context) (*startup.Snapshot, error)
+	startChange  func(ctx context.Context, snapshot, row, action string, dry bool) (startup.Result, error)
+	startVisible bool
 
 	// freeBefore and freeAfter are what a real run reports as measured.
 	freeBefore, freeAfter *int64
@@ -89,6 +96,22 @@ func (f *fakeEngine) MemoryFree(ctx context.Context) (memory.FreeResult, error) 
 	}
 	return f.memFree(ctx)
 }
+
+func (f *fakeEngine) StartupSnapshot(ctx context.Context) (*startup.Snapshot, error) {
+	if f.startSnap == nil {
+		return nil, errors.New("no startup in this fake")
+	}
+	return f.startSnap(ctx)
+}
+
+func (f *fakeEngine) StartupChange(ctx context.Context, snapshot, row, action string, dry bool) (startup.Result, error) {
+	if f.startChange == nil {
+		return startup.Result{}, errors.New("no startup in this fake")
+	}
+	return f.startChange(ctx, snapshot, row, action, dry)
+}
+
+func (f *fakeEngine) StartupVisible() bool { return f.startVisible }
 
 // Catalogue is the built-in one, loaded with stub path checks so that no test
 // depends on a home folder.
