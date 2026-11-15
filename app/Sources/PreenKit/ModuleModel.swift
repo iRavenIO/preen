@@ -70,7 +70,7 @@ public final class ModuleModel {
     public func restart() async { await onRestart?() }
 
 
-    public internal(set) var items: [ItemBody] = []
+    public internal(set) var items: [ItemBody] = [] { didSet { derived.itemsChanged() } }
     /// The ticked item ids. In the mode of a module opened from the Overview, a
     /// storage module reads and writes the Overview's one selection.
     public internal(set) var selected: Set<String> {
@@ -107,6 +107,12 @@ public final class ModuleModel {
     /// The filter and sort of the app list, and the apps whose parts are shown.
     public var appFilter = AppFilter.all
     public var appSort = AppSort.size
+    /// The search text of the app list. It only narrows the list on screen:
+    /// what is ticked stays ticked. Kept here so it survives a dialog over the list.
+    public var appQuery = ""
+    /// The search text and the sort of a group's review, kept here for the same reason.
+    public var reviewQuery = ""
+    public var reviewSort = ReviewSort.size
     public var expandedApps: Set<String> = []
     /// What the apps of an interrupted run did, from the results so far.
     public private(set) var interruptedApps: [AppOutcome] = []
@@ -132,9 +138,9 @@ public final class ModuleModel {
     @ObservationIgnored var scanGroups: [GroupBody] = []
     @ObservationIgnored var generation = 0
     @ObservationIgnored private var currentCallID: String?
-    @ObservationIgnored private var cancelRequested = false
+    private var cancelRequested = false
     /// True once execute was sent for the current run.
-    @ObservationIgnored private var executeSent = false
+    private var executeSent = false
     /// The results of the current run so far.
     @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
     /// The plan of the applications module that waits for the person's word,
@@ -314,14 +320,41 @@ public final class ModuleModel {
     /// for its installed apps, which are chosen one app at a time, and its
     /// leftovers tick only the ones marked `review`.
     private func groupSelectable(_ groupID: String) -> [ItemBody] {
-        if items.contains(where: { $0.isAppItem }) {
+        if derived.hasAppItems(items) {
             if groupID == "installed-apps" { return [] }
             if groupID == "leftovers" { return items.filter { AppList.isLeftover($0) && $0.risk == "review" && canSelect($0) } }
         }
-        return items.filter { $0.group == groupID && canSelect($0) }
+        return items(inGroup: groupID).filter { canSelect($0) }
     }
 
-    public func items(inGroup groupID: String) -> [ItemBody] { items.filter { $0.group == groupID } }
+    public func items(inGroup groupID: String) -> [ItemBody] { derived.byGroup(items)[groupID] ?? [] }
+
+    /// The items of a group, filtered by the search and sorted: made once for
+    /// these inputs and these items, then kept until one of them changes.
+    public func arrangedItems(inGroup groupID: String, query: String, sort: ReviewSort) -> [ItemBody] {
+        let key = DerivedLists.ArrangeKey(group: groupID, query: query.trimmingCharacters(in: .whitespacesAndNewlines), sort: sort)
+        if let hit = derived.arranged[key] { return hit }
+        derived.arrangeRuns += 1
+        let out = ReviewList.arrange(items(inGroup: groupID), query: key.query, sort: sort)
+        if derived.arranged.count > 24 { derived.arranged.removeAll() }
+        derived.arranged[key] = out
+        return out
+    }
+
+    /// The group's items under the review's own search text and sort.
+    public func arrangedItems(inGroup groupID: String) -> [ItemBody] {
+        arrangedItems(inGroup: groupID, query: reviewQuery, sort: reviewSort)
+    }
+
+    /// How many times a list was really sorted, for tests. A redraw that
+    /// changes no input does not add to it.
+    public var arrangeRuns: Int { derived.arrangeRuns }
+
+    /// How many times the scan changed what the screen shows, for tests.
+    public var scanPublishes: Int { derived.scanPublishes }
+
+    @ObservationIgnored private let derived = DerivedLists()
+    var derivedLists: DerivedLists { derived }
 
     public var selectedItems: [ItemBody] { items.filter { selected.contains($0.id) } }
     public var selectedCount: Int { selectedItems.count }
@@ -338,7 +371,7 @@ public final class ModuleModel {
 
     public var groupRows: [GroupRow] {
         scanGroups.map { g in
-            let inGroup = items.filter { $0.group == g.id }
+            let inGroup = items(inGroup: g.id)
             let sel = inGroup.filter { selected.contains($0.id) }
             let state: GroupState = switch g.state {
             case "no-access": .noAccess
@@ -348,7 +381,7 @@ public final class ModuleModel {
             var row = GroupRow(id: g.id, title: groupTitle(g), size: g.size, itemCount: g.items,
                                selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
                                state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g))
-            row.tickable = !(g.id == "installed-apps" && items.contains { $0.isAppItem })
+            row.tickable = !(g.id == "installed-apps" && derived.hasAppItems(items))
             if !isApplications { row.statusLine = RiskText.tileLine(items: inGroup, selected: selected) ?? "" }
             return row
         }
@@ -413,7 +446,8 @@ public final class ModuleModel {
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
         pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
-        appFilter = .all; appSort = .size; expandedApps = []
+        appFilter = .all; appSort = .size; expandedApps = []; appQuery = ""; reviewQuery = ""; reviewSort = .size
+        derived.scanPublishes = 0
         lastEventAt = nil; scanLooksStalled = false
     }
 
@@ -437,6 +471,49 @@ public final class ModuleModel {
         if scanLooksStalled { scanLooksStalled = false }
     }
 
+    /// How often a scan changes what the screen shows, at most: the items that
+    /// arrive between two of these are held and shown together.
+    static let scanPublishEvery: Duration = .milliseconds(100)
+
+    /// What a scan has found and not yet shown.
+    private final class ScanBatch {
+        var held: [ItemBody] = []
+        var shownItems = 0
+        var shownBytes: Int64 = 0
+        var found = 0
+        var bytes: Int64 = 0
+        var dirty = false
+        var lastPublish: ContinuousClock.Instant?
+        var timer: Task<Void, Never>?
+    }
+
+    /// Shows what the batch holds: the items go into the list, the figures
+    /// into the state. Nothing is dropped.
+    private func publish(_ batch: ScanBatch, generation g: Int) {
+        batch.timer?.cancel(); batch.timer = nil
+        guard g == generation, batch.dirty || !batch.held.isEmpty else { return }
+        if !batch.held.isEmpty { items.append(contentsOf: batch.held); batch.held.removeAll(keepingCapacity: true) }
+        if case .scanning = state { state = .scanning(items: batch.shownItems, bytes: batch.shownBytes) }
+        batch.dirty = false
+        batch.lastPublish = ContinuousClock.now
+        derived.scanPublishes += 1
+    }
+
+    /// Shows the batch now when it is time, and otherwise a moment later.
+    private func scheduled(_ batch: ScanBatch, generation g: Int) {
+        batch.dirty = true
+        if let last = batch.lastPublish, ContinuousClock.now - last < Self.scanPublishEvery {
+            guard batch.timer == nil else { return }
+            batch.timer = Task { [weak self] in
+                try? await Task.sleep(for: Self.scanPublishEvery)
+                guard !Task.isCancelled else { return }
+                self?.publish(batch, generation: g)
+            }
+        } else {
+            publish(batch, generation: g)
+        }
+    }
+
     public func scan() async {
         switch state {
         case .scanning, .running: return
@@ -448,7 +525,8 @@ public final class ModuleModel {
         reset()
         state = .scanning(items: 0, bytes: 0)
         noteScanEvent()
-        var found = 0, bytes: Int64 = 0
+        let batch = ScanBatch()
+        defer { batch.timer?.cancel() }
         do {
             let call = try await client.scan(modules: [id])
             guard g == generation else { return }
@@ -461,25 +539,31 @@ public final class ModuleModel {
                 switch ev {
                 case .progress(let p):
                     if !p.stage.isEmpty { scanStage = p.stage }
-                    state = .scanning(items: p.items, bytes: p.bytes)
+                    batch.shownItems = p.items; batch.shownBytes = p.bytes
+                    scheduled(batch, generation: g)
                 case .item(let e):
-                    items.append(e.item)
-                    found += 1; bytes += e.item.sizeOnDisk
-                    state = .scanning(items: found, bytes: bytes)
+                    batch.held.append(e.item)
+                    batch.found += 1; batch.bytes += e.item.sizeOnDisk
+                    batch.shownItems = batch.found; batch.shownBytes = batch.bytes
+                    scheduled(batch, generation: g)
                 case .scanDone(let d):
                     finished = true
+                    publish(batch, generation: g)
                     finishScan(d)
                 case .error(let e):
+                    publish(batch, generation: g)
                     await fail(message: Self.text(e), generation: g)
                     return
                 default: break
                 }
             }
             guard g == generation else { return }
+            publish(batch, generation: g)
             if !finished {
                 await fail(message: "Preen's helper ended the scan without an answer.", generation: g)
             }
         } catch {
+            publish(batch, generation: g)
             await handle(error, generation: g)
         }
     }
@@ -511,8 +595,25 @@ public final class ModuleModel {
         case .scanning, .running: break
         default: return
         }
+        // A second press changes nothing: one cancel is enough.
+        guard !cancelRequested else { return }
         cancelRequested = true
         if let id = currentCallID { try? await client.cancel(id) }
+    }
+
+    /// True from the press of Stop until the engine has answered.
+    public var isStopping: Bool {
+        guard cancelRequested else { return false }
+        switch state {
+        case .scanning, .running: return true
+        default: return false
+        }
+    }
+
+    /// True while the plan of a clean is being made: the run has not started.
+    public var isPreparingPlan: Bool {
+        if case .running = state, !executeSent { return true }
+        return false
     }
 
     // MARK: Clean

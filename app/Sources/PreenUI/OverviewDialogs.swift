@@ -51,6 +51,7 @@ struct OverviewConfirmDialog: View {
                 HStack(spacing: Gap.s) {
                     Button("Cancel", action: cancel)
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
                         .recordFrame("confirm-cancel")
                     Spacer()
                     Button { Task { await model.confirmPlan() } } label: { Text(confirmation.buttonLabel) }

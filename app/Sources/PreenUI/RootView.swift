@@ -29,11 +29,14 @@ public struct RootView: View {
                                     skip: { app.continueWithoutAccess() })
                 } else {
                     HStack(spacing: 0) {
+                        // Blocked, never silent: each row is dimmed and says why.
                         Sidebar(app: app, plain: plainSidebar)
-                            .disabled(app.anyBusy)
+                            .disabled(!app.canSwitchScreen)
                         ModuleHost(app: app)
                     }
+                    .environment(\.findCount, app.findCount)
                 }
+                if app.helpShown { HelpView { app.helpShown = false } }
                 if app.quitting { QuittingNotice() }
             }
         }
@@ -52,17 +55,6 @@ struct Sidebar: View {
     var plain: Bool
     @Namespace private var selection
 
-    /// What the sidebar can show: the modules of the engine, and Memory and
-    /// Startup when the engine offers them.
-    private var available: [String] {
-        var ids = app.modules.map(\.id)
-        // The Overview is the first row: only when the engine offers it.
-        if app.hasOverview { ids.append(AppModel.overviewID) }
-        if app.hasMemory { ids.append(AppModel.memoryID) }
-        if app.hasStartup { ids.append(AppModel.startupID) }
-        return ids
-    }
-
     private func isChosen(_ id: String) -> Bool {
         switch id {
         case AppModel.overviewID where app.hasOverview: app.overviewSelected
@@ -80,7 +72,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             brand
             VStack(alignment: .leading, spacing: Gap.xxs) {
-                ForEach(Array(ModuleNames.layout(available: available).enumerated()), id: \.offset) { index, section in
+                ForEach(Array(ModuleNames.layout(available: app.sidebarOrder).enumerated()), id: \.offset) { index, section in
                     if let heading = section.title {
                         Text(heading).font(Typo.section).textCase(.uppercase).tracking(0.6)
                             .foregroundStyle(Palette.tertiary)
@@ -90,8 +82,9 @@ struct Sidebar: View {
                         Color.clear.frame(height: Gap.s)
                     }
                     ForEach(section.ids, id: \.self) { id in
-                        SidebarRow(id: id, title: title(id), chosen: isChosen(id), selection: selection) {
-                            app.selectedModuleID = id
+                        SidebarRow(id: id, title: title(id), chosen: isChosen(id), selection: selection,
+                                   blockedReason: app.switchBlockedReason) {
+                            app.chooseScreen(id)
                         }
                     }
                 }
@@ -157,17 +150,17 @@ struct BrandMark: View {
 
 /// One choice of the sidebar: a module, or the Memory or Startup screen. The
 /// colour is in its tile; a chosen row is only a little lighter than the rest.
+/// While switching is blocked the row is dimmed and says why.
 struct SidebarRow: View {
     let id: String
     let title: String
     let chosen: Bool
     var selection: Namespace.ID
+    /// Why switching is blocked, or nil.
+    var blockedReason: String? = nil
     let choose: () -> Void
-    @Environment(\.isFocused) private var focused
-    @State private var hover = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
         Button(action: choose) {
             HStack(spacing: Gap.cozy) {
                 CategoryTile(CategorySymbol.module(id), size: TileSide.sidebar)
@@ -179,9 +172,47 @@ struct SidebarRow: View {
             .padding(.horizontal, Gap.cozy)
             .frame(height: Metrics.sidebarRow)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(SidebarRowStyle(id: id, chosen: chosen, selection: selection))
+        .focusEffectDisabled()
+        .help(blockedReason ?? "")
+        .recordFrame("sidebar:\(id)")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityHint(blockedReason ?? "")
+    }
+}
+
+/// The look of a sidebar row: the hover, the chosen fill, the press and the
+/// keyboard focus ring, drawn here where the button's focus is known. A blocked
+/// (disabled) row is dimmed and has no hover.
+struct SidebarRowStyle: ButtonStyle {
+    let id: String
+    let chosen: Bool
+    var selection: Namespace.ID
+    func makeBody(configuration: Configuration) -> some View {
+        SidebarRowBody(configuration: configuration, id: id, chosen: chosen, selection: selection)
+    }
+}
+
+private struct SidebarRowBody: View {
+    let configuration: ButtonStyleConfiguration
+    let id: String
+    let chosen: Bool
+    var selection: Namespace.ID
+    @Environment(\.isFocused) private var focused
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.forceFocusRing) private var forced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+        let pressed = configuration.isPressed
+        let ring = (focused || forced) && enabled
+        configuration.label
             .background {
                 ZStack {
-                    shape.fill(Palette.sidebarHover).opacity(hover && !chosen ? 1 : 0)
+                    shape.fill(Palette.sidebarHover).opacity(hover && enabled && !chosen ? 1 : 0)
                     if chosen {
                         shape.fill(Palette.selection)
                             .overlay(shape.strokeBorder(Palette.selectionStroke, lineWidth: 1))
@@ -189,18 +220,17 @@ struct SidebarRow: View {
                     }
                 }
             }
-            .overlay(shape.strokeBorder(Palette.focus, lineWidth: 2).opacity(focused ? 1 : 0))
+            .overlay(shape.strokeBorder(Palette.focus, lineWidth: 2).opacity(ring ? 1 : 0))
             // A plain button only takes clicks where something is drawn: without
-            // this, a click past the end of the title (the row's centre for a
-            // short title) fell through and the row never opened.
+            // this, a click past the end of the title fell through.
             .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .focusEffectDisabled()
-        .onHover { hover = $0 }
-        .motion(.hover, value: hover)
-        .recordFrame("sidebar:\(id)")
-        .accessibilityAddTraits(chosen ? .isSelected : [])
+            .opacity(enabled ? 1 : 0.45)
+            .scaleEffect(pressed && !reduceMotion ? Motion.pressScale : 1)
+            .onHover { hover = $0 }
+            .motion(.hover, value: hover)
+            .motion(.press, value: pressed)
+            .testMark("sidebar-dim:\(id)", enabled ? "clear" : "dimmed")
+            .testMark("ring:sidebar:\(id)", ring ? "shown" : "hidden")
     }
 }
 
@@ -253,6 +283,8 @@ struct LaunchFailedView: View {
             Text(message).font(Typo.lead).foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.center).frame(maxWidth: 480).textSelection(.enabled)
             Button("Try Again", action: retry).buttonStyle(PillButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .recordFrame("launch-try-again")
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

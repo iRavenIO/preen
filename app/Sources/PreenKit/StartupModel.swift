@@ -75,7 +75,7 @@ public final class StartupModel {
         case removingBroken(done: Int, total: Int, name: String)
     }
 
-    public private(set) var snapshot: StartupSnapshot?
+    public private(set) var snapshot: StartupSnapshot? { didSet { sectionsCache = nil } }
     /// Set when the list could not be read; the last snapshot stays.
     public private(set) var readFailure: String?
     public private(set) var pending: StartupPending?
@@ -227,13 +227,24 @@ public final class StartupModel {
     /// chosen order. A section with no rows is left out.
     public var sections: [StartupSectionRows] {
         guard let rows = snapshot?.rows else { return [] }
+        let key = SectionsKey(filter: filter, sort: sort, search: search)
+        if let c = sectionsCache, c.key == key { return c.value }
+        sectionRuns += 1
         let words = search.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let shown = rows.filter { Self.passes($0, filter: filter) && Self.matches($0, words: words) }
-        return StartupText.Section.allCases.compactMap { sec in
+        let made = StartupText.Section.allCases.compactMap { sec -> StartupSectionRows? in
             let inSection = shown.filter { StartupText.section(of: $0) == sec }
             return inSection.isEmpty ? nil : StartupSectionRows(section: sec, rows: ordered(inSection))
         }
+        sectionsCache = (key, made)
+        return made
     }
+
+    private struct SectionsKey: Equatable { var filter: StartupText.Filter; var sort: StartupText.Sort; var search: String }
+    /// The list as shown, kept until the snapshot, the filter, the sort or the search changes.
+    @ObservationIgnored private var sectionsCache: (key: SectionsKey, value: [StartupSectionRows])?
+    /// How many times the list was really filtered and sorted, for tests.
+    @ObservationIgnored public private(set) var sectionRuns = 0
 
     /// The number of rows the engine listed, whatever the filters say.
     public var total: Int { snapshot?.rows.count ?? 0 }

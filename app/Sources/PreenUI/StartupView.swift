@@ -60,9 +60,15 @@ struct StartupView: View {
                 Text(StartupText.subtitle).font(Typo.lead).foregroundStyle(Palette.secondary)
             }
             Spacer()
-            Button { Task { await model.load() } } label: { Text(StartupText.refresh) }
-                .buttonStyle(PillButtonStyle(prominent: false))
-                .disabled(model.busy || model.pending != nil || model.engineGone != nil)
+            HStack(spacing: Gap.s) {
+                if model.activity == .reading {
+                    Spinner().scaleEffect(0.4).frame(width: 20, height: 20)
+                }
+                Button { Task { await model.load() } } label: { Text(StartupText.refresh) }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .disabled(model.busy || model.pending != nil || model.engineGone != nil)
+                    .recordFrame("startup-refresh")
+            }
         }
     }
 
@@ -229,6 +235,8 @@ struct StartupRowView: View {
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel(open ? "Hide the details of \(StartupText.name(row))" : "Show the details of \(StartupText.name(row))")
+                .help(open ? "Hide the details" : "Show the details")
+                .recordFrame("startup-chevron:\(row.id)")
             }
             below(control)
             if open {
@@ -243,14 +251,18 @@ struct StartupRowView: View {
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard(tint: row.broken ? Palette.warn.opacity(0.08) : nil)
-        .help(StartupText.program(row))
+        // A click anywhere on the row opens its details, as the chevron does.
+        .rowTap { withMotion(.snappy, reduce: reduceMotion) { open.toggle() } }
+        .help(StartupText.program(row).shownPath)
+        .recordFrame("startup-row:\(row.id)")
+        .testMark("startup-open:\(row.id)", open ? "open" : "closed")
         .accessibilityElement(children: .contain)
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
             Text(label).font(Typo.caption).foregroundStyle(Palette.secondary).frame(width: 60, alignment: .leading)
-            Text(value).font(Typo.path).foregroundStyle(Palette.text).textSelection(.enabled)
+            Text(value.shownPath).font(Typo.path).foregroundStyle(Palette.text).textSelection(.enabled)
                 .lineLimit(2).truncationMode(.middle)
         }
     }
@@ -435,6 +447,8 @@ struct StartupDialog: View {
                     Spacer()
                     Button("Cancel") { model.cancelPending() }
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
+                        .recordFrame("startup-cancel")
                     Button { Task { await model.confirm() } } label: { Text(StartupText.confirmButton(pending.action)) }
                         .buttonStyle(PillButtonStyle())
                         .disabled(!model.canConfirm)
@@ -562,6 +576,7 @@ struct StartupBatchDialog: View {
                 HStack(spacing: Gap.s) {
                     Button("Cancel", action: cancel)
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
                         .recordFrame("startup-batch-cancel")
                     Spacer()
                     Button { Task { await model.confirmRemoveBroken() } } label: { Text(batch.button) }

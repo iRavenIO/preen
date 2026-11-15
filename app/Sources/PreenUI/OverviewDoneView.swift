@@ -106,7 +106,7 @@ struct OverviewDoneView: View {
                         Text(o.text).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                             .fixedSize(horizontal: false, vertical: true)
                         if !o.program.isEmpty {
-                            Text(o.program).font(Typo.path).foregroundStyle(Palette.secondary)
+                            Text(o.program.shownPath).font(Typo.path).foregroundStyle(Palette.secondary)
                                 .lineLimit(1).truncationMode(.middle)
                         }
                         if !o.trashedTo.isEmpty {
@@ -143,11 +143,11 @@ struct OverviewDoneView: View {
     private func outcomeRow(_ o: ItemOutcome, tier: ReasonTier) -> some View {
         VStack(alignment: .leading, spacing: Gap.xxs) {
             HStack {
-                Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                Text((o.label.isEmpty ? Format.name(o.path) : o.label).shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                 Spacer()
                 if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
             }
-            Text(o.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+            Text(o.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
             if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier) }
         }
     }
@@ -166,7 +166,7 @@ struct OverviewDoneView: View {
                         Spacer()
                         if c.size > 0 { Text(Format.size(c.size)).font(Typo.caption).foregroundStyle(Palette.secondary) }
                     }
-                    Text(c.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(c.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     ReasonLine(text: "You left this one off, so it was not cleaned.", tier: .note)
                 }
             }
@@ -175,24 +175,24 @@ struct OverviewDoneView: View {
             }
             ForEach(Array(storage.rejections.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, r in
                 VStack(alignment: .leading, spacing: Gap.xxs) {
-                    Text(r.title.isEmpty ? Format.name(r.path) : r.title).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    Text((r.title.isEmpty ? Format.name(r.path) : r.title).shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                     if !r.path.isEmpty {
-                        Text(r.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(r.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     ReasonLine(text: OverviewText.rejectionText(reason: r.reason, detail: r.detail), tier: .caution)
                 }
             }
             ForEach(report.startupRejections) { r in
                 VStack(alignment: .leading, spacing: Gap.xxs) {
-                    Text(r.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    Text(r.name.shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                     ReasonLine(text: r.text, tier: .caution)
                 }
             }
             ForEach(report.startupLeftAlone) { o in
                 VStack(alignment: .leading, spacing: Gap.xxs) {
-                    Text(o.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    Text(o.name.shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                     if !o.program.isEmpty {
-                        Text(o.program).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(o.program.shownPath).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     ReasonLine(text: o.text, tier: .caution)
                 }

@@ -1,51 +1,28 @@
 import SwiftUI
 import PreenKit
 
-enum ReviewSort: String, CaseIterable, Identifiable {
-    case size = "Size", name = "Name", date = "Last used"
-    var id: String { rawValue }
-}
-
-/// Filters and orders the items of one group for display. Pure, so it is tested.
-enum ReviewList {
-    static func arrange(_ items: [ItemBody], query: String, sort: ReviewSort) -> [ItemBody] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shown = q.isEmpty ? items : items.filter { $0.path.localizedCaseInsensitiveContains(q) || $0.label.localizedCaseInsensitiveContains(q) }
-        switch sort {
-        case .size:
-            return shown.sorted { ($0.sizeOnDisk, $1.path) > ($1.sizeOnDisk, $0.path) }
-        case .name:
-            return shown.sorted {
-                let c = $0.displayName.localizedStandardCompare($1.displayName)
-                return c == .orderedSame ? $0.path < $1.path : c == .orderedAscending
-            }
-        case .date:
-            // Most recently used first; items with no date last.
-            return shown.sorted {
-                let a = Format.date($0.lastUsed), b = Format.date($1.lastUsed)
-                switch (a, b) {
-                case (nil, nil): return $0.path < $1.path
-                case (nil, _): return false
-                case (_, nil): return true
-                case (let x?, let y?): return x == y ? $0.path < $1.path : x > y
-                }
-            }
-        }
-    }
+/// What the list's animation watches: cheap to compare, and it changes when
+/// the search or the sort moves the rows.
+private struct RowOrder: Equatable {
+    var count: Int
+    var first: String?
+    var last: String?
 }
 
 struct ReviewView: View {
-    let model: ModuleModel
+    /// The search text and the sort are the model's, so they outlive this view.
+    @Bindable var model: ModuleModel
     let groupID: String
-    @State private var query = ""
-    @State private var sort = ReviewSort.size
+    @State private var searchFocused = false
     @Environment(\.staticRender) private var staticRender
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var query: String { model.reviewQuery }
 
     var body: some View {
         let rows = model.groupRows
         let current = rows.first { $0.id == groupID }
-        let shown = ReviewList.arrange(model.items(inGroup: groupID), query: query, sort: sort)
+        let shown = model.arrangedItems(inGroup: groupID)
         HStack(spacing: 0) {
             groupList(rows)
             Divider().overlay(Palette.hairline)
@@ -64,7 +41,8 @@ struct ReviewView: View {
                         }
                         .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
                         // Searching and sorting move the rows to their new places; a row that no longer matches fades.
-                        .animation(reduceMotion ? Motion.fade : Motion.snappy, value: shown.map(\.id))
+                        .animation(reduceMotion ? Motion.fade : Motion.snappy,
+                                   value: RowOrder(count: shown.count, first: shown.first?.id, last: shown.last?.id))
                     }
                 }
                 Divider().overlay(Palette.hairline)
@@ -90,7 +68,8 @@ struct ReviewView: View {
                 }
             }
             .buttonStyle(PillButtonStyle(prominent: false))
-            .keyboardShortcut(.cancelAction)
+            // While the search field has the keyboard, Escape is the field's: it clears the text.
+            .keyboardShortcut(searchFocused ? nil : KeyboardShortcut.cancelAction)
             .recordFrame("review-back")
             if model.hasCleanAction {
                 VStack(alignment: .trailing, spacing: Gap.xs) {
@@ -130,10 +109,13 @@ struct ReviewView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: Gap.m) {
-                SearchField(prompt: "Search by path", text: $query)
+                SearchField(prompt: "Search by path", text: $model.reviewQuery, focus: $searchFocused,
+                            onEscape: { model.closeReview() })
+                    .recordFrame("review-search")
                 SegmentedGroup {
                     ForEach(ReviewSort.allCases) { s in
-                        ChipChoice(title: s.rawValue, chosen: sort == s) { sort = s }
+                        ChipChoice(title: s.rawValue, chosen: model.reviewSort == s) { model.reviewSort = s }
+                            .recordFrame("review-sort:\(s.rawValue)")
                     }
                 }
             }
@@ -154,9 +136,10 @@ struct GroupListRow: View {
         let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
         HStack(spacing: Gap.s) {
             if row.state == .ok {
-                Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }.buttonStyle(PressableStyle())
-                    .accessibilityLabel("Select \(row.title)")
-                    .accessibilityValue(row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected")
+                TickButton(state: row.tick, label: "Select \(row.title)",
+                           value: row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected") {
+                    model.toggleGroup(row.id)
+                }
             } else {
                 TickBox(state: .off, enabled: false)
             }
@@ -178,8 +161,10 @@ struct GroupListRow: View {
         .padding(Gap.s)
         .background(shape.fill(chosen ? Palette.selection : (hover ? Palette.row : Color.clear)))
         .overlay(shape.strokeBorder(chosen ? Palette.selectionStroke : Color.clear, lineWidth: 1))
+        .rowTap { model.openReview(group: row.id) }
         .onHover { hover = $0 }
         .motion(.hover, value: hover)
+        .recordFrame("group-row:\(row.id)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
@@ -215,18 +200,15 @@ struct ItemRow: View {
         let reason = model.unselectableReason(item)
         let can = model.canSelect(item)
         HStack(spacing: Gap.m) {
-            Button { model.toggle(item) } label: {
-                TickBox(state: model.isSelected(item) ? .on : .off, enabled: can)
-            }
-            .buttonStyle(PressableStyle()).disabled(!can)
-            .accessibilityLabel(item.displayName)
-            .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
+            TickButton(state: model.isSelected(item) ? .on : .off, enabled: can, label: item.shownName,
+                       value: model.isSelected(item) ? "Selected" : "Not selected") { model.toggle(item) }
+                .recordFrame("tick:\(item.id)")
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.displayName).font(Typo.rowTitle)
+                Text(item.shownName).font(Typo.rowTitle)
                     .foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
                 HStack(spacing: Gap.s) {
-                    Text(item.path).font(Typo.small).foregroundStyle(Palette.tertiary)
-                        .lineLimit(1).truncationMode(.middle).help(item.path)
+                    Text(item.shownPath).font(Typo.small).foregroundStyle(Palette.tertiary)
+                        .lineLimit(1).truncationMode(.middle).help(item.shownPath)
                     if let word = RiskText.label(item.risk) {
                         Text(word).font(Typo.tag).foregroundStyle(Palette.secondary)
                             .padding(.horizontal, Gap.xs).padding(.vertical, 1)
@@ -264,18 +246,23 @@ struct ItemRow: View {
                 Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
             } else {
                 Menu {
-                    Button("Add to Ignore List") { Task { await model.addToIgnore(item) } }
+                    RowMenuItems(path: item.path) { Task { await model.addToIgnore(item) } }
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More actions for \(item.displayName)")
+                .accessibilityLabel("More actions for \(item.shownName)")
+                .help("More actions")
+                .recordFrame("more:\(item.id)")
             }
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard()
-        .contextMenu { Button("Add to Ignore List") { Task { await model.addToIgnore(item) } } }
+        // A click anywhere on the row, its edges too, ticks it, as the light under the pointer promises.
+        .rowTap(enabled: can) { model.toggle(item) }
+        .rowMenu(path: item.path) { Task { await model.addToIgnore(item) } }
+        .recordFrame("row:\(item.id)")
     }
 }
 

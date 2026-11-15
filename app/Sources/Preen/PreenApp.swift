@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = "A clean is running. Preen finishes the item it is on, stops, and then quits. Items already removed stay removed."
             alert.addButton(withTitle: "Stop and Quit")
             alert.addButton(withTitle: "Keep Running")
+            // Escape answers the safe choice: Keep Running.
+            alert.buttons[1].keyEquivalent = "\u{1b}"
             if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
         }
         Shared.model.beginQuit()
@@ -51,10 +53,13 @@ struct PreenApp: App {
     var body: some Scene {
         Window("Preen", id: "main") {
             RootView(app: Shared.model)
+                .remembersWindowFrame()
         }
         // No title bar: the traffic lights sit over the sidebar.
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
+        .defaultSize(width: 1100, height: 740)
+        .commands { PreenCommands(app: Shared.model) }
         // The standard Settings window, opened with Command-comma.
         Settings {
             SettingsView(preferences: Shared.model.preferences, app: Shared.model)

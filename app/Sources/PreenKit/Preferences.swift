@@ -6,6 +6,15 @@ import Observation
 public protocol PreferenceStore: AnyObject, Sendable {
     func bool(forKey key: String) -> Bool
     func set(_ value: Bool, forKey key: String)
+    /// A text setting, such as the screen the window last showed. A store that
+    /// keeps none reads nil and ignores a write.
+    func string(forKey key: String) -> String?
+    func set(_ value: String?, forKey key: String)
+}
+
+extension PreferenceStore {
+    public func string(forKey key: String) -> String? { nil }
+    public func set(_ value: String?, forKey key: String) {}
 }
 
 /// The app's own user defaults. It reads and writes the app's own preferences and nothing else.
@@ -14,15 +23,22 @@ public final class DefaultsPreferenceStore: PreferenceStore, @unchecked Sendable
     public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
     public func bool(forKey key: String) -> Bool { defaults.bool(forKey: key) }
     public func set(_ value: Bool, forKey key: String) { defaults.set(value, forKey: key) }
+    public func string(forKey key: String) -> String? { defaults.string(forKey: key) }
+    public func set(_ value: String?, forKey key: String) {
+        if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
 }
 
 /// A store that lives in memory only.
 public final class MemoryPreferenceStore: PreferenceStore, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Bool]
+    private var texts: [String: String] = [:]
     public init(_ values: [String: Bool] = [:]) { self.values = values }
     public func bool(forKey key: String) -> Bool { lock.withLock { values[key] ?? false } }
     public func set(_ value: Bool, forKey key: String) { lock.withLock { values[key] = value } }
+    public func string(forKey key: String) -> String? { lock.withLock { texts[key] } }
+    public func set(_ value: String?, forKey key: String) { lock.withLock { texts[key] = value } }
 }
 
 /// The settings of the window. Developer mode is off until the person turns it on.
@@ -44,6 +60,14 @@ public final class Preferences {
         }
     }
 
+    /// The one key under which the last screen is kept.
+    public static let lastScreenKey = "lastScreen"
+
+    /// The sidebar screen the window showed last, so the next launch opens on it.
+    public var lastScreen: String? {
+        didSet { if lastScreen != oldValue { store.set(lastScreen, forKey: Self.lastScreenKey) } }
+    }
+
     @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
 
     /// Calls `change` at once, on the main actor, whenever developer mode changes.
@@ -62,6 +86,7 @@ public final class Preferences {
     public init(store: any PreferenceStore) {
         self.store = store
         developerMode = store.bool(forKey: Self.developerModeKey)
+        lastScreen = store.string(forKey: Self.lastScreenKey)
     }
 
     /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.

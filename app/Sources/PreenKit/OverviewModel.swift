@@ -279,12 +279,12 @@ public final class OverviewModel {
     @ObservationIgnored var session = ""
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var currentCallID: String?
-    @ObservationIgnored private var cancelRequested = false
+    private var cancelRequested = false
     @ObservationIgnored private var queuedSkips: [String] = []
     @ObservationIgnored private var lastEventAt: Date?
     @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
     @ObservationIgnored private var startupOutcomes: [OverviewStartupOutcome] = []
-    @ObservationIgnored private var executeSent = false
+    private var executeSent = false
     @ObservationIgnored private var pending: PendingPlan?
     @ObservationIgnored private var removedItems: [ItemBody] = []
     @ObservationIgnored private var removedRows: [OverviewBrokenRow] = []
@@ -524,8 +524,25 @@ public final class OverviewModel {
         case .scanning, .running: break
         default: return
         }
+        // A second press changes nothing: one cancel is enough.
+        guard !cancelRequested else { return }
         cancelRequested = true
         if let id = currentCallID { try? await client.cancel(id) }
+    }
+
+    /// True from the press of Stop until the engine has answered.
+    public var isStopping: Bool {
+        guard cancelRequested else { return false }
+        switch state {
+        case .scanning, .running: return true
+        default: return false
+        }
+    }
+
+    /// True while the plan of a clean is being made: the run has not started.
+    public var isPreparingPlan: Bool {
+        if case .running = state, !executeSent { return true }
+        return false
     }
 
     /// Skips a step that has not ended: the running one or a waiting one.

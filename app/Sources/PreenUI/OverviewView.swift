@@ -262,10 +262,8 @@ struct OverviewScanningView: View {
             Text("\(ended) of \(model.steps.count) steps finished").font(Typo.body)
                 .foregroundStyle(Palette.secondary).monospacedDigit()
             Spacer()
-            Button(OverviewText.stopButton) { Task { await model.cancel() } }
-                .buttonStyle(PillButtonStyle(prominent: false))
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Stop the scan")
+            StopButton(title: OverviewText.stopButton, stopping: model.isStopping) { Task { await model.cancel() } }
+                .accessibilityLabel(model.isStopping ? "Stopping" : "Stop the scan")
                 .recordFrame("overview-stop")
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
@@ -321,7 +319,7 @@ struct OverviewStepRowView: View {
             mark.frame(width: 24, height: 24)
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
-        .rowCard(tint: running ? Palette.lilac.opacity(0.10) : nil)
+        .rowCard(tint: running ? Palette.lilac.opacity(0.10) : nil, interactive: false)
         .overlay(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
             .strokeBorder(Palette.lilac.opacity(running ? 0.55 : 0), lineWidth: 1.5))
         .motion(.standard, value: step.state)
@@ -373,28 +371,36 @@ struct OverviewRunningView: View {
     let dryRun: Bool
 
     var body: some View {
+        let preparing = model.isPreparingPlan
         VStack(spacing: Gap.l) {
             Spacer(minLength: 0)
             ScanPulse(symbol: dryRun ? "doc.text.magnifyingglass" : "sparkles")
                 .scaleEffect(0.8).frame(width: 200, height: 200)
-            Text(dryRun ? "Dry run in progress" : "Cleaning").font(Typo.title).foregroundStyle(Palette.text)
-            if dryRun {
+            Text(preparing ? "Preparing the plan\u{2026}" : (dryRun ? "Dry run in progress" : "Cleaning")).font(Typo.title).foregroundStyle(Palette.text)
+            if dryRun && !preparing {
                 Text("Nothing is being removed.").font(Typo.lead).foregroundStyle(Palette.secondary)
             }
-            VStack(spacing: Gap.s) {
-                ProgressBar(fraction: total == 0 ? 0 : Double(done) / Double(total)).frame(maxWidth: 480)
-                Text("\(done) of \(total)").font(Typo.lead).foregroundStyle(Palette.text).monospacedDigit()
-                    .contentTransition(.numericText(value: Double(done)))
-                    .motion(.roll, value: done)
-                Text(current.isEmpty ? (done == 0 ? "Checking the plan" : " ") : current).font(Typo.path)
-                    .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
+            if preparing {
+                Text("Preen checks each item before it removes anything.").font(Typo.lead).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 480)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(spacing: Gap.s) {
+                    ProgressBar(fraction: total == 0 ? 0 : Double(done) / Double(total)).frame(maxWidth: 480)
+                    Text("\(done.formatted()) of \(total.formatted())").font(Typo.lead).foregroundStyle(Palette.text).monospacedDigit()
+                        .contentTransition(.numericText(value: Double(done)))
+                        .motion(.roll, value: done)
+                    Text(current.isEmpty ? " " : DisplayText.path(current)).font(Typo.path)
+                        .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(done) of \(total) done")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(done) of \(total) done")
-            Button("Stop After This Item") { Task { await model.cancel() } }
-                .buttonStyle(PillButtonStyle(prominent: false))
-                .accessibilityLabel("Stop after the item being cleaned")
-                .recordFrame("overview-stop-run")
+            StopButton(title: preparing ? "Stop" : "Stop After This Item", stopping: model.isStopping, escapeStops: false) {
+                Task { await model.cancel() }
+            }
+            .accessibilityLabel(model.isStopping ? "Stopping" : "Stop after the item being cleaned")
+            .recordFrame("overview-stop-run")
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)
