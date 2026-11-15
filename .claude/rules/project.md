@@ -9,6 +9,13 @@ app, and resetting an app (remove its data, keep the app).
   CleanMyMac is a gap to close.
 - Wider reach never means a weaker check: protected paths, no-follow removal, identity re-check, partial
   removal refused, plans expire and run once, dry run by default. A failed move to Trash never becomes a delete.
+- The Trash is the default. Delete permanently is the person's choice for one run (the choice next to Dry run,
+  `--delete-permanently` with `--apply`): never remembered, never a fallback, never as root. Its yes names the
+  apps, gives count and size, and says it cannot be undone and the Trash keeps no copy; on the command line the
+  count is typed at a terminal and no flag stands for it. Only the kinds the permanent-delete design allows are
+  deleted; every other item of that run still goes to the Trash. Trash only: `never-auto` items, items that hold
+  documents, shared and name-matched app parts, bundles that need the Finder or an administrator, system files,
+  startup plists, the Files module, Xcode archives, Mail downloads.
 - Never hide a finding. Every `~/Library/Caches` folder is selectable. A running owner shows "quit <app> to
   clean" and is refused in the plan. Trash is `review`, never preselected.
 - The app may ask for what it needs, including an administrator password and a root helper. Do not cut a
@@ -18,7 +25,8 @@ app, and resetting an app (remove its data, keep the app).
 
 ## Needs Kousha's explicit yes
 Keep working on other steps while you wait for the answer:
-- any real removal on the real home (`preen clean --apply`, emptying the real Trash, the Trash bridge hand test);
+- any real removal on the real home (`preen clean --apply`, `--apply --delete-permanently`, emptying the real
+  Trash, the Trash bridge hand test);
 - `sudo`;
 - moving the repo folder.
 
