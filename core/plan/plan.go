@@ -44,6 +44,11 @@ type Action string
 const (
 	ActionDelete Action = "delete"
 	ActionTrash  Action = "trash"
+	// ActionRecycle moves an app bundle that the person cannot move alone by
+	// asking the system to recycle it, which shows the system's own password
+	// dialog. Only a bundle gets it, and only with the person's yes for that
+	// item.
+	ActionRecycle Action = "recycle"
 	// ActionCommand removes through the command of the tool that owns the
 	// data. The engine itself touches nothing.
 	ActionCommand Action = "command"
@@ -141,6 +146,9 @@ type Deps struct {
 	// item is refused when either is missing or fails.
 	InspectBundle func(path string) (apps.BundleFacts, error)
 	EngineExe     func() (string, error)
+	// IsRoot says whether the engine runs as root. Nil means the real answer
+	// (RunsAsRoot). An app bundle is refused when it does.
+	IsRoot func() bool
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -346,8 +354,15 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 	case IsBundle(it):
 		// A bundle may lie outside the home, so the general check, which
 		// refuses everything there, is replaced by the bundle's own.
-		if r, detail := p.bundleChecks(it); r != "" {
+		r, detail, viaFinder := p.bundleChecks(it)
+		if r != "" {
 			return rej(r, "%s", detail)
+		}
+		if viaFinder {
+			act = ActionRecycle
+			if why := AppPolicy(it, act); why != "" {
+				return rej(ReasonPolicy, "%s", why)
+			}
 		}
 	case IsPreference(it):
 		// One preference file is allowed inside a folder the general check
@@ -453,6 +468,11 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		}
 	}
 
+	// A bundle that goes through the Finder needs its own yes whatever its
+	// risk, because the system will ask for a password.
+	if act == ActionRecycle && !confirmed {
+		return rej(ReasonNeedsConfirmation, "moving this app asks for an administrator password; confirm it on its own")
+	}
 	if it.Risk == catalogue.RiskNeverAuto && !confirmed {
 		return rej(ReasonNeedsConfirmation, "this item needs to be confirmed on its own")
 	}

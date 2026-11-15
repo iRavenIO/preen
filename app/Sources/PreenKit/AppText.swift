@@ -135,6 +135,14 @@ public enum AppText {
         }
     }
 
+    /// What a bundle that only the Finder can move says about itself: the
+    /// command line says the same words.
+    public static let viaFinderNote = "Moving it asks for an administrator password; it is asked about on its own"
+
+    /// The question's second part for such a bundle, in the same words as the
+    /// command line.
+    public static let viaFinderConfirm = "macOS should ask for an administrator password. The app should go to your Trash."
+
     /// What an item of the module says about itself in a list: why it cannot
     /// be ticked, or why it is ticked on its own. Empty strings are left out.
     /// The order is the command line's.
@@ -148,6 +156,7 @@ public enum AppText {
             return out
         }
         if item.risk == "never-auto" { out.append("Asked about one at a time") }
+        if item.viaFinder { out.append(viaFinderNote) }
         if item.partial { out.append("Part of it could not be read") }
         let h = holds(item.holds)
         if !h.isEmpty { out.append(h.prefix(1).uppercased() + h.dropFirst()) }
@@ -170,7 +179,7 @@ public enum AppText {
     /// Nil when the engine marks the bundle as ticked with its app.
     public static func uninstallBlocked(bundle: ItemBody?) -> String? {
         guard let b = bundle else { return "Preen found no app to move, only its data" }
-        if b.appDefault && b.blocked.isEmpty && !b.partial { return nil }
+        if (b.appDefault || b.viaFinder) && b.blocked.isEmpty && !b.partial { return nil }
         switch b.blocked {
         case "owner-running": return b.blockedBy.isEmpty ? "Quit its app to clean" : "Quit \(b.blockedBy) to clean"
         case "owner-unknown": return "Cannot tell whether its app is running"

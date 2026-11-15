@@ -30,11 +30,17 @@ cnames='remove link open'
 # Closes up spaces next to punctuation, keeping the spaces between words.
 tight() { sed -E 's/[[:space:]]*([][(){}:.,=<>?!&|])[[:space:]]*/\1/g'; }
 
+# The one name the engine reports when the system did not move an app, as the
+# exact string "recycle-failed", is data the window has words for. It is taken
+# out before matching, and nothing else of the word is: a call named recycle, or
+# any longer string that starts with the word, is still refused.
+reason() { sed 's/"recycle-failed"//g'; }
+
 count=0
 while IFS= read -r -d '' f; do
 	count=$((count + 1))
-	lines=$(tight < "$f") || { say "could not read $f"; continue; }
-	joined=$(tr '\n' ' ' < "$f" | tight) || { say "could not read $f"; continue; }
+	lines=$(tight < "$f" | reason) || { say "could not read $f"; continue; }
+	joined=$(tr '\n' ' ' < "$f" | tight | reason) || { say "could not read $f"; continue; }
 
 	hits=$(printf '%s\n' "$lines" | grep -nE "$banned" || true)
 	if [ -n "$hits" ]; then

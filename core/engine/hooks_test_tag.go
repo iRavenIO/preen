@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -130,6 +131,36 @@ func SetEngineExeForTest(exe string) (restore func()) {
 		hookExe = prev
 		hookMu.Unlock()
 	}
+}
+
+var hookRoot *bool // declared answer to "does the engine run as root"
+
+// SetRunningAsRootForTest declares whether the engine runs as root, for the
+// rule that an app is never moved by root. The default in a test build is the
+// real answer, which is no. It exists only in test builds. The returned
+// function puts the previous setting back.
+func SetRunningAsRootForTest(root bool) (restore func()) {
+	hookMu.Lock()
+	prev := hookRoot
+	hookRoot = &root
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookRoot = prev
+		hookMu.Unlock()
+	}
+}
+
+// isRoot says whether the engine runs as root: the declared answer, or the
+// real one.
+func isRoot() bool {
+	hookMu.Lock()
+	r := hookRoot
+	hookMu.Unlock()
+	if r != nil {
+		return *r
+	}
+	return plan.RunsAsRoot()
 }
 
 // engineExe says which executable runs the engine: the declared one, or the

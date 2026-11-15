@@ -168,24 +168,37 @@ func TestBundleBlockedReasons(t *testing.T) {
 		t.Errorf("app without an id: %+v", odd)
 	}
 
-	// Not owned by the user: every bundle needs an administrator.
+	// Not owned by the user: a bundle with nothing else against it goes through
+	// the Finder (listed, not blocked, never ticked with its app); one with a
+	// launch daemon or a system extension keeps its refusal.
 	t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
 	bs = bundles(f.scan())
-	if b := bs["Fine.app"]; b.Blocked != BlockedNeedsAdmin || b.AppDefault {
+	if b := bs["Fine.app"]; b.Blocked != "" || !b.ViaFinder || b.Note != NoteViaFinder || b.AppDefault || b.Preselected {
 		t.Errorf("not owned by the user: %+v", b)
+	}
+	if b := bs["Daemon.app"]; b.Blocked != BlockedNeedsAdmin || b.ViaFinder || b.Note != "" || b.AppDefault {
+		t.Errorf("a daemon and not owned by the user: blocked %q via %v", b.Blocked, b.ViaFinder)
+	}
+	if b := bs["Extender.app"]; b.Blocked != BlockedNeedsAdmin || b.ViaFinder {
+		t.Errorf("a system extension and not owned by the user: blocked %q via %v", b.Blocked, b.ViaFinder)
+	}
+	for _, n := range []string{"Faker.app", "Odd.app", "Both.app"} {
+		if b := bs[n]; b.ViaFinder {
+			t.Errorf("%s goes through the Finder", n)
+		}
 	}
 }
 
 // An app owned by another user inside a folder the user can write (the usual
-// root-owned app in /Applications) needs an administrator.
-func TestBundleOwnedByAnotherUserInAWritableFolderNeedsAdmin(t *testing.T) {
+// root-owned app in /Applications) goes through the Finder: it is not blocked.
+func TestBundleOwnedByAnotherUserInAWritableFolderGoesThroughTheFinder(t *testing.T) {
 	f := newAppsFix(t)
 	f.app("", "Fine", "com.acme.fine")
 	t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
 	t.Cleanup(apps.SetWritableForTest(func(string) bool { return true }))
 	b := bundles(f.scan())["Fine.app"]
-	if b.Blocked != BlockedNeedsAdmin || !strings.Contains(b.BlockedBy, "not owned") || b.AppDefault {
-		t.Errorf("blocked %q by %q default %v", b.Blocked, b.BlockedBy, b.AppDefault)
+	if b.Blocked != "" || b.BlockedBy != "" || !b.ViaFinder || b.Note != NoteViaFinder || b.AppDefault {
+		t.Errorf("blocked %q by %q default %v via %v note %q", b.Blocked, b.BlockedBy, b.AppDefault, b.ViaFinder, b.Note)
 	}
 }
 
@@ -216,14 +229,14 @@ func TestPreenAndEngineBundlesAreBlocked(t *testing.T) {
 	}
 }
 
-// A folder the user cannot write to needs an administrator as well.
-func TestBundleInUnwritableFolderNeedsAdmin(t *testing.T) {
+// A folder the user cannot write to sends the bundle through the Finder as well.
+func TestBundleInUnwritableFolderGoesThroughTheFinder(t *testing.T) {
 	f := newAppsFix(t)
 	f.app("", "Fine", "com.acme.fine")
 	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
 	b := bundles(f.scan())["Fine.app"]
-	if b.Blocked != BlockedNeedsAdmin || !strings.Contains(b.BlockedBy, "writable") || b.AppDefault {
-		t.Errorf("unwritable folder: blocked %q by %q default %v", b.Blocked, b.BlockedBy, b.AppDefault)
+	if b.Blocked != "" || b.BlockedBy != "" || !b.ViaFinder || b.Note != NoteViaFinder || b.AppDefault {
+		t.Errorf("unwritable folder: blocked %q by %q default %v via %v", b.Blocked, b.BlockedBy, b.AppDefault, b.ViaFinder)
 	}
 }
 
@@ -314,5 +327,40 @@ func TestRefusedBundlesAreCounted(t *testing.T) {
 	ns := notesOf(s, "apps.bundle", "bundle-refused")
 	if len(ns) != 1 || !strings.HasPrefix(ns[0].Detail, "1 bundles not offered") || !strings.Contains(ns[0].Detail, "bundle-shape") {
 		t.Errorf("notes %+v", s.Notes())
+	}
+}
+
+// bundleViaFinder says "through the Finder" only for a bundle that bundleBlock
+// refused as needs-admin and that has no daemon, no system extension and is on
+// its folder's device. Mutation caught: dropping any one of the three terms.
+func TestBundleViaFinderTable(t *testing.T) {
+	root := apps.App{BundleID: "com.acme.x", ParentWritable: true}
+	cases := []struct {
+		name string
+		a    apps.App
+		dev  bool
+		want bool
+	}{
+		{"owned by root", root, false, true},
+		{"folder not writable", apps.App{BundleID: "com.acme.x", OwnedByUser: true}, false, true},
+		{"owned by the user in a writable folder", apps.App{BundleID: "com.acme.x", OwnedByUser: true, ParentWritable: true}, false, false},
+		{"root with a daemon", apps.App{BundleID: "com.acme.x", ParentWritable: true, HasDaemon: true}, false, false},
+		{"root with a system extension", apps.App{BundleID: "com.acme.x", ParentWritable: true, SystemExtension: true}, false, false},
+		{"root on another device", root, true, false},
+		{"root with an Apple id", apps.App{BundleID: "com.apple.x", ParentWritable: true}, false, false},
+		{"root with no id", apps.App{ParentWritable: true}, false, false},
+		{"root with Preen's id", apps.App{BundleID: apps.PreenID, ParentWritable: true}, false, false},
+	}
+	for _, c := range cases {
+		reason, _ := bundleBlock(c.a, c.dev, "")
+		if got := bundleViaFinder(c.a, c.dev, reason); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	// The engine's own bundle.
+	a := apps.App{BundleID: "com.acme.x", ParentWritable: true, Path: "/Applications/X.app"}
+	reason, _ := bundleBlock(a, false, "/Applications/X.app/Contents/MacOS/x")
+	if bundleViaFinder(a, false, reason) {
+		t.Error("the bundle that holds the engine goes through the Finder")
 	}
 }

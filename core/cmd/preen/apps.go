@@ -61,6 +61,16 @@ func appReasonText(rule, reason string) string {
 	return ""
 }
 
+// confirmViaFinder is the question's second part for an app that only the
+// Finder can move: the window says the same words.
+const confirmViaFinder = "macOS should ask for an administrator password. The app should go to your Trash."
+
+// recycleFailedText words an app that the system was asked to move and did not:
+// the window says the same words.
+func recycleFailedText(message string) string {
+	return "macOS did not move it: " + visible(message)
+}
+
 // systemFileSentence is what Preen says about a file of an app under /Library:
 // the window says the same words.
 const systemFileSentence = "This file is for all users of the Mac. It needs an administrator, so Preen only lists it. Preen's command line removes it, once its app is gone."
@@ -153,6 +163,9 @@ func appWords(it scanner.Item) []string {
 	}
 	if s := holdsWords(it.Holds); s != "" {
 		w = append(w, s)
+	}
+	if it.ViaFinder && it.Note != "" {
+		w = append(w, it.Note+"; it is asked about on its own")
 	}
 	if len(it.AppKeys) > 1 {
 		w = append(w, "shared by "+visible(it.AppName))

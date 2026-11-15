@@ -12,10 +12,12 @@ import (
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 func plistFor(id, name string) string {
@@ -108,11 +110,43 @@ func TestScanApplicationsText(t *testing.T) {
 // Point 4: a bundle that cannot be moved shows its reason in words, under its app.
 func TestScanApplicationsShowsABlockedBundleInWords(t *testing.T) {
 	e := appsHome(t)
-	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	putText(t, filepath.Join(e.root, "Acme Foo.app", "Contents", "Library", "LaunchDaemons", "d.plist"), "x")
 	r := runCmd(t, opts{}, "scan", "applications")
 	out := e.norm(r.stdout)
 	if !strings.Contains(out, appReasonText(plan.RuleBundle, "needs-admin")) {
 		t.Errorf("no words for needs-admin:\n%s", out)
+	}
+	if strings.Contains(out, scanner.NoteViaFinder) {
+		t.Errorf("a bundle with a daemon says the Finder moves it:\n%s", out)
+	}
+}
+
+// A bundle that only the Finder can move is listed with its note and is not
+// blocked, in the text and in the JSON.
+func TestScanApplicationsShowsABundleThatGoesThroughTheFinder(t *testing.T) {
+	e := appsHome(t)
+	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	r := runCmd(t, opts{}, "scan", "applications")
+	out := e.norm(r.stdout)
+	if !strings.Contains(out, scanner.NoteViaFinder) || strings.Contains(out, appReasonText(plan.RuleBundle, "needs-admin")) {
+		t.Errorf("the note is missing, or the bundle is shown blocked:\n%s", out)
+	}
+	r = runCmd(t, opts{}, "scan", "applications", "--json")
+	var js jsonScan
+	if err := json.Unmarshal([]byte(r.stdout), &js); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range js.Items {
+		if it.Part == "bundle" {
+			found = true
+			if !it.ViaFinder || it.Note != scanner.NoteViaFinder || it.Blocked != "" || it.AppDefault {
+				t.Errorf("bundle item %+v", it)
+			}
+		}
+	}
+	if !found {
+		t.Error("no bundle item")
 	}
 }
 
@@ -458,12 +492,13 @@ func scannerNote(rule, path, reason, detail string) scanner.RuleNote {
 func TestCleanAppHintsAtResetOnlyWhenThereIsDataToReset(t *testing.T) {
 	e := appsHome(t)
 	putText(t, filepath.Join(e.root, "Bare.app", "Contents", "Info.plist"), plistFor("com.acme.bare", "Bare"))
-	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	putText(t, filepath.Join(e.root, "Bare.app", "Contents", "Library", "LaunchDaemons", "d.plist"), "x")
 	r := runCmd(t, opts{}, "clean", "applications", "--app", "Bare")
 	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "Bare cannot be uninstalled") ||
 		!strings.Contains(r.err, "needs-admin") || strings.Contains(r.err, "--reset") {
 		t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
 	}
+	putText(t, filepath.Join(e.root, "Acme Foo.app", "Contents", "Library", "LaunchDaemons", "d.plist"), "x")
 	r = runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
 	if !strings.Contains(r.err, "use --reset to remove only its data") {
 		t.Errorf("an app with data lost its hint: %q", r.err)
@@ -521,7 +556,7 @@ func TestScanOfAllModulesOffersACachePathOnce(t *testing.T) {
 // the app, and --reset still takes its data.
 func TestCleanAppRefusesABlockedBundle(t *testing.T) {
 	e := appsHome(t)
-	t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	putText(t, filepath.Join(e.root, "Acme Foo.app", "Contents", "Library", "LaunchDaemons", "d.plist"), "x")
 	before := snapshot(t, e.home)
 	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
 	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "Acme Foo cannot be uninstalled") ||
@@ -539,7 +574,10 @@ func TestCleanAppRefusesABlockedBundle(t *testing.T) {
 }
 
 // F2b: a bundle that is fine at scan time and refused at plan time must not turn
-// the run into a reset. A dry run says so; a real run stops before it runs.
+// the run into a reset. A dry run says so; a real run stops before it runs. The
+// folder becomes unwritable between the scan and the plan: the bundle now needs
+// the Finder, which needs its own yes, and a dry run and a run with no terminal
+// have none.
 func TestCleanAppStaysInstalledWhenThePlanRefusesTheBundle(t *testing.T) {
 	e := appsHome(t)
 	calls := 0
@@ -551,14 +589,14 @@ func TestCleanAppStaysInstalledWhenThePlanRefusesTheBundle(t *testing.T) {
 		return true
 	}))
 	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
-	if r.code != 0 || !strings.Contains(r.stdout, "Acme Foo would stay installed (needs-admin") ||
+	if r.code != 0 || !strings.Contains(r.stdout, "Acme Foo would stay installed (needs-confirmation") ||
 		!strings.Contains(r.stdout, "only its data would go to the Trash") {
 		t.Fatalf("dry run: exit %d (writable asked %d times)\n%s%s", r.code, calls, r.stdout, r.err)
 	}
 	calls = 0
 	before := snapshot(t, e.home)
 	r = runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--apply")
-	if r.code != exitUsage || !strings.Contains(r.err, "Acme Foo stays installed (needs-admin") || !strings.Contains(r.err, "nothing was run") {
+	if r.code != exitUsage || !strings.Contains(r.err, "Acme Foo stays installed (needs-confirmation") || !strings.Contains(r.err, "nothing was run") {
 		t.Errorf("apply: exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
 	}
 	if !same(before, snapshot(t, e.home)) {
@@ -724,3 +762,107 @@ func TestVisibleReplacesInvisibleCharacters(t *testing.T) {
 }
 
 func u64(v uint64) *uint64 { return &v }
+
+// An app that only the Finder can move is asked about on its own, as a
+// never-auto item is: no terminal and no yes, and the run stops before it runs;
+// a yes at a terminal moves it through the stand-in recycler. The real system
+// is never asked.
+func TestCleanAppThroughTheFinderNeedsItsOwnYes(t *testing.T) {
+	t.Run("no terminal", func(t *testing.T) {
+		e := appsHome(t)
+		t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+		defer trash.SetRecycleForTest(trash.RecycleSucceed, "")()
+		before := snapshot(t, e.home)
+		r := runCmd(t, opts{stdin: "y\n"}, "clean", "applications", "--app", "Acme Foo", "--apply")
+		if r.code != exitUsage || !strings.Contains(r.err, "Acme Foo stays installed (needs-confirmation") ||
+			!strings.Contains(r.err, "nothing was run") {
+			t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+		}
+		if len(trash.RecycledForTest()) != 0 || !same(before, snapshot(t, e.home)) {
+			t.Error("something was asked or moved")
+		}
+	})
+	t.Run("a no", func(t *testing.T) {
+		e := appsHome(t)
+		t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+		defer trash.SetRecycleForTest(trash.RecycleSucceed, "")()
+		before := snapshot(t, e.home)
+		r := runCmd(t, opts{terminal: true, stdin: "n\n"}, "clean", "applications", "--app", "Acme Foo", "--apply")
+		if r.code != exitUsage || !strings.Contains(r.err, confirmViaFinder) || !strings.Contains(r.err, "nothing was run") {
+			t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+		}
+		if len(trash.RecycledForTest()) != 0 || !same(before, snapshot(t, e.home)) {
+			t.Error("something was asked or moved")
+		}
+	})
+	t.Run("a yes", func(t *testing.T) {
+		e := appsHome(t)
+		t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+		defer trash.SetRecycleForTest(trash.RecycleSucceed, "")()
+		r := runCmd(t, opts{terminal: true, stdin: "y\n"}, "clean", "applications", "--app", "Acme Foo", "--apply")
+		if r.code != 0 || !strings.Contains(r.err, "Move \""+filepath.Join(e.root, "Acme Foo.app")+"\"") ||
+			!strings.Contains(r.err, confirmViaFinder) || !strings.Contains(r.stdout, "Acme Foo moved to the Trash") {
+			t.Fatalf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+		}
+		if got := trash.RecycledForTest(); len(got) != 1 || !strings.HasSuffix(got[0], "/Acme Foo.app") {
+			t.Errorf("asked %v", got)
+		}
+		if _, err := os.Lstat(filepath.Join(e.root, "Acme Foo.app")); err == nil {
+			t.Error("the bundle is still in place")
+		}
+	})
+	t.Run("the system refuses", func(t *testing.T) {
+		e := appsHome(t)
+		t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+		defer trash.SetRecycleForTest(trash.RecycleFail, "The operation was cancelled.")()
+		r := runCmd(t, opts{terminal: true, stdin: "y\n"}, "clean", "applications", "--app", "Acme Foo", "--apply")
+		if r.code != exitFailed || !strings.Contains(r.stdout, "macOS did not move it: The operation was cancelled.") ||
+			!strings.Contains(r.stdout, "recycle-failed") || !strings.Contains(r.stdout, "was not uninstalled (recycle-failed)") ||
+			!strings.Contains(r.stdout, "its files are in the Trash") {
+			t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
+		}
+		if _, err := os.Lstat(filepath.Join(e.root, "Acme Foo.app")); err != nil {
+			t.Error("the bundle moved")
+		}
+	})
+}
+
+// The words of the command line and the window are the same.
+func TestViaFinderWords(t *testing.T) {
+	if confirmViaFinder != "macOS should ask for an administrator password. The app should go to your Trash." {
+		t.Errorf("confirmation words: %q", confirmViaFinder)
+	}
+	if got := recycleFailedText("no"); got != "macOS did not move it: no" {
+		t.Errorf("failure words: %q", got)
+	}
+	if scanner.NoteViaFinder != "moving it asks for an administrator password" {
+		t.Errorf("note words: %q", scanner.NoteViaFinder)
+	}
+	if executor.DetailRecycleDryRun != "would be moved by macOS, which asks for an administrator password" {
+		t.Errorf("dry run words: %q", executor.DetailRecycleDryRun)
+	}
+}
+
+// Run as root, preen says so and moves no app, owned by the person or not.
+func TestCleanAppAsRootSaysAnAppIsNeverMovedByRoot(t *testing.T) {
+	for _, otherOwner := range []bool{false, true} {
+		e := appsHome(t)
+		if otherOwner {
+			t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+		}
+		defer engine.SetRunningAsRootForTest(true)()
+		defer trash.SetRecycleForTest(trash.RecycleSucceed, "")()
+		before := snapshot(t, e.home)
+		r := runCmd(t, opts{terminal: true, stdin: "y\n"}, "clean", "applications", "--app", "Acme Foo", "--apply")
+		if r.code != exitUsage || !strings.Contains(r.err, "an app is never moved by root; run preen as yourself") ||
+			!strings.Contains(r.err, "nothing was run") {
+			t.Errorf("other owner %v: exit %d stdout %q stderr %q", otherOwner, r.code, r.stdout, r.err)
+		}
+		if _, err := os.Lstat(filepath.Join(e.root, "Acme Foo.app")); err != nil {
+			t.Error("the bundle moved")
+		}
+		if len(trash.RecycledForTest()) != 0 || !same(before, snapshot(t, e.home)) {
+			t.Error("something was asked or moved")
+		}
+	}
+}

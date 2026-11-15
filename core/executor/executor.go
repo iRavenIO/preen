@@ -37,16 +37,20 @@ const (
 
 // Reason codes.
 const (
-	ReasonCancelled          = "cancelled"
-	ReasonLink               = "link"
-	ReasonGone               = "gone"
-	ReasonProtected          = "protected"
-	ReasonChanged            = "changed"
-	ReasonOtherDevice        = "other-device"
-	ReasonOwnerRunning       = "owner-running"
-	ReasonOwnerUnknown       = "owner-unknown"
-	ReasonPolicy             = "policy"
-	ReasonTrashFailed        = "trash-failed"
+	ReasonCancelled    = "cancelled"
+	ReasonLink         = "link"
+	ReasonGone         = "gone"
+	ReasonProtected    = "protected"
+	ReasonChanged      = "changed"
+	ReasonOtherDevice  = "other-device"
+	ReasonOwnerRunning = "owner-running"
+	ReasonOwnerUnknown = "owner-unknown"
+	ReasonPolicy       = "policy"
+	ReasonTrashFailed  = "trash-failed"
+	// ReasonRecycleFailed ends a bundle that the system was asked to move and
+	// did not: it refused, the dialog was cancelled, no answer came, or the
+	// bundle is still in its place. Detail holds the system's message.
+	ReasonRecycleFailed      = "recycle-failed"
 	ReasonChangedDuringTrash = "changed-during-trash"
 	ReasonLogFailed          = "log-failed"
 	ReasonOpenFailed         = "open-failed"
@@ -69,6 +73,10 @@ const (
 	ReasonNoID            = "no-id"
 	ReasonBundleUnknown   = "bundle-unknown"
 )
+
+// DetailRecycleDryRun is the Detail of a dry run of a bundle that the Finder
+// would move.
+const DetailRecycleDryRun = "would be moved by macOS, which asks for an administrator password"
 
 // Result is the outcome of one item. Bytes is the space freed for a deleted
 // item, what the item took on disk for a trashed one (freed when the Trash
@@ -103,7 +111,10 @@ type Summary struct {
 // Deps are what an Executor needs. Every field is required.
 type Deps struct {
 	Trash trash.Mover
-	Log   func(records.Record) error
+	// Recycler asks the system to recycle a bundle that the person cannot move
+	// alone. It is optional: without it such a bundle ends as recycle-failed.
+	Recycler trash.Recycler
+	Log      func(records.Record) error
 	// Owners must take a fresh process snapshot on every call.
 	Owners func(owners []string) (bool, string, error)
 	// Ignored returns the ignore paths of all modules. It is read once per run.
@@ -132,6 +143,9 @@ type Deps struct {
 	// plan.Deps. A bundle is skipped when either is missing or fails.
 	InspectBundle func(path string) (apps.BundleFacts, error)
 	EngineExe     func() (string, error)
+	// IsRoot says whether the engine runs as root. Nil means the real answer
+	// (plan.RunsAsRoot). No bundle is moved when it does.
+	IsRoot func() bool
 }
 
 // Executor runs plans. It holds no state between runs.
@@ -287,6 +301,22 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	if plan.KindGuard(it) != "" {
 		return r.fail(it, ReasonPolicy)
 	}
+	// An app is never moved by root, by the Trash or through the system.
+	if plan.IsBundle(it) {
+		isRoot := r.e.d.IsRoot
+		if isRoot == nil {
+			isRoot = plan.RunsAsRoot
+		}
+		if isRoot() {
+			res := r.fail(it, ReasonPolicy)
+			res.Detail = plan.RootRefusal
+			return res
+		}
+	}
+	// Only a bundle is ever asked of the system.
+	if a.Action == plan.ActionRecycle && (!plan.IsBundle(it) || plan.AppPolicy(it, a.Action) != "") {
+		return r.fail(it, ReasonPolicy)
+	}
 	// A file of an app under /Library is never removed here, whatever the plan
 	// says. This comes before every check that treats an item as one of the
 	// home.
@@ -425,6 +455,10 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		if it.Risk != catalogue.RiskSafe && it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto {
 			return r.fail(it, ReasonPolicy)
 		}
+	case plan.ActionRecycle:
+		if it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto {
+			return r.fail(it, ReasonPolicy)
+		}
 	default:
 		return r.fail(it, ReasonPolicy)
 	}
@@ -467,18 +501,21 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	// daemon and extension folders, device and identity. It comes after the
 	// slow questions, so nothing slow sits between this look and the move.
 	if bundle {
-		if reason := r.bundleRecheck(it); reason != "" {
+		if reason := r.bundleRecheck(it, a.Action); reason != "" {
 			return r.skip(it, reason)
 		}
 	}
 
 	if r.dryRun {
 		st := Deleted
-		if a.Action == plan.ActionTrash {
+		if a.Action == plan.ActionTrash || a.Action == plan.ActionRecycle {
 			st = Trashed
 		}
 		res := r.result(it, st, "")
 		res.Bytes = it.SizeOnDisk
+		if a.Action == plan.ActionRecycle {
+			res.Detail = DetailRecycleDryRun
+		}
 		return res
 	}
 
@@ -488,13 +525,19 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	if a.Action == plan.ActionDelete {
 		return r.remove(ctx, dir, name, it)
 	}
+	if a.Action == plan.ActionRecycle {
+		return r.recycle(dir, parent, name, resolved, it)
+	}
 	return r.trash(dir, parent, name, resolved, it)
 }
 
 // bundleRecheck asks again what the plan asked about a bundle, through fresh
 // handles, and applies the same rules. It returns the reason to skip, or "". A
-// missing seam or a bundle that cannot be inspected skips.
-func (r *run) bundleRecheck(it scanner.Item) string {
+// missing seam or a bundle that cannot be inspected skips. A bundle goes the
+// way the plan chose only if the rules still choose it: one that now needs the
+// Finder is skipped as needs-admin when the plan said Trash, and one that no
+// longer needs it is skipped as changed when the plan said Finder.
+func (r *run) bundleRecheck(it scanner.Item, act plan.Action) string {
 	if r.e.d.InspectBundle == nil || r.e.d.EngineExe == nil {
 		return ReasonBundleUnknown
 	}
@@ -506,8 +549,14 @@ func (r *run) bundleRecheck(it scanner.Item) string {
 	if err != nil {
 		return ReasonBundleUnknown
 	}
-	if reason, _ := plan.BundleVerdict(it, f, exe); reason != "" {
+	reason, _, viaFinder := plan.BundleVerdict(it, f, exe)
+	switch {
+	case reason != "":
 		return string(reason)
+	case viaFinder && act != plan.ActionRecycle:
+		return ReasonNeedsAdmin
+	case !viaFinder && act == plan.ActionRecycle:
+		return ReasonChanged
 	}
 	return ""
 }
@@ -608,32 +657,48 @@ var beforeTrashRecheck func(path string)
 // lstatTrashed looks at the place a Trash move reported. Tests replace it.
 var lstatTrashed = unix.Lstat
 
+// reopenParent opens the parent again, by a path with no link in any
+// component, and checks that it is the folder already held and that the item in
+// it is still the one the scan saw. It returns the new handle, or the result
+// that ends the item. The caller closes the handle.
+func (r *run) reopenParent(dir *fsx.Dir, parent, name string, it scanner.Item) (*fsx.Dir, *Result) {
+	end := func(res Result) (*fsx.Dir, *Result) { return nil, &res }
+	if beforeTrashRecheck != nil {
+		beforeTrashRecheck(it.Path)
+	}
+	again, err := fsx.OpenRoot(parent)
+	if err != nil {
+		return end(r.skip(it, ReasonChanged))
+	}
+	held, err1 := dir.Identity()
+	fresh, err2 := again.Identity()
+	if err1 != nil || err2 != nil || held.Dev != fresh.Dev || held.Ino != fresh.Ino {
+		again.Close()
+		return end(r.skip(it, ReasonChanged))
+	}
+	id, _, err := again.Lstat(name)
+	switch {
+	case err != nil && errors.Is(err, unix.ENOENT):
+		again.Close()
+		return end(r.skip(it, ReasonGone))
+	case err != nil || !sameIdentity(id, it.Identity):
+		again.Close()
+		return end(r.skip(it, ReasonChanged))
+	}
+	return again, nil
+}
+
 // trash moves the item to the Trash. The mover works by path, so right
 // before the move the parent is opened again, by a path with no link in any
 // component, and must be the folder already held; the item is then checked
 // again through the new handle. This narrows the window in which a swapped
 // parent could send the move to another folder's entry of the same name.
 func (r *run) trash(dir *fsx.Dir, parent, name, resolved string, it scanner.Item) Result {
-	if beforeTrashRecheck != nil {
-		beforeTrashRecheck(it.Path)
-	}
-	again, err := fsx.OpenRoot(parent)
-	if err != nil {
-		return r.skip(it, ReasonChanged)
+	again, skip := r.reopenParent(dir, parent, name, it)
+	if skip != nil {
+		return *skip
 	}
 	defer again.Close()
-	held, err1 := dir.Identity()
-	fresh, err2 := again.Identity()
-	if err1 != nil || err2 != nil || held.Dev != fresh.Dev || held.Ino != fresh.Ino {
-		return r.skip(it, ReasonChanged)
-	}
-	id, _, err := again.Lstat(name)
-	switch {
-	case err != nil && errors.Is(err, unix.ENOENT):
-		return r.skip(it, ReasonGone)
-	case err != nil || !sameIdentity(id, it.Identity):
-		return r.skip(it, ReasonChanged)
-	}
 
 	to, err := r.e.d.Trash.Move(resolved)
 	if err != nil {
@@ -646,6 +711,76 @@ func (r *run) trash(dir *fsx.Dir, parent, name, resolved string, it scanner.Item
 	// creation time all survive a move on one volume. If not, the object is
 	// in the Trash and can be put back. A location that cannot be looked at
 	// for want of permission is reported as moved but unverified.
+	verifyTrashed(&res, to, it)
+	return res
+}
+
+// recycle asks the system to recycle a bundle that the person cannot move
+// alone, after the same last look at the parent that a Trash move takes. It
+// asks once and never tries another way. The bundle must then be gone from its
+// place, and what the system reports in the Trash must be the object the scan
+// saw; otherwise the item is failed.
+func (r *run) recycle(dir *fsx.Dir, parent, name, resolved string, it scanner.Item) Result {
+	again, skip := r.reopenParent(dir, parent, name, it)
+	if skip != nil {
+		return *skip
+	}
+	defer again.Close()
+
+	failed := func(detail string) Result {
+		res := r.fail(it, ReasonRecycleFailed)
+		res.Detail = detail
+		return res
+	}
+	if r.e.d.Recycler == nil {
+		return failed("this build has no way to ask macOS")
+	}
+	to, err := r.e.d.Recycler.Recycle(resolved)
+	// Whatever the system answered, look through the parent handle whether the
+	// bundle is still in its place: a late answer to the dialog, or an error
+	// after the move, can leave it gone.
+	_, _, lerr := again.Lstat(name)
+	inPlace := lerr == nil
+	if lerr != nil && !errors.Is(lerr, unix.ENOENT) {
+		if err != nil {
+			return failed(err.Error())
+		}
+		return failed(fmt.Sprintf("could not check that the app left its place: %v", lerr))
+	}
+	if err != nil {
+		if inPlace {
+			return failed(err.Error())
+		}
+		if to != "" {
+			res := r.result(it, Trashed, "")
+			res.Bytes = it.SizeOnDisk
+			res.TrashedTo = to
+			verifyTrashed(&res, to, it)
+			if res.State == Trashed {
+				return res
+			}
+		}
+		res := r.fail(it, ReasonChangedDuringTrash)
+		res.TrashedTo = to
+		res.Detail = "the app left its place, so it may be in your Trash; look there. macOS said: " + err.Error()
+		return res
+	}
+	if inPlace {
+		return failed("macOS said it moved the app, but the app is still in its place")
+	}
+	res := r.result(it, Trashed, "")
+	res.Bytes = it.SizeOnDisk
+	res.TrashedTo = to
+	verifyTrashed(&res, to, it)
+	return res
+}
+
+// verifyTrashed checks that what the Trash holds at to is what was scanned:
+// device, inode, type and creation time all survive a move on one volume. If
+// not, the result becomes failed (the object is in the Trash and can be put
+// back). A location that cannot be looked at for want of permission is
+// reported as moved but unverified.
+func verifyTrashed(res *Result, to string, it scanner.Item) {
 	var st unix.Stat_t
 	switch err := lstatTrashed(to, &st); {
 	case to == "":
@@ -658,5 +793,4 @@ func (r *run) trash(dir *fsx.Dir, parent, name, resolved string, it scanner.Item
 		!time.Unix(int64(st.Btim.Sec), int64(st.Btim.Nsec)).Equal(it.Identity.Birth):
 		res.State, res.Reason, res.Bytes = Failed, ReasonChangedDuringTrash, 0
 	}
-	return res
 }

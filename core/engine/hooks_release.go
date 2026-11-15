@@ -4,6 +4,7 @@ package engine
 
 import (
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/procs"
 )
 
@@ -24,6 +25,10 @@ func allowNotReady() bool { return false }
 // appKnown asks Launch Services whether an app with the bundle id is
 // installed anywhere on this Mac.
 func appKnown(id string) (known bool, err error) { return apps.KnownToLaunchServices(id) }
+
+// isRoot says whether the engine runs as root. A release build asks the system
+// and nothing can change the answer.
+func isRoot() bool { return plan.RunsAsRoot() }
 
 // engineExe says which executable runs the engine. A release build asks the
 // system and nothing can change the answer.

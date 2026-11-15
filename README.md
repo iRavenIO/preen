@@ -145,9 +145,17 @@ What is refused, and why:
 - Apple apps and system apps are never uninstalled, and their parts are not offered, because they
   hold system data.
 - An app that is running is refused until you quit it.
-- An app that needs an administrator (it is not in a folder you can write to), holds a system
-  extension, or has no bundle id cannot be moved by Preen. It is listed with the reason, and you
-  move it in Finder.
+- An app that holds a system extension, a launch daemon or a privileged helper, or has no bundle
+  id, cannot be moved by Preen. It is listed with the reason, and you move it in Finder.
+- An app that is owned by another user (most App Store apps) or sits in a folder you cannot write
+  to, and has nothing else against it, is moved by asking macOS to recycle it, which is what
+  dragging it to the Trash does. macOS should show its own password dialog, Preen never sees the
+  password, and the app should land in your Trash (whether Put Back works has not been checked).
+  The app is never ticked for you: the command line and the window ask about it on its own
+  first. Preen never moves an app while it runs as root. This has not been tried on a real
+  app that root owns yet, and it is an assumption that the dialog appears for a request from
+  Preen's engine. If it does not, or you cancel it, the app stays where it is, the item fails
+  with the message macOS gave, and the parts that already went stay in the Trash.
 - Password managers, VPNs and similar apps are `never-auto`: each is confirmed on its own.
 - A part that several apps share stays unless every one of those apps is in the same run.
 - A part that holds documents, or something of another module, is ticked on its own, never with
@@ -156,8 +164,7 @@ What is refused, and why:
 
 Known gaps:
 
-- No administrator work yet: apps in system folders that you cannot write to are listed but not
-  moved, until the root helper arrives.
+- Moving an app that root owns through macOS has not been tried on a real app yet (see above).
 - Apps with no last-opened date are never shown as unused.
 - Preference files of an app's helpers, whose id differs from the app's, are not offered.
 - Group containers are not matched yet.

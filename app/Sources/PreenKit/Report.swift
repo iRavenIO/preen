@@ -117,4 +117,7 @@ public struct Confirmation: Equatable, Sendable {
     public var commandLine: String? = nil
     /// The tool's id, or "" when the engine did not say.
     public var tool: String = ""
+    /// True for an app bundle that only the Finder can move, which asks for an
+    /// administrator password.
+    public var viaFinder: Bool = false
 }

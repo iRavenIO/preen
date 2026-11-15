@@ -16,6 +16,7 @@ import (
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 // tree describes every path below root: kind, size and mode, and the content of
@@ -500,5 +501,88 @@ func TestEngineRefusesTheBundleThatHoldsTheEngine(t *testing.T) {
 	if len(p.Accepted) != 0 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonProtected ||
 		!strings.Contains(p.Rejected[0].Detail, "engine") {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// E: an app owned by another user goes through the Finder. The scan lists the
+// bundle with its note and not ticked; the plan needs its own yes; a dry run
+// asks nothing; a real run asks the recycler once, after the parts, and the
+// bundle lands in the fake Trash; a refusal leaves the bundle and keeps the
+// parts in the Trash. The stand-in recycler of package trash is the only one
+// here: the real system is never asked.
+func TestEngineMovesAnAppThatNeedsTheFinder(t *testing.T) {
+	t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+	r := newAppRun(t)
+	if r.bundle == "" {
+		t.Fatal("the scanner offers no bundle")
+	}
+	it, _ := r.sess.Item(r.bundle)
+	if !it.ViaFinder || it.Blocked != "" || it.AppDefault || it.Note != scanner.NoteViaFinder {
+		t.Fatalf("bundle %+v", it)
+	}
+	ids := append(r.ids(), r.bundle)
+
+	// No yes, no bundle: the parts are planned, the bundle is not.
+	p := r.plan(ids...)
+	if len(p.Accepted) != 3 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonNeedsConfirmation {
+		t.Fatalf("unconfirmed: accepted %d rejected %+v", len(p.Accepted), p.Rejected)
+	}
+	confirmed := func() *plan.Plan {
+		p, err := r.e.Plan(plan.Request{Session: r.sess.ID(), Items: ids, Confirmed: map[string]bool{r.bundle: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p = confirmed()
+	if len(p.Rejected) != 0 || len(p.Accepted) != 4 || p.Accepted[3].Action != plan.ActionRecycle {
+		t.Fatalf("confirmed: %+v %+v", p.Accepted, p.Rejected)
+	}
+
+	defer trash.SetRecycleForTest(trash.RecycleSucceed, "")()
+	home := tree(t, r.home)
+	res, sum := r.run(p, true)
+	if len(res) != 4 || sum.Trashed != 4 || !sum.DryRun || len(trash.RecycledForTest()) != 0 {
+		t.Fatalf("dry run: %+v %+v asked %v", res, sum, trash.RecycledForTest())
+	}
+	if res[3].Detail != executor.DetailRecycleDryRun {
+		t.Errorf("dry run words: %q", res[3].Detail)
+	}
+	sameTree(t, home, tree(t, r.home))
+
+	res, sum = r.run(confirmed(), false)
+	if sum.Trashed != 4 || sum.Failed != 0 || sum.Skipped != 0 || len(trash.RecycledForTest()) != 1 {
+		t.Fatalf("real run: %+v %+v asked %v", res, sum, trash.RecycledForTest())
+	}
+	if res[3].ItemID != r.bundle || exists(r.bundlePath) || !exists(res[3].TrashedTo) {
+		t.Errorf("bundle result %+v", res[3])
+	}
+}
+
+func TestEngineKeepsTheBundleWhenTheFinderRefuses(t *testing.T) {
+	t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+	r := newAppRun(t)
+	ids := append(r.ids(), r.bundle)
+	defer trash.SetRecycleForTest(trash.RecycleFail, "The operation was cancelled.")()
+	p, err := r.e.Plan(plan.Request{Session: r.sess.ID(), Items: ids, Confirmed: map[string]bool{r.bundle: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, sum := r.run(p, false)
+	if sum.Trashed != 3 || sum.Failed != 1 {
+		t.Fatalf("%+v %+v", res, sum)
+	}
+	last := res[3]
+	if last.ItemID != r.bundle || last.State != executor.Failed || last.Reason != executor.ReasonRecycleFailed ||
+		last.Detail != "The operation was cancelled." {
+		t.Errorf("bundle result %+v", last)
+	}
+	if !exists(r.bundlePath) {
+		t.Error("the bundle moved")
+	}
+	for _, x := range res[:3] {
+		if !exists(x.TrashedTo) {
+			t.Errorf("a part is not in the Trash: %+v", x)
+		}
 	}
 }

@@ -17,6 +17,7 @@ public enum ResultText {
         "owner-running": "Its app is running. Quit the app, then clean again.",
         "owner-unknown": "Preen could not tell whether its app is running, so it was left alone.",
         "policy": "The rules do not allow this item to be removed this way, so it was left alone.",
+        "recycle-failed": "macOS did not move it.",
         "trash-failed": "Moving it to the Trash failed, so it stays where it was. Preen never deletes an item instead.",
         "changed-during-trash": "It changed while it was moved to the Trash, so Preen stopped. Look in the Trash, then scan again.",
         "log-failed": "The operations log could not be written, so nothing was done for this item.",
@@ -51,6 +52,7 @@ public enum ResultText {
     /// the remark; for no reason, the remark alone.
     public static func text(reason: String, detail: String) -> String {
         if reason.isEmpty { return detail }
+        if reason == "recycle-failed" { return detail.isEmpty ? sentences[reason]! : "macOS did not move it: \(detail)" }
         guard let s = sentences[reason] else { return detail.isEmpty ? reason : "\(reason): \(detail)" }
         if detail.isEmpty { return s }
         let base = s.hasSuffix(".") ? String(s.dropLast()) : s

@@ -3,6 +3,7 @@
 package trash
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,5 +259,140 @@ func TestRefusesAFolderBesideTheHomeWhenNoSystemRootIsSet(t *testing.T) {
 	}
 	if _, err := os.Stat(victim); err != nil {
 		t.Error("item gone")
+	}
+}
+
+// The stand-in recycler moves an item of the fake system root into the fake
+// home's Trash and records that it was asked.
+func TestRecycleSucceedsInsideTheFakeRoots(t *testing.T) {
+	home := fakeHome(t)
+	sys := fakeSystem(t)
+	defer SetRecycleForTest(RecycleSucceed, "")()
+	src := filepath.Join(sys, "Applications", "Foo.app")
+	write(t, filepath.Join(src, "Contents", "Info.plist"), "x")
+	to, err := DefaultRecycler().Recycle(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".Trash", "Foo.app"); to != want {
+		t.Errorf("trashedTo = %q, want %q", to, want)
+	}
+	if _, err := os.Lstat(src); err == nil {
+		t.Error("item still in place")
+	}
+	if got := RecycledForTest(); len(got) != 1 || got[0] != src {
+		t.Errorf("asked = %v, want [%s]", got, src)
+	}
+}
+
+// A failure and a timeout move nothing and say why; both are recorded.
+func TestRecycleFailAndTimeoutMoveNothing(t *testing.T) {
+	fakeHome(t)
+	sys := fakeSystem(t)
+	src := filepath.Join(sys, "Applications", "Foo.app")
+	write(t, filepath.Join(src, "f"), "keep")
+
+	restore := SetRecycleForTest(RecycleFail, "the dialog was cancelled")
+	if _, err := DefaultRecycler().Recycle(src); err == nil || err.Error() != "the dialog was cancelled" {
+		t.Errorf("err = %v, want the message", err)
+	}
+	restore()
+
+	defer SetRecycleForTest(RecycleTimeout, "")()
+	if _, err := DefaultRecycler().Recycle(src); !errors.Is(err, ErrRecycleTimeout) {
+		t.Errorf("err = %v, want a timeout", err)
+	}
+	if _, err := os.Stat(filepath.Join(src, "f")); err != nil {
+		t.Error("item moved")
+	}
+	if got := RecycledForTest(); len(got) != 1 {
+		t.Errorf("asked = %v, want one", got)
+	}
+}
+
+// The stand-in recycler has the root limits of the stand-in mover.
+func TestRecycleRefusesWhatTheMoverRefuses(t *testing.T) {
+	home := fakeHome(t)
+	sys := fakeSystem(t)
+	defer SetRecycleForTest(RecycleSucceed, "")()
+	outside, _ := filepath.EvalSymlinks(t.TempDir())
+	victim := filepath.Join(outside, "victim")
+	write(t, victim, "keep")
+	for _, p := range []string{victim, sys, home, "relative/x"} {
+		if _, err := DefaultRecycler().Recycle(p); err == nil {
+			t.Errorf("Recycle(%q) succeeded", p)
+		}
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("outside item gone")
+	}
+}
+
+func TestRecycleRefusesWithoutTestRoot(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	victim := filepath.Join(dir, "victim")
+	write(t, victim, "keep")
+	restore := paths.SetRootForTest(dir)
+	restore()
+	defer SetRecycleForTest(RecycleSucceed, "")()
+	if _, err := DefaultRecycler().Recycle(victim); err == nil {
+		t.Fatal("recycled an item with no test root")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("item gone")
+	}
+}
+
+// Recycle takes an app bundle and nothing else: a path that does not pass
+// paths.CheckBundle is refused, inside the fake roots too.
+func TestRecycleRefusesWhatIsNotABundle(t *testing.T) {
+	home := fakeHome(t)
+	sys := fakeSystem(t)
+	defer SetRecycleForTest(RecycleSucceed, "")()
+	for name, p := range map[string]string{
+		"a cache folder":       filepath.Join(home, "Library", "Caches", "x"),
+		"a file in an app":     filepath.Join(sys, "Applications", "Foo.app", "Contents", "Info.plist"),
+		"a folder in the apps": filepath.Join(sys, "Applications", "Folder"),
+		"too deep":             filepath.Join(sys, "Applications", "A", "B", "Foo.app"),
+	} {
+		write(t, filepath.Join(p, "f"), "keep")
+		if _, err := DefaultRecycler().Recycle(p); err == nil {
+			t.Errorf("%s: recycled", name)
+		}
+		if _, err := os.Stat(filepath.Join(p, "f")); err != nil {
+			t.Errorf("%s: moved", name)
+		}
+	}
+}
+
+// The stand-in can answer every way the system can: an error after the move,
+// a late answer after the move, and an answer with no place.
+func TestRecycleMovesThenReports(t *testing.T) {
+	home := fakeHome(t)
+	sys := fakeSystem(t)
+	for _, c := range []struct {
+		mode RecycleMode
+		want error
+		text string
+	}{
+		{RecycleMoveThenFail, nil, "it broke"},
+		{RecycleMoveThenTimeout, ErrRecycleTimeout, ""},
+		{RecycleMoveNoPlace, ErrRecycleNoPlace, ""},
+	} {
+		restore := SetRecycleForTest(c.mode, "it broke")
+		src := filepath.Join(sys, "Applications", "Foo.app")
+		write(t, filepath.Join(src, "Contents", "Info.plist"), "x")
+		to, err := DefaultRecycler().Recycle(src)
+		if err == nil || to != "" || (c.want != nil && !errors.Is(err, c.want)) || (c.text != "" && err.Error() != c.text) {
+			t.Errorf("mode %d: %q, %v", c.mode, to, err)
+		}
+		if _, err := os.Lstat(src); err == nil {
+			t.Errorf("mode %d: not moved", c.mode)
+		}
+		if _, err := os.Lstat(filepath.Join(home, ".Trash", "Foo.app")); err != nil {
+			t.Errorf("mode %d: not in the Trash", c.mode)
+		}
+		os.RemoveAll(filepath.Join(home, ".Trash"))
+		restore()
 	}
 }
