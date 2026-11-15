@@ -126,6 +126,10 @@ type Summary struct {
 	// and FreedBytes that were permanent deletes.
 	DeletedPermanently      int
 	DeletedPermanentlyBytes int64
+	// Quits counts the apps that were asked to quit in a real run, and Settings
+	// the apps whose permissions and settings were handled. Both are 0 for a run
+	// that has none, and for a dry run.
+	Quits, Settings int
 }
 
 // Deps are what an Executor needs. Every field is required.
@@ -172,6 +176,33 @@ type Deps struct {
 	// closed: an error means "may be installed". Nil means a fresh app index
 	// of this run (apps.BuildFor), which an incomplete index makes an error.
 	InstalledNow func(id string) (bool, error)
+
+	// The seams of the quit to uninstall and of the settings of an app (see
+	// uninstall.go). The engine fills them with SystemApps, SystemJobs and
+	// SystemPerms, the operations log and its decision channel; a test fills
+	// them with doubles. Every action that changes the Mac goes through them.
+	//
+	// Apps and Ledger make an app in the plan's quits quit-able: without them
+	// that app is refused as quit-refused and nothing of it is removed. Jobs,
+	// with Ledger, makes the stop of a launch agent's job before its plist moves
+	// (design 6.6) and of the jobs of an app; without either, a launch agent is
+	// moved as it always was. Perms, with Ledger, resets permissions.
+	Apps   AppControl
+	Jobs   JobControl
+	Perms  PermControl
+	Ledger Ledger
+	// ProtectedApp says whether an id belongs to a protected app; nil means the
+	// catalogue, and an error there counts as protected.
+	ProtectedApp func(id string) bool
+	// Decide is asked about an app that stayed running; nil means skip.
+	// DecisionWait is how long it is waited for, zero meaning DecisionWindow.
+	Decide       Decider
+	DecisionWait time.Duration
+	// OnQuit and OnSettings are called once per app with what became of its
+	// quit, and of its permissions and settings. They are for events and may be
+	// nil.
+	OnQuit     func(QuitReport)
+	OnSettings func(SettingsReport)
 }
 
 // Executor runs plans. It holds no state between runs.
@@ -192,6 +223,12 @@ func New(d Deps) (*Executor, error) {
 		return nil, errors.New("executor: no path checker constructor")
 	case d.Now == nil:
 		return nil, errors.New("executor: no clock")
+	case d.Apps != nil && d.Jobs == nil:
+		return nil, errors.New("executor: apps can be quit but no jobs can be stopped")
+	case d.Apps != nil && d.Perms == nil:
+		return nil, errors.New("executor: apps can be quit but no permissions can be reset")
+	case d.Apps != nil && d.Ledger == nil:
+		return nil, errors.New("executor: apps can be quit but no log of quits can be written")
 	}
 	return &Executor{d: d}, nil
 }
@@ -239,6 +276,9 @@ type run struct {
 	// logErr is set when an asked line could not be written. The run stops at
 	// once, as for a failed outcome line.
 	logErr error
+	// pl is the plan being run, and u the state of its quits and settings.
+	pl *plan.Plan
+	u  uninstall
 }
 
 // Run executes the accepted items of p in order. A cancelled ctx stops the
@@ -248,6 +288,25 @@ type run struct {
 // stops, the remaining items are skipped as "log-failed" and the error is
 // returned: an unlogged removal must not go on.
 func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func(Result)) (Summary, error) {
+	if p != nil && (len(p.QuitApps) > 0 || len(p.SettingsApps) > 0 || len(p.Quits) > 0 || len(p.Settings) > 0) {
+		return Summary{DryRun: dryRun}, ErrRestatedRequired
+	}
+	return e.run(ctx, p, dryRun, emit)
+}
+
+// RunWith runs a plan like Run, after checking that what the caller restates
+// about the quits and the settings is the plan's own (CheckRestated). A
+// mismatch runs nothing, quits nothing and returns ErrQuitMismatch or
+// ErrSettingsMismatch. A plan that has quits or settings can only be run by
+// RunWith; for one that has none the restated lists must be empty too.
+func (e *Executor) RunWith(ctx context.Context, p *plan.Plan, restated Restated, dryRun bool, emit func(Result)) (Summary, error) {
+	if err := CheckRestated(p, restated); err != nil {
+		return Summary{DryRun: dryRun}, err
+	}
+	return e.run(ctx, p, dryRun, emit)
+}
+
+func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func(Result)) (Summary, error) {
 	sum := Summary{DryRun: dryRun}
 	if p == nil {
 		return sum, errors.New("executor: no plan")
@@ -271,7 +330,7 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	if err != nil {
 		return sum, fmt.Errorf("executor: ignore lists: %w", err)
 	}
-	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun, planID: p.ID, removal: p.Removal}
+	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun, planID: p.ID, removal: p.Removal, pl: p}
 	for _, a := range p.Accepted {
 		if plan.IsBundle(a.Item) && a.Action == plan.ActionDeletePermanently && a.Item.AppKey != "" {
 			if r.permBundle == nil {
@@ -287,7 +346,11 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		}
 	}
 
-	var logErr error
+	// The quit phase of every app comes before any item is touched.
+	if len(p.Quits) > 0 || len(p.Settings) > 0 {
+		r.quitPhase(ctx, p, dryRun)
+	}
+	logErr := r.logErr
 	for _, a := range plan.RunOrder(p.Accepted) {
 		var res Result
 		var panicked bool
@@ -302,6 +365,19 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 			if r.logErr != nil {
 				logErr = r.logErr
 			}
+		}
+		// A bundle that stayed says what was really done to its app: jobs stopped,
+		// permissions reset, where its data went.
+		if plan.IsBundle(a.Item) && res.State != Trashed && res.State != Deleted {
+			if n := r.u.bundleNote(a.Item.AppKey); n != "" {
+				if res.Detail != "" {
+					res.Detail += "; "
+				}
+				res.Detail += n
+			}
+		}
+		if plan.IsAppItem(a.Item) && !plan.IsBundle(a.Item) && !plan.IsShared(a.Item) {
+			r.u.notePart(a.Item.AppKey, res)
 		}
 		res.Action = a.Action
 		sum.add(res)
@@ -325,6 +401,9 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 			// The result is logged and reported; the panic goes on.
 			panic(pv)
 		}
+	}
+	if !dryRun {
+		sum.Quits, sum.Settings = r.u.quits, r.u.sets
 	}
 	return sum, logErr
 }
@@ -384,6 +463,15 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	// a preference file that is not a part or a leftover).
 	if plan.KindGuard(it) != "" {
 		return r.fail(it, ReasonPolicy)
+	}
+	// An app that stayed running, or may not be quit, loses none of its items.
+	if res, ok := r.blockedResult(it); ok {
+		return res
+	}
+	// An app that was quit is looked at again before its first item: one that
+	// was opened after the quit is not half removed.
+	if res, ok := r.quitRecheck(ctx, it); ok {
+		return res
 	}
 	// A permanent delete is accepted only when every condition of the design
 	// holds again here, whatever the plan says.
@@ -544,7 +632,7 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		switch {
 		case err != nil:
 			return r.skip(it, ReasonOwnerUnknown)
-		case running:
+		case running && !r.assumesQuit(it):
 			return r.skip(it, ReasonOwnerRunning)
 		}
 	}
@@ -648,6 +736,46 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		}
 	}
 
+	// The job of a launch agent is stopped before its plist moves, and the
+	// settings of an app are handled right before its bundle goes (design 6.2
+	// and 6.6). A dry run only says what would be done.
+	var notes []string
+	if n := r.dryNote(it); n != "" {
+		notes = append(notes, n)
+	}
+	if n, stop := r.launchAgent(ctx, a, resolved); stop != nil {
+		return *stop
+	} else if n != "" {
+		notes = append(notes, n)
+	}
+	if bundle {
+		before := r.u.done[it.AppKey]
+		if n, stop := r.settings(ctx, a); stop != nil {
+			return *stop
+		} else if n != "" {
+			notes = append(notes, n)
+		}
+		// The settings took time and changed things: what runs and what the
+		// bundle is are asked once more, so that the answers are fresh again.
+		if !before && r.u.done[it.AppKey] && !r.dryRun {
+			if reason, detail := r.recheckQuit(ctx, it.AppKey); reason != "" {
+				res := r.skip(it, reason)
+				res.Detail = detail
+				return res
+			}
+			if reason := r.appRecheck(it, resolved); reason != "" {
+				return r.skip(it, reason)
+			}
+			act := a.Action
+			if act == plan.ActionDeletePermanently {
+				act = plan.ActionTrash
+			}
+			if reason := r.bundleRecheck(it, act); reason != "" {
+				return r.skip(it, reason)
+			}
+		}
+	}
+
 	if r.dryRun {
 		st := Deleted
 		if a.Action == plan.ActionTrash || a.Action == plan.ActionRecycle {
@@ -660,6 +788,12 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		}
 		if a.Action == plan.ActionDeletePermanently {
 			res.Detail = DetailPermanentDryRun
+		}
+		if len(notes) > 0 {
+			if res.Detail != "" {
+				notes = append([]string{res.Detail}, notes...)
+			}
+			res.Detail = strings.Join(notes, "; ")
 		}
 		return res
 	}
@@ -728,6 +862,7 @@ func (r *run) appRecheck(it scanner.Item, resolved string) string {
 	for _, f := range forms {
 		_, running, err := r.e.d.RunningInside(f)
 		switch {
+		case running && r.assumesQuit(it):
 		case running:
 			return ReasonOwnerRunning
 		case err != nil:

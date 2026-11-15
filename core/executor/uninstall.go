@@ -1,0 +1,1292 @@
+package executor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/perms"
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/startup"
+)
+
+// Quit to uninstall, the jobs of an app and its permissions (uninstall design
+// 4.3, 4.4, 4.6, 6.2 and 6.6). Everything that changes the Mac goes through one
+// of the interfaces below, which the engine fills in with the System functions
+// and a test fills in with a double. A plan without quits and settings reaches
+// this code only for the launch-agent part of an app whose bundle is in the
+// plan (design 6.6): without job control such a part is not moved (see
+// launchAgent).
+
+// Reasons of the quit phase, besides the plan's (ReasonOwnerRunning for an app
+// that stayed running, ReasonChanged for one that is not the app the plan saw).
+const (
+	ReasonQuitRefused = "quit-refused"
+	ReasonThisSession = "this-session"
+	// ReasonJobNotStopped ends a launch agent whose job could not be stopped
+	// before its plist was to move: nothing is moved.
+	ReasonJobNotStopped = "job-not-stopped"
+)
+
+// DecisionWindow is how long a run waits for the person's decision about an
+// app that stayed running (design 4.4), the time of memory's force rule.
+const DecisionWindow = 2 * time.Minute
+
+// Details of the uninstall flow.
+const (
+	// DetailNoJobControl is the detail of a job that could not be stopped because
+	// the engine has no way to stop jobs.
+	DetailNoJobControl = "this engine cannot stop jobs"
+	// DetailNotQuit ends the detail of every item of an app that stayed.
+	DetailNotQuit = "nothing of the app was removed"
+)
+
+// AppControl is what the quit phase asks of the system. System implementations
+// are SystemApps; tests pass doubles.
+type AppControl interface {
+	// RunningSet works out what runs of the app and whether it may be quit
+	// (memory.RunningSet). It reads only.
+	RunningSet(ctx context.Context, app memory.UninstallApp) (memory.QuitSet, error)
+	// Programs lists the program names of the app (memory.ProgramsOf).
+	Programs(app memory.UninstallApp) ([]string, error)
+	// Quit asks each application of the set to quit, writing the lines of the
+	// quit through l (memory.QuitForUninstall).
+	Quit(ctx context.Context, l memory.Logger, app memory.UninstallApp, opt memory.UninstallOptions) (memory.UninstallResult, error)
+	// WaitClear is the re-check of design 4.3 step 7 (memory.WaitClear).
+	WaitClear(ctx context.Context, app memory.UninstallApp) ([]memory.SetMember, error)
+	// StillRunning looks once, with no wait, at what runs of the app
+	// (memory.StillRunning). The run asks it again before it touches the first
+	// item of an app it quit, so that an app opened again is not half removed.
+	StillRunning(ctx context.Context, app memory.UninstallApp) ([]memory.SetMember, error)
+	// Force force-quits the app's own program, under the rules of the Memory
+	// module (memory.Quit with force on the row of the app).
+	Force(ctx context.Context, l memory.Logger, app memory.UninstallApp) (memory.Result, error)
+}
+
+// JobControl is what stopping a job asks of launchd (package startup).
+type JobControl interface {
+	Take(ctx context.Context) (*startup.Snapshot, error)
+	Stop(ctx context.Context, snapshotID, rowID string, o startup.StopOptions) (startup.StopResult, error)
+}
+
+// PermControl is what resetting permissions asks of macOS (package perms).
+type PermControl interface {
+	Take(ctx context.Context) (*perms.Snapshot, error)
+	Reset(ctx context.Context, l perms.Logger, snapshotID, appKey string, services []string, o perms.ResetOptions) (perms.ResetResult, error)
+	// ResetAll resets all that macOS holds for the app's own id, for an app
+	// whose privacy databases could not be read (perms.ResetAllApp).
+	ResetAll(ctx context.Context, l perms.Logger, snapshotID, appKey string, o perms.ResetOptions) (perms.ResetResult, error)
+}
+
+// Ledger takes the lines of quits, job stops and permission resets, besides the
+// lines of items that Deps.Log takes. *records.Store is one.
+type Ledger interface {
+	AppendQuit(records.QuitRecord) error
+	AppendStartup(records.StartupRecord) error
+	AppendPermission(records.PermissionRecord) error
+}
+
+// Decision is the person's answer about an app that stayed running.
+type Decision string
+
+const (
+	// DecisionForce force-quits the app's own program. It is accepted only when
+	// Pending.ForceOK is set.
+	DecisionForce Decision = "force"
+	// DecisionTryAgain asks the app to quit once more, after the person dealt
+	// with a dialog of the app. It is accepted once per app.
+	DecisionTryAgain Decision = "try-again"
+	// DecisionSkip leaves the app alone: nothing of it is removed.
+	DecisionSkip Decision = "skip"
+)
+
+// Pending is what an app that stayed running looks like to the person.
+type Pending struct {
+	Plan, AppKey, Name string
+	// Running names what still runs (names, never pids).
+	Running []string
+	// MainRunning is true when the app's own program is still running after the
+	// request; ForceOK that a Force Quit may follow, under Memory's rules.
+	MainRunning bool
+	ForceOK     bool
+	// TryAgainLeft is true until the person has tried again once.
+	TryAgainLeft bool
+}
+
+// Decider blocks until the person answers for one app. The context ends after
+// DecisionWindow, and then Decide must return; any error, an answer that is not
+// one of the three, no answer and a Decider that is missing are all Skip. The
+// engine implements it by sending quit_pending and waiting for quit_decision;
+// without a terminal the answer is DecisionSkip.
+type Decider interface {
+	Decide(ctx context.Context, p Pending) (Decision, error)
+}
+
+// JobReport is what became of one job.
+type JobReport struct {
+	Label string
+	// State is done, failed, refused or would-stop; Ran says launchctl was
+	// really run for it.
+	State  string
+	Ran    bool
+	Reason string
+	Detail string
+}
+
+// QuitReport is what became of the quit of one app, for the event quit_done.
+type QuitReport struct {
+	Plan, AppKey, Name string
+	DryRun             bool
+	// State is gone (nothing ran), quit, force-quit, skipped (the app stayed,
+	// or the person skipped it), refused (a rule forbids it), or would-quit
+	// (a dry run that found the app running).
+	State  string
+	Reason string
+	Detail string
+	// Asked names the applications that were asked, Running what runs at the
+	// end (what runs now for a dry run), Jobs the jobs that were stopped.
+	Asked   []string
+	Running []string
+	Jobs    []JobReport
+	Forced  bool
+}
+
+// ResetReport is what became of one permission.
+type ResetReport struct {
+	Key, Service, Plain string
+	// State is gone (reset and read back), still-there, unknown (reset, could
+	// not be read back), failed, refused, not-held (the app no longer holds
+	// it) or would-reset (a dry run).
+	State  string
+	Reason string
+	Detail string
+	Pane   string
+}
+
+// SettingsReport is what became of the permissions and settings of one app,
+// for the event settings_done.
+type SettingsReport struct {
+	Plan, AppKey, Name string
+	DryRun             bool
+	Resets             []ResetReport
+	Stops              []JobReport
+	// Left are the rows macOS gives no way to remove, for the buttons of
+	// System Settings.
+	Left []plan.LeftEntry
+	// ResetAll is set when the permissions of the app could not be read at plan
+	// time, and Detail says what could and could not be done about it.
+	ResetAll bool
+	Detail   string
+}
+
+// Restated is what execute says it believes about the quits and settings of a
+// plan, which must be the plan's own.
+type Restated struct {
+	QuitApps     []string
+	SettingsApps []string
+}
+
+// Errors of a run whose restated fields are not the plan's. The plan is spent.
+var (
+	ErrQuitMismatch     = errors.New("executor: the apps to quit of the request are not the apps to quit of the plan")
+	ErrSettingsMismatch = errors.New("executor: the apps whose settings are handled in the request are not those of the plan")
+	// ErrRestatedRequired is returned by Run for a plan that has quits or
+	// settings: such a plan runs only through RunWith, which checks the restated
+	// fields.
+	ErrRestatedRequired = errors.New("executor: a plan with quits or settings must be run with RunWith, which checks what the request restates")
+)
+
+// CheckRestated compares what an execute request restated with the plan. The
+// sets must be equal; an absent list is an empty one. The engine calls it after
+// the plan was taken, as it does for the removal, so that a stale screen can
+// never quit an app it did not show.
+func CheckRestated(p *plan.Plan, r Restated) error {
+	if p == nil {
+		return errors.New("executor: no plan")
+	}
+	if !plan.SameKeys(p.QuitApps, r.QuitApps) {
+		return fmt.Errorf("%w (request %v, plan %v)", ErrQuitMismatch, r.QuitApps, p.QuitApps)
+	}
+	if !plan.SameKeys(p.SettingsApps, r.SettingsApps) {
+		return fmt.Errorf("%w (request %v, plan %v)", ErrSettingsMismatch, r.SettingsApps, p.SettingsApps)
+	}
+	return nil
+}
+
+// blocked is why nothing of an app is removed.
+type blocked struct{ reason, detail string }
+
+// uninstall is the state of the quit, job and settings work of one run.
+type uninstall struct {
+	// blocked holds the apps whose items are all skipped, by app key.
+	blocked map[string]blocked
+	// assume holds, in a dry run, the apps found running whose quit is assumed.
+	assume map[string]bool
+	// notes are the detail of the items of an app in a dry run.
+	notes map[string]string
+	// settings are the settings plans by app key; done the apps whose phase ran.
+	settings map[string]plan.SettingsPlan
+	done     map[string]bool
+	// stopped holds the jobs already stopped, by app key and label.
+	stopped map[string]bool
+	// quitApps holds the apps that were quit (or found gone) in this run, as
+	// the quit phase built them, and rechecked those looked at again before
+	// their first item.
+	quitApps  map[string]memory.UninstallApp
+	rechecked map[string]bool
+	// changed is what the run really did for an app, for the note on a bundle
+	// that did not go: jobs really stopped and permissions really reset.
+	jobsStopped map[string][]string
+	resetDone   map[string][]string
+	// trashed and deleted say that a part of the app really went to the Trash,
+	// or was deleted.
+	trashed, deleted map[string]bool
+	quits            int
+	sets             int
+	// deadline is when the person's decision about the app named by
+	// deadlineKey runs out; it is set by the first question about that app.
+	deadline    time.Time
+	deadlineKey string
+}
+
+func (u *uninstall) noteJob(key, label string) {
+	if key == "" {
+		return
+	}
+	if u.jobsStopped == nil {
+		u.jobsStopped = map[string][]string{}
+	}
+	u.jobsStopped[key] = append(u.jobsStopped[key], label)
+}
+
+func (u *uninstall) noteReset(key, plain string) {
+	if key == "" {
+		return
+	}
+	if u.resetDone == nil {
+		u.resetDone = map[string][]string{}
+	}
+	u.resetDone[key] = append(u.resetDone[key], plain)
+}
+
+func (u *uninstall) notePart(key string, res Result) {
+	if key == "" {
+		return
+	}
+	switch res.State {
+	case Trashed:
+		if u.trashed == nil {
+			u.trashed = map[string]bool{}
+		}
+		u.trashed[key] = true
+	case Deleted:
+		if u.deleted == nil {
+			u.deleted = map[string]bool{}
+		}
+		u.deleted[key] = true
+	}
+}
+
+// bundleNote says, for a bundle that did not go, what the run really did to
+// its app: the jobs it stopped, the permissions it reset, and where the data
+// that was removed went. It is empty when nothing was done.
+func (u *uninstall) bundleNote(key string) string {
+	var parts []string
+	if jobs := u.jobsStopped[key]; len(jobs) > 0 {
+		parts = append(parts, "its jobs were stopped: "+strings.Join(jobs, ", "))
+	}
+	if resets := u.resetDone[key]; len(resets) > 0 {
+		parts = append(parts, "its permissions were reset ("+strings.Join(resets, ", ")+"), so it will ask again when opened")
+	}
+	// Without a stop or a reset the bundle's result is what it always was; where
+	// the data went is added only to a note that exists.
+	if len(parts) == 0 {
+		return ""
+	}
+	if u.trashed[key] {
+		parts = append(parts, "part of its data is in the Trash")
+	}
+	if u.deleted[key] {
+		parts = append(parts, "part of its data was deleted")
+	}
+	return "not uninstalled; " + strings.Join(parts, "; ")
+}
+
+func (u *uninstall) block(key, reason, detail string) {
+	if u.blocked == nil {
+		u.blocked = map[string]blocked{}
+	}
+	if _, ok := u.blocked[key]; !ok {
+		u.blocked[key] = blocked{reason, detail}
+	}
+}
+
+// ledger returns the ledger, or nil when the run has none.
+func (r *run) ledger() Ledger { return r.e.d.Ledger }
+
+func (r *run) jobsOn() bool { return r.e.d.Jobs != nil && r.e.d.Ledger != nil }
+
+// quitLines adds the plan, the app and the flow to every line of a quit that
+// package memory writes.
+type quitLines struct {
+	l      Ledger
+	plan   string
+	appKey string
+}
+
+func (q quitLines) AppendQuit(r records.QuitRecord) error {
+	r.Plan, r.AppKey, r.Via = q.plan, q.appKey, records.ViaUninstall
+	return q.l.AppendQuit(r)
+}
+
+func (r *run) protected(id string) bool {
+	if r.e.d.ProtectedApp != nil {
+		return r.e.d.ProtectedApp(id)
+	}
+	cat, err := catalogue.Default()
+	if err != nil {
+		return true // not known: not quit
+	}
+	_, ok := cat.ProtectedApp(id)
+	return ok
+}
+
+func (r *run) emitQuit(q QuitReport) {
+	if r.e.d.OnQuit != nil {
+		r.e.d.OnQuit(q)
+	}
+}
+
+func (r *run) emitSettings(s SettingsReport) {
+	if r.e.d.OnSettings != nil {
+		r.e.d.OnSettings(s)
+	}
+}
+
+func under(path, dir string) bool {
+	path, dir = filepath.Clean(path), filepath.Clean(dir)
+	return strings.EqualFold(path, dir) || strings.HasPrefix(strings.ToLower(path), strings.ToLower(dir)+"/")
+}
+
+func mapReason(code string) string {
+	switch code {
+	case memory.UninstallThisSession:
+		return ReasonThisSession
+	case memory.UninstallRefused:
+		return ReasonQuitRefused
+	case memory.ReasonChanged:
+		return ReasonChanged
+	case memory.ReasonCancelled:
+		return ReasonCancelled
+	}
+	return ReasonQuitRefused
+}
+
+func names(ms []memory.SetMember) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range ms {
+		if !seen[m.Name] {
+			seen[m.Name] = true
+			out = append(out, m.Name)
+		}
+	}
+	return out
+}
+
+func stillText(name string, left []memory.SetMember) string {
+	if len(left) == 0 {
+		return name + " is still running"
+	}
+	return fmt.Sprintf("%s is still running (%s)", name, strings.Join(names(left), ", "))
+}
+
+// bundleItem finds the bundle of an app among the accepted items.
+func bundleItem(p *plan.Plan, key string) (plan.Accepted, bool) {
+	for _, a := range p.Accepted {
+		if plan.IsBundle(a.Item) && a.Item.AppKey == key {
+			return a, true
+		}
+	}
+	return plan.Accepted{}, false
+}
+
+// uninstallApp builds the app the memory functions work with, from the plan and
+// a fresh read of its programs. The parts are those of the plan that are still
+// accepted.
+func (r *run) uninstallApp(p *plan.Plan, qp plan.QuitPlan, b plan.Accepted) memory.UninstallApp {
+	accepted := map[string]bool{}
+	for _, a := range p.Accepted {
+		accepted[a.Item.Path] = true
+	}
+	app := memory.UninstallApp{Name: qp.Name, BundleID: b.Item.App, BundlePath: b.Item.Path,
+		Owners: append([]string(nil), qp.Owners...), Protected: r.protected}
+	for _, part := range qp.Parts {
+		if accepted[part] {
+			app.Parts = append(app.Parts, part)
+		}
+	}
+	if progs, err := r.e.d.Apps.Programs(app); err == nil {
+		app.Programs = progs
+	}
+	return app
+}
+
+// quitPhase is design 4.3: before any item is touched, each app the plan quits
+// is asked to quit, its jobs are stopped, and what runs is checked. An app that
+// stays, or may not be quit, has every one of its items skipped. In a dry run
+// nothing is asked, stopped or reset.
+func (r *run) quitPhase(ctx context.Context, p *plan.Plan, dry bool) {
+	for _, sp := range p.Settings {
+		if r.u.settings == nil {
+			r.u.settings = map[string]plan.SettingsPlan{}
+		}
+		r.u.settings[sp.AppKey] = sp
+	}
+	for _, qp := range p.Quits {
+		b, ok := bundleItem(p, qp.AppKey)
+		if !ok {
+			continue // the bundle did not make the plan: nothing to quit
+		}
+		rep := QuitReport{Plan: p.ID, AppKey: qp.AppKey, Name: qp.Name, DryRun: dry}
+		switch {
+		case r.logErr != nil || ctx.Err() != nil:
+			return // the items are skipped as log-failed or cancelled
+		case qp.Refused != nil:
+			r.u.block(qp.AppKey, string(qp.Refused.Reason), qp.Refused.Detail)
+			rep.State, rep.Reason, rep.Detail = "refused", string(qp.Refused.Reason), qp.Refused.Detail
+		case dry:
+			r.dryQuit(ctx, p, qp, b, &rep)
+		default:
+			r.quitOne(ctx, p, qp, b, &rep)
+		}
+		r.emitQuit(rep)
+	}
+}
+
+// refuseApp ends the quit of an app for a reason and says so in the report.
+func (r *run) refuseApp(key string, rep *QuitReport, state, reason, detail string) {
+	r.u.block(key, reason, detail)
+	rep.State, rep.Reason, rep.Detail = state, reason, detail
+}
+
+// dryQuit says what the quit would do. It reads what runs and asks, stops and
+// changes nothing.
+func (r *run) dryQuit(ctx context.Context, p *plan.Plan, qp plan.QuitPlan, b plan.Accepted, rep *QuitReport) {
+	var running []memory.SetMember
+	var ask []string
+	if r.e.d.Apps != nil {
+		app := r.uninstallApp(p, qp, b)
+		set, err := r.e.d.Apps.RunningSet(ctx, app)
+		switch {
+		case err != nil:
+			r.refuseApp(qp.AppKey, rep, "refused", ReasonOwnerUnknown, "could not tell what runs of the app: "+err.Error())
+			return
+		case set.Refusal != nil:
+			r.refuseApp(qp.AppKey, rep, "refused", mapReason(set.Refusal.Reason), set.Refusal.Detail)
+			return
+		}
+		running = set.Members
+		for _, m := range set.Applications() {
+			ask = append(ask, m.Name)
+		}
+	} else {
+		for _, f := range qp.Running {
+			running = append(running, memory.SetMember{Name: f.Name})
+		}
+		ask = qp.Ask
+	}
+	rep.Running, rep.Asked = names(running), ask
+	if len(running) == 0 {
+		rep.State = "gone"
+		return
+	}
+	rep.State = "would-quit"
+	rep.Detail = fmt.Sprintf("would first ask %s to quit", qp.Name)
+	note := rep.Detail + "; running now: " + strings.Join(rep.Running, ", ")
+	for _, j := range qp.Jobs {
+		rep.Jobs = append(rep.Jobs, JobReport{Label: j.Label, State: "would-stop"})
+	}
+	if len(qp.Jobs) > 0 {
+		var labels []string
+		for _, j := range qp.Jobs {
+			labels = append(labels, j.Label)
+		}
+		note += "; would stop: " + strings.Join(labels, ", ")
+	}
+	if r.u.assume == nil {
+		r.u.assume, r.u.notes = map[string]bool{}, map[string]string{}
+	}
+	r.u.assume[qp.AppKey], r.u.notes[qp.AppKey] = true, note
+}
+
+// bundleReasonText says in words why the check of the bundle refused it.
+func bundleReasonText(reason string) string {
+	switch reason {
+	case ReasonNeedsAdmin:
+		return "the app needs an administrator to be moved: move it to the Trash in Finder"
+	case ReasonChanged:
+		return "the app is not the one the plan saw"
+	case ReasonProtected:
+		return "the app is one that is never moved"
+	case ReasonSystemExtension:
+		return "the app holds a system extension: remove it in Finder"
+	case ReasonOtherDevice:
+		return "the app is on another device than its folder"
+	}
+	return "the app was refused by the check of the bundle (" + reason + ")"
+}
+
+// quitOne is the quit of one app in a real run (design 4.3 and 4.4).
+func (r *run) quitOne(ctx context.Context, p *plan.Plan, qp plan.QuitPlan, b plan.Accepted, rep *QuitReport) {
+	key := qp.AppKey
+	if r.e.d.Apps == nil || r.e.d.Ledger == nil {
+		r.refuseApp(key, rep, "refused", ReasonQuitRefused, "this engine cannot quit apps")
+		return
+	}
+	// The bundle is the one the plan saw, and nothing about it changed.
+	act := b.Action
+	if act == plan.ActionDeletePermanently {
+		act = plan.ActionTrash
+	}
+	if reason := r.bundleRecheck(b.Item, act); reason != "" {
+		r.refuseApp(key, rep, "refused", reason, bundleReasonText(reason))
+		return
+	}
+	app := r.uninstallApp(p, qp, b)
+	lines := quitLines{l: r.e.d.Ledger, plan: p.ID, appKey: key}
+	seen := func(m memory.SetMember) bool {
+		for _, f := range qp.Running {
+			if f.PID == m.PID && f.Start.Equal(m.Start) && f.Exe == m.Exe {
+				return true
+			}
+		}
+		return false
+	}
+	opt := memory.UninstallOptions{Accept: func(m memory.SetMember) (bool, string) {
+		if under(m.BundlePath, app.BundlePath) || seen(m) {
+			return true, ""
+		}
+		return false, m.Name + " is not part of the app the plan saw"
+	}}
+	// stopAndClear stops the named jobs and waits for the app to clear. A job
+	// that could not be stopped is reported, and the app is not counted as
+	// cleanly quit.
+	stopAndClear := func() (left []memory.SetMember, ok bool) {
+		jobs := r.stopJobs(ctx, p.ID, key, app, b.Item.Path, qp.Jobs)
+		rep.Jobs = append(rep.Jobs, jobs...)
+		var failed []string
+		for _, j := range jobs {
+			if j.State == "failed" || j.State == "refused" {
+				failed = append(failed, j.Label)
+			}
+		}
+		if len(failed) > 0 {
+			rep.Reason = ReasonJobNotStopped
+			rep.Detail = "its jobs could not be stopped: " + strings.Join(failed, ", ")
+		}
+		left, werr := r.e.d.Apps.WaitClear(ctx, app)
+		if werr != nil {
+			r.refuseApp(key, rep, "skipped", ReasonOwnerUnknown, "could not tell whether the app still runs: "+werr.Error())
+			return nil, false
+		}
+		return left, true
+	}
+	finish := func(state string) {
+		rep.State = state
+		if rep.Reason == ReasonJobNotStopped {
+			rep.State = state + "-incomplete"
+		}
+		if r.u.quitApps == nil {
+			r.u.quitApps = map[string]memory.UninstallApp{}
+		}
+		r.u.quitApps[key] = app
+	}
+
+	tried := false
+	asked := map[string]bool{}
+	for attempt := 0; ; attempt++ {
+		res, err := r.e.d.Apps.Quit(ctx, lines, app, opt)
+		for _, a := range res.Applications {
+			if !asked[a.Name] {
+				asked[a.Name] = true
+				rep.Asked = append(rep.Asked, a.Name)
+			}
+		}
+		if len(res.Applications) > 0 && attempt == 0 {
+			r.u.quits++
+		}
+		switch {
+		case errors.Is(err, memory.ErrLog):
+			r.logErr = fmt.Errorf("executor: log: %w", err)
+			r.refuseApp(key, rep, "refused", ReasonLogFailed, err.Error())
+			return
+		case err != nil && ctx.Err() != nil:
+			r.refuseApp(key, rep, "skipped", ReasonCancelled, "the run was stopped")
+			return
+		case err != nil:
+			r.refuseApp(key, rep, "refused", ReasonOwnerUnknown, "could not tell what runs of the app: "+err.Error())
+			return
+		}
+		switch res.State {
+		case memory.StateGone:
+			finish("gone")
+			return
+		case memory.StateRefused:
+			reason := mapReason(res.Reason)
+			if res.Reason == memory.ReasonBusy {
+				reason = ReasonOwnerRunning
+			}
+			r.refuseApp(key, rep, "refused", reason, res.Detail)
+			return
+		case memory.StateFailed:
+			if res.Reason == memory.ReasonLogFailed {
+				r.logErr = fmt.Errorf("executor: log: %w", memory.ErrLog)
+				r.refuseApp(key, rep, "refused", ReasonLogFailed, res.Detail)
+				return
+			}
+			if res.Reason == memory.ReasonCancelled || ctx.Err() != nil {
+				r.refuseApp(key, rep, "skipped", ReasonCancelled, res.Detail)
+				return
+			}
+			r.refuseApp(key, rep, "skipped", ReasonOwnerRunning, qp.Name+" did not take the request to quit: "+res.Detail)
+			return
+		}
+		// quit or still-running. Jobs stop only after the app itself ended: an app
+		// that refused to quit keeps its helpers.
+		left := res.Remaining
+		mainRunning, forceOK := res.MainRunning, res.ForceOK
+		if res.State == memory.StateQuit {
+			var ok bool
+			if left, ok = stopAndClear(); !ok {
+				return
+			}
+			if len(left) == 0 {
+				finish("quit")
+				return
+			}
+			mainRunning, forceOK = false, false
+		}
+		if r.logErr != nil {
+			r.refuseApp(key, rep, "refused", ReasonLogFailed, "the operations log could not be written")
+			return
+		}
+
+		// Something still runs: no item of the app is touched. The person decides.
+		pend := Pending{Plan: p.ID, AppKey: key, Name: qp.Name, Running: names(left), MainRunning: mainRunning,
+			ForceOK: forceOK, TryAgainLeft: !tried}
+		rep.Running = pend.Running
+		dec := r.decide(ctx, pend)
+		if ctx.Err() != nil {
+			r.refuseApp(key, rep, "skipped", ReasonCancelled, "the run was stopped while the person was asked")
+			return
+		}
+		switch {
+		case dec == DecisionTryAgain && !tried:
+			tried = true
+			continue
+		case dec == DecisionForce && forceOK:
+			fres, ferr := r.e.d.Apps.Force(ctx, lines, app)
+			if errors.Is(ferr, memory.ErrLog) {
+				r.logErr = fmt.Errorf("executor: log: %w", ferr)
+				r.refuseApp(key, rep, "refused", ReasonLogFailed, ferr.Error())
+				return
+			}
+			if ferr != nil || (fres.State != memory.StateQuit && fres.State != memory.StateGone) {
+				detail := fres.Detail
+				if ferr != nil {
+					detail = ferr.Error()
+				}
+				r.refuseApp(key, rep, "skipped", ReasonOwnerRunning, qp.Name+" did not end after Force Quit: "+detail)
+				return
+			}
+			rep.Forced = true
+			after, ok := stopAndClear()
+			switch {
+			case !ok:
+			case len(after) > 0:
+				rep.Running = names(after)
+				r.refuseApp(key, rep, "skipped", ReasonOwnerRunning, stillText(qp.Name, after)+" after Force Quit")
+			default:
+				finish("force-quit")
+			}
+			return
+		}
+		rep.Running = pend.Running
+		r.refuseApp(key, rep, "skipped", ReasonOwnerRunning, stillText(qp.Name, left)+" and was left alone")
+		return
+	}
+}
+
+// decide asks the person, within the window. Anything but a clear answer is a
+// skip. The Decider runs in one goroutine of its own, so that the window ends
+// the wait even for a Decider that ignores its context; such a Decider keeps
+// that one goroutine until it returns, and its answer is dropped (the channel
+// holds it, so the goroutine never blocks). A caller checks ctx afterwards: a
+// cancelled run is not a skip.
+func (r *run) decide(ctx context.Context, p Pending) Decision {
+	if r.e.d.Decide == nil {
+		return DecisionSkip
+	}
+	wait := r.e.d.DecisionWait
+	if wait <= 0 {
+		wait = DecisionWindow
+	}
+	if r.u.deadline.IsZero() || r.u.deadlineKey != p.AppKey {
+		r.u.deadline, r.u.deadlineKey = time.Now().Add(wait), p.AppKey
+	}
+	dctx, cancel := context.WithDeadline(ctx, r.u.deadline)
+	defer cancel()
+	type answer struct {
+		dec Decision
+		err error
+	}
+	ch := make(chan answer, 1)
+	decider := r.e.d.Decide
+	go func() {
+		d, err := decider.Decide(dctx, p)
+		ch <- answer{d, err}
+	}()
+	var a answer
+	select {
+	case a = <-ch:
+	case <-dctx.Done():
+		return DecisionSkip
+	}
+	if a.err != nil || dctx.Err() != nil {
+		return DecisionSkip
+	}
+	switch a.dec {
+	case DecisionForce, DecisionTryAgain:
+		return a.dec
+	}
+	return DecisionSkip
+}
+
+// insideApp says whether a path lies inside the bundle of the app or is the
+// plist of one of its launch-agent parts.
+func (r *run) insideApp(bundle string, plists []string) func(string) bool {
+	return func(path string) bool {
+		if bundle != "" && under(path, bundle) {
+			return true
+		}
+		for _, p := range plists {
+			if strings.EqualFold(filepath.Clean(path), filepath.Clean(p)) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// stopJobs stops the named jobs of an app that launchd still has loaded, each
+// with its own asked and outcome lines, once. A job that is not among the named
+// is never stopped. Without job control no job is stopped, and each is reported
+// as failed.
+func (r *run) stopJobs(ctx context.Context, planID, key string, app memory.UninstallApp, bundlePath string, named []plan.JobFact) []JobReport {
+	var out []JobReport
+	var todo []plan.JobFact
+	for _, j := range named {
+		if !r.u.stopped[key+"\x00"+j.Label] {
+			todo = append(todo, j)
+		}
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	if !r.jobsOn() {
+		for _, j := range todo {
+			out = append(out, JobReport{Label: j.Label, State: "failed", Reason: ReasonJobNotStopped, Detail: DetailNoJobControl})
+		}
+		return out
+	}
+	snap, err := r.e.d.Jobs.Take(ctx)
+	if err != nil {
+		for _, j := range todo {
+			out = append(out, JobReport{Label: j.Label, State: "failed", Reason: startup.ReasonStateUnknown,
+				Detail: "the list of jobs could not be read, so the job was not stopped"})
+		}
+		return out
+	}
+	byLabel := map[string]startup.AppJob{}
+	for _, j := range startup.JobsOfApp(snap, app.BundleID, bundlePath) {
+		if _, ok := byLabel[j.Label]; !ok {
+			byLabel[j.Label] = j
+		}
+	}
+	inside := r.insideApp(bundlePath, r.agentPlists(key))
+	markStopped := func(label string) {
+		if r.u.stopped == nil {
+			r.u.stopped = map[string]bool{}
+		}
+		r.u.stopped[key+"\x00"+label] = true
+	}
+	for _, j := range todo {
+		job, ok := byLabel[j.Label]
+		switch {
+		case !ok:
+			markStopped(j.Label)
+			out = append(out, JobReport{Label: j.Label, State: "done", Detail: "the job is no longer listed for this app"})
+			continue
+		case job.Loaded == startup.No:
+			markStopped(j.Label)
+			out = append(out, JobReport{Label: j.Label, State: "done", Detail: "the job is not loaded"})
+			continue
+		}
+		rep := r.stopOne(ctx, planID, snap.ID, job, app.BundleID, inside)
+		if rep.State == "done" {
+			markStopped(j.Label)
+			if rep.Ran {
+				r.u.noteJob(key, j.Label)
+			}
+		}
+		out = append(out, rep)
+		if r.logErr != nil {
+			break
+		}
+	}
+	return out
+}
+
+// agentPlists are the plists of the launch-agent parts of an app, in both
+// spellings of the home.
+func (r *run) agentPlists(key string) []string {
+	var out []string
+	for _, a := range r.pl.Accepted {
+		it := a.Item
+		if plan.IsAppItem(it) && it.Part == catalogue.PartLaunchAgent && it.AppKey == key {
+			out = append(out, it.Path)
+			if strings.HasPrefix(it.Path, r.plain+"/") {
+				out = append(out, filepath.Join(r.home, strings.TrimPrefix(it.Path, r.plain+"/")))
+			}
+		}
+	}
+	return out
+}
+
+// stopOne stops one job of the person's domain through startup.StopJob, with
+// the line "asked" before launchctl is run and the outcome line after.
+func (r *run) stopOne(ctx context.Context, planID, snapshotID string, job startup.AppJob, appID string, inside func(string) bool) JobReport {
+	line := func(state records.StartupState, res startup.StopResult) records.StartupRecord {
+		rec := records.StartupRecord{Action: startup.ActionStopJob, State: state, Label: job.Label, ItemKind: job.Kind,
+			Scope: job.Scope, Plist: job.Plist, App: appID, Plan: planID, Reason: res.Reason, Detail: res.Detail}
+		if res.Ran {
+			rec.Runs = []records.StartupRun{{Form: res.RunForm, Exit: res.RunExit}}
+		}
+		return rec
+	}
+	res, err := r.e.d.Jobs.Stop(ctx, snapshotID, job.RowID, startup.StopOptions{
+		Inside: inside,
+		Asked: func([]string) error {
+			return r.e.d.Ledger.AppendStartup(line(records.StartupAsked, startup.StopResult{}))
+		},
+	})
+	switch {
+	case errors.Is(err, startup.ErrLog):
+		r.logErr = fmt.Errorf("executor: log: %w", err)
+		return JobReport{Label: job.Label, State: "failed", Reason: ReasonLogFailed, Detail: res.Detail}
+	case err != nil:
+		return JobReport{Label: job.Label, State: "failed", Reason: ReasonJobNotStopped, Detail: "the job could not be stopped: " + err.Error()}
+	}
+	state := records.StartupState(res.State)
+	if lerr := r.e.d.Ledger.AppendStartup(line(state, res)); lerr != nil {
+		r.logErr = fmt.Errorf("executor: log: %w", lerr)
+		res.Detail += "; the operations log could not be written: " + lerr.Error()
+	}
+	return JobReport{Label: job.Label, State: res.State, Ran: res.Ran, Reason: res.Reason, Detail: res.Detail}
+}
+
+// blockedResult is the skip of an item whose app stayed running or may not be
+// quit, or "" when the item is not blocked.
+func (r *run) blockedResult(it scanner.Item) (Result, bool) {
+	if len(r.u.blocked) == 0 || !plan.IsAppItem(it) || plan.IsLeftover(it) {
+		return Result{}, false
+	}
+	if plan.IsShared(it) {
+		for _, k := range it.AppKeys {
+			if b, ok := r.u.blocked[k]; ok {
+				res := r.skip(it, ReasonAppIncomplete)
+				res.Detail = DetailNotQuit + " (" + b.detail + ")"
+				return res, true
+			}
+		}
+		return Result{}, false
+	}
+	b, ok := r.u.blocked[it.AppKey]
+	if !ok {
+		return Result{}, false
+	}
+	res := r.skip(it, b.reason)
+	res.Detail = b.detail
+	if !strings.Contains(res.Detail, DetailNotQuit) {
+		res.Detail += "; " + DetailNotQuit
+	}
+	return res, true
+}
+
+// assumesQuit says whether, in a dry run, the item belongs to an app that is
+// found running and would be quit first: its owner checks are then not held
+// against it.
+func (r *run) assumesQuit(it scanner.Item) bool {
+	return r.dryRun && len(r.u.assume) > 0 && plan.IsAppItem(it) && !plan.IsLeftover(it) && !plan.IsShared(it) && r.u.assume[it.AppKey]
+}
+
+// dryNote is the detail of an item of an app that would be quit first.
+func (r *run) dryNote(it scanner.Item) string {
+	if !r.assumesQuit(it) {
+		return ""
+	}
+	return r.u.notes[it.AppKey]
+}
+
+// uninstalling says whether an item belongs to an uninstall: the plan has quits
+// or settings, or the bundle of the item's app is in the plan.
+func (r *run) uninstalling(it scanner.Item) bool {
+	if len(r.pl.Quits) > 0 || len(r.pl.Settings) > 0 {
+		return true
+	}
+	if it.AppKey == "" {
+		return false
+	}
+	_, ok := bundleItem(r.pl, it.AppKey)
+	return ok
+}
+
+// launchAgent stops the job of a launch-agent part before its plist moves
+// (design 6.6). It returns the detail of a dry run, and a result when the item
+// must not go on: the job is loaded and could not be stopped, or there is no way
+// to tell or to stop it.
+//
+// Without job control an item of an uninstall (see uninstalling) is skipped as
+// job-not-stopped, since moving the plist of a loaded job leaves it running. A
+// launch-agent part that is not part of an uninstall (no bundle and no quits or
+// settings in the plan) is moved as it always was: the engine has not wired job
+// control everywhere yet, and a plan of that kind is not an uninstall.
+func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string) (string, *Result) {
+	it := a.Item
+	if !plan.IsAppItem(it) || it.Part != catalogue.PartLaunchAgent || plan.IsShared(it) {
+		return "", nil
+	}
+	stop := func(reason, detail string) (string, *Result) {
+		res := r.skip(it, reason)
+		res.Detail = detail
+		return "", &res
+	}
+	if !r.jobsOn() {
+		if r.uninstalling(it) {
+			return stop(ReasonJobNotStopped, DetailNoJobControl+", so the plist of its job was not moved")
+		}
+		return "", nil
+	}
+	snap, err := r.e.d.Jobs.Take(ctx)
+	if err != nil {
+		return stop(ReasonJobNotStopped, "the list of jobs could not be read, so it is not known whether its job runs")
+	}
+	bundlePath := ""
+	if b, ok := bundleItem(r.pl, it.AppKey); ok && it.AppKey != "" {
+		bundlePath = b.Item.Path
+	}
+	var job *startup.AppJob
+	for _, j := range startup.JobsOfApp(snap, it.App, bundlePath) {
+		if j.Plist != "" && (strings.EqualFold(j.Plist, it.Path) || strings.EqualFold(j.Plist, resolved)) {
+			j := j
+			job = &j
+			break
+		}
+	}
+	if job == nil {
+		// A job of the person's domain that was loaded from this plist but is not
+		// one of the app's by the tie rules is still a running job: the plist is
+		// not moved from under it.
+		for _, row := range snap.Rows {
+			if row.Domain == "gui" && row.Plist != "" && row.Loaded != startup.No &&
+				(strings.EqualFold(row.Plist, it.Path) || strings.EqualFold(row.Plist, resolved)) {
+				return stop(ReasonJobNotStopped, "its job "+row.Label+" is loaded and Preen cannot tell that it belongs to the app, so it was not moved: stop it first")
+			}
+		}
+		return "", nil
+	}
+	if job.Loaded == startup.No {
+		return "", nil
+	}
+	if r.dryRun {
+		return "would first stop its login item " + job.Label, nil
+	}
+	rep := r.stopOne(ctx, r.planID, snap.ID, *job, it.App, r.insideApp(bundlePath, []string{it.Path, resolved}))
+	if r.logErr != nil {
+		return stop(ReasonLogFailed, rep.Detail)
+	}
+	if rep.State != "done" {
+		return stop(ReasonJobNotStopped, "its job "+job.Label+" could not be stopped, so it was not moved: "+rep.Detail)
+	}
+	if rep.Ran {
+		r.u.noteJob(it.AppKey, job.Label)
+	}
+	return "", nil
+}
+
+// settings is the settings phase of an app: right before its bundle goes, its
+// remaining jobs are stopped and its permissions reset and read back (design
+// 6.2 step 3). It never keeps the bundle from going unless the log fails. It
+// returns the detail of a dry run and the result that ends the item.
+func (r *run) settings(ctx context.Context, a plan.Accepted) (string, *Result) {
+	it := a.Item
+	sp, ok := r.u.settings[it.AppKey]
+	if !ok || r.u.done[it.AppKey] {
+		return "", nil
+	}
+	if r.u.done == nil {
+		r.u.done = map[string]bool{}
+	}
+	r.u.done[it.AppKey] = true
+	rep := SettingsReport{Plan: r.planID, AppKey: sp.AppKey, Name: sp.Name, DryRun: r.dryRun, Left: append([]plan.LeftEntry(nil), sp.Left...),
+		ResetAll: sp.ResetAll}
+	if r.dryRun {
+		var would []string
+		for _, e := range sp.Reset {
+			rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: "would-reset"})
+			would = append(would, e.Plain)
+		}
+		if sp.ResetAll {
+			rep.Resets = append(rep.Resets, ResetReport{Key: perms.ServiceAll, Service: perms.ServiceAll, Plain: sp.ResetAllText(), State: "would-reset"})
+			would = append(would, sp.ResetAllText())
+			rep.Detail = sp.ResetAllText()
+		}
+		for _, j := range sp.Stop {
+			rep.Stops = append(rep.Stops, JobReport{Label: j.Label, State: "would-stop"})
+		}
+		var parts []string
+		if len(would) > 0 {
+			parts = append(parts, "would reset: "+strings.Join(would, ", "))
+		}
+		r.emitSettings(rep)
+		return strings.Join(parts, "; "), nil
+	}
+
+	r.u.sets++
+	app := memory.UninstallApp{Name: sp.Name, BundleID: it.App, BundlePath: it.Path}
+	rep.Stops = r.stopJobs(ctx, r.planID, it.AppKey, app, it.Path, sp.Stop)
+	if r.logErr != nil {
+		r.emitSettings(rep)
+		res := r.skip(it, ReasonLogFailed)
+		return "", &res
+	}
+	r.resetPermissions(ctx, a, sp, &rep)
+	r.emitSettings(rep)
+	if r.logErr != nil {
+		res := r.skip(it, ReasonLogFailed)
+		return "", &res
+	}
+	return "", nil
+}
+
+// resetPermissions resets the services the plan names, through perms.ResetApp,
+// on a fresh permissions snapshot, and, for an app whose permissions the plan
+// could not read, everything macOS holds for its id through perms.ResetAllApp.
+// A service the app no longer holds is reported as not held; a service the plan
+// did not name is never reset. Whatever Preen declines to reset (another
+// installed copy carries the id, a rule forbids it) is listed as left for System
+// Settings. A reset counts for the note on a bundle only when tccutil really
+// ran and took the request.
+func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.SettingsPlan, rep *SettingsReport) {
+	it := a.Item
+	if len(sp.Reset) == 0 && !sp.ResetAll {
+		return
+	}
+	entries := append([]plan.ResetEntry(nil), sp.Reset...)
+	if sp.ResetAll {
+		rep.Detail = sp.ResetAllText()
+		entries = append(entries, plan.ResetEntry{Key: perms.ServiceAll, Short: perms.ServiceAll, Plain: sp.ResetAllText()})
+	}
+	failAll := func(reason, detail string) {
+		for _, e := range entries {
+			rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: "failed", Reason: reason, Detail: detail})
+		}
+		if sp.ResetAll {
+			rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security", Pane: perms.PanePrivacy})
+		}
+	}
+	if r.e.d.Perms == nil || r.e.d.Ledger == nil {
+		failAll(perms.ReasonNotRun, "this engine cannot reset permissions")
+		return
+	}
+	snap, err := r.e.d.Perms.Take(ctx)
+	if err != nil {
+		failAll(perms.ReasonUnverified, "the permissions could not be read, so none was reset")
+		return
+	}
+	appKey := ""
+	for _, ap := range snap.Apps {
+		if ap.Path != "" && strings.EqualFold(ap.Path, it.Path) {
+			appKey = ap.Key
+			break
+		}
+	}
+	if appKey == "" {
+		for _, ap := range snap.Apps {
+			if ap.ID != "" && strings.EqualFold(ap.ID, it.App) {
+				appKey = ap.Key
+				break
+			}
+		}
+	}
+	plain := map[string]string{}
+	for _, e := range entries {
+		plain[e.Key] = e.Plain
+	}
+	opts := perms.ResetOptions{Plan: r.planID}
+	add := func(res perms.ResetResult) {
+		for _, x := range res.Items {
+			rr := ResetReport{Key: x.Key, Service: x.Service, Plain: plain[x.Key], Reason: x.Reason, Detail: x.Detail, Pane: x.Pane}
+			if x.Ran && x.Exit == 0 {
+				r.u.noteReset(it.AppKey, rr.Plain)
+			}
+			switch {
+			case x.State == perms.ResetDone && x.Verified == records.VerifiedGone:
+				rr.State = "gone"
+			case x.State == perms.ResetDone:
+				rr.State = "unknown"
+			case x.Reason == perms.ReasonResetLeft || x.Verified == records.VerifiedStillThere:
+				rr.State = "still-there"
+			case x.State == perms.ResetRefused:
+				rr.State = "refused"
+			default:
+				rr.State = "failed"
+			}
+			if x.State == perms.ResetRefused {
+				pane := x.Pane
+				if pane == "" {
+					pane = perms.PanePrivacy
+				}
+				rep.Left = append(rep.Left, plan.LeftEntry{Plain: rr.Plain + " (not reset: " + x.Reason + ")", Pane: pane})
+			}
+			rep.Resets = append(rep.Resets, rr)
+		}
+	}
+	refusedAll := func(e plan.ResetEntry, res perms.ResetResult, err error) {
+		state, reason, detail := "refused", res.Reason, res.Detail
+		if err != nil {
+			state, detail = "failed", "the permissions could not be reset: "+err.Error()
+		}
+		rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: state, Reason: reason, Detail: detail})
+		rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security", Pane: perms.PanePrivacy})
+	}
+
+	if len(sp.Reset) > 0 {
+		held := map[string]bool{}
+		for _, row := range snap.Rows {
+			if appKey != "" && row.AppKey == appKey && (row.Source == perms.SourcePersonTCC || row.Source == perms.SourceSystemTCC) {
+				held[row.Service] = true
+			}
+		}
+		var services []string
+		for _, e := range sp.Reset {
+			if held[e.Key] {
+				services = append(services, e.Key)
+			} else {
+				rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: "not-held",
+					Detail: "the app holds no such permission now"})
+			}
+		}
+		if len(services) > 0 {
+			res, err := r.e.d.Perms.Reset(ctx, r.e.d.Ledger, snap.ID, appKey, services, opts)
+			if errors.Is(err, perms.ErrLog) {
+				r.logErr = fmt.Errorf("executor: log: %w", err)
+			}
+			if len(res.Items) == 0 {
+				var keep []plan.ResetEntry
+				for _, e := range sp.Reset {
+					for _, svc := range services {
+						if svc == e.Key {
+							keep = append(keep, e)
+						}
+					}
+				}
+				for _, e := range keep {
+					state, reason, detail := "failed", res.Reason, "the permissions could not be reset"
+					if err != nil {
+						detail += ": " + err.Error()
+					} else if res.Detail != "" {
+						detail = res.Detail
+					}
+					if res.State == perms.ResetRefused {
+						state = "refused"
+						rep.Left = append(rep.Left, plan.LeftEntry{Plain: e.Plain + " (not reset: " + reason + ")", Pane: perms.PanePrivacy})
+					}
+					rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: state, Reason: reason, Detail: detail})
+				}
+			} else {
+				add(res)
+			}
+		}
+	}
+	if sp.ResetAll && r.logErr == nil {
+		all := entries[len(entries)-1]
+		if appKey == "" {
+			rep.Resets = append(rep.Resets, ResetReport{Key: all.Key, Service: all.Short, Plain: all.Plain, State: "refused",
+				Reason: perms.ReasonNotInSnapshot, Detail: "the app is not in the permissions list, so Preen cannot reset what macOS holds for it"})
+			rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security", Pane: perms.PanePrivacy})
+			return
+		}
+		res, err := r.e.d.Perms.ResetAll(ctx, r.e.d.Ledger, snap.ID, appKey, opts)
+		if errors.Is(err, perms.ErrLog) {
+			r.logErr = fmt.Errorf("executor: log: %w", err)
+		}
+		if len(res.Items) == 0 {
+			refusedAll(all, res, err)
+			return
+		}
+		add(res)
+	}
+}
+
+// quitRecheck looks again, right before the first item of an app that was quit,
+// at what runs of it. An app that runs again is blocked as a whole: nothing of
+// it is touched. It returns the skip of the item when the app is blocked. A
+// shared part is checked for each of its apps that was quit.
+func (r *run) quitRecheck(ctx context.Context, it scanner.Item) (Result, bool) {
+	if r.dryRun || len(r.u.quitApps) == 0 || !plan.IsAppItem(it) || plan.IsLeftover(it) {
+		return Result{}, false
+	}
+	keys := []string{it.AppKey}
+	if plan.IsShared(it) {
+		keys = it.AppKeys
+	}
+	for _, k := range keys {
+		if r.u.rechecked[k] {
+			continue
+		}
+		if r.u.rechecked == nil {
+			r.u.rechecked = map[string]bool{}
+		}
+		r.u.rechecked[k] = true
+		if reason, detail := r.recheckQuit(ctx, k); reason != "" {
+			r.u.block(k, reason, detail)
+		}
+	}
+	return r.blockedResult(it)
+}
+
+// recheckQuit asks whether anything of an app that was quit runs again. It
+// returns the reason and detail of a block, or "".
+func (r *run) recheckQuit(ctx context.Context, key string) (string, string) {
+	app, ok := r.u.quitApps[key]
+	if !ok {
+		return "", ""
+	}
+	left, err := r.e.d.Apps.StillRunning(ctx, app)
+	switch {
+	case err != nil:
+		return ReasonOwnerUnknown, "could not tell whether " + app.Name + " runs again: " + err.Error()
+	case len(left) > 0:
+		return ReasonOwnerRunning, app.Name + " is running again (" + strings.Join(names(left), ", ") + ") after it was quit"
+	}
+	return "", ""
+}

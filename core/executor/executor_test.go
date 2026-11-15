@@ -213,12 +213,18 @@ func (h *harness) run(p *plan.Plan, dry bool) ([]Result, Summary, error) {
 
 func (h *harness) runCtx(ctx context.Context, p *plan.Plan, dry bool, each func(Result)) ([]Result, Summary, error) {
 	var got []Result
-	sum, err := h.executor().Run(ctx, p, dry, func(r Result) {
+	emit := func(r Result) {
 		got = append(got, r)
 		if each != nil {
 			each(r)
 		}
-	})
+	}
+	// A plan with quits or settings runs only through RunWith, restating its own.
+	if p != nil && (len(p.QuitApps) > 0 || len(p.SettingsApps) > 0 || len(p.Quits) > 0 || len(p.Settings) > 0) {
+		sum, err := h.executor().RunWith(ctx, p, Restated{QuitApps: p.QuitApps, SettingsApps: p.SettingsApps}, dry, emit)
+		return got, sum, err
+	}
+	sum, err := h.executor().Run(ctx, p, dry, emit)
 	return got, sum, err
 }
 

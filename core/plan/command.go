@@ -134,6 +134,11 @@ type makeState struct {
 	homesErr error
 	homesSet bool
 	located  map[string]locateAnswer
+	// quit is set when the request names apps to quit or settings to handle,
+	// and needsQuit says that the item checked last was accepted although its
+	// app runs.
+	quit      *quitState
+	needsQuit bool
 }
 
 type locateAnswer struct {
