@@ -9,5 +9,6 @@
     - "~/Downloads/*.xip"
   risk: review
   remove: trash
+  can_delete_permanently: true
   kind: file
   min_age_days: 30

@@ -1,0 +1,8 @@
+- id: x.perm
+  module: dev
+  group: trash
+  title: T
+  paths: ["~/a/b"]
+  risk: review
+  remove: delete
+  can_delete_permanently: true
