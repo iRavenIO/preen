@@ -8,7 +8,7 @@ app, and resetting an app (remove its data, keep the app).
 - Cleanup follows the CleanMyMac flow: scan, list with sizes, select, clean, report. Finding clearly less than
   CleanMyMac is a gap to close.
 - Wider reach never means a weaker check: protected paths, no-follow removal, identity re-check, partial
-  removal refused, plans expire and run once, dry run by default. A failed move to Trash never becomes a delete.
+  removal refused, plans expire and run once, dry run by default on the command line. A failed move to Trash never becomes a delete.
 - The Trash is the default. Delete permanently is the person's choice for one run (the choice next to Dry run,
   `--delete-permanently` with `--apply`): never remembered, never a fallback, never as root. Its yes names the
   apps, gives count and size, and says it cannot be undone and the Trash keeps no copy; on the command line the
@@ -17,7 +17,14 @@ app, and resetting an app (remove its data, keep the app).
   documents, shared and name-matched app parts, bundles that need the Finder or an administrator, system files,
   startup plists, the Files module, Xcode archives, Mail downloads.
 - Never hide a finding. Every `~/Library/Caches` folder is selectable. A running owner shows "quit <app> to
-  clean" and is refused in the plan. Trash is `review`, never preselected.
+  clean" and is refused in the plan. For an uninstall the window offers to quit the app itself, then removes it.
+- The Trash is part of a clean: it is ticked like the other safe groups, and the confirmation says it will be
+  emptied, with count and size (owner's decision, 2026-11-15).
+- In the window a clean is real: the button cleans after its confirmation. The Dry run switch shows only in
+  developer mode, a setting that is off by default. The command line stays a dry run without `--apply`.
+- The window opens on the Overview, the full scan of the Mac.
+- An uninstall also removes what the app left in the system's settings where macOS offers a supported way: its
+  privacy permissions, its login and background items. The window shows which permissions each app holds.
 - The app may ask for what it needs, including an administrator password and a root helper. Do not cut a
   feature because it needs root.
 - On a design question, find what CleanMyMac does and do the same. Copy behaviour only, never name, logo,
