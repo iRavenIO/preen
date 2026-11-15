@@ -1,0 +1,10 @@
+# The app stays twice: Try Again is answered once, the second pending event says none is left, a second Try Again is refused, and a skip ends the run.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[2]","$ITEM[4]","$ITEM[5]"],"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false,"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"],"$until":"quit_pending"}
+{"type":"quit_decision","request_id":"5","plan":"$PLAN","app_key":"$APP[0]","pending":1,"decision":"try-again","$until":"quit_decision"}
+{"$wait":"quit_pending"}
+{"type":"quit_decision","request_id":"6","plan":"$PLAN","app_key":"$APP[0]","pending":2,"decision":"try-again"}
+{"type":"quit_decision","request_id":"7","plan":"$PLAN","app_key":"$APP[0]","pending":2,"decision":"skip"}
+{"$wait":"run_done"}

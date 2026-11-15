@@ -61,11 +61,17 @@ func TestDeletePermanentlyApplyNeedsATerminal(t *testing.T) {
 	}
 }
 
-// No flag stands for the count.
+// No flag stands for the count. --yes says the yes to quit apps in advance, and
+// the count is still asked, and still refused when it is not typed.
 func TestNoFlagStandsForTheTypedCount(t *testing.T) {
 	home := buildHome(t)
 	dmg := filepath.Join(home, "Downloads/old.dmg")
-	for _, flag := range [][]string{{"--yes"}, {"--confirm-count", "1"}, {"--confirm-count=1"}} {
+	r := runCmd(t, opts{terminal: true, stderrTerminal: true, stdin: "no\n"},
+		"clean", "--none", "--apply", "--quit", "--delete-permanently", "--item", dmg, "--yes")
+	if r.code != exitDeclined || !strings.Contains(r.err, "Type 1 to delete them") || !exists(dmg) {
+		t.Errorf("--yes: exit %d, %q", r.code, r.err)
+	}
+	for _, flag := range [][]string{{"--confirm-count", "1"}, {"--confirm-count=1"}} {
 		args := append([]string{"clean", "--none", "--apply", "--delete-permanently", "--item", dmg}, flag...)
 		r := runCmd(t, opts{terminal: true, stderrTerminal: true, stdin: "no\n"}, args...)
 		if r.code != exitUsage {
@@ -217,7 +223,7 @@ func TestPermanentFlagWithNothingToDeletePermanentlyAsksNothing(t *testing.T) {
 // An uninstall deleted for good names the app, its parts and what stays.
 func TestPermanentUninstallNamesTheApp(t *testing.T) {
 	e := appsHome(t)
-	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--delete-permanently")
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--delete-permanently", "--keep-settings")
 	if r.code != 0 || strings.Count(r.stdout, "would delete permanently") != 3 {
 		t.Fatalf("dry run: exit %d\n%s%s", r.code, r.stdout, r.err)
 	}

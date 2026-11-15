@@ -1,0 +1,28 @@
+Dry run: nothing is removed. Add --apply to clean.
+
+  would trash   -                     4.1 kB  $HOME/Library/Application Support/com.acme.foo
+      would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper
+  would trash   -                     4.1 kB  $HOME/Library/Caches/com.acme.foo
+      would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper
+  would trash   -                     4.1 kB  $SYS/Applications/Acme Foo.app
+      would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper; would reset: Camera, Screen recording
+
+Apps
+  Acme Foo would move to the Trash; these parts stay behind:
+    1 other part not selected, 4.1 kB
+
+Quit
+  would first ask Acme Foo to quit; running now: Acme Foo
+    would stop its job com.acme.foo.helper
+
+Permissions and settings
+  Acme Foo: would reset: Camera, Screen recording
+    left for you in System Settings: Location Services, Microphone, Local Network
+
+Would delete: 0 items, 0 B freed
+Would move to the Trash: 3 items, 12.3 kB freed when the Trash is emptied
+Skipped: 0
+Failed: 0
+Rejected: 0
+
+Dry run: nothing was removed.

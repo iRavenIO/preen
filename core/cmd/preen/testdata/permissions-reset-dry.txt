@@ -1,0 +1,8 @@
+Dry run: nothing is reset. Add --apply to reset the permissions of Acme Foo.
+
+  Camera                       would reset: tccutil reset Camera com.acme.foo
+  Screen recording             would reset: tccutil reset ScreenCapture com.acme.foo
+
+Left for you in System Settings: Location Services, Microphone
+
+Dry run: nothing was reset.

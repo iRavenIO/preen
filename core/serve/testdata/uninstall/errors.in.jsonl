@@ -1,0 +1,10 @@
+# Refusals: quit_apps without the bundle, a decision for nothing, a bad decision, missing fields, an overview plan with quit_apps.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[2]"],"quit_apps":["$APP[0]"]}
+{"type":"plan","request_id":"4","session":"$SESSION","items":["$ITEM[2]"],"settings_apps":["$APP[0]"]}
+{"type":"plan","request_id":"5","scope":"overview","session":"$SESSION","quit_apps":["$APP[0]"]}
+{"type":"quit_decision","request_id":"6","plan":"nothing","app_key":"nothing","decision":"skip"}
+{"type":"quit_decision","request_id":"7","plan":"nothing","app_key":"nothing","decision":"kill"}
+{"type":"quit_decision","request_id":"8","decision":"skip"}
+{"type":"quit_decision","request_id":"9","plan":"nothing","app_key":"nothing"}

@@ -42,6 +42,14 @@ const (
 	codeRemovalMismatch = "removal-mismatch"
 	codeConfirmMismatch = "confirm-mismatch"
 	codePermanentAsRoot = "permanent-as-root"
+	// Codes of the quit to uninstall and of the permissions.
+	codeQuitMismatch     = "quit-mismatch"
+	codeSettingsMismatch = "settings-mismatch"
+	codeNoPendingQuit    = "no-pending-quit"
+	codeForceNotAllowed  = "force-not-allowed"
+	codeTryAgainUsed     = "try-again-used"
+	codePermissionsFail  = "permissions-failed"
+	codeResetFailed      = "permissions-reset-failed"
 )
 
 // request is every request type in one struct. Fields that a type does not
@@ -88,6 +96,23 @@ type request struct {
 	Scope        string           `json:"scope"`
 	Startup      *startupPlanBody `json:"startup"`
 	StartupCount *int             `json:"startup_count"`
+	// QuitApps are the app keys the person agreed to quit for an uninstall and
+	// SettingsApps those whose permissions and settings are handled with it. A
+	// plan request names them, and the execute request states both again; they
+	// must be the plan's own. Decision answers a quit_pending of the run named
+	// by Plan, AppKey and Pending: force, try-again or skip.
+	QuitApps     []string `json:"quit_apps"`
+	SettingsApps []string `json:"settings_apps"`
+	AppKey       string   `json:"app_key"`
+	Decision     string   `json:"decision"`
+	// Pending is the number of the quit_pending event that a quit_decision
+	// answers; an answer without it, or with an old one, is no-pending-quit.
+	Pending int `json:"pending"`
+	// App names the app of a permissions list that permissions_reset is for,
+	// by its key in the list, and Services the permissions to reset, by the
+	// keys of the rows of that app. The list is named by Snapshot.
+	App      string   `json:"app"`
+	Services []string `json:"services"`
 }
 
 // groupRef names a group of a module.
@@ -259,6 +284,9 @@ type scanDoneEvent struct {
 type acceptedBody struct {
 	Item   string `json:"item"`
 	Action string `json:"action"`
+	// NeedsQuit marks an item of an app that runs and will be asked to quit
+	// first. It is left out of every other item.
+	NeedsQuit bool `json:"needs_quit,omitempty"`
 }
 
 type rejectedBody struct {
@@ -306,6 +334,11 @@ type planReadyEvent struct {
 	// run. It is the scan limit, or less when the startup list its rows name is
 	// kept for a shorter time.
 	ExpiresIn *int `json:"expires_in_seconds,omitempty"`
+	// Quits and Settings are set only for a plan made with quit_apps or
+	// settings_apps: what the run will quit and stop, and what it will do about
+	// the permissions and settings of each app.
+	Quits    []quitBody     `json:"quits,omitempty"`
+	Settings []settingsBody `json:"settings,omitempty"`
 }
 
 type resultEvent struct {
@@ -337,6 +370,11 @@ type summaryBody struct {
 	// DeletedPermanently and its bytes are a part of Deleted and FreedBytes.
 	DeletedPermanently      int   `json:"deleted_permanently,omitempty"`
 	DeletedPermanentlyBytes int64 `json:"deleted_permanently_bytes,omitempty"`
+	// Quits counts the apps that were asked to quit and Settings the apps whose
+	// permissions and settings were handled, in a real run; both are left out
+	// when 0.
+	Quits    int `json:"quits,omitempty"`
+	Settings int `json:"settings,omitempty"`
 }
 
 // errorBody is the code and message of a failure that is reported inside

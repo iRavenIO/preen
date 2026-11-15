@@ -39,6 +39,12 @@ var (
 	// ErrConfirmMismatch means a real run of a plan that deletes permanently
 	// came without the engine's own count of items to delete, or with another.
 	ErrConfirmMismatch = errors.New("engine: the confirmed count is not the number of items the plan deletes permanently")
+	// ErrQuitMismatch means the apps to quit that the request restates are not
+	// the apps to quit of the plan. ErrSettingsMismatch is the same for the apps
+	// whose permissions and settings are handled. Both come after the plan was
+	// taken, so the plan is spent and nothing was quit.
+	ErrQuitMismatch     = executor.ErrQuitMismatch
+	ErrSettingsMismatch = executor.ErrSettingsMismatch
 )
 
 // ExecuteOptions say what the caller believes about the plan it runs.
@@ -50,6 +56,26 @@ type ExecuteOptions struct {
 	// permanently. It is needed for a real run of a plan that has any, and must
 	// equal the plan's own count. A dry run needs none.
 	ConfirmedPermanent *int
+
+	// QuitApps and SettingsApps restate the plan's own lists of app keys (the
+	// apps the person agreed to quit, and the apps whose permissions and
+	// settings are handled with their removal). An absent list is an empty one.
+	// A list that is not the plan's own spends the plan and runs nothing.
+	QuitApps     []string
+	SettingsApps []string
+
+	// OnQuit and OnSettings are called once per app with what became of its quit
+	// and of its permissions and settings, during the run and from the run's
+	// goroutine. OnPending is called when an app stayed running after the
+	// request to quit: the caller then answers with AnswerQuit, within the
+	// window of the PendingQuit. Decide is the synchronous way to answer, for a
+	// caller that asks the person itself (the command line); when it is set,
+	// OnPending is not used. With neither, an app that stays is skipped. All are
+	// optional.
+	OnQuit     func(executor.QuitReport)
+	OnSettings func(executor.SettingsReport)
+	OnPending  func(PendingQuit)
+	Decide     func(ctx context.Context, p executor.Pending) executor.Decision
 }
 
 // Options configure an Engine.
@@ -87,6 +113,16 @@ type seams struct {
 	// Overview's two last steps. Nil means the real ones.
 	memTake   func(ctx context.Context) (*memory.Snapshot, error)
 	startTake func(ctx context.Context) (*startup.Snapshot, error)
+	// apps, jobs and perms are what the quit, the job stops and the permission
+	// resets ask of the system. Nil means the real ones of package executor. A
+	// test build can replace them (see hooks_test_tag.go); a release build
+	// never does.
+	apps  executor.AppControl
+	jobs  executor.JobControl
+	perms executor.PermControl
+	// decisionWait is how long a run waits for the person's decision about an app
+	// that stayed running. Zero means executor.DecisionWindow.
+	decisionWait time.Duration
 }
 
 // Engine is safe for concurrent use.
@@ -117,6 +153,17 @@ type Engine struct {
 	busy     bool            // an Execute is running
 
 	ov overviewState // the Overviews this engine ran and their plans
+
+	// The system actions of an uninstall, always present, and the decisions that
+	// runs wait for (see uninstall.go).
+	apps         executor.AppControl
+	jobs         executor.JobControl
+	perms        executor.PermControl
+	decisionWait time.Duration
+	pend         pendingSet
+	// planRead holds what the plan being made read once for all its apps. It is
+	// used under planMu only.
+	planRead planRead
 }
 
 // New loads the built-in catalogue and the records, and wires the real
@@ -188,6 +235,16 @@ func build(o Options, s seams) (*Engine, error) {
 		// A fresh process snapshot on every call.
 		e.execOwners = procs.Running
 	}
+	e.apps, e.jobs, e.perms, e.decisionWait = s.apps, s.jobs, s.perms, s.decisionWait
+	if e.apps == nil {
+		e.apps = executor.SystemApps()
+	}
+	if e.jobs == nil {
+		e.jobs = executor.SystemJobs()
+	}
+	if e.perms == nil {
+		e.perms = executor.SystemPerms()
+	}
 	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots, Apps: apps.Build, EngineExe: engineExe}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
@@ -207,6 +264,13 @@ func build(o Options, s seams) (*Engine, error) {
 		InspectBundle: apps.InspectBundle,
 		EngineExe:     engineExe,
 		IsRoot:        isRoot,
+		// What runs of an app, its jobs, and its permissions are read through the
+		// same controls the run uses (see uninstall.go).
+		QuitSet:      e.planQuitSet,
+		Programs:     e.planPrograms,
+		ProtectedApp: e.protectedApp,
+		Jobs:         e.planJobs,
+		Settings:     e.planSettings,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
@@ -322,7 +386,8 @@ func (e *Engine) Plan(req plan.Request) (*plan.Plan, error) {
 		check = func([]string) (bool, string, error) { return false, "", err }
 	}
 	e.snapOwners, e.snapName = check, oc.Name
-	defer func() { e.snapOwners, e.snapName = nil, nil }()
+	e.planRead = planRead{}
+	defer func() { e.snapOwners, e.snapName = nil, nil; e.planRead = planRead{} }()
 
 	p, err := e.planner.Make(req)
 	if err != nil {
@@ -379,7 +444,7 @@ func (e *Engine) ExecuteWith(ctx context.Context, planID string, dryRun bool, op
 		return Outcome{}, err
 	}
 	defer release()
-	return e.runPlan(ctx, p, dryRun, "", emit)
+	return e.runPlan(ctx, p, dryRun, "", opts, emit)
 }
 
 // reserve takes a plan and marks the engine busy for its modules. It is the
@@ -410,6 +475,10 @@ func (e *Engine) reserve(planID string, dryRun bool, opts ExecuteOptions) (*plan
 		e.mu.Unlock()
 		return nil, nil, err
 	}
+	if err := executor.CheckRestated(p, executor.Restated{QuitApps: opts.QuitApps, SettingsApps: opts.SettingsApps}); err != nil {
+		e.mu.Unlock()
+		return nil, nil, err
+	}
 	e.busy = true
 	e.running = map[string]bool{}
 	for _, m := range modulesOf(p) {
@@ -425,7 +494,13 @@ func (e *Engine) reserve(planID string, dryRun bool, opts ExecuteOptions) (*plan
 
 // runPlan is the second half of ExecuteWith. logPlan, when not empty, is the
 // plan id the operations log line names instead of the plan's own.
-func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan string, emit func(executor.Result)) (Outcome, error) {
+func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan string, opts ExecuteOptions, emit func(executor.Result)) (Outcome, error) {
+	// The controls and the log are required, without any condition: a launch
+	// agent is never moved without a look at its job, and every quit, stop and
+	// reset is written down. build always fills them.
+	if e.apps == nil || e.jobs == nil || e.perms == nil || e.store == nil {
+		return Outcome{}, errors.New("engine: the controls of a run are not wired")
+	}
 	x, err := executor.New(executor.Deps{
 		Trash:      e.trash,
 		Recycler:   e.recycler,
@@ -447,18 +522,31 @@ func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan
 		EngineExe:     engineExe,
 		IsRoot:        isRoot,
 		InstalledNow:  e.installedFunc(ctx),
+		// The quit, the stop of jobs and the reset of permissions are always
+		// wired: a launch agent never moves without its job being looked at, and
+		// every quit, stop and reset is written to the operations log.
+		Apps:         e.apps,
+		Jobs:         e.jobs,
+		Perms:        e.perms,
+		Ledger:       e.store,
+		ProtectedApp: e.protectedApp,
+		Decide:       decider{e: e, opts: opts},
+		DecisionWait: e.decisionWait,
+		OnQuit:       opts.OnQuit,
+		OnSettings:   opts.OnSettings,
 	})
 	if err != nil {
 		return Outcome{}, err
 	}
+	restated := executor.Restated{QuitApps: opts.QuitApps, SettingsApps: opts.SettingsApps}
 	if dryRun {
-		sum, err := x.Run(ctx, p, dryRun, emit)
+		sum, err := x.RunWith(ctx, p, restated, dryRun, emit)
 		return Outcome{Summary: sum}, err
 	}
 	// A real run ends with one line of its own, also when it stopped early
 	// or was cancelled. A value that cannot be measured is left out.
 	before := e.measure()
-	sum, err := x.Run(ctx, p, dryRun, emit)
+	sum, err := x.RunWith(ctx, p, restated, dryRun, emit)
 	runLogPlan := p.ID
 	if logPlan != "" {
 		runLogPlan = logPlan
@@ -467,6 +555,7 @@ func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan
 		Time: e.now(), Session: p.Session, Plan: runLogPlan,
 		Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
 		FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes,
+		Quits: sum.Quits, Settings: sum.Settings,
 		FreeBefore: before, FreeAfter: e.measure(),
 	}
 	if p.Removal.Permanent() {

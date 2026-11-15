@@ -1,0 +1,3 @@
+# The permissions list: sources, apps, rows, the view by permission, gone and untied rows.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"permissions","request_id":"2"}

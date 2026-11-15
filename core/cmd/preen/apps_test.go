@@ -197,7 +197,7 @@ func TestOtherModulesJSONHasNoAppFields(t *testing.T) {
 func TestCleanAppAndResetSelect(t *testing.T) {
 	e := appsHome(t)
 	before := snapshot(t, e.home)
-	r := runCmd(t, opts{}, "clean", "applications", "--app", "acme foo")
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "acme foo", "--keep-settings")
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.err)
 	}
@@ -295,7 +295,7 @@ func TestCleanNamesWhatStaysBehind(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
 	caches := filepath.Join(e.home, "Library/Caches/com.acme.foo")
 
-	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--item", caches)
+	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo", "--item", caches, "--keep-settings")
 	out := e.norm(r.stdout)
 	golden(t, "clean-app-stays.txt", out)
 	if !strings.Contains(out, "these parts stay behind") || !strings.Contains(out, "$HOME/Library/Caches/com.acme.foo  (partial)") ||
@@ -325,14 +325,17 @@ func TestCleanSaysWhenNothingStaysBehind(t *testing.T) {
 	}
 }
 
-// Point 5 and F2: an app that runs cannot be uninstalled (the bundle is shown
-// blocked), and --reset refuses its parts.
+// Point 5 and F2: --reset refuses the parts of an app that runs. --app of one
+// plans its quit in a dry run, and with --apply needs --quit.
 func TestCleanRunningAppStopsTheBundle(t *testing.T) {
 	e := appsHome(t)
 	run := opts{running: map[string]string{"com.acme.foo": "Acme Foo"}}
-	r := runCmd(t, run, "clean", "applications", "--app", "Acme Foo")
-	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "owner-running") || !strings.Contains(r.err, "use --reset") {
-		t.Errorf("--app of a running app: exit %d %q %q", r.code, r.stdout, r.err)
+	r := runCmd(t, run, "clean", "applications", "--app", "Acme Foo", "--apply")
+	if r.code != exitUsage || r.stdout != "" || !strings.Contains(r.err, "Acme Foo is running; add --quit to quit it first") || !strings.Contains(r.err, "use --reset") {
+		t.Errorf("--app --apply of a running app: exit %d %q %q", r.code, r.stdout, r.err)
+	}
+	if !exists(filepath.Join(e.root, "Acme Foo.app")) {
+		t.Error("the app was removed")
 	}
 	r = runCmd(t, run, "clean", "applications", "--reset", "Acme Foo")
 	out := e.norm(r.stdout)

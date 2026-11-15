@@ -483,6 +483,10 @@ same thing, since they are kept once for the whole Mac. No other service is ever
   stops the job before the move when launchd reports it loaded from that plist (startup 5.4 steps 2
   and 3). A failed stop moves nothing. This fixes a gap of part 4 and applies to every uninstall,
   with or without "Permissions and settings".
+  Job control is always wired, so this holds for every run that moves a launch-agent part: an
+  older window that sends no `quit_apps`, a `--reset`, and a leftovers plan included. It is safer,
+  because a loaded job would otherwise start its program again from a plist that is gone. A golden
+  (`uninstall/job-oldclient`) covers the older window.
 - App services and login helpers inside the bundle: stopped in the quit phase (4.3 step 6) or, if
   the app was not running, in step 3 of 6.2. They cannot start again once the bundle is gone. The
   record in macOS's Login Items list may remain; the Startup module will show it as broken ("its app
@@ -534,7 +538,11 @@ Its own action, not part of a clean:
 - Events during a run: `quit_done` (the existing body plus `plan` and `app_key`), `quit_pending`
   (4.4), `settings_done` (per app: each reset with `gone`, `still-there` or `unknown`, each stop,
   and the `left` rows with pane keys).
-- Request `quit_decision`: `plan`, `app_key`, `decision` (`force`, `try-again`, `skip`).
+- `quit_pending` carries `pending`, a number that grows with each question of the engine, and
+  `expires_in_seconds`, the time left of the window (a Try Again does not renew it).
+- Request `quit_decision`: `plan`, `app_key`, `pending`, `decision` (`force`, `try-again`, `skip`).
+  An answer without `pending`, or with a number that is not the waiting question's, is refused as
+  `no-pending-quit`, so a late or repeated answer to the first question never decides the second.
 - New result reasons: `quit-refused`, `this-session`, `changed` (already used), `reset-left`.
 - Requests `permissions` and `permissions_reset`; events `permissions` and
   `permissions_reset_done`.
@@ -552,6 +560,13 @@ Its own action, not part of a clean:
 | `... --app NAME --apply` while it runs | Refused with exit 2 and "NAME is running; add --quit to quit it first" |
 | `... --app NAME --apply --quit` | The confirmation adds "NAME will be asked to quit". `--yes` stands for the polite quit, as for `preen memory quit`. A still-running app asks at the terminal: Force Quit, Try Again or Skip; Force Quit is typed, never `--yes`. Without a terminal it is Skip |
 | `... --keep-settings` | Leaves permissions and settings; default is to remove them with the app |
+| `... --yes` | Only with `--apply --quit`; otherwise a usage error |
+
+The yes to quit also names the reset ("It will also reset the permissions of ..."); a run that asks
+no yes prints the same line on stderr. A never-auto item of an app that `--quit` will quit is
+asked about one at a time, like any other. The question about an app that stayed has a window of
+two minutes, says so, and ends with "no answer in 2 minutes: <app> skipped". With `--json` every
+decline goes to stderr.
 
 ## 9. Window
 
@@ -683,6 +698,7 @@ feature is "built, not run".
 | H7 | A kept-alive agent | The test app installs a `KeepAlive` agent in `~/Library/LaunchAgents` | Stopped before the move, does not come back |
 | H8 | System Settings pages | Each button of 9.3 | Each opens its page on macOS 27, or the fallback |
 | H9 | A menu bar app | Uninstall of a small menu bar app the owner names | Accessory app quit politely; open point 2 |
+| H10 | The engine's own terminal | From a shell inside the terminal app, `preen clean applications --app <that terminal app> --quit` (dry run) | `quit-refused`: the engine's own ancestor is never quit |
 
 ## 15. Known gaps
 

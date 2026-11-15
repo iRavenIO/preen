@@ -29,12 +29,18 @@ var update = flag.Bool("update", false, "rewrite the expected event streams in t
 //	$SESSION    the session of the latest scan_done
 //	$PLAN       the plan of the latest plan_ready
 //	$ITEM[n]    the nth item of the latest scan, in path order
-//	$SNAP       the snapshot of the latest memory or startup event
+//	$SNAP       the snapshot of the latest memory, startup or permissions event
+//	$APP[n]     the app key the events read so far called $APP[n]
 //
 // Events are read after each request until its last event arrives. The same
 // placeholders replace ids and paths in the events before they are compared
 // with testdata/<name>.out.jsonl, and sizes and dates become $SIZE and $DATE.
 // Progress events are left out: how many there are depends on timing.
+// Two keys are for the harness and are never sent. "$until" on a request names
+// the event type to read up to, instead of the request's own last event, so that
+// a run that waits for the person (quit_pending) can be answered by the next
+// line. A line with only "$wait" sends nothing and reads up to the named event,
+// for the rest of such a run.
 // Run with -update to write the expected files.
 
 func fakeHome(t *testing.T) string {
@@ -69,6 +75,7 @@ var lastEvent = map[string]string{
 	"execute": "run_done", "ignore": "ignore", "roots": "roots", "status": "status",
 	"memory": "memory", "quit": "quit_done", "free": "free_done",
 	"startup": "startup", "startup_change": "startup_done",
+	"quit_decision": "quit_decision", "permissions": "permissions", "permissions_reset": "permissions_reset_done",
 }
 
 type golden struct {
@@ -79,6 +86,9 @@ type golden struct {
 	plan  string
 	snap  string
 	items []string // ids in path order
+	// looseSizes hides the nominal size of an item, for streams whose items are
+	// files that hold the path of the fake home.
+	looseSizes bool
 	// rev maps ids back to placeholders.
 	rev map[string]string
 	// appKeys numbers the app keys in the order the normaliser meets them.
@@ -88,6 +98,17 @@ type golden struct {
 func (g *golden) subst(line string) string {
 	r := strings.NewReplacer("$HOME", g.home, "$SESSION", g.sess, "$PLAN", g.plan, "$SNAP", g.snap)
 	line = r.Replace(line)
+	// $APP[n] is the app key that the normaliser has called so, in the events
+	// read so far.
+	line = regexp.MustCompile(`\$APP\[(\d+)\]`).ReplaceAllStringFunc(line, func(m string) string {
+		for raw, name := range g.appKeys {
+			if name == m {
+				return raw
+			}
+		}
+		g.t.Fatalf("%s: no app key has been seen under that name", m)
+		return m
+	})
 	return regexp.MustCompile(`\$ITEM\[(\d+)\]`).ReplaceAllStringFunc(line, func(m string) string {
 		var n int
 		fmt.Sscanf(m, "$ITEM[%d]", &n)
@@ -104,7 +125,14 @@ func (g *golden) norm(v any) any {
 		if p, ok := g.rev[x]; ok {
 			return p
 		}
-		return g.path(x)
+		x = g.path(x)
+		// An app key inside a sentence is written as the name the events gave it.
+		for raw, name := range g.appKeys {
+			if len(raw) >= 8 {
+				x = strings.ReplaceAll(x, raw, name)
+			}
+		}
+		return x
 	case []any:
 		for i := range x {
 			x[i] = g.norm(x[i])
@@ -113,6 +141,15 @@ func (g *golden) norm(v any) any {
 	case map[string]any:
 		for k, e := range x {
 			switch k {
+			case "nominal_size":
+				// The size of a launch agent plist follows the length of the path of
+				// the fake home, which varies from run to run.
+				if g.looseSizes {
+					if f, ok := e.(float64); ok && f > 0 {
+						x[k] = "$SIZE"
+						continue
+					}
+				}
 			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size", "unused_size", "unknown_size", "step_bytes":
 				if f, ok := e.(float64); ok && f > 0 {
 					x[k] = "$SIZE"
@@ -208,7 +245,7 @@ func (g *golden) learn(evs []event) {
 		case "plan_ready":
 			g.plan = e.str("plan")
 			g.rev[g.plan] = "$PLAN"
-		case "memory", "startup":
+		case "memory", "startup", "permissions":
 			g.snap = e.str("snapshot")
 			g.rev[g.snap] = "$SNAP"
 		}
@@ -244,7 +281,7 @@ func runGolden(t *testing.T, name string, setup func(home string)) string {
 	s := newServer(eng, "test", nil, nil)
 	s.free = func(string) (int64, int64, error) { return 1000, 2000, nil }
 	c := start(t, s)
-	g := &golden{t: t, c: c, home: home, rev: map[string]string{}}
+	g := &golden{t: t, c: c, home: home, rev: map[string]string{}, looseSizes: strings.HasPrefix(name, "uninstall/job")}
 
 	f, err := os.Open(filepath.Join("testdata", name+".in.jsonl"))
 	if err != nil {
@@ -260,15 +297,33 @@ func runGolden(t *testing.T, name string, setup func(home string)) string {
 		}
 		line = g.subst(line)
 		var req struct {
-			Type string `json:"type"`
+			Type  string `json:"type"`
+			Until string `json:"$until"`
+			Wait  string `json:"$wait"`
 		}
 		json.Unmarshal([]byte(line), &req) // a line that does not parse is answered with an error
-		c.send(line)
+		stop := lastEvent[req.Type]
+		switch {
+		case req.Wait != "":
+			stop = req.Wait
+		default:
+			if req.Until != "" {
+				stop = req.Until
+				var raw map[string]json.RawMessage
+				if json.Unmarshal([]byte(line), &raw) == nil && raw != nil {
+					delete(raw, "$until")
+					if b, err := json.Marshal(raw); err == nil {
+						line = string(b)
+					}
+				}
+			}
+			c.send(line)
+		}
 		var evs []event
 		for {
 			e := c.next()
 			evs = append(evs, e)
-			if e.str("type") == "error" || (lastEvent[req.Type] != "" && e.str("type") == lastEvent[req.Type]) {
+			if e.str("type") == "error" && req.Wait == "" || (stop != "" && e.str("type") == stop) {
 				break
 			}
 		}

@@ -1,0 +1,14 @@
+Camera: 2 apps
+  Acme Foo                                     allowed
+  com.gone.old.app (no longer installed)       allowed
+
+Location Services: 1 app
+  Acme Foo                                     has settings
+
+Microphone: 1 app
+  Acme Foo                                     denied
+
+Screen and system audio recording: 1 app
+  Acme Foo  Screen recording                   allowed
+
+Local Network permissions cannot be read by Preen. Open System Settings, Privacy and Security, Local Network to see them.

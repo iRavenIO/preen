@@ -1,0 +1,24 @@
+Applying: selected items are removed.
+
+  trashed       -                     4.1 kB  $HOME/Library/Application Support/com.acme.foo
+  trashed       -                     4.1 kB  $HOME/Library/Caches/com.acme.foo
+  trashed       -                     4.1 kB  $SYS/Applications/Acme Foo.app
+
+Apps
+  Acme Foo moved to the Trash; these parts stay behind:
+    1 other part not selected, 4.1 kB
+
+Quit
+  Acme Foo was asked to quit and quit
+    stopped its job com.acme.foo.helper
+
+Permissions and settings
+  Acme Foo: reset: Camera (checked), Screen recording (checked)
+    left for you in System Settings: Location Services, Microphone, Local Network
+
+Deleted: 0 items, 0 B freed
+Moved to the Trash: 3 items, 12.3 kB freed when the Trash is emptied
+Skipped: 0
+Failed: 0
+Rejected: 0
+Free space: 100.0 GB before, 100.0 GB after
