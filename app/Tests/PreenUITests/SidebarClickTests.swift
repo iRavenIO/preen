@@ -9,6 +9,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct SidebarClickTests {
     private static let size = NSSize(width: Metrics.sidebarWidth, height: 600)
+    private let recorder = FrameRecorder()
 
     private func ready() async -> AppModel {
         let e = ScreenEngine()
@@ -24,7 +25,8 @@ struct SidebarClickTests {
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: Self.size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: Sidebar(app: app, plain: true).frame(width: Self.size.width, height: Self.size.height))
+        w.contentView = NSHostingView(rootView: Sidebar(app: app, plain: true).frame(width: Self.size.width, height: Self.size.height)
+            .environment(\.frameRecorder, recorder))
         w.orderFrontRegardless()
         w.contentView?.layoutSubtreeIfNeeded()
         return w
@@ -41,9 +43,10 @@ struct SidebarClickTests {
         }
     }
 
-    /// Where a row's centre is, from the top of the sidebar.
-    /// Measured on the running app: rows are 38 points high with 8 between.
-    private func rowY(_ index: Int) -> CGFloat { 85 + CGFloat(index) * 46 }
+    /// Where a row is, from the top left of the sidebar, as the row reports it.
+    private func rowFrame(_ id: String) throws -> CGRect {
+        try #require(recorder.frames["sidebar:\(id)"], "the row \(id) was not drawn")
+    }
 
     @Test func launchIsNotBusy() async {
         let app = await ready()
@@ -55,7 +58,8 @@ struct SidebarClickTests {
         let app = await ready()
         let w = window(app); defer { w.close() }
         try await Task.sleep(for: .milliseconds(100))
-        try await click(w, x: 50, y: rowY(1))
+        let row = try rowFrame("developer")
+        try await click(w, x: row.minX + 30, y: row.midY)
         #expect(app.selectedModuleID == "developer")
     }
 
@@ -64,11 +68,15 @@ struct SidebarClickTests {
         let app = await ready()
         let w = window(app); defer { w.close() }
         try await Task.sleep(for: .milliseconds(100))
-        try await click(w, x: Metrics.sidebarWidth / 2 + 10, y: rowY(1))
+        let dev = try rowFrame("developer"), ai = try rowFrame("ai-models"), vm = try rowFrame("virtual-machines")
+        try await click(w, x: dev.midX + 10, y: dev.midY)
         #expect(app.selectedModuleID == "developer")
-        try await click(w, x: Metrics.sidebarWidth - 24, y: rowY(3))
+        try await click(w, x: ai.maxX - 8, y: ai.midY)
         #expect(app.selectedModuleID == "ai-models")
-        try await click(w, x: Metrics.sidebarWidth - 24, y: rowY(2))
+        try await click(w, x: vm.maxX - 8, y: vm.midY)
         #expect(app.selectedModuleID == "virtual-machines")
+        // The corners of a row take the click as well as its middle.
+        try await click(w, x: dev.minX + 2, y: dev.minY + 2)
+        #expect(app.selectedModuleID == "developer")
     }
 }

@@ -68,15 +68,14 @@ struct StartView: View {
         VStack(spacing: compact ? Gap.m : Gap.l) {
             Spacer(minLength: 0)
             if compact {
-                Illustration().scaleEffect(0.6).frame(width: 144, height: 120)
+                ModuleArt(moduleID: model.id).scaleEffect(0.6).frame(width: 156, height: 120)
             } else {
-                Illustration()
+                ModuleArt(moduleID: model.id)
             }
             VStack(spacing: Gap.s) {
-                Text(model.title).font(.system(size: 36, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Palette.text)
+                Text(model.title).font(Typo.display).foregroundStyle(Palette.text)
                 if !model.summary.isEmpty {
-                    Text(model.summary).font(.system(size: 17, design: .rounded)).foregroundStyle(Palette.secondary)
+                    Text(model.summary).font(.system(size: 16)).foregroundStyle(Palette.secondary)
                         .multilineTextAlignment(.center).frame(maxWidth: 460)
                 }
             }
@@ -85,25 +84,54 @@ struct StartView: View {
                 Text("Scan").font(.system(size: 24, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text)
                     .frame(width: Metrics.scanButton, height: Metrics.scanButton)
-                    .background(Circle().fill(Palette.accent))
-                    .overlay(Circle().strokeBorder(Palette.text.opacity(0.35), lineWidth: 2))
-                    .contentShape(Circle())
-                    .shadow(color: Palette.pink.opacity(0.5), radius: 24)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ScanButtonStyle())
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel("Scan")
             VStack(spacing: Gap.xs) {
                 DryRunSwitch(model: model)
                 if model.dryRun {
                     Text("Dry run is on. Nothing is removed until you turn it off.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                        .font(Typo.caption).foregroundStyle(Palette.secondary)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(compact ? Gap.l : Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The round Scan button: it lifts and glows under the pointer, and sinks
+/// when pressed. The whole circle takes the click.
+struct ScanButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ScanButtonBody(configuration: configuration)
+    }
+}
+
+private struct ScanButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
+
+    var body: some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .background(Circle().fill(Palette.accent))
+            .overlay(Circle().fill(Color.white).opacity(hover && !pressed ? 0.12 : 0))
+            .overlay(Circle().strokeBorder(Palette.edge, lineWidth: 2))
+            .overlay(Circle().strokeBorder(Palette.focus, lineWidth: 3).padding(-5).opacity(focused ? 1 : 0))
+            .shadow(color: Palette.pink.opacity(hover ? 0.6 : 0.42), radius: hover ? 32 : 22, y: 6)
+            .contentShape(Circle())
+            .scaleEffect(reduceMotion ? 1 : (pressed ? 0.96 : (hover ? 1.04 : 1)))
+            .opacity(enabled ? 1 : 0.5)
+            .onHover { hover = $0 }
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: hover)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: pressed)
+            .focusEffectDisabled()
     }
 }
 
@@ -117,7 +145,7 @@ struct SearchFoldersPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack {
-                Text("Folders to search").font(.system(size: 15, weight: .semibold, design: .rounded))
+                Text("Folders to search").font(Typo.heading)
                     .foregroundStyle(Palette.text)
                 Spacer()
                 Button("Add Folder") { choose() }.buttonStyle(ChipButtonStyle())
@@ -125,12 +153,12 @@ struct SearchFoldersPanel: View {
             }
             if model.searchFolders.isEmpty {
                 Text("Build folders are found only in folders added here.")
-                    .font(.system(size: 13, design: .rounded)).foregroundStyle(Palette.secondary)
+                    .font(Typo.body).foregroundStyle(Palette.secondary)
             } else {
                 ForEach(model.searchFolders, id: \.self) { path in
                     HStack(spacing: Gap.s) {
-                        Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                        Text(path).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text)
+                        Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Palette.lilac)
+                        Text(path).font(Typo.path).foregroundStyle(Palette.text)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: Gap.s)
                         Button("Remove") { Task { await model.removeSearchFolder(path) } }
@@ -140,8 +168,7 @@ struct SearchFoldersPanel: View {
                 }
             }
             if let m = model.searchFolderMessage {
-                Text(m).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.warn)
-                    .fixedSize(horizontal: false, vertical: true)
+                ReasonLine(text: m)
             }
         }
         .padding(Gap.m)
@@ -170,26 +197,26 @@ struct ScanningView: View {
     let items: Int
     let bytes: Int64
     var body: some View {
-        VStack(spacing: Gap.l) {
+        VStack(spacing: Gap.m) {
             Spacer(minLength: 0)
-            Spinner()
-            Text("Scanning").font(.system(size: 30, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+            ScanPulse(symbol: ModuleSymbol.art(model.id).main)
+            Text("Scanning").font(Typo.title).foregroundStyle(Palette.text)
             if let stage = AppText.stage(model.scanStage) {
-                Text(stage).font(.system(size: 16, design: .rounded)).foregroundStyle(Palette.secondary)
+                Text(stage).font(.system(size: 15)).foregroundStyle(Palette.secondary)
             }
             VStack(spacing: Gap.xs) {
                 Text(Format.size(bytes)).font(.system(size: 54, weight: .bold, design: .rounded))
                     .foregroundStyle(Palette.text).monospacedDigit()
                 Text(Format.count(items, "item found", "items found"))
-                    .font(.system(size: 16, design: .rounded)).foregroundStyle(Palette.secondary).monospacedDigit()
+                    .font(.system(size: 15)).foregroundStyle(Palette.secondary).monospacedDigit()
             }
             if model.scanLooksStalled {
-                Text("macOS may be asking for permission in a separate window. Answer it to go on, or give Preen Full Disk Access so it does not ask.")
-                    .font(.system(size: 14, design: .rounded)).foregroundStyle(Palette.warn)
-                    .multilineTextAlignment(.center).frame(maxWidth: 440)
+                Banner(kind: .warning, text: "macOS may be asking for permission in a separate window. Answer it to go on, or give Preen Full Disk Access so it does not ask.")
+                    .frame(maxWidth: 480)
             }
             Button("Stop") { Task { await model.cancel() } }.buttonStyle(PillButtonStyle(prominent: false))
                 .keyboardShortcut(.cancelAction)
+                .padding(.top, Gap.xs)
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)
@@ -214,16 +241,18 @@ struct RunningView: View {
     var body: some View {
         VStack(spacing: Gap.l) {
             Spacer(minLength: 0)
-            Text(dryRun ? "Dry run in progress" : "Cleaning").font(.system(size: 30, weight: .semibold, design: .rounded))
+            ScanPulse(symbol: dryRun ? "doc.text.magnifyingglass" : ModuleSymbol.art(model.id).main)
+                .scaleEffect(0.8).frame(width: 200, height: 200)
+            Text(dryRun ? "Dry run in progress" : "Cleaning").font(Typo.title)
                 .foregroundStyle(Palette.text)
             if dryRun {
-                Text("Nothing is being removed.").font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
+                Text("Nothing is being removed.").font(.system(size: 15)).foregroundStyle(Palette.secondary)
             }
             VStack(spacing: Gap.s) {
                 ProgressBar(fraction: total == 0 ? 0 : Double(done) / Double(total)).frame(maxWidth: 480)
-                Text("\(done) of \(total)").font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.text)
+                Text("\(done) of \(total)").font(.system(size: 15)).foregroundStyle(Palette.text)
                     .monospacedDigit()
-                Text(current.isEmpty ? " " : current).font(.system(size: 12, design: .monospaced))
+                Text(current.isEmpty ? " " : current).font(Typo.path)
                     .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
             }
             Button("Stop after this item") { Task { await model.cancel() } }
@@ -283,27 +312,33 @@ struct ConfirmationOverlay: View {
     }
 
     var body: some View {
+        let name = !confirmation.label.isEmpty ? confirmation.label
+            : confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title
         ZStack {
             Palette.scrim.contentShape(Rectangle()).onTapGesture {}
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(title)
-                    .font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-                VStack(alignment: .leading, spacing: Gap.xs) {
-                    Text(!confirmation.label.isEmpty ? confirmation.label
-                         : confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title)
-                        .font(.system(size: 16, weight: .medium, design: .rounded)).foregroundStyle(Palette.text)
-                    Text(confirmation.path).font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Palette.secondary).textSelection(.enabled)
-                    if let c = confirmation.commandLine {
-                        Text(confirmation.tool.isEmpty ? "Runs \(CommandText.unnamedTool): " + c : "Runs: " + c).font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(Palette.text).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                HStack(alignment: .top, spacing: Gap.m) {
+                    if AppIcon.isBundle(confirmation.path) {
+                        AppIcon(path: confirmation.path, name: name, size: Metrics.appIcon)
                     }
-                    Text(Format.size(confirmation.size)).font(.system(size: 14, design: .rounded))
-                        .foregroundStyle(Palette.text)
+                    VStack(alignment: .leading, spacing: Gap.xs) {
+                        Text(name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
+                        Text(confirmation.path).font(Typo.path)
+                            .foregroundStyle(Palette.secondary).textSelection(.enabled)
+                        if let c = confirmation.commandLine {
+                            Text(confirmation.tool.isEmpty ? "Runs \(CommandText.unnamedTool): " + c : "Runs: " + c).font(Typo.path)
+                                .foregroundStyle(Palette.text).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text(Format.size(confirmation.size)).font(Typo.figure)
+                            .foregroundStyle(Palette.text)
+                    }
                 }
-                Text(detail)
-                    .font(.system(size: 13)).foregroundStyle(Palette.secondary)
+                .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+                Text(detail).font(Typo.body).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Gap.s) {
                     Button("Cancel all") { model.cancelConfirmations() }
                         .buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
@@ -315,13 +350,7 @@ struct ConfirmationOverlay: View {
                         .disabled(!model.canAnswerYes)
                 }
             }
-            .padding(Gap.l)
-            .frame(width: 520)
-            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.sidebarFallback))
-            .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                .strokeBorder(Palette.tileStroke, lineWidth: 1))
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
+            .dialogCard(width: 520)
         }
         .task {
             // Yes works once the question has been on screen for a moment.

@@ -69,17 +69,22 @@ $rest" ;;
 $procs" ;;
 	esac
 
-	# NSWorkspace only for the two known calls: revealing the operations
-	# log, and opening the Full Disk Access page of System Settings.
+	# NSWorkspace only for the three known calls: revealing the operations
+	# log, opening the Full Disk Access page of System Settings, and reading
+	# the icon of an app bundle (AppIcon.swift, once, which only reads).
 	ws=$(printf '%s\n' "$lines" | grep -n 'NSWorkspace' || true)
 	case "$f" in
+	*/PreenUI/AppIcon.swift)
+		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*let image=NSWorkspace\.shared\.icon\(forFile:path\)$' | grep -v '^$' || true)
+		wsn=$(printf '%s' "$joined" | grep -o 'NSWorkspace' | wc -l | tr -d ' ')
+		[ "$wsn" -le 1 ] || say "NSWorkspace appears $wsn times in $f, expected once" ;;
 	*/PreenUI/DoneView.swift)
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.activateFileViewerSelecting\(\[PreenKit\.operationsLogURL\(' | grep -v '^$' || true) ;;
 	*/PreenUI/FirstLaunchView.swift)
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*if let url=URL\(string:settingsURL\)\{NSWorkspace\.shared\.open\(url\)\}$' | grep -v '^$' || true) ;;
 	*) bad=$ws ;;
 	esac
-	[ -z "$bad" ] || say "NSWorkspace used for something other than the two known calls in $f:
+	[ -z "$bad" ] || say "NSWorkspace used for something other than the known calls in $f:
 $bad"
 
 	# Service management: only the one call that opens the Login Items page of
@@ -115,6 +120,11 @@ done < <(find "$src" -type f -name '*.swift' -print0 | sort -z)
 if [ -f "$src/PreenUI/FirstLaunchView.swift" ]; then
 	grep -qE 'settingsURL[[:space:]]*=[[:space:]]*"x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_AllFiles"' "$src/PreenUI/FirstLaunchView.swift" ||
 		say "settingsURL in FirstLaunchView.swift is not the Full Disk Access page"
+fi
+
+if [ -f "$src/PreenUI/AppIcon.swift" ]; then
+	n=$(grep -cE '^[[:space:]]*let image = NSWorkspace\.shared\.icon\(forFile: path\)[[:space:]]*$' "$src/PreenUI/AppIcon.swift" || true)
+	[ "$n" -eq 1 ] || say "AppIcon.swift does not hold the icon call exactly once"
 fi
 
 if [ -f "$src/PreenUI/LoginItemsSettings.swift" ]; then

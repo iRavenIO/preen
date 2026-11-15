@@ -39,15 +39,15 @@ struct StartupView: View {
                     .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
-            .padding(Gap.xl)
+            .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
         }
     }
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: Gap.xs) {
-                Text(StartupText.title).font(.system(size: 30, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-                Text(StartupText.subtitle).font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
+                Text(StartupText.title).font(Typo.title).foregroundStyle(Palette.text)
+                Text(StartupText.subtitle).font(.system(size: 14)).foregroundStyle(Palette.secondary)
             }
             Spacer()
             Button { Task { await model.load() } } label: { Text(StartupText.refresh) }
@@ -91,8 +91,11 @@ struct StartupNotesView: View {
         let lines = StartupText.notes(notes)
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: Gap.s) {
-                Text(StartupText.notesTitle).font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Palette.secondary)
+                HStack(spacing: Gap.xs + 2) {
+                    Image(systemName: "info.circle.fill").font(.system(size: 12)).foregroundStyle(Palette.lilac)
+                        .accessibilityHidden(true)
+                    Text(StartupText.notesTitle).font(Typo.heading.weight(.semibold)).foregroundStyle(Palette.text)
+                }
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                     Text(l).font(.system(size: 12)).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -108,32 +111,22 @@ struct StartupNotesView: View {
 // MARK: Filters, search, sort
 
 struct StartupControlsBar: View {
-    @Environment(\.staticRender) private var staticRender
     @Bindable var model: StartupModel
 
     var body: some View {
         HStack(spacing: Gap.m) {
-            HStack(spacing: Gap.xs) {
+            SegmentedGroup {
                 ForEach(StartupText.Filter.allCases, id: \.rawValue) { f in
                     ChipChoice(title: f.title, chosen: model.filter == f) { model.filter = f }
                 }
             }
+            SearchField(prompt: StartupText.searchPrompt, text: $model.search)
             HStack(spacing: Gap.s) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                if staticRender {
-                    Text(model.search.isEmpty ? StartupText.searchPrompt : model.search).font(.system(size: 13))
-                        .foregroundStyle(Palette.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    TextField(StartupText.searchPrompt, text: $model.search).textFieldStyle(.plain)
-                        .font(.system(size: 13)).foregroundStyle(Palette.text)
-                }
-            }
-            .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
-            .background(Capsule().fill(Palette.chip))
-            HStack(spacing: Gap.xs) {
-                Text("Sort").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                ForEach(StartupText.Sort.allCases, id: \.rawValue) { s in
-                    ChipChoice(title: s.title, chosen: model.sort == s) { model.sort = s }
+                Text("Sort").font(Typo.caption).foregroundStyle(Palette.secondary)
+                SegmentedGroup {
+                    ForEach(StartupText.Sort.allCases, id: \.rawValue) { s in
+                        ChipChoice(title: s.title, chosen: model.sort == s) { model.sort = s }
+                    }
                 }
             }
         }
@@ -149,12 +142,11 @@ struct StartupList: View {
         let sections = model.sections
         VStack(alignment: .leading, spacing: Gap.l) {
             if sections.isEmpty {
-                Text(StartupText.empty).font(.system(size: 14)).foregroundStyle(Palette.secondary)
+                Text(StartupText.empty).font(Typo.body).foregroundStyle(Palette.secondary)
             }
             ForEach(sections, id: \.section.rawValue) { sec in
                 VStack(alignment: .leading, spacing: Gap.s) {
-                    Text("\(sec.section.title) (\(sec.rows.count))")
-                        .font(.system(size: 18, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                    SectionTitle(title: sec.section.title, count: sec.rows.count).padding(.horizontal, Gap.xs)
                     RowStack {
                         ForEach(sec.rows) { StartupRowView(model: model, row: $0) }
                     }
@@ -165,46 +157,72 @@ struct StartupList: View {
 }
 
 struct StartupRowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: StartupModel
     let row: StartupRowBody
+    /// The program and the label are paths and names for a closer look: one click opens them.
+    @State private var open = false
 
     var body: some View {
         let control = StartupText.control(row)
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack(alignment: .center, spacing: Gap.m) {
-                VStack(alignment: .leading, spacing: 2) {
+                // The engine sends the app's bundle id, not its path, so no
+                // bundle can be read for an icon here: a neutral tile stands in.
+                AppIconPlaceholder(name: StartupText.name(row), size: Metrics.appIconSmall + 4).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: Gap.s) {
-                        Text(StartupText.name(row)).font(.system(size: 15, weight: .semibold, design: .rounded))
+                        Text(StartupText.name(row)).font(Typo.rowTitle)
                             .foregroundStyle(Palette.text).lineLimit(1)
                         ForEach(StartupText.chips(row), id: \.rawValue) { StartupChip(chip: $0) }
                     }
                     if !row.appName.isEmpty {
-                        Text(StartupText.visible(row.label)).font(.system(size: 11, design: .monospaced))
+                        Text(StartupText.visible(row.label)).font(Typo.caption)
                             .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    if row.appName.isEmpty, !row.apps.isEmpty {
-                        Text(StartupText.appLine(row)).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                    } else if !row.apps.isEmpty {
+                        Text(StartupText.appLine(row)).font(Typo.caption).foregroundStyle(Palette.secondary)
                             .lineLimit(2)
                     }
-                    Text(StartupText.program(row)).font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     if !StartupText.stateNote(row).isEmpty {
-                        Text(StartupText.stateNote(row)).font(.system(size: 12)).foregroundStyle(Palette.warn)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ReasonLine(text: StartupText.stateNote(row))
                     }
                     if row.broken, !row.brokenWhy.isEmpty {
-                        Text(StartupText.visible(row.brokenWhy)).font(.system(size: 12)).foregroundStyle(Palette.warn)
+                        ReasonLine(text: StartupText.visible(row.brokenWhy), symbol: "exclamationmark.triangle.fill", tint: Palette.bad)
                     }
                 }
                 Spacer(minLength: Gap.s)
                 trailing(control).frame(width: 230, alignment: .trailing)
+                Button { open.toggle() } label: {
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: open)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Hide the details of \(StartupText.name(row))" : "Show the details of \(StartupText.name(row))")
             }
             below(control)
+            if open {
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    Divider().overlay(Palette.hairline)
+                    detail("Label", StartupText.visible(row.label))
+                    detail("Program", StartupText.program(row))
+                }
+                .padding(.leading, Metrics.appIconSmall + 4 + Gap.m)
+            }
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-            .fill(row.broken ? Palette.warn.opacity(0.1) : Palette.row))
+        .rowCard(tint: row.broken ? Palette.warn.opacity(0.08) : nil)
+        .help(StartupText.program(row))
         .accessibilityElement(children: .contain)
+    }
+
+    private func detail(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+            Text(label).font(Typo.caption).foregroundStyle(Palette.secondary).frame(width: 60, alignment: .leading)
+            Text(value).font(Typo.path).foregroundStyle(Palette.text).textSelection(.enabled)
+                .lineLimit(2).truncationMode(.middle)
+        }
     }
 
     @ViewBuilder private func trailing(_ control: StartupText.Control) -> some View {
@@ -218,7 +236,7 @@ struct StartupRowView: View {
                 }
                 if remove {
                     Button(StartupText.remove) { model.ask(.remove, row) }
-                        .buttonStyle(ChipButtonStyle())
+                        .buttonStyle(DestructiveButtonStyle())
                         .disabled(!model.canAsk)
                         .accessibilityLabel("Remove \(StartupText.name(row))")
                 }
@@ -227,15 +245,15 @@ struct StartupRowView: View {
             Button(StartupText.openSettings) { LoginItemsSettings.openPage() }
                 .buttonStyle(ChipButtonStyle())
         case .administrator:
-            Text("Needs an administrator").font(.system(size: 12)).foregroundStyle(Palette.secondary)
+            ReasonLine(text: "Needs an administrator", symbol: "lock.fill", tint: Palette.secondary)
         case .info(let text):
-            Text(text).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+            Text(text).font(Typo.caption).foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
         case .locked(let reason):
             HStack(alignment: .top, spacing: Gap.xs + 2) {
                 Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Palette.secondary)
                     .padding(.top, 2).accessibilityHidden(true)
-                Text(StartupText.lock(reason)).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                Text(StartupText.lock(reason)).font(Typo.caption).foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
@@ -248,11 +266,11 @@ struct StartupRowView: View {
         case .administrator(let command, let action):
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(command == nil ? StartupText.administratorNoCommand : StartupText.administratorLead(action))
-                    .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                    .font(Typo.caption).foregroundStyle(Palette.secondary)
                 if let command { StartupCommand(command: command) }
             }
         case .settings:
-            Text(StartupText.settingsLead).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+            Text(StartupText.settingsLead).font(Typo.caption).foregroundStyle(Palette.secondary)
         default:
             EmptyView()
         }
@@ -271,11 +289,18 @@ struct StartupChip: View {
         }
     }
 
+    private var symbol: String {
+        switch chip {
+        case .running: "play.fill"
+        case .off: "poweroff"
+        case .unknown: "questionmark"
+        case .broken: "exclamationmark.triangle.fill"
+        case .missing: "questionmark.folder"
+        }
+    }
+
     var body: some View {
-        Text(chip.rawValue).font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(colour)
-            .padding(.horizontal, Gap.s).padding(.vertical, 2)
-            .background(Capsule().fill(colour.opacity(0.18)))
+        StatusChip(text: chip.rawValue, symbol: symbol, tint: colour)
     }
 }
 
@@ -289,12 +314,9 @@ struct StartupSwitch: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack(alignment: on ? .trailing : .leading) {
-                Capsule().fill(on ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip))
-                Circle().fill(Palette.text).padding(2)
-            }
-            .frame(width: 38, height: 22)
-            .contentShape(Rectangle())
+            ToggleCapsule(on: on)
+                .padding(3)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -318,7 +340,7 @@ struct StartupCommand: View {
             Text(command).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text)
                 .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.chip))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.28)))
             Button(copied ? StartupText.copied : StartupText.copy) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(command, forType: .string)
@@ -346,8 +368,11 @@ struct StartupOutcomeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            HStack(alignment: .top) {
-                Text(outcome.text).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(colour)
+            HStack(alignment: .top, spacing: Gap.s) {
+                Image(systemName: outcome.state == "done" ? "checkmark.circle.fill"
+                      : outcome.state == "refused" ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
+                    .font(.system(size: 15)).foregroundStyle(colour).padding(.top, 1).accessibilityHidden(true)
+                Text(outcome.text).font(Typo.rowTitle).foregroundStyle(colour)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
@@ -405,13 +430,7 @@ struct StartupDialog: View {
                         .accessibilityLabel("\(StartupText.confirmButton(pending.action)) \(StartupText.name(row))")
                 }
             }
-            .padding(Gap.l)
-            .frame(width: 560)
-            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.sidebarFallback))
-            .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                .strokeBorder(Palette.tileStroke, lineWidth: 1))
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
+            .dialogCard(width: 560)
         }
         .task {
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))

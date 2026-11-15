@@ -7,23 +7,35 @@ enum Palette {
     // The icon's colours (app/Tools/make-icon.swift).
     static let purple = Color(red: 0.36, green: 0.16, blue: 0.78)
     static let pink = Color(red: 0.93, green: 0.30, blue: 0.62)
-    static let base = Color(red: 0.06, green: 0.04, blue: 0.11)
-    static let sidebarFallback = Color(red: 0.11, green: 0.08, blue: 0.19)
+    static let base = Color(red: 0.05, green: 0.035, blue: 0.10)
+    static let sidebarFallback = Color(red: 0.09, green: 0.065, blue: 0.16)
+    /// A light violet for icons and marks on the dark ground.
+    static let lilac = Color(red: 0.74, green: 0.62, blue: 1.0)
 
-    static let tile = Color.white.opacity(0.08)
-    static let tileStroke = Color.white.opacity(0.14)
+    static let tile = Color.white.opacity(0.065)
+    static let tileStroke = Color.white.opacity(0.13)
+    static let hairline = Color.white.opacity(0.08)
     static let row = Color.white.opacity(0.05)
-    static let chip = Color.white.opacity(0.12)
+    static let rowHover = Color.white.opacity(0.095)
+    static let chip = Color.white.opacity(0.11)
+    static let chipHover = Color.white.opacity(0.18)
     static let scrim = Color.black.opacity(0.55)
+    static let focus = Color(red: 0.62, green: 0.78, blue: 1.0)
 
     static let text = Color.white
-    static let secondary = Color.white.opacity(0.62)
+    static let secondary = Color.white.opacity(0.68)
+    static let tertiary = Color.white.opacity(0.5)
     static let good = Color(red: 0.45, green: 0.88, blue: 0.62)
     static let warn = Color(red: 1.0, green: 0.78, blue: 0.36)
     static let bad = Color(red: 1.0, green: 0.46, blue: 0.52)
 
     static var accent: LinearGradient {
         LinearGradient(colors: [purple, pink], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// The soft light along the top edge of a card.
+    static var edge: LinearGradient {
+        LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -36,16 +48,43 @@ enum Gap {
 }
 
 enum Radius {
-    static let tile: CGFloat = 22
+    /// Cards and dialogs.
+    static let tile: CGFloat = 18
+    /// Rows, fields and banners.
     static let small: CGFloat = 12
+    /// The icon of an app, and other small marks.
+    static let mark: CGFloat = 9
 }
 
 enum Metrics {
-    static let sidebarWidth: CGFloat = 210
+    static let sidebarWidth: CGFloat = 220
     static let minWidth: CGFloat = 900
     static let minHeight: CGFloat = 600
     static let scanButton: CGFloat = 140
     static let maxListedOutcomes = 200
+    /// The height kept free at the top of the window for the traffic lights.
+    static let titleBar: CGFloat = 30
+    /// The side of an app icon in a list row.
+    static let appIcon: CGFloat = 38
+    /// The side of an app icon beside a confirmation line.
+    static let appIconSmall: CGFloat = 30
+}
+
+/// Fonts. Sizes are points; digits that line up use a monospaced digit font.
+enum Typo {
+    static let display = Font.system(size: 34, weight: .bold, design: .rounded)
+    static let title = Font.system(size: 28, weight: .semibold, design: .rounded)
+    static let heading = Font.system(size: 16, weight: .semibold)
+    static let rowTitle = Font.system(size: 14, weight: .semibold)
+    static let body = Font.system(size: 13)
+    static let caption = Font.system(size: 12)
+    static let small = Font.system(size: 11)
+    static let tag = Font.system(size: 11, weight: .semibold)
+    static let section = Font.system(size: 12, weight: .semibold)
+    static let path = Font.system(size: 11, design: .monospaced)
+    static let figure = Font.system(size: 14, weight: .semibold).monospacedDigit()
+    static let button = Font.system(size: 14, weight: .semibold)
+    static let buttonSmall = Font.system(size: 12, weight: .medium)
 }
 
 /// Text formats. Sizes use the file style (powers of 1000, as Finder does).

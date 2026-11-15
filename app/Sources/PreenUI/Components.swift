@@ -1,13 +1,18 @@
+import AppKit
 import SwiftUI
 import PreenKit
 
-/// The window's background: dark, with the icon's purple to pink gradient.
+// MARK: Ground and cards
+
+/// The window's background: deep violet, with the icon's purple to pink wash.
 struct Backdrop: View {
     var body: some View {
         ZStack {
             Palette.base
-            Palette.accent.opacity(0.42)
-            RadialGradient(colors: [Palette.pink.opacity(0.25), .clear], center: .bottomTrailing,
+            Palette.accent.opacity(0.30)
+            RadialGradient(colors: [Palette.purple.opacity(0.45), .clear], center: .topLeading,
+                           startRadius: 10, endRadius: 560)
+            RadialGradient(colors: [Palette.pink.opacity(0.22), .clear], center: .bottomTrailing,
                            startRadius: 20, endRadius: 520)
         }
         .ignoresSafeArea()
@@ -19,43 +24,187 @@ struct TileBackground: ViewModifier {
         content
             .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.tile))
             .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                .strokeBorder(Palette.tileStroke, lineWidth: 1))
+                .strokeBorder(Palette.edge, lineWidth: 1))
+    }
+}
+
+/// The card of a dialog: opaque, with a soft edge and a shadow, and read as one modal group.
+struct DialogCard: ViewModifier {
+    var width: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .padding(Gap.l)
+            .frame(width: width)
+            .background(RoundedRectangle(cornerRadius: Radius.tile + 2, style: .continuous).fill(Palette.sidebarFallback))
+            .overlay(RoundedRectangle(cornerRadius: Radius.tile + 2, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.5), radius: 30, y: 14)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
     }
 }
 
 extension View {
+    func dialogCard(width: CGFloat) -> some View { modifier(DialogCard(width: width)) }
     func tile() -> some View { modifier(TileBackground()) }
+    /// A list row: a soft card that lights up under the pointer. `tint` marks
+    /// a row that needs a look, such as a heavy or a broken one.
+    func rowCard(tint: Color? = nil) -> some View { modifier(RowCard(tint: tint)) }
 }
 
-/// The one prominent action: a pill with the gradient.
-struct PillButtonStyle: ButtonStyle {
+struct RowCard: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var tint: Color?
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(Palette.row)
+                    if let tint { shape.fill(tint) }
+                    shape.fill(Palette.rowHover).opacity(hover ? 1 : 0)
+                }
+            }
+            .overlay(shape.strokeBorder(Palette.hairline, lineWidth: 1))
+            .onHover { hover = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
+    }
+}
+
+// MARK: Buttons
+
+/// The four kinds of button. Primary: the one action of a screen. Secondary:
+/// another action of equal size. Quiet: a small action beside a row.
+/// Destructive: a small action that removes something.
+enum ButtonKind { case primary, secondary, quiet, destructive }
+
+private struct StyledButton: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: ButtonKind
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
+
+    private var large: Bool { kind == .primary || kind == .secondary }
+
+    private var foreground: Color {
+        switch kind {
+        case .destructive: Palette.bad
+        default: Palette.text
+        }
+    }
+
+    private var fill: AnyShapeStyle {
+        switch kind {
+        case .primary: AnyShapeStyle(Palette.accent)
+        case .secondary: AnyShapeStyle(hover ? Palette.chipHover : Palette.chip)
+        case .quiet: AnyShapeStyle(hover ? Palette.chipHover : Palette.chip.opacity(0.8))
+        case .destructive: AnyShapeStyle(Palette.bad.opacity(hover ? 0.26 : 0.16))
+        }
+    }
+
+    private var stroke: Color {
+        switch kind {
+        case .primary: Color.white.opacity(0.28)
+        case .destructive: Palette.bad.opacity(0.5)
+        default: Palette.hairline
+        }
+    }
+
+    var body: some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .font(large ? Typo.button : Typo.buttonSmall)
+            .foregroundStyle(foreground)
+            .padding(.horizontal, large ? Gap.l - 2 : Gap.m - 2)
+            .padding(.vertical, large ? Gap.s + 3 : Gap.xs + 3)
+            .background {
+                ZStack {
+                    Capsule().fill(fill)
+                    if kind == .primary {
+                        Capsule().fill(Color.white).opacity(pressed ? 0 : (hover ? 0.14 : 0))
+                        Capsule().fill(Color.black).opacity(pressed ? 0.16 : 0)
+                    }
+                }
+            }
+            .overlay(Capsule().strokeBorder(stroke, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).padding(-3).opacity(focused && enabled ? 1 : 0))
+            .shadow(color: kind == .primary && enabled ? Palette.pink.opacity(hover ? 0.38 : 0.22) : .clear,
+                    radius: hover ? 14 : 9, y: 3)
+            .contentShape(Capsule())
+            .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
+            .opacity(enabled ? 1 : 0.4)
+            .onHover { hover = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: pressed)
+            .focusEffectDisabled()
+    }
+}
+
+/// The main action (`prominent`), or a second action of the same size.
+struct PillButtonStyle: ButtonStyle {
     var prominent = true
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .semibold, design: .rounded))
-            .foregroundStyle(Palette.text.opacity(enabled ? 1 : 0.4))
-            .padding(.horizontal, Gap.l).padding(.vertical, Gap.s + 4)
-            .background(Capsule().fill(prominent && enabled ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
-            .overlay(Capsule().strokeBorder(Palette.tileStroke, lineWidth: 1))
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.8 : 1)
+        StyledButton(configuration: configuration, kind: prominent ? .primary : .secondary)
     }
 }
 
-/// A quiet text-and-border button for secondary actions.
+/// A small, quiet action.
 struct ChipButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            .foregroundStyle(Palette.text.opacity(enabled ? 1 : 0.35))
-            .padding(.horizontal, Gap.m).padding(.vertical, Gap.s - 1)
-            .background(Capsule().fill(Palette.chip))
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.75 : 1)
+        StyledButton(configuration: configuration, kind: .quiet)
     }
 }
+
+/// A small action that removes something: red text on a faint red.
+struct DestructiveButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StyledButton(configuration: configuration, kind: .destructive)
+    }
+}
+
+/// A choice among a few, drawn as one part of a segmented group.
+struct ChipChoice: View {
+    let title: String
+    let chosen: Bool
+    let action: () -> Void
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
+
+    var body: some View {
+        // The padding and the pill are in the label: the whole pill takes the click.
+        Button(action: action) {
+            Text(title)
+                .font(Typo.buttonSmall)
+                .foregroundStyle(chosen ? Palette.text : Palette.secondary)
+                .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
+                .background(Capsule().fill(chosen ? Color.white.opacity(0.2) : (hover ? Palette.chip : Color.clear)))
+                .overlay(Capsule().strokeBorder(chosen ? Color.white.opacity(0.18) : Color.clear, lineWidth: 1))
+                .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).opacity(focused ? 1 : 0))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { hover = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// A row of `ChipChoice` parts on one dark track.
+struct SegmentedGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(spacing: 2) { content }
+            .padding(3)
+            .background(Capsule().fill(Color.black.opacity(0.24)))
+            .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
+    }
+}
+
+// MARK: Ticks and switches
 
 /// A tick drawn for this app: empty, ticked or mixed.
 struct TickBox: View {
@@ -63,22 +212,50 @@ struct TickBox: View {
     static let target: CGFloat = 28
     var state: TickState
     var enabled = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
+
     var body: some View {
         ZStack {
-            Circle().fill(state == .off ? Color.clear : Palette.purple)
-            Circle().strokeBorder(state == .off ? Palette.secondary : Palette.pink, lineWidth: 1.5)
-            if state == .on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
-            if state == .mixed { Image(systemName: "minus").font(.system(size: 11, weight: .bold)) }
+            Circle().fill(state == .off ? AnyShapeStyle(Color.white.opacity(hover && enabled ? 0.12 : 0.04))
+                                        : AnyShapeStyle(Palette.accent))
+            Circle().strokeBorder(state == .off ? Palette.secondary : Color.white.opacity(0.4),
+                                  lineWidth: state == .off ? 1.5 : 1)
+            if state == .on {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy))
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+            if state == .mixed {
+                Image(systemName: "minus").font(.system(size: 11, weight: .heavy))
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
         }
         .frame(width: 22, height: 22)
         .foregroundStyle(Palette.text)
         .opacity(enabled ? 1 : 0.35)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: state)
         // The drawing is 22 points; the target is 28 and all of it takes the
         // click, also inside the empty ring of an unticked box. A plain button
         // hits only where its label draws, so this must say so.
         .frame(width: TickBox.target, height: TickBox.target)
         .contentShape(Rectangle())
+        .onHover { hover = $0 }
         .accessibilityHidden(true)
+    }
+}
+
+/// The capsule of a switch: the knob slides, unless Reduce Motion is on.
+struct ToggleCapsule: View {
+    var on: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        ZStack(alignment: on ? .trailing : .leading) {
+            Capsule().fill(on ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chipHover))
+            Circle().fill(Palette.text).padding(2).shadow(color: Color.black.opacity(0.25), radius: 1.5, y: 1)
+        }
+        .frame(width: 38, height: 22)
+        .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8), value: on)
     }
 }
 
@@ -91,12 +268,8 @@ struct DryRunSwitch: View {
             model.dryRun.toggle()
         } label: {
             HStack(spacing: Gap.s) {
-                ZStack(alignment: on ? .trailing : .leading) {
-                    Capsule().fill(on ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip))
-                    Circle().fill(Palette.text).padding(2)
-                }
-                .frame(width: 38, height: 22)
-                Text("Dry run").font(.system(size: 13, weight: .medium, design: .rounded))
+                ToggleCapsule(on: on)
+                Text("Dry run").font(Typo.buttonSmall)
                     .foregroundStyle(Palette.text)
             }
             .contentShape(Rectangle())
@@ -110,46 +283,168 @@ struct DryRunSwitch: View {
     }
 }
 
+// MARK: Messages and chips
+
 struct Banner: View {
     enum Kind { case info, warning, bad }
     var kind: Kind
     var text: String
     var body: some View {
         let colour: Color = switch kind { case .info: Palette.good; case .warning: Palette.warn; case .bad: Palette.bad }
-        HStack(alignment: .top, spacing: Gap.s) {
-            Circle().fill(colour).frame(width: 8, height: 8).padding(.top, 5)
-            Text(text).font(.system(size: 14, design: .rounded)).foregroundStyle(Palette.text)
+        let symbol = switch kind { case .info: "info.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .bad: "xmark.octagon.fill" }
+        HStack(alignment: .top, spacing: Gap.s + 2) {
+            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(colour).padding(.top, 1)
+                .accessibilityHidden(true)
+            Text(text).font(Typo.body).foregroundStyle(Palette.text)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(Gap.m)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(colour.opacity(0.16)))
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 4)
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(colour.opacity(0.12)))
         .overlay(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-            .strokeBorder(colour.opacity(0.5), lineWidth: 1))
+            .strokeBorder(colour.opacity(0.4), lineWidth: 1))
     }
 }
 
-/// The module picture, drawn from shapes: a stack of cards and a sparkle.
-struct Illustration: View {
+/// A small label with an icon: a warning, a reason, a state. The text is
+/// always shown; the colour only helps.
+struct StatusChip: View {
+    var text: String
+    var symbol: String? = nil
+    var tint: Color = Palette.warn
     var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [Palette.pink.opacity(0.45), .clear],
-                                         center: .center, startRadius: 4, endRadius: 110))
-            ForEach(0..<3, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Palette.accent.opacity(0.35 + 0.25 * Double(i)))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Palette.text.opacity(0.35), lineWidth: 1))
-                    .frame(width: 104, height: 128)
-                    .rotationEffect(.degrees(Double(i - 1) * 11))
-                    .offset(x: CGFloat(i - 1) * 14, y: CGFloat(1 - i) * 3)
+        HStack(alignment: .firstTextBaseline, spacing: Gap.xs) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 10, weight: .bold)).accessibilityHidden(true)
             }
-            Sparkle().fill(Palette.text).frame(width: 46, height: 46).offset(x: 62, y: -52)
-            Sparkle().fill(Palette.text.opacity(0.8)).frame(width: 22, height: 22).offset(x: -70, y: 40)
+            Text(text).font(Typo.tag).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 240, height: 200)
+        .foregroundStyle(tint)
+        .padding(.horizontal, Gap.s).padding(.vertical, 3)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(0.16)))
+    }
+}
+
+/// A quiet line of explanation with a small icon, for the reason a row is
+/// locked or a part is held back. Full sentences stay readable.
+struct ReasonLine: View {
+    var text: String
+    var symbol: String = "exclamationmark.triangle.fill"
+    var tint: Color = Palette.warn
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.xs + 2) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(text).font(Typo.caption).foregroundStyle(tint.opacity(0.95))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The heading of a part of a list: small capitals, with a count.
+struct SectionTitle: View {
+    var title: String
+    var count: Int? = nil
+    var detail: String? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Gap.s) {
+                Text(title).font(Typo.section).textCase(.uppercase).tracking(0.7).foregroundStyle(Palette.secondary)
+                if let count {
+                    Text("\(count)").font(Typo.tag).monospacedDigit().foregroundStyle(Palette.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.chip))
+                }
+            }
+            if let detail { Text(detail).font(Typo.caption).foregroundStyle(Palette.tertiary) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: Pictures
+
+/// The symbols of each module, in one place.
+@MainActor
+enum ModuleSymbol {
+    /// The small symbol of the sidebar.
+    static func sidebar(_ id: String) -> String {
+        switch id {
+        case "cleanup": "sparkles"
+        case "developer": "hammer"
+        case "virtual-machines": "cube"
+        case "ai-models": "cpu"
+        case "applications": "square.grid.2x2"
+        case AppModel.memoryID: "memorychip"
+        case AppModel.startupID: "power"
+        default: "circle.grid.2x2"
+        }
+    }
+
+    /// The big symbol and the two small ones that make the module's picture.
+    static func art(_ id: String) -> (main: String, left: String, right: String) {
+        switch id {
+        case "cleanup": ("sparkles", "trash", "doc.text")
+        case "developer": ("hammer.fill", "terminal", "shippingbox")
+        case "virtual-machines": ("cube.fill", "externaldrive", "display")
+        case "ai-models": ("cpu.fill", "brain", "bolt")
+        case "applications": ("square.grid.2x2.fill", "app.dashed", "arrow.uturn.backward")
+        case AppModel.memoryID: ("memorychip.fill", "speedometer", "arrow.triangle.2.circlepath")
+        case AppModel.startupID: ("power", "clock", "bolt")
+        default: ("sparkles", "trash", "doc.text")
+        }
+    }
+
+    /// Small differences of tilt, so the pictures do not look stamped.
+    static func variant(_ id: String) -> Int {
+        ["cleanup", "developer", "virtual-machines", "ai-models", "applications", AppModel.memoryID, AppModel.startupID]
+            .firstIndex(of: id) ?? 0
+    }
+}
+
+/// The picture of a module: a glass tile with its symbol, two smaller tiles
+/// that hint at what the module handles, and a few sparkles. Drawn from shapes
+/// and system symbols, in this app's own style.
+struct ModuleArt: View {
+    var moduleID: String
+
+    private func small(_ symbol: String, _ side: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: side * 0.3, style: .continuous)
+            .fill(LinearGradient(colors: [Color.white.opacity(0.2), Color.white.opacity(0.07)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: side * 0.3, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
+            .overlay(Image(systemName: symbol).font(.system(size: side * 0.42, weight: .medium)).foregroundStyle(Palette.lilac))
+            .frame(width: side, height: side)
+    }
+
+    var body: some View {
+        let s = ModuleSymbol.art(moduleID)
+        let v = ModuleSymbol.variant(moduleID)
+        let flip: CGFloat = v % 2 == 0 ? 1 : -1
+        ZStack {
+            Circle().fill(RadialGradient(colors: [Palette.pink.opacity(0.4), .clear], center: .center,
+                                         startRadius: 4, endRadius: 120))
+            small(s.left, 58).rotationEffect(.degrees(-9 * Double(flip))).offset(x: -84 * flip, y: 38)
+            small(s.right, 50).rotationEffect(.degrees(8 * Double(flip))).offset(x: 88 * flip, y: -34)
+            RoundedRectangle(cornerRadius: 34, style: .continuous).fill(Palette.accent)
+                .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.5))
+                .overlay(Image(systemName: s.main).font(.system(size: 56, weight: .medium)).foregroundStyle(Palette.text)
+                    .shadow(color: Color.black.opacity(0.25), radius: 3, y: 2))
+                .frame(width: 124, height: 124)
+                .rotationEffect(.degrees(Double((v % 3) - 1) * 3))
+                .shadow(color: Palette.pink.opacity(0.4), radius: 26, y: 12)
+            Sparkle().fill(Palette.text).frame(width: 26, height: 26).offset(x: 70 * flip, y: -66)
+            Sparkle().fill(Palette.text.opacity(0.7)).frame(width: 14, height: 14).offset(x: -68 * flip, y: -48)
+        }
+        .frame(width: 260, height: 200)
         .accessibilityHidden(true)
     }
+}
+
+/// The picture of the first screens, before a module is known.
+struct Illustration: View {
+    var body: some View { ModuleArt(moduleID: "cleanup") }
 }
 
 /// A four-pointed star.
@@ -170,17 +465,51 @@ struct Sparkle: Shape {
     }
 }
 
+/// The calm picture of a scan: rings that widen and fade around the module's
+/// symbol. It stands still when Reduce Motion is on and in pictures.
+struct ScanPulse: View {
+    var symbol: String
+    @Environment(\.staticRender) private var staticRender
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var on = false
+
+    private var moves: Bool { !staticRender && !reduceMotion }
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Circle().strokeBorder(Palette.lilac, lineWidth: 1.5)
+                    .frame(width: 120, height: 120)
+                    .scaleEffect(moves ? (on ? 2.0 : 1.0) : 1.0 + 0.3 * CGFloat(i))
+                    .opacity(moves ? (on ? 0 : 0.5) : 0.34 - 0.1 * Double(i))
+                    .animation(moves ? .easeOut(duration: 2.7).repeatForever(autoreverses: false).delay(0.9 * Double(i)) : nil,
+                               value: on)
+            }
+            RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Palette.accent)
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.5))
+                .overlay(Image(systemName: symbol).font(.system(size: 44, weight: .medium)).foregroundStyle(Palette.text))
+                .frame(width: 100, height: 100)
+                .shadow(color: Palette.pink.opacity(0.4), radius: 22, y: 8)
+        }
+        .frame(width: 250, height: 250)
+        .onAppear { if moves { on = true } }
+        .accessibilityLabel("Scanning")
+    }
+}
+
 /// A slim progress bar.
 struct ProgressBar: View {
     var fraction: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Palette.chip)
                 Capsule().fill(Palette.accent).frame(width: max(8, g.size.width * min(1, max(0, fraction))))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: fraction)
             }
         }
-        .frame(height: 10)
+        .frame(height: 8)
     }
 }
 
@@ -188,13 +517,15 @@ struct ProgressBar: View {
 struct Spinner: View {
     @State private var turn = false
     @Environment(\.staticRender) private var staticRender
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
+        let moves = !staticRender && !reduceMotion
         Circle().trim(from: 0.05, to: 0.7)
             .stroke(Palette.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
             .frame(width: 44, height: 44)
-            .rotationEffect(.degrees(turn && !staticRender ? 360 : 0))
-            .animation(staticRender ? nil : .linear(duration: 1).repeatForever(autoreverses: false), value: turn)
-            .onAppear { if !staticRender { turn = true } }
+            .rotationEffect(.degrees(turn && moves ? 360 : 0))
+            .animation(moves ? .linear(duration: 1).repeatForever(autoreverses: false) : nil, value: turn)
+            .onAppear { if moves { turn = true } }
             .accessibilityLabel("Working")
     }
 }
@@ -205,7 +536,7 @@ struct LogLines: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
-                Text(l).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+                Text(l).font(Typo.path).foregroundStyle(Palette.secondary)
                     .lineLimit(2).textSelection(.enabled)
             }
         }
@@ -215,11 +546,75 @@ struct LogLines: View {
     }
 }
 
+// MARK: Search
+
+/// A search field: a magnifier, the text, and a clear button. Pictures draw
+/// a plain stand-in, as a text field draws nothing there.
+struct SearchField: View {
+    let prompt: String
+    @Binding var text: String
+    @Environment(\.staticRender) private var staticRender
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Gap.s) {
+            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.secondary).accessibilityHidden(true)
+            if staticRender {
+                Text(text.isEmpty ? prompt : text).font(Typo.body)
+                    .foregroundStyle(text.isEmpty ? Palette.tertiary : Palette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                TextField(prompt, text: $text).textFieldStyle(.plain)
+                    .font(Typo.body).foregroundStyle(Palette.text)
+                    .focused($focused)
+                    .accessibilityLabel(prompt)
+            }
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Palette.secondary)
+                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear the search")
+            }
+        }
+        .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.s - 1)
+        .background(RoundedRectangle(cornerRadius: Radius.small - 2, style: .continuous).fill(Color.black.opacity(0.24)))
+        .overlay(RoundedRectangle(cornerRadius: Radius.small - 2, style: .continuous)
+            .strokeBorder(focused ? Palette.focus : Palette.hairline, lineWidth: focused ? 2 : 1))
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+    }
+}
+
+// MARK: Window
+
+/// A strip that moves the window when it is dragged: the window has no title
+/// bar, so the top of the window must say so. Pictures draw nothing for it.
+struct DragStrip: View {
+    @Environment(\.staticRender) private var staticRender
+    var body: some View {
+        if staticRender { Color.clear } else { DragStripView() }
+    }
+}
+
+private struct DragStripView: NSViewRepresentable {
+    final class Strip: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+    }
+    func makeNSView(context: Context) -> Strip { Strip() }
+    func updateNSView(_ nsView: Strip, context: Context) {}
+}
+
+// MARK: Environment and test hooks
+
 private struct StaticRenderKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// True only when a test renders a screen to an image: ScrollView and
-    /// TextField draw nothing there, so the views use plain stand-ins.
+    /// TextField draw nothing there, so the views use plain stand-ins, and no
+    /// bundle is read for an icon.
     var staticRender: Bool {
         get { self[StaticRenderKey.self] }
         set { self[StaticRenderKey.self] = newValue }

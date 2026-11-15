@@ -11,55 +11,69 @@ struct DoneView: View {
         VStack(spacing: 0) {
             Scroller {
                 VStack(alignment: .leading, spacing: Gap.l) {
-                    Text(report.dryRun ? "Dry run finished" : "All done")
-                        .font(.system(size: 30, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                    hero
                     if report.dryRun {
                         Banner(kind: .info, text: "Dry run: nothing was removed. This is what a real clean would have done.")
                     }
                     if let w = report.warning { Banner(kind: .warning, text: w) }
                     if let n = model.notice { Banner(kind: .bad, text: n) }
-                    if !report.apps.isEmpty { AppOutcomesView(apps: report.apps) }
                     counts
-                    space
+                    if !report.apps.isEmpty { AppOutcomesView(apps: report.apps) }
                     ForEach(report.resultsByState, id: \.state) { g in outcomeSection(g) }
                     if !report.rejections.isEmpty { rejected }
                 }
-                .padding(Gap.xl)
+                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
-            Divider().overlay(Palette.tileStroke)
+            Divider().overlay(Palette.hairline)
             HStack {
                 Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
                 Spacer()
                 Button("Done") { model.startOver() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
+            .background(Color.black.opacity(0.12))
         }
+    }
+
+    /// What the run freed comes first: the title, the figure, then the free space.
+    private var hero: some View {
+        HStack(alignment: .center, spacing: Gap.l) {
+            ZStack {
+                Circle().fill(Palette.good.opacity(0.16))
+                Circle().strokeBorder(Palette.good.opacity(0.5), lineWidth: 1.5)
+                Image(systemName: report.dryRun ? "doc.text.magnifyingglass" : "checkmark")
+                    .font(.system(size: 30, weight: .semibold)).foregroundStyle(Palette.good)
+            }
+            .frame(width: 76, height: 76)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Gap.xs) {
+                Text(report.dryRun ? "Dry run finished" : "All done")
+                    .font(Typo.title).foregroundStyle(Palette.text)
+                Text(report.dryRun ? "Space that would be freed" : "Space freed")
+                    .font(Typo.heading).foregroundStyle(Palette.secondary).padding(.top, Gap.xs)
+                Text(Format.size(report.freedBytes)).font(.system(size: 48, weight: .bold, design: .rounded))
+                    .foregroundStyle(Palette.text).monospacedDigit()
+                if report.trashedBytes > 0 {
+                    Text("\(Format.size(report.trashedBytes)) \(report.dryRun ? "would go" : "went") to the Trash. It is freed when the Trash is emptied.")
+                        .font(Typo.body).foregroundStyle(Palette.secondary)
+                }
+                if let b = report.freeBefore { Text("Free space before: \(freeText(b))").font(Typo.body).foregroundStyle(Palette.secondary) }
+                if let a = report.freeAfter { Text("Free space after: \(freeText(a))").font(Typo.body).foregroundStyle(Palette.secondary) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Gap.l).frame(maxWidth: .infinity, alignment: .leading).tile()
+        .accessibilityElement(children: .contain)
     }
 
     private var counts: some View {
         let dry = report.dryRun
         return HStack(spacing: Gap.m) {
-            Counter(label: dry ? "Would delete" : "Deleted", value: report.deleted, tint: Palette.good)
-            Counter(label: dry ? "Would move to Trash" : "Moved to Trash", value: report.trashed, tint: Palette.good)
-            Counter(label: "Skipped", value: report.skipped, tint: Palette.warn)
-            Counter(label: "Failed", value: report.failed, tint: Palette.bad)
+            Counter(label: dry ? "Would delete" : "Deleted", value: report.deleted, tint: Palette.good, symbol: "trash")
+            Counter(label: dry ? "Would move to Trash" : "Moved to Trash", value: report.trashed, tint: Palette.good, symbol: "arrow.uturn.backward")
+            Counter(label: "Skipped", value: report.skipped, tint: Palette.warn, symbol: "forward.end")
+            Counter(label: "Failed", value: report.failed, tint: Palette.bad, symbol: "xmark.circle")
         }
-    }
-
-    private var space: some View {
-        VStack(alignment: .leading, spacing: Gap.s) {
-            Text(report.dryRun ? "Space that would be freed" : "Space freed")
-                .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.secondary)
-            Text(Format.size(report.freedBytes)).font(.system(size: 40, weight: .bold, design: .rounded))
-                .foregroundStyle(Palette.text).monospacedDigit()
-            if report.trashedBytes > 0 {
-                Text("\(Format.size(report.trashedBytes)) \(report.dryRun ? "would go" : "went") to the Trash. It is freed when the Trash is emptied.")
-                    .font(.system(size: 13)).foregroundStyle(Palette.secondary)
-            }
-            if let b = report.freeBefore { Text("Free space before: \(freeText(b))").font(.system(size: 13)).foregroundStyle(Palette.secondary) }
-            if let a = report.freeAfter { Text("Free space after: \(freeText(a))").font(.system(size: 13)).foregroundStyle(Palette.secondary) }
-        }
-        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
     }
 
     private func freeText(_ f: FreeBody) -> String {
@@ -85,7 +99,8 @@ struct DoneView: View {
             } label: {
                 HStack(spacing: Gap.s) {
                     Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .bold))
-                    Text("\(title(g.state)) (\(g.items.count))").font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .frame(width: 12)
+                    Text("\(title(g.state)) (\(g.items.count))").font(Typo.heading)
                     Spacer()
                 }
                 .foregroundStyle(Palette.text)
@@ -102,7 +117,7 @@ struct DoneView: View {
                         }
                         Text(o.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
                             .lineLimit(1).truncationMode(.middle)
-                        if !o.reasonText.isEmpty { Text(o.reasonText).font(.system(size: 12)).foregroundStyle(Palette.warn) }
+                        if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText) }
                     }
                 }
                 if g.items.count > Metrics.maxListedOutcomes {
@@ -124,8 +139,7 @@ struct DoneView: View {
                         .foregroundStyle(Palette.text)
                     Text(r.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
                         .lineLimit(1).truncationMode(.middle)
-                    Text(r.detail.isEmpty ? r.reason : "\(r.reason): \(r.detail)").font(.system(size: 12))
-                        .foregroundStyle(Palette.warn)
+                    ReasonLine(text: r.detail.isEmpty ? r.reason : "\(r.reason): \(r.detail)")
                 }
             }
         }
@@ -137,11 +151,18 @@ struct Counter: View {
     var label: String
     var value: Int
     var tint: Color
+    var symbol: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            Text("\(value)").font(.system(size: 30, weight: .bold, design: .rounded))
+            HStack(spacing: Gap.xs + 2) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(value == 0 ? Palette.tertiary : tint).accessibilityHidden(true)
+                }
+                Text(label).font(Typo.caption).foregroundStyle(Palette.secondary)
+            }
+            Text("\(value)").font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(value == 0 ? Palette.secondary : tint).monospacedDigit()
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.secondary)
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
         .accessibilityElement(children: .combine)

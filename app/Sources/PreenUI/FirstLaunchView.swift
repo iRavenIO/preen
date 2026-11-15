@@ -34,7 +34,7 @@ struct FirstLaunchView: View {
             .font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
             .multilineTextAlignment(.center).frame(maxWidth: 520)
             HStack(spacing: Gap.m) {
-                Button("Continue without it", action: skip).buttonStyle(ChipButtonStyle())
+                Button("Continue without it", action: skip).buttonStyle(PillButtonStyle(prominent: false))
                 Button("Open System Settings", action: openSettings).buttonStyle(PillButtonStyle())
                     .keyboardShortcut(.defaultAction)
             }
