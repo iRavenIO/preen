@@ -347,7 +347,12 @@ type Run struct {
 	TrashedBytes int64     `json:"trashed_bytes"`
 	// Removal is the removal the plan was made for, "trash" or
 	// "delete-permanently". It is left out when empty.
-	Removal    string `json:"removal,omitempty"`
+	Removal string `json:"removal,omitempty"`
+	// Quits and Settings count the apps that were asked to quit and the apps
+	// whose permissions and settings were handled in the run. They are left
+	// out when zero, so a run without them reads and writes as before.
+	Quits      int    `json:"quits,omitempty"`
+	Settings   int    `json:"settings,omitempty"`
 	FreeBefore *int64 `json:"free_space_before,omitempty"`
 	FreeAfter  *int64 `json:"free_space_after,omitempty"`
 }
@@ -391,7 +396,20 @@ type QuitRecord struct {
 	State    QuitState `json:"state"`
 	Reason   string    `json:"reason"`
 	Detail   string    `json:"detail"`
+	// Plan and AppKey name the plan and the app of an uninstall that asked
+	// for the quit; Via says which flow asked: ViaMemory or ViaUninstall.
+	// They are left out when empty, so a quit of the Memory module reads and
+	// writes as before.
+	Plan   string `json:"plan,omitempty"`
+	AppKey string `json:"app_key,omitempty"`
+	Via    string `json:"via,omitempty"`
 }
+
+// The flows that ask an app to quit.
+const (
+	ViaMemory    = "memory"
+	ViaUninstall = "uninstall"
+)
 
 // kindFree marks the line of one emptying of the file cache.
 const kindFree = "free"
@@ -533,18 +551,92 @@ type StartupRecord struct {
 	TrashedTo string       `json:"trashed_to,omitempty"`
 	Reason    string       `json:"reason"`
 	Detail    string       `json:"detail"`
+	// Plan names the plan of an uninstall that stopped the job; it is left
+	// out when empty.
+	Plan string `json:"plan,omitempty"`
+}
+
+// kindPermission marks the line of one reset of an app's permission.
+const kindPermission = "permission"
+
+// PermissionState is the outcome of one reset of a permission.
+type PermissionState string
+
+const (
+	// PermissionAsked is written before tccutil is run, so that an engine that
+	// dies while it runs still leaves a trace. The outcome follows.
+	PermissionAsked   PermissionState = "asked"
+	PermissionDone    PermissionState = "done"
+	PermissionFailed  PermissionState = "failed"
+	PermissionRefused PermissionState = "refused"
+	PermissionSkipped PermissionState = "skipped"
+)
+
+func (s PermissionState) valid() bool {
+	switch s {
+	case PermissionAsked, PermissionDone, PermissionFailed, PermissionRefused, PermissionSkipped:
+		return true
+	}
+	return false
+}
+
+// What a reset was checked against afterwards.
+const (
+	VerifiedGone       = "gone"
+	VerifiedStillThere = "still-there"
+	VerifiedUnknown    = "unknown"
+)
+
+func verifiedValid(v string) bool {
+	switch v {
+	case "", VerifiedGone, VerifiedStillThere, VerifiedUnknown:
+		return true
+	}
+	return false
+}
+
+// Who ran a reset.
+const (
+	ViaPerson = "person"
+	ViaRoot   = "root"
+)
+
+// PermissionRecord is the line written for one reset of one permission of one
+// app: the plan or the snapshot it came from, the app and its id, the service
+// by Apple's short name, who ran it, the argument list that was run and its
+// exit status, and what the read back found. Args and Exit are left out when
+// nothing was run; Exit is -1 when the program did not end well.
+type PermissionRecord struct {
+	Time     time.Time       `json:"time"`
+	Kind     string          `json:"kind"`
+	Action   string          `json:"action"`
+	State    PermissionState `json:"state"`
+	Plan     string          `json:"plan,omitempty"`
+	Snapshot string          `json:"snapshot,omitempty"`
+	App      string          `json:"app"`
+	AppKey   string          `json:"app_key,omitempty"`
+	BundleID string          `json:"bundle_id"`
+	Service  string          `json:"service"`
+	Via      string          `json:"via,omitempty"`
+	Args     []string        `json:"args,omitempty"`
+	Exit     *int            `json:"exit,omitempty"`
+	Verified string          `json:"verified,omitempty"`
+	Reason   string          `json:"reason"`
+	Detail   string          `json:"detail"`
 }
 
 // Entry is one line of the log: an item record, a run line when Run is set,
 // a quit line when Quit is set, a free line when Free is set, a root line
-// when Root is set, or a startup line when Startup is set.
+// when Root is set, a startup line when Startup is set, or a permission line
+// when Permission is set.
 type Entry struct {
-	Record  Record
-	Run     *Run
-	Quit    *QuitRecord
-	Free    *FreeRecord
-	Root    *RootRecord
-	Startup *StartupRecord
+	Record     Record
+	Run        *Run
+	Quit       *QuitRecord
+	Free       *FreeRecord
+	Root       *RootRecord
+	Startup    *StartupRecord
+	Permission *PermissionRecord
 }
 
 // MarshalJSON writes the line the way it is stored.
@@ -563,6 +655,9 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	}
 	if e.Startup != nil {
 		return json.Marshal(e.Startup)
+	}
+	if e.Permission != nil {
+		return json.Marshal(e.Permission)
 	}
 	return json.Marshal(e.Record)
 }
@@ -659,6 +754,37 @@ func (s *Store) AppendStartup(r StartupRecord) error {
 	return s.appendLine(r)
 }
 
+// AppendPermission adds the line of one reset of a permission. A zero Time is
+// set to now. An unknown state, an empty action, an empty app name, bundle id
+// or service, an unknown verified word or an unknown via is refused and
+// nothing is written.
+func (s *Store) AppendPermission(r PermissionRecord) error {
+	if err := r.check(); err != nil {
+		return err
+	}
+	r.Kind = kindPermission
+	if r.Time.IsZero() {
+		r.Time = time.Now().UTC()
+	}
+	return s.appendLine(r)
+}
+
+func (r PermissionRecord) check() error {
+	switch {
+	case !r.State.valid():
+		return fmt.Errorf("records: unknown permission state %q", r.State)
+	case r.Action == "":
+		return errors.New("records: permission line without an action")
+	case r.App == "" || r.BundleID == "" || r.Service == "":
+		return errors.New("records: permission line without an app, a bundle id or a service")
+	case !verifiedValid(r.Verified):
+		return fmt.Errorf("records: unknown verified word %q", r.Verified)
+	case r.Via != "" && r.Via != ViaPerson && r.Via != ViaRoot:
+		return fmt.Errorf("records: unknown via %q", r.Via)
+	}
+	return nil
+}
+
 func (s *Store) appendLine(v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
@@ -687,19 +813,19 @@ func (s *Store) appendLine(v any) error {
 }
 
 // ReadLog calls fn for each item record, oldest first, and passes over run,
-// quit, free, root and startup lines. A line that cannot be read stops the walk with ErrDamaged and the
+// quit, free, root, startup and permission lines. A line that cannot be read stops the walk with ErrDamaged and the
 // line number. An error from fn stops it and is returned as is.
 func (s *Store) ReadLog(fn func(Record) error) error {
 	return s.ReadEntries(func(e Entry) error {
-		if e.Run != nil || e.Quit != nil || e.Free != nil || e.Root != nil || e.Startup != nil {
+		if e.Run != nil || e.Quit != nil || e.Free != nil || e.Root != nil || e.Startup != nil || e.Permission != nil {
 			return nil
 		}
 		return fn(e.Record)
 	})
 }
 
-// ReadEntries is ReadLog with the run, quit, free, root and startup lines
-// included.
+// ReadEntries is ReadLog with the run, quit, free, root, startup and permission
+// lines included.
 func (s *Store) ReadEntries(fn func(Entry) error) error {
 	f, err := os.Open(filepath.Join(s.dir, logName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -774,6 +900,14 @@ func (s *Store) ReadEntries(fn func(Entry) error) error {
 				}
 				if e.Startup.Action == "" || e.Startup.Label == "" {
 					return s.damaged(logName, "line %d: startup line without an action or a label", n)
+				}
+			case kindPermission:
+				e.Permission = new(PermissionRecord)
+				if jerr := json.Unmarshal(line, e.Permission); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+				if cerr := e.Permission.check(); cerr != nil {
+					return s.damaged(logName, "line %d: %v", n, cerr)
 				}
 			default:
 				return s.damaged(logName, "line %d: unknown kind %q", n, probe.Kind)

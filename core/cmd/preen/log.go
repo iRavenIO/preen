@@ -37,7 +37,7 @@ func newLogCmd(a *app) *cobra.Command {
 			// find them, not only the lines shown.
 			open := map[string]bool{}
 			err = e.Records().ReadEntries(func(r records.Entry) error {
-				if r.Run == nil && r.Quit == nil && r.Free == nil && r.Root == nil && r.Startup == nil {
+				if r.Run == nil && r.Quit == nil && r.Free == nil && r.Root == nil && r.Startup == nil && r.Permission == nil {
 					if r.Record.State == records.Asked {
 						open[askedKey(r.Record)] = true
 					} else {
@@ -78,6 +78,10 @@ func newLogCmd(a *app) *cobra.Command {
 					printStartupLine(a.stdout, *en.Startup)
 					continue
 				}
+				if en.Permission != nil {
+					printPermission(a.stdout, *en.Permission)
+					continue
+				}
 				r := en.Record
 				dry := ""
 				if r.DryRun {
@@ -114,6 +118,12 @@ func printRun(w io.Writer, r records.Run) {
 	line := fmt.Sprintf("%s  run  %d deleted, %d trashed, %d skipped, %d failed  %s freed",
 		r.Time.Local().Format("2006-01-02 15:04"), r.Deleted, r.Trashed, r.Skipped, r.Failed,
 		formatSize(r.FreedBytes))
+	if r.Quits > 0 {
+		line += "  " + plural(r.Quits, "app") + " asked to quit"
+	}
+	if r.Settings > 0 {
+		line += "  permissions and settings of " + plural(r.Settings, "app") + " handled"
+	}
 	if r.FreeBefore != nil && r.FreeAfter != nil {
 		line += fmt.Sprintf("  free space %s -> %s", formatSize(*r.FreeBefore), formatSize(*r.FreeAfter))
 	}
@@ -147,6 +157,9 @@ func printQuit(w io.Writer, q records.QuitRecord) {
 		what = "the request to " + verb + " " + who + " failed"
 	default:
 		what = string(q.State) + " " + who
+	}
+	if q.Via == records.ViaUninstall {
+		what += " for an uninstall"
 	}
 	fmt.Fprintln(w, logLine(q.Time, "quit", what, q.Reason, q.Detail))
 }
@@ -255,6 +268,8 @@ func startupWords(action string) (ask, done string) {
 		return "switch on", "switched on"
 	case "remove":
 		return "move to the Trash", "moved to the Trash"
+	case "stop-job":
+		return "end the job of", "ended"
 	}
 	return action, action + " done"
 }
@@ -323,4 +338,50 @@ func freeFigures(f records.FreeRecord) string {
 		return ""
 	}
 	return one("free memory", f.FreeBefore, f.FreeAfter) + one("cached files", f.CachedBefore, f.CachedAfter)
+}
+
+// printPermission shows the line of one reset of a permission: what was asked,
+// of which app, the program that was run with its exit status, and what the
+// read back found. Nothing of the privacy database is in a line.
+func printPermission(w io.Writer, r records.PermissionRecord) {
+	who := visible(r.App)
+	if r.BundleID != "" {
+		who += " (" + visible(r.BundleID) + ")"
+	}
+	what := visible(r.Service) + " of " + who
+	if r.Action != "reset" {
+		what = visible(r.Action) + " " + what
+	}
+	switch r.State {
+	case records.PermissionAsked:
+		what = "asked to reset " + what
+	case records.PermissionDone:
+		what = "reset " + what
+	case records.PermissionRefused:
+		what = "the request to reset " + what + " was refused"
+	case records.PermissionFailed:
+		what = "the request to reset " + what + " failed"
+	case records.PermissionSkipped:
+		what = "skipped the reset of " + what
+	default:
+		what = string(r.State) + " " + what
+	}
+	if len(r.Args) > 0 {
+		what += ", ran tccutil " + visible(strings.Join(r.Args, " "))
+		if r.Exit != nil {
+			what += fmt.Sprintf(" (exit status %d)", *r.Exit)
+		}
+	}
+	switch r.Verified {
+	case records.VerifiedGone:
+		what += ", checked: gone"
+	case records.VerifiedStillThere:
+		what += ", checked: still there"
+	case records.VerifiedUnknown:
+		what += ", could not be checked"
+	}
+	if r.Via == records.ViaRoot {
+		what += " (as root)"
+	}
+	fmt.Fprintln(w, logLine(r.Time, "perm", what, r.Reason, r.Detail))
 }
