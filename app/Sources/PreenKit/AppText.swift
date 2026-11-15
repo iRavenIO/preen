@@ -98,6 +98,13 @@ public enum AppText {
 
     // MARK: Reasons
 
+    /// The same, with the engine's remark: a part left because its app was not
+    /// uninstalled is worded from the remark when there is one.
+    public static func reason(_ reason: String, detail: String, isBundle: Bool) -> String? {
+        if reason == "app-incomplete", !detail.isEmpty { return ResultText.sentence(fromDetail: detail) }
+        return Self.reason(reason, isBundle: isBundle)
+    }
+
     /// The sentence the command line has for a reason of the applications
     /// module, or nil. `isBundle` says whether the item is the app itself:
     /// some reasons are worded only for a bundle.

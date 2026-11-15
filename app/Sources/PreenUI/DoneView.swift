@@ -16,6 +16,12 @@ struct DoneView: View {
                         Banner(kind: .info, text: "Dry run: nothing was removed. This is what a real clean would have done.")
                     }
                     if let w = report.warning { Banner(kind: .warning, text: w) }
+                    if !report.partlyDeleted.isEmpty {
+                        Banner(kind: .bad, text: DoneText.partlyDeleted(report.partlyDeleted.count))
+                    }
+                    if !report.notDeleted.isEmpty {
+                        Banner(kind: .warning, text: DoneText.notDeleted(report.notDeleted.count))
+                    }
                     if let n = model.notice { Banner(kind: .bad, text: n) }
                     counts
                     if !report.apps.isEmpty { AppOutcomesView(apps: report.apps) }
@@ -53,6 +59,10 @@ struct DoneView: View {
                     .font(Typo.heading).foregroundStyle(Palette.secondary).padding(.top, Gap.xs)
                 Text(Format.size(report.freedBytes)).font(.system(size: 48, weight: .bold, design: .rounded))
                     .foregroundStyle(Palette.text).monospacedDigit()
+                if report.deletedPermanently > 0 {
+                    Text("\(Format.size(report.deletedPermanentlyBytes)) \(report.dryRun ? "would be deleted" : "was deleted") permanently. The Trash has no copy.")
+                        .font(Typo.body).foregroundStyle(Palette.secondary)
+                }
                 if report.trashedBytes > 0 {
                     Text("\(Format.size(report.trashedBytes)) \(report.dryRun ? "would go" : "went") to the Trash. It is freed when the Trash is emptied.")
                         .font(Typo.body).foregroundStyle(Palette.secondary)
@@ -69,7 +79,11 @@ struct DoneView: View {
     private var counts: some View {
         let dry = report.dryRun
         return HStack(spacing: Gap.m) {
-            Counter(label: dry ? "Would delete" : "Deleted", value: report.deleted, tint: Palette.good, symbol: "trash")
+            Counter(label: dry ? "Would delete" : "Deleted", value: report.deletedPlain, tint: Palette.good, symbol: "trash")
+            if report.deletedPermanently > 0 {
+                Counter(label: dry ? "Would delete permanently" : "Deleted permanently", value: report.deletedPermanently,
+                        tint: Palette.warn, symbol: "trash.fill")
+            }
             Counter(label: dry ? "Would move to Trash" : "Moved to Trash", value: report.trashed, tint: Palette.good, symbol: "arrow.uturn.backward")
             Counter(label: "Skipped", value: report.skipped, tint: Palette.warn, symbol: "forward.end")
             Counter(label: "Failed", value: report.failed, tint: Palette.bad, symbol: "xmark.circle")
@@ -85,6 +99,7 @@ struct DoneView: View {
     private func title(_ state: String) -> String {
         switch state {
         case "deleted": report.dryRun ? "Would be deleted" : "Deleted"
+        case "deleted-permanently": report.dryRun ? "Would be deleted permanently" : "Deleted permanently"
         case "trashed": report.dryRun ? "Would move to the Trash" : "Moved to the Trash"
         case "skipped": "Skipped"
         default: "Failed"
@@ -173,5 +188,16 @@ struct Counter: View {
 enum LogReveal {
     @MainActor static func show(path: String?) {
         NSWorkspace.shared.activateFileViewerSelecting([PreenKit.operationsLogURL(reported: path)])
+    }
+}
+
+/// Words of the Done screen for a permanent run.
+enum DoneText {
+    static func notDeleted(_ n: Int) -> String {
+        n == 1 ? "1 item was not deleted. It is still there." : "\(n) items were not deleted. They are still there."
+    }
+    static func partlyDeleted(_ n: Int) -> String {
+        (n == 1 ? "1 item was only partly deleted. What went cannot be put back, and the Trash has no copy of it. The engine's words are under Failed."
+                : "\(n) items were only partly deleted. What went cannot be put back, and the Trash has no copy of it. The engine's words are under Failed.")
     }
 }

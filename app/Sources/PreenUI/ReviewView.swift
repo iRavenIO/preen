@@ -206,6 +206,7 @@ struct ItemRow: View {
                 if let reason {
                     ReasonLine(text: reason)
                 }
+                if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 2) {
@@ -232,5 +233,14 @@ struct ItemRow: View {
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
         .rowCard()
         .contextMenu { Button("Add to ignore list") { Task { await model.addToIgnore(item) } } }
+    }
+}
+
+/// The calm line on a row that says what a permanent clean does with it.
+struct PermanentNote: View {
+    let text: String
+    var body: some View {
+        Text(text).font(Typo.small)
+            .foregroundStyle(text == RemovalText.rowForGood ? Palette.warn : Palette.secondary)
     }
 }

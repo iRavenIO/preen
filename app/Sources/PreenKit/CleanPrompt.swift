@@ -51,6 +51,17 @@ public struct CleanPrompt: Equatable, Sendable {
 
     /// One sentence for each kind that is present, then what is left alone.
     public var lines: [String] {
+        var out = kindLines
+        if refused.count > 0 {
+            out.append("Not removed: \(refused.count == 1 ? "1 item" : "\(refused.count) items") the engine refuses.")
+        }
+        out.append("An item whose app is running, or that changed since the scan, is left alone.")
+        return out
+    }
+
+    /// The sentences for the kinds that are deleted, emptied from the Trash, moved to
+    /// the Trash or removed by a tool. Used by the permanent confirmation too.
+    public var kindLines: [String] {
         var out: [String] = []
         if deleted.count > 0 {
             out.append("Deleted: \(Self.items(deleted)). Not moved to the Trash, so \(Self.they(deleted)) cannot be put back.")
@@ -64,10 +75,6 @@ public struct CleanPrompt: Equatable, Sendable {
         if command.count > 0 {
             out.append("Removed by \(command.count == 1 ? "its" : "their") own tool: \(Self.items(command)). Not moved to the Trash, so \(Self.they(command)) cannot be put back.")
         }
-        if refused.count > 0 {
-            out.append("Not removed: \(refused.count == 1 ? "1 item" : "\(refused.count) items") the engine refuses.")
-        }
-        out.append("An item whose app is running, or that changed since the scan, is left alone.")
         return out
     }
 

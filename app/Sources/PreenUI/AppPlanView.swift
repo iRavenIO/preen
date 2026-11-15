@@ -11,16 +11,20 @@ struct AppPlanView: View {
         ZStack {
             Palette.scrim.contentShape(Rectangle()).onTapGesture {}
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(preview.canRun ? "Move these to the Trash?" : "Some apps would stay installed")
+                Text(preview.sheetTitle)
                     .font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-                Text(intro).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(preview.introLines.enumerated()), id: \.offset) { i, line in
+                    Text(line).font(i == 0 && preview.isPermanentRun ? .system(size: 14, weight: .semibold) : Typo.body)
+                        .foregroundStyle(i == 0 && preview.isPermanentRun ? Palette.warn : Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Scroller {
                     VStack(alignment: .leading, spacing: Gap.s) {
                         ForEach(preview.apps) { AppPlanCard(model: model, app: $0) }
                         ForEach(preview.shared) { SharedPartLine(part: $0) }
                         if preview.leftoverCount > 0 {
-                            Text("Leftovers and other items: \(Format.count(preview.leftoverCount, "item", "items")), \(Format.size(preview.leftoverBytes)), to the Trash")
+                            Text(leftoverLine)
                                 .font(Typo.rowTitle).foregroundStyle(Palette.text)
                                 .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
                         }
@@ -42,7 +46,8 @@ struct AppPlanView: View {
                     Button("Back") { model.backFromPlan() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
                     Spacer()
                     Button { Task { await model.confirmPlan() } } label: { Text(actionLabel) }
-                        .buttonStyle(PillButtonStyle())
+                        .buttonStyle(PermanentAwareStyle(warning: preview.isPermanentRun && (preview.permanent?.count ?? 0) > 0))
+                        .recordFrame("plan-confirm")
                         .disabled(!preview.canRun || !model.canConfirmPlan)
                         .accessibilityLabel(actionLabel)
                 }
@@ -56,15 +61,15 @@ struct AppPlanView: View {
         }
     }
 
-    private var intro: String {
-        preview.dryRun
-            ? "Dry run: nothing will be moved. This is what a real clean would do. Everything goes to the Trash, never deleted."
-            : "Everything goes to the Trash, so you can put it back from there."
-    }
+    private var actionLabel: String { preview.actionLabel }
 
-    private var actionLabel: String {
-        if preview.dryRun { return "Run the dry run" }
-        return "Move \(Format.count(preview.totalCount, "item", "items")) (\(Format.size(preview.totalBytes))) to the Trash"
+    private var leftoverLine: String {
+        let n = Format.count(preview.leftoverCount, "item", "items"), b = Format.size(preview.leftoverBytes)
+        guard preview.permanent != nil else { return "Leftovers and other items: \(n), \(b), to the Trash" }
+        let good = preview.leftoverGoodCount
+        if good == 0 { return "Leftovers and other items: \(n), \(b), to the Trash" }
+        if good == preview.leftoverCount { return "Leftovers and other items: \(n), \(b), \(preview.dryRun ? "would be " : "")deleted for good" }
+        return "Leftovers and other items: \(n), \(b). \(Format.count(good, "item", "items")), \(Format.size(preview.leftoverGoodBytes)), \(preview.dryRun ? "would be " : "")deleted for good, the rest to the Trash"
     }
 }
 
@@ -85,12 +90,15 @@ struct AppPlanCard: View {
                 }
                 Spacer(minLength: 0)
             }
+            ForEach(app.permanentLines, id: \.self) { line in
+                Text(line).font(.system(size: 12)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if app.mode == .staysInstalled {
                 if let r = app.bundleRefusal {
                     ReasonLine(text: r.text)
                 }
                 if app.resetPossible {
-                    Text("Nothing of it runs as an uninstall. You can go back, or reset it: only its data goes to the Trash and the app stays.")
+                    Text("Nothing of it runs as an uninstall. You can go back, or reset it: only its data is removed and the app stays.")
                         .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Reset \(app.name) instead") { Task { await model.chooseResetAfterPlan(appKey: app.id) } }
                         .buttonStyle(ChipButtonStyle()).padding(.top, Gap.xs)
@@ -108,7 +116,9 @@ struct AppPlanCard: View {
     }
 
     @ViewBuilder private var stays: some View {
-        if app.bundleDeclined {
+        if app.bundleDeclined, let t = app.declinedPermanentText {
+            ReasonLine(text: t)
+        } else if app.bundleDeclined {
             ReasonLine(text: "You said no to moving the app itself, so it stays installed. Only the parts you ticked go to the Trash, which is a reset.")
         } else if app.mode == .reset {
             Text("The app itself stays installed.").font(.system(size: 12)).foregroundStyle(Palette.secondary)

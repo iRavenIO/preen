@@ -98,7 +98,12 @@ struct MessageView: View {
     private func outcomeSummary(_ outcomes: [ItemOutcome], dryRun: Bool) -> some View {
         let count = { (s: String) in outcomes.filter { $0.state == s }.count }
         return HStack(spacing: Gap.m) {
-            Counter(label: dryRun ? "Would be deleted" : "Deleted", value: count("deleted"), tint: Palette.good)
+            Counter(label: dryRun ? "Would be deleted" : "Deleted",
+                    value: outcomes.filter { $0.state == "deleted" && !$0.isPermanent }.count, tint: Palette.good)
+            if outcomes.contains(where: { $0.isPermanent && $0.state == "deleted" }) {
+                Counter(label: dryRun ? "Would be deleted permanently" : "Deleted permanently",
+                        value: outcomes.filter { $0.state == "deleted" && $0.isPermanent }.count, tint: Palette.warn)
+            }
             Counter(label: dryRun ? "Would move to the Trash" : "Moved to Trash", value: count("trashed"), tint: Palette.good)
             Counter(label: "Skipped", value: count("skipped"), tint: Palette.warn)
             Counter(label: "Failed", value: count("failed"), tint: Palette.bad)

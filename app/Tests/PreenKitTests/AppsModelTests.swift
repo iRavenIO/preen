@@ -70,22 +70,24 @@ private func confirm(_ m: ModuleModel) async {
 }
 
 @MainActor
-private func appsModel(_ e: ScriptedEngine, clock: Clock = Clock(), developerMode: Bool = true) -> ModuleModel {
+private func appsModel(_ e: ScriptedEngine, clock: Clock = Clock(), developerMode: Bool = true,
+                       permanent: Bool = false) -> ModuleModel {
     ModuleModel(id: "applications", title: "Applications", summary: "s",
                 groups: [HelloModuleGroup(id: "installed-apps", title: "Installed apps"),
                          HelloModuleGroup(id: "leftovers", title: "Leftovers of removed apps")],
                 client: e, now: { clock.date },
-                preferences: developerMode ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                preferences: developerMode ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()),
+                supportsPermanentDelete: permanent)
 }
 
 /// The recorded scan, changed by `edit`, in a model that has finished it.
 @MainActor
-private func scannedApps(clock: Clock = appsClock, developerMode: Bool = true,
+private func scannedApps(clock: Clock = appsClock, developerMode: Bool = true, permanent: Bool = false,
                          edit: (inout [ItemBody]) -> Void = { _ in }) async throws -> (ModuleModel, ScriptedEngine) {
     var (items, done) = try recordedApps()
     edit(&items)
     let e = appsEngine(items, done)
-    let m = appsModel(e, clock: clock, developerMode: developerMode)
+    let m = appsModel(e, clock: clock, developerMode: developerMode, permanent: permanent)
     await m.scan()
     // The list of apps opens at once.
     #expect(m.state == .review(group: "installed-apps"))
@@ -412,7 +414,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
             runDone(SummaryBody(trashed: 3, trashedBytes: 12_288, dryRun: true)),
         ])
         await confirm(m)
-        #expect(e.requests.contains { if case .execute(_, let dry) = $0 { dry } else { false } })
+        #expect(e.requests.contains { if case .execute(_, let dry, _, _) = $0 { dry } else { false } })
         guard case .done(let report) = m.state else { Issue.record("not done: \(m.state)"); return }
         #expect(report.apps.count == 1 && report.apps[0].done && report.apps[0].dryRun)
         #expect(report.apps[0].headline == "Acme Foo would be uninstalled and go to the Trash")
@@ -467,7 +469,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         m.openReview(group: "installed-apps")
         await m.clean()
         await m.chooseResetAfterPlan(appKey: "k1")
-        let plans = e.requests.compactMap { r -> [String]? in if case .plan(_, let items, _) = r { items.sorted() } else { nil } }
+        let plans = e.requests.compactMap { r -> [String]? in if case .plan(_, let items, _, _) = r { items.sorted() } else { nil } }
         #expect(plans.count == 2)
         #expect(plans[0].contains(bundle) && !plans[1].contains(bundle) && Set(plans[1]) == parts)
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
@@ -504,7 +506,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         clock.advance(1)
         await m.answerConfirmation(itemID: name.id, yes: true)
         #expect({ if case .confirmPlan = m.state { true } else { false } }())
-        #expect(e.requests.contains { if case .plan(_, _, let c) = $0 { c == [name.id: true] } else { false } })
+        #expect(e.requests.contains { if case .plan(_, _, let c, _) = $0 { c == [name.id: true] } else { false } })
     }
 
     @Test func aModuleWithoutAppsGoesStraightToTheRun() async {
@@ -617,7 +619,7 @@ private func executeCount(_ e: ScriptedEngine) -> Int {
     e.requests.filter { if case .execute = $0 { true } else { false } }.count
 }
 private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: [String: Bool])] {
-    e.requests.compactMap { if case .plan(_, let i, let c) = $0 { (i.sorted(), c) } else { nil } }
+    e.requests.compactMap { if case .plan(_, let i, let c, _) = $0 { (i.sorted(), c) } else { nil } }
 }
 
 @MainActor
@@ -1159,7 +1161,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         #expect(!sent(e, "execute"))
         e.script("execute", [runDone(SummaryBody(trashed: 1, dryRun: false))])
         await confirm(m)
-        #expect(e.requests.contains { if case .execute(_, let dry) = $0 { !dry } else { false } })
+        #expect(e.requests.contains { if case .execute(_, let dry, _, _) = $0 { !dry } else { false } })
     }
 
     @Test func resetLeadsToARealPlanSheetAndSendsNothingBeforeTheAnswer() async throws {
@@ -1184,5 +1186,197 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         #expect(!sent(e, "execute"))
         await m.confirmPlan()
         #expect(!sent(e, "execute"))
+    }
+}
+
+/// Applications with the choice to delete permanently.
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct AppsPermanentTests {
+    private func plan(_ m: ModuleModel, deleteBundle: Bool, apps: [PlanAppTotal], shared: PlanAppTotal? = nil) -> Step {
+        let acts = m.selectedItems.map { it in
+            AcceptedBody(item: it.id, action: (it.part == "bundle" && !deleteBundle) ? "trash" : "delete-permanently")
+        }
+        let good = acts.filter { $0.action == "delete-permanently" }.count
+        let bytes = m.selectedItems.filter { i in acts.first { $0.item == i.id }?.action == "delete-permanently" }.reduce(Int64(0)) { $0 + $1.sizeOnDisk }
+        return .event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1", accepted: acts, removal: "delete-permanently",
+            totals: [PlanTotal(action: "delete-permanently", items: good, bytes: bytes),
+                     PlanTotal(action: "trash", items: acts.count - good, bytes: 0)],
+            apps: apps + (shared.map { [$0] } ?? []))))
+    }
+
+    @Test func anUninstallShowsTheEnginesNumbersPerAppAndSendsTheEnginesCount() async throws {
+        let (m, e) = try await scannedApps(developerMode: false, permanent: true)
+        let row = try #require(m.appRows.first)
+        m.toggleUninstall(row)
+        m.setRemoval(.deletePermanently)
+        let key = m.selectedItems.first { !$0.appKey.isEmpty }!.appKey
+        e.script("plan", [plan(m, deleteBundle: true, apps: [PlanAppTotal(key: key, name: "Acme Foo", deleteItems: 3, deleteBytes: 12_288, trashCount: 0, trashBytes: 0)])])
+        await m.clean()
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(p.isPermanentRun && !p.dryRun && m.cleanPrompt == nil)
+        #expect(p.apps[0].headline == "Uninstall Acme Foo: 3 items, 12.3 KB")
+        #expect(p.apps[0].permanentLines == ["Deleted for good: 3 items, 12.3 KB."])
+        #expect(p.sheetTitle == "Delete 3 items (12.3 KB) permanently?")
+        #expect(p.introLines.first == "This cannot be undone. The Trash keeps no copy.")
+        #expect(p.actionLabel == "Delete 12.3 KB permanently")
+        #expect(!e.requests.contains { $0.type == "execute" })
+        // Not armed: nothing runs.
+        await m.confirmPlan()
+        #expect(!e.requests.contains { $0.type == "execute" })
+        e.script("execute", [runDone(SummaryBody(deleted: 3, freedBytes: 12_288, deletedPermanently: 3, deletedPermanentlyBytes: 12_288))])
+        await confirm(m)
+        #expect(e.requests.contains(.execute(plan: "p1", dryRun: false, removal: .deletePermanently, confirmedPermanent: 3)))
+    }
+
+    @Test func anAppWhoseBundleDoesNotGoForGoodGoesToTheTrashWithAllItsData() async throws {
+        let (m, e) = try await scannedApps(developerMode: false, permanent: true)
+        m.toggleUninstall(try #require(m.appRows.first))
+        m.setRemoval(.deletePermanently)
+        let key = m.selectedItems.first { !$0.appKey.isEmpty }!.appKey
+        e.script("plan", [plan(m, deleteBundle: false, apps: [PlanAppTotal(key: key, name: "Acme Foo", deleteItems: 0, deleteBytes: 0, trashCount: 3, trashBytes: 12_288)])])
+        await m.clean()
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(p.apps[0].bundleGoesToTrash)
+        #expect(p.apps[0].bundleAction == "trash")
+        #expect(p.apps[0].permanentLines.contains("The app goes to the Trash, not for good."))
+        #expect(p.apps[0].permanentLines.contains("Its data goes with it to the Trash: 3 items, 12.3 KB."))
+        #expect(!p.apps[0].permanentLines.contains { $0.contains("never deleted") || $0.contains("does not go for good") })
+    }
+
+    @Test func aDryRunOfAPermanentUninstallSaysWhatItWouldDo() async throws {
+        let (m, e) = try await scannedApps(developerMode: true, permanent: true)
+        m.toggleUninstall(try #require(m.appRows.first))
+        m.setRemoval(.deletePermanently)
+        let key = m.selectedItems.first { !$0.appKey.isEmpty }!.appKey
+        e.script("plan", [plan(m, deleteBundle: true, apps: [PlanAppTotal(key: key, name: "Acme Foo", deleteItems: 3, deleteBytes: 12_288)])])
+        await m.clean()
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(p.dryRun && !p.isPermanentRun && p.sheetTitle == "What a permanent clean would do")
+        #expect(p.introLines.first == "Dry run: nothing will be removed. This is what a real permanent clean would do.")
+        e.script("execute", [runDone(SummaryBody(deleted: 3, dryRun: true))])
+        await confirm(m)
+        #expect(e.requests.contains(.execute(plan: "p1", dryRun: true, removal: .deletePermanently, confirmedPermanent: nil)))
+    }
+
+    @Test func theResultsOfAPermanentUninstallAreWordedPerApp() async throws {
+        let (m, e) = try await scannedApps(developerMode: false, permanent: true)
+        m.toggleUninstall(try #require(m.appRows.first))
+        m.setRemoval(.deletePermanently)
+        let key = m.selectedItems.first { !$0.appKey.isEmpty }!.appKey
+        let ids = m.selectedItems.map(\.id)
+        e.script("plan", [plan(m, deleteBundle: true, apps: [PlanAppTotal(key: key, name: "Acme Foo", deleteItems: ids.count, deleteBytes: 1)])])
+        e.script("execute", ids.map { id in
+            Step.event(.result(ResultEvent(requestID: "x", item: id, path: "/p/\(id)", state: "deleted", dryRun: false, action: "delete-permanently")))
+        } + [runDone(SummaryBody(deleted: ids.count, deletedPermanently: ids.count))])
+        await m.clean()
+        await confirm(m)
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.apps.count == 1 && r.apps[0].done && r.apps[0].deletedPermanently == ids.count)
+        #expect(r.apps[0].headline == "Acme Foo was uninstalled and deleted for good")
+    }
+
+    @Test func aBundleThroughTheFinderSaysSoFromThePlansAction() async throws {
+        let (m, e) = try await scannedApps(developerMode: false, permanent: true)
+        m.toggleUninstall(try #require(m.appRows.first))
+        m.setRemoval(.deletePermanently)
+        let key = m.selectedItems.first { !$0.appKey.isEmpty }!.appKey
+        let acts = m.selectedItems.map { AcceptedBody(item: $0.id, action: $0.part == "bundle" ? "recycle" : "trash") }
+        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1", accepted: acts, removal: "delete-permanently",
+            totals: [PlanTotal(action: "trash", items: acts.count - 1, bytes: 1), PlanTotal(action: "recycle", items: 1, bytes: 1)],
+            apps: [PlanAppTotal(key: key, name: "Acme Foo", trashCount: acts.count, trashBytes: 2)])))])
+        await m.clean()
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(p.apps[0].permanentLines.first == "The app goes through the Finder, so it goes to the Trash, not for good.")
+        #expect(p.permanent?.trashCount == acts.count)
+    }
+
+    @Test func aPermanentPlanWithNoRowForAnAppIsNotShownAndNothingRuns() async throws {
+        let (m, e) = try await scannedApps(developerMode: false, permanent: true)
+        m.toggleUninstall(try #require(m.appRows.first))
+        m.setRemoval(.deletePermanently)
+        e.script("plan", [plan(m, deleteBundle: true, apps: [])])
+        await m.clean()
+        guard case .failed(let msg, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(msg == "The plan could not be read, so nothing was run.")
+        #expect(!e.requests.contains { $0.type == "execute" })
+    }
+
+    @Test func theFinderQuestionIsAskedBeforeAPermanentPlanAndANoMakesAResetThatSaysWhatItDoes() async throws {
+        let clock = Clock()
+        let (m, e) = try await scannedApps(clock: clock, developerMode: false, permanent: true) { items in
+            for i in items.indices where items[i].part == "bundle" { items[i].viaFinder = true; items[i].appDefault = false }
+        }
+        let row = try #require(m.appRows.first)
+        m.toggleUninstall(row)
+        m.setRemoval(.deletePermanently)
+        let bundle = try #require(row.bundle)
+        await m.clean()
+        // The question comes first; no plan, no run.
+        #expect(m.pendingConfirmations.map(\.itemID) == [bundle.id])
+        #expect(!e.requests.contains { $0.type == "plan" || $0.type == "execute" })
+        // A No leaves a reset: the plan has no bundle, and its parts are deleted for good.
+        let parts = m.selectedItems.filter { $0.id != bundle.id }
+        let key = parts.first { !$0.appKey.isEmpty }!.appKey
+        let bytes = parts.reduce(Int64(0)) { $0 + $1.sizeOnDisk }
+        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1",
+            accepted: parts.map { AcceptedBody(item: $0.id, action: "delete-permanently") }, removal: "delete-permanently",
+            totals: [PlanTotal(action: "delete-permanently", items: parts.count, bytes: bytes)],
+            apps: [PlanAppTotal(key: key, name: "Acme Foo", deleteItems: parts.count, deleteBytes: bytes)])))])
+        clock.advance(1)
+        await m.answerConfirmation(itemID: bundle.id, yes: false)
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(p.apps[0].mode == .reset && p.apps[0].bundleDeclined)
+        let t = try #require(p.apps[0].declinedPermanentText)
+        #expect(t == "You said no to removing the app itself, so it stays installed. This is a reset: the parts listed are deleted for good and cannot be put back.")
+        #expect(!t.contains("go to the Trash"))
+        #expect(!e.requests.contains { $0.type == "execute" })
+    }
+
+    struct NotDone: Error { var what: String }
+    struct BundleResult { var state: String; var reason: String; var bytes: Int64; var detail: String }
+
+    // The sequence the engine really sends (ruling 1): the bundle goes first.
+    private func run(bundleResult: BundleResult, partDetail: String, deleted: Int) async throws -> AppOutcome {
+        let (m, e) = try await scannedApps(developerMode: false, permanent: true)
+        m.toggleUninstall(try #require(m.appRows.first))
+        m.setRemoval(.deletePermanently)
+        let key = m.selectedItems.first { !$0.appKey.isEmpty }!.appKey
+        let sel = m.selectedItems.sorted { ($0.part == "bundle" ? 0 : 1, $0.id) < ($1.part == "bundle" ? 0 : 1, $1.id) }
+        e.script("plan", [plan(m, deleteBundle: true, apps: [PlanAppTotal(key: key, name: "Acme Foo", deleteItems: sel.count, deleteBytes: 1)])])
+        var steps: [Step] = []
+        for it in sel {
+            if it.part == "bundle" {
+                steps.append(.event(.result(ResultEvent(requestID: "x", item: it.id, path: it.path, state: bundleResult.state,
+                    reason: bundleResult.reason, bytes: bundleResult.bytes, dryRun: false, detail: bundleResult.detail,
+                    action: "delete-permanently"))))
+            } else {
+                steps.append(.event(.result(ResultEvent(requestID: "x", item: it.id, path: it.path, state: "skipped",
+                    reason: "app-incomplete", dryRun: false, detail: partDetail))))
+            }
+        }
+        e.script("execute", steps + [runDone(SummaryBody(skipped: sel.count - 1, failed: 1))])
+        await m.clean()
+        await confirm(m)
+        guard case .done(let r) = m.state else { throw NotDone(what: "\(m.state)") }
+        return r.apps[0]
+    }
+
+    @Test func aBundleThatFailedPartWayMakesADamagedAppWithTheEnginesWords() async throws {
+        let detail = "part of it was deleted and cannot be put back; 2 entries are left at the path; the first cause: permission denied; the app is damaged; remove the rest in Finder"
+        let a = try await run(bundleResult: .init(state: "failed", reason: "incomplete", bytes: 5_000, detail: detail),
+                              partDetail: "the app was not uninstalled, so none of its data was removed", deleted: 0)
+        #expect(a.damaged && !a.done)
+        #expect(a.headline == "Acme Foo is damaged: \(detail)")
+        #expect(!a.headline.contains("none of its files were moved") && !a.headline.contains("still starts"))
+        #expect(a.stays.allSatisfy { $0.text == "The app was not uninstalled, so none of its data was removed." })
+        #expect(!a.stays.isEmpty && !a.stays.contains { $0.text.contains("still starts") })
+    }
+
+    @Test func aBundleThatWasNotRemovableLeavesEverythingAndSaysNothingWasRemoved() async throws {
+        let a = try await run(bundleResult: .init(state: "skipped", reason: "not-removable", bytes: 0, detail: ""),
+                              partDetail: "the app was not uninstalled, so none of its data was removed", deleted: 0)
+        #expect(!a.damaged && !a.done)
+        #expect(a.headline == "Acme Foo was not uninstalled; none of its files were removed")
+        #expect(!a.stays.contains { $0.text.contains("still starts") })
     }
 }

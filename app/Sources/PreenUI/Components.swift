@@ -76,9 +76,9 @@ struct RowCard: ViewModifier {
 /// The four kinds of button. Primary: the one action of a screen. Secondary:
 /// another action of equal size. Quiet: a small action beside a row.
 /// Destructive: a small action that removes something.
-enum ButtonKind { case primary, secondary, quiet, destructive }
+enum ButtonKind { case primary, secondary, quiet, destructive, warning }
 
-private struct StyledButton: View {
+struct StyledButton: View {
     let configuration: ButtonStyleConfiguration
     let kind: ButtonKind
     @Environment(\.isEnabled) private var enabled
@@ -86,11 +86,12 @@ private struct StyledButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
-    private var large: Bool { kind == .primary || kind == .secondary }
+    private var large: Bool { kind == .primary || kind == .secondary || kind == .warning }
 
     private var foreground: Color {
         switch kind {
         case .destructive: Palette.bad
+        case .warning: Color.black.opacity(0.85)
         default: Palette.text
         }
     }
@@ -101,6 +102,7 @@ private struct StyledButton: View {
         case .secondary: AnyShapeStyle(hover ? Palette.chipHover : Palette.chip)
         case .quiet: AnyShapeStyle(hover ? Palette.chipHover : Palette.chip.opacity(0.8))
         case .destructive: AnyShapeStyle(Palette.bad.opacity(hover ? 0.26 : 0.16))
+        case .warning: AnyShapeStyle(Palette.warn.opacity(hover ? 1 : 0.92))
         }
     }
 
@@ -108,6 +110,7 @@ private struct StyledButton: View {
         switch kind {
         case .primary: Color.white.opacity(0.28)
         case .destructive: Palette.bad.opacity(0.5)
+        case .warning: Color.white.opacity(0.4)
         default: Palette.hairline
         }
     }
@@ -147,6 +150,13 @@ struct PillButtonStyle: ButtonStyle {
     var prominent = true
     func makeBody(configuration: Configuration) -> some View {
         StyledButton(configuration: configuration, kind: prominent ? .primary : .secondary)
+    }
+}
+
+/// The main action of a run that cannot be undone: a warning colour.
+struct WarningButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StyledButton(configuration: configuration, kind: .warning)
     }
 }
 
@@ -285,6 +295,38 @@ struct DryRunSwitch: View {
         .accessibilityLabel("Dry run")
         .accessibilityValue(on ? "On" : "Off")
         .help("A dry run shows what would be removed and removes nothing.")
+    }
+}
+
+/// The choice between the Trash and deleting for good, with the one sentence
+/// that says what it changes. Shown only when the engine offers it, and only on
+/// the screens that start a clean. It is never remembered.
+struct RemovalChoice: View {
+    let model: ModuleModel
+    var body: some View {
+        if model.supportsPermanentDelete { content }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            SegmentedGroup {
+                ChipChoice(title: RemovalText.trashChoice, chosen: model.removal == .trash) { model.setRemoval(.trash) }
+                    .recordFrame("removal-trash")
+                ChipChoice(title: RemovalText.permanentChoice, chosen: model.removal == .deletePermanently) {
+                    model.setRemoval(.deletePermanently)
+                }
+                .recordFrame("removal-permanent")
+            }
+            .fixedSize()
+            .disabled(!model.canChangeRemoval)
+            .opacity(model.canChangeRemoval ? 1 : 0.55)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("What a clean does with what it removes")
+            Text(RemovalText.explanation)
+                .font(Typo.small).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420, alignment: .leading)
+        }
     }
 }
 

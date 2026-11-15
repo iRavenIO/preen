@@ -22,6 +22,9 @@ public final class ModuleModel {
         /// The plan for the applications module is made and nothing has run:
         /// the person reads what goes to the Trash and what stays behind.
         case confirmPlan(AppPlanPreview)
+        /// A real permanent run of a module that lists paths: the plan is made
+        /// and nothing has run; the person reads what is deleted for good.
+        case confirmPermanent(PermanentPreview)
         case failed(message: String, logTail: [String])
         /// A run ended without the engine's answer. Nothing is resumed.
         /// `outcomes` are the items the engine reported before that, so the
@@ -114,6 +117,15 @@ public final class ModuleModel {
     /// or runs.
     @ObservationIgnored private var pending: PendingPlan?
     private var dryRunSetting = true
+    /// Whether the engine offers the choice to delete permanently (the hello
+    /// capability). Without it the choice is never shown and every run is a Trash run.
+    public internal(set) var supportsPermanentDelete = false
+    /// The person's choice for the next run. It starts at the Trash and goes
+    /// back to it at a new scan, after every real run and when the module changes.
+    /// It lives here only; nothing writes it anywhere.
+    public private(set) var removal: Removal = .trash
+    /// The removal of the clean that was started, fixed when the main button was pressed.
+    @ObservationIgnored private var runRemoval: Removal = .trash
     /// Whether the clean that was started is a dry run. Set when the person
     /// presses the main button, so a change of setting later cannot turn a
     /// dry run into a real one.
@@ -130,15 +142,22 @@ public final class ModuleModel {
         var returnTo: State
         /// True when the plan waited for the person's word in the confirmation.
         var viaSheet = false
+        /// What the plan was asked for, and the engine's own count of the items
+        /// it deletes for good.
+        var removal: Removal = .trash
+        var confirmedPermanent = 0
+        /// True when the plan waits for the person's word in the permanent confirmation.
+        var viaPermanentSheet = false
         /// The keys of apps whose bundle the person answered No to.
         var declined: Set<String> = []
     }
 
     public init(id: String, title: String, summary: String = "", groups: [HelloModuleGroup] = [],
                 client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
-                preferences: Preferences = Preferences()) {
+                preferences: Preferences = Preferences(), supportsPermanentDelete: Bool = false) {
         self.id = id; self.title = title; self.summary = summary; self.helloGroups = groups
         self.client = client; self.now = now; self.preferences = preferences
+        self.supportsPermanentDelete = supportsPermanentDelete
         // A change of developer mode closes what was asked under the old setting. Nothing is sent.
         preferences.addObserver { [weak self] in self?.developerModeChanged() }
     }
@@ -147,9 +166,55 @@ public final class ModuleModel {
 
     /// Developer mode changed: the question of a real clean, and a plan sheet
     /// that waits for its word, were asked under the old setting and are closed.
-    private func developerModeChanged() {
+    private func developerModeChanged() { closeQuestions() }
+
+    /// Closes the question of a real clean and any plan sheet that waits for
+    /// its word. Nothing is sent.
+    private func closeQuestions() {
         cancelCleanPrompt()
-        if case .confirmPlan = state { backFromPlan() }
+        switch state {
+        case .confirmPlan, .confirmPermanent: backFromPlan()
+        default: break
+        }
+    }
+
+    // MARK: Removal
+
+    /// True when the next clean deletes for good what the engine allows.
+    public var choosesPermanent: Bool { supportsPermanentDelete && removal == .deletePermanently }
+
+    /// The choice can change on the results and review screens, with no question open.
+    public var canChangeRemoval: Bool {
+        guard supportsPermanentDelete else { return false }
+        switch state {
+        case .results, .review: return pendingConfirmations.isEmpty && cleanPrompt == nil
+        default: return false
+        }
+    }
+
+    /// Sets the choice. Returns false when it cannot change now. A change closes an open question.
+    @discardableResult
+    public func setRemoval(_ r: Removal) -> Bool {
+        guard canChangeRemoval else { return false }
+        if r != removal { removal = r; closeQuestions() }
+        return true
+    }
+
+    /// A calm word for a row while Delete permanently is chosen: the engine says the
+    /// item may go for good, or a ticked item still goes to the Trash. Nil when the
+    /// choice is off, and for an item that is deleted as always or removed by its tool.
+    public func permanentNote(for item: ItemBody) -> String? {
+        guard choosesPermanent else { return nil }
+        if item.canDeletePermanently { return RemovalText.rowForGood }
+        if selected.contains(item.id), item.remove == "trash" { return "Goes to the Trash" }
+        return nil
+    }
+
+    /// Back to the Trash. Used at a new scan, after a real run and when the module changes.
+    public func resetRemoval() {
+        guard removal != .trash else { return }
+        removal = .trash
+        closeQuestions()
     }
 
     public var canChangeDryRun: Bool {
@@ -315,7 +380,7 @@ public final class ModuleModel {
     private func reset() {
         items = []; selected = []; notes = []; free = FreeBody(); scanFinishedAt = nil
         pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
-        cleanPrompt = nil; cleanPromptShownAt = nil
+        cleanPrompt = nil; cleanPromptShownAt = nil; removal = .trash
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
         pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
@@ -430,7 +495,7 @@ public final class ModuleModel {
     public var isBusy: Bool {
         if !pendingConfirmations.isEmpty || cleanPrompt != nil { return true }
         switch state {
-        case .scanning, .running, .confirmPlan: return true
+        case .scanning, .running, .confirmPlan, .confirmPermanent: return true
         default: return false
         }
     }
@@ -463,7 +528,9 @@ public final class ModuleModel {
         guard pendingConfirmations.isEmpty, cleanPrompt == nil, !selected.isEmpty else { return }
         if isScanExpired { state = .needsNewScan; return }
         runDry = dryRun
-        if !runDry && !isApplications && !selectedItems.contains(where: { $0.isAppItem }) {
+        runRemoval = choosesPermanent ? .deletePermanently : .trash
+        // A real permanent run asks after the plan, built from the plan. Any other real run asks first.
+        if !runDry && runRemoval == .trash && !isApplications && !selectedItems.contains(where: { $0.isAppItem }) {
             cleanPrompt = CleanPrompt(items: selectedItems)
             cleanPromptShownAt = now()
             return
@@ -550,6 +617,7 @@ public final class ModuleModel {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let yes = confirmed.filter { ids.contains($0.key) }
         let dry = runDry
+        let removalAsked = runRemoval
         let freeBefore = free
         state = .running(done: 0, total: ids.count, current: "", dryRun: dry)
         cancelRequested = false
@@ -560,7 +628,7 @@ public final class ModuleModel {
 
         let plan: PlanReadyEvent
         do {
-            let planCall = try await client.plan(session: session, items: ids, confirmed: yes)
+            let planCall = try await client.plan(session: session, items: ids, confirmed: yes, removal: removalAsked)
             guard g == generation else { return }
             var got: PlanReadyEvent?
             for try await ev in planCall.events {
@@ -576,6 +644,17 @@ public final class ModuleModel {
             guard g == generation else { return }
             guard let got else {
                 await fail(message: "The engine ended the plan without an answer.", generation: g)
+                return
+            }
+            // The plan must be the one that was asked for. A plan of the other kind is never run or shown.
+            let planned: Removal = got.removal == Removal.deletePermanently.rawValue ? .deletePermanently : .trash
+            guard planned == removalAsked else {
+                await fail(message: "The engine did not make the kind of plan that was asked for. Nothing was removed.", generation: g)
+                return
+            }
+            // A Trash plan never carries a delete for good.
+            if planned == .trash, got.accepted.contains(where: { $0.action == PlanReadyEvent.permanentAction }) {
+                await fail(message: "The engine made a plan that deletes for good although the Trash was asked for. Nothing was removed.", generation: g)
                 return
             }
             plan = got
@@ -599,6 +678,8 @@ public final class ModuleModel {
 
         var ready = PendingPlan(plan: plan, requested: ids, rejections: rejections, byID: byID, dry: dry,
                                 freeBefore: freeBefore, returnTo: planReturnState, declined: declinedApps)
+        ready.removal = removalAsked
+        ready.confirmedPermanent = plan.permanentItems
         // An app is never moved on the strength of a tick alone: the person
         // first reads what goes to the Trash and what stays behind. The
         // applications module always asks; any other module asks only when
@@ -607,8 +688,23 @@ public final class ModuleModel {
             ready.viaSheet = true
             pending = ready
             planShownAt = now()
-            state = .confirmPlan(AppPlan.preview(items: items, requested: ids, accepted: plan.accepted.map(\.item),
-                                                 rejected: plan.rejected, dryRun: dry, declined: ready.declined))
+            let preview = AppPlan.preview(items: items, requested: ids, accepted: plan.accepted.map(\.item),
+                                          rejected: plan.rejected, dryRun: dry, declined: ready.declined, plan: plan)
+            // A permanent plan with no row for an app that runs cannot be read: it is not shown and nothing runs.
+            if preview.planUnreadable {
+                pending = nil; planShownAt = nil
+                await fail(message: "The plan could not be read, so nothing was run.", generation: g)
+                return
+            }
+            state = .confirmPlan(preview)
+            return
+        }
+        // A real permanent run always shows its own confirmation, built from the plan.
+        if !dry && removalAsked == .deletePermanently {
+            ready.viaPermanentSheet = true
+            pending = ready
+            planShownAt = now()
+            state = .confirmPermanent(PermanentPreview(plan: plan, items: byID))
             return
         }
         pending = ready
@@ -622,7 +718,13 @@ public final class ModuleModel {
     /// Runs the plan the confirmation showed. Only the confirmation's own
     /// button calls it.
     public func confirmPlan() async {
-        guard case .confirmPlan(let preview) = state, preview.canRun, let ready = pending, canConfirmPlan else { return }
+        let canRun: Bool
+        switch state {
+        case .confirmPlan(let preview): canRun = preview.canRun
+        case .confirmPermanent: canRun = true
+        default: return
+        }
+        guard canRun, let ready = pending, canConfirmPlan else { return }
         if isScanExpired {
             returnToReview(ready, notice: "The plan was too old to run. Nothing was moved. Scan again, or confirm again.")
             return
@@ -635,7 +737,11 @@ public final class ModuleModel {
     /// click on the Yes before it cannot land on the Run button.
     public var canConfirmPlan: Bool {
         _ = armingTick
-        guard case .confirmPlan = state, let t = planShownAt else { return false }
+        switch state {
+        case .confirmPlan, .confirmPermanent: break
+        default: return false
+        }
+        guard let t = planShownAt else { return false }
         return now().timeIntervalSince(t) >= Self.armAfter
     }
 
@@ -648,7 +754,10 @@ public final class ModuleModel {
 
     /// Leaves the confirmation for the screen it came from. Nothing runs.
     public func backFromPlan() {
-        guard case .confirmPlan = state else { return }
+        switch state {
+        case .confirmPlan, .confirmPermanent: break
+        default: return
+        }
         state = pending?.returnTo ?? .results
         pending = nil
         planShownAt = nil
@@ -676,7 +785,9 @@ public final class ModuleModel {
         runOutcomes = []
         var runID: String?
         do {
-            let runCall = try await client.execute(plan: plan.plan, dryRun: dry)
+            // A real permanent run sends the engine's own count; a dry run needs none.
+            let runCall = try await client.execute(plan: plan.plan, dryRun: dry, removal: ready.removal,
+                                                   confirmedPermanent: (!dry && ready.removal == .deletePermanently) ? ready.confirmedPermanent : nil)
             guard g == generation else { return }
             runID = runCall.id
             currentCallID = runCall.id
@@ -692,7 +803,7 @@ public final class ModuleModel {
                     let path = r.path.isEmpty ? (byID[r.item]?.path ?? "") : r.path
                     runOutcomes.append(ItemOutcome(itemID: r.item, path: path, state: r.state, reason: r.reason,
                                                    bytes: r.bytes, trashedTo: r.trashedTo, detail: r.detail,
-                                                   label: byID[r.item]?.label ?? ""))
+                                                   label: byID[r.item]?.label ?? "", action: r.action))
                     state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
                 case .runDone(let d):
                     let s = d.summary
@@ -700,17 +811,22 @@ public final class ModuleModel {
                         await interrupt(message: Self.dryRunMismatch(sent: dry), runID: runCall.id, dryRun: dry, generation: g)
                         return
                     }
-                    state = .done(DoneReport(deleted: s.deleted, trashed: s.trashed, skipped: s.skipped,
-                                             failed: s.failed, freedBytes: s.freedBytes,
-                                             trashedBytes: s.trashedBytes, dryRun: s.dryRun,
-                                             results: runOutcomes, rejections: rejections,
-                                             freeBefore: d.freeBefore ?? freeBefore, freeAfter: d.freeAfter,
-                                             error: d.error, apps: appOutcomes(ready, results: runOutcomes)))
+                    var report = DoneReport(deleted: s.deleted, trashed: s.trashed, skipped: s.skipped,
+                                            failed: s.failed, freedBytes: s.freedBytes,
+                                            trashedBytes: s.trashedBytes, dryRun: s.dryRun,
+                                            results: runOutcomes, rejections: rejections,
+                                            freeBefore: d.freeBefore ?? freeBefore, freeAfter: d.freeAfter,
+                                            error: d.error, apps: appOutcomes(ready, results: runOutcomes))
+                    report.deletedPermanently = s.deletedPermanently
+                    report.deletedPermanentlyBytes = s.deletedPermanentlyBytes
+                    // A real run ends the choice: the next one starts at the Trash.
+                    if !dry { removal = .trash }
+                    state = .done(report)
                     return
                 case .error(let e):
                     // The engine answers execute with error only when nothing
                     // ran. If results came first, that did not hold.
-                    if runOutcomes.isEmpty, ready.viaSheet, ["plan-expired", "unknown-plan", "plan-used"].contains(e.code) {
+                    if runOutcomes.isEmpty, ready.viaSheet || ready.viaPermanentSheet, ["plan-expired", "unknown-plan", "plan-used"].contains(e.code) {
                         generation += 1
                         returnToReview(ready, notice: "The plan was too old to run, or was already used. Nothing was moved. Scan again, or confirm again.")
                     } else if runOutcomes.isEmpty {
@@ -746,7 +862,7 @@ public final class ModuleModel {
         guard ready.viaSheet else { return [] }
         return AppPlan.outcomes(items: items, requested: ready.requested, accepted: ready.plan.accepted.map(\.item),
                                 rejected: ready.plan.rejected, results: results, dryRun: ready.dry,
-                                declined: ready.declined)
+                                declined: ready.declined, plan: ready.plan)
     }
 
     private static func dryRunMismatch(sent dry: Bool) -> String {
@@ -919,6 +1035,7 @@ public final class ModuleModel {
         generation += 1
         pendingConfirmations = []
         cleanPrompt = nil; cleanPromptShownAt = nil
+        if !runDry { removal = .trash }
         state = .failed(message: message, logTail: tail)
     }
 
@@ -930,6 +1047,7 @@ public final class ModuleModel {
         let mine = generation
         pendingConfirmations = []
         cleanPrompt = nil; cleanPromptShownAt = nil
+        if !dryRun { removal = .trash }
         let text = dryRun
             ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. The operations log shows what happened."
             : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."

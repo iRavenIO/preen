@@ -11,9 +11,10 @@ final class Clock: @unchecked Sendable {
 
 @MainActor
 func makeModel(_ e: ScriptedEngine, clock: Clock = Clock(), groups: [HelloModuleGroup] = [],
-               developerMode: Bool = true) -> ModuleModel {
+               developerMode: Bool = true, supportsPermanentDelete: Bool = false) -> ModuleModel {
     ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: groups, client: e, now: { clock.date },
-                preferences: developerMode ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                preferences: developerMode ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()),
+                supportsPermanentDelete: supportsPermanentDelete)
 }
 
 /// Presses Clean for a real run and answers the question that comes first

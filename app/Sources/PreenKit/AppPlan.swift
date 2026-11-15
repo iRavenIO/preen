@@ -78,10 +78,57 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
     /// to do.
     public var resetPossible: Bool { acceptedIDs.contains { $0 != bundleItemID } }
     var bundleItemID = ""
+    /// For a permanent plan: the engine's own numbers for this app. Nil for a Trash plan.
+    public var engineRow: PlanAppTotal?
+    /// For a permanent plan: true when the app itself is in the plan and does
+    /// not go for good, so it goes to the Trash.
+    public var bundleGoesToTrash = false
+    /// The plan's action for the app's bundle when it does not go for good: "trash", or the Finder's own action.
+    public var bundleAction = ""
+
+    /// For a reset that follows a No to moving the app, in a permanent plan: what the
+    /// engine's row says happens to the parts. Nil for a Trash plan.
+    public var declinedPermanentText: String? {
+        guard let r = engineRow, bundleDeclined else { return nil }
+        if r.deleteItems > 0 {
+            return "You said no to removing the app itself, so it stays installed. This is a reset: the parts listed are deleted for good and cannot be put back."
+        }
+        return "You said no to removing the app itself, so it stays installed. This is a reset: only its data is removed, as said above."
+    }
+
+    /// The sentences of a permanent plan for this app, from the engine's
+    /// numbers: what is deleted for good, what goes to the Trash with it, and
+    /// what the app itself does. Empty for a Trash plan.
+    public var permanentLines: [String] {
+        guard let r = engineRow, mode != .staysInstalled else { return [] }
+        var out: [String] = []
+        if r.deleteItems > 0 { out.append("Deleted for good: \(Self.itemsText(r.deleteItems)), \(Self.size(r.deleteBytes)).") }
+        // The reason is the plan's own: the action it gave the app's bundle.
+        if bundleGoesToTrash {
+            out.append(bundleAction == "trash"
+                ? "The app goes to the Trash, not for good."
+                : "The app goes through the Finder, so it goes to the Trash, not for good.")
+        }
+        if r.trashCount > 0 {
+            if bundleGoesToTrash && r.deleteItems == 0 {
+                out.append("Its data goes with it to the Trash: \(Self.itemsText(r.trashCount)), \(Self.size(r.trashBytes)).")
+            } else {
+                out.append("Goes to the Trash with it: \(Self.itemsText(r.trashCount)), \(Self.size(r.trashBytes)).")
+            }
+        }
+        return out
+    }
 
     /// The line that names the app once.
     public var headline: String {
-        switch mode {
+        if let r = engineRow, mode != .staysInstalled {
+            let n = r.deleteItems + r.trashCount, b = r.deleteBytes + r.trashBytes
+            switch mode {
+            case .uninstall: return "Uninstall \(name): \(Self.itemsText(n)), \(Self.size(b))"
+            default: return n == 0 ? "Nothing of \(name) is removed" : "Reset \(name): \(Self.itemsText(n)), \(Self.size(b))"
+            }
+        }
+        return switch mode {
         case .uninstall: "Uninstall \(name): \(Self.itemsText(itemCount)), \(Self.size(bytes)), to the Trash"
         case .reset:
             itemCount == 0 ? "Nothing of \(name) goes to the Trash"
@@ -92,6 +139,24 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
 
     static func itemsText(_ n: Int) -> String { n == 1 ? "1 item" : "\(n) items" }
     static func size(_ b: Int64) -> String { SizeText.format(b) }
+}
+
+/// The engine's numbers for a permanent plan, as `plan_ready` gave them. Nothing is added up here.
+public struct PermanentFacts: Equatable, Sendable {
+    /// The items the plan deletes for good, and their size on disk: the count the yes is for.
+    public var count: Int
+    public var bytes: Int64
+    /// The items that go to the Trash in the same run, and their size.
+    public var trashCount: Int
+    public var trashBytes: Int64
+    /// The row of the parts that several apps claim, which always go to the Trash.
+    public var shared: PlanAppTotal?
+
+    public init(plan: PlanReadyEvent) {
+        count = plan.permanentItems; bytes = plan.permanentBytes
+        trashCount = plan.trashCount; trashBytes = plan.trashBytes
+        shared = plan.apps.first { $0.shared }
+    }
 }
 
 /// What the confirmation says before anything runs.
@@ -105,6 +170,54 @@ public struct AppPlanPreview: Equatable, Sendable {
     /// Leftovers, and items of no listed app, that the plan refused.
     public var otherRefused: [StayPart]
     public var dryRun: Bool
+    /// For a permanent plan: the engine's numbers. Nil for a Trash plan.
+    public var permanent: PermanentFacts?
+    /// True when the plan could not be read: it is a permanent plan and an app
+    /// that runs has no row of the engine. Such a plan is never shown or run.
+    public var planUnreadable = false
+    /// Of the leftovers and other items above, how many the plan deletes for good, in a permanent plan.
+    public var leftoverGoodCount = 0
+    public var leftoverGoodBytes: Int64 = 0
+
+    /// True for a real run that deletes for good: its yes names what cannot be undone.
+    public var isPermanentRun: Bool { permanent != nil && !dryRun }
+
+    /// The title of the confirmation.
+    public var sheetTitle: String {
+        guard let f = permanent else { return canRun ? "Move these to the Trash?" : "Some apps would stay installed" }
+        if !canRun { return "Some apps would stay installed" }
+        if dryRun { return "What a permanent clean would do" }
+        return f.count == 0 ? "Nothing here is deleted permanently"
+                            : "Delete \(PermanentPreview.items(f.count)) (\(SizeText.format(f.bytes))) permanently?"
+    }
+
+    /// The sentences under the title of a permanent plan.
+    public var introLines: [String] {
+        guard let f = permanent else {
+            return [dryRun
+                ? "Dry run: nothing will be moved. This is what a real clean would do. Everything goes to the Trash, never deleted."
+                : "Everything goes to the Trash, so you can put it back from there."]
+        }
+        var out: [String] = []
+        if dryRun {
+            out.append("Dry run: nothing will be removed. This is what a real permanent clean would do.")
+        } else if f.count > 0 {
+            out.append(RemovalText.cannotBeUndone)
+        }
+        if f.trashCount > 0 {
+            out.append("These still go to the Trash: \(PermanentPreview.items(f.trashCount)), \(SizeText.format(f.trashBytes)).")
+        }
+        return out
+    }
+
+    /// The label of the button that goes on.
+    public var actionLabel: String {
+        if dryRun { return "Run the dry run" }
+        if let f = permanent {
+            return f.count == 0 ? "Go on" : "Delete \(SizeText.format(f.bytes)) permanently"
+        }
+        return "Move \(PermanentPreview.items(totalCount)) (\(SizeText.format(totalBytes))) to the Trash"
+    }
 
     /// False while any app would stay installed: its parts must not run as an
     /// uninstall, so the person goes back or chooses Reset for it.
@@ -138,6 +251,14 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
     public var reasonText: String
     /// How many of its items went to the Trash.
     public var inTrash: Int
+    /// How many of its items the run deleted for good (or would, in a dry run).
+    public var deletedPermanently = 0
+    /// True for a run of a permanent plan.
+    public var permanentPlan = false
+    /// True when part of the app was deleted for good and the rest is still there: the app is damaged.
+    public var damaged = false
+    /// The engine's words for it.
+    public var damagedDetail = ""
     /// How many accepted items have no result.
     public var unreported: Int
     /// How many items the plan accepted for the app.
@@ -151,6 +272,8 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
 
     public var headline: String {
         let would = dryRun
+        if damaged { return damagedHeadline }
+        if deletedPermanently > 0 { return permanentHeadline }
         switch (mode, done) {
         case (.uninstall, true):
             return would ? "\(name) would be uninstalled and go to the Trash" : "\(name) was uninstalled and is in the Trash"
@@ -167,7 +290,37 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
         }
     }
 
+    /// The headline of an app that was partly deleted: the engine's detail, which says it cannot be put back.
+    private var damagedHeadline: String {
+        let d = damagedDetail.isEmpty
+            ? "part of it was deleted and cannot be put back; remove the rest in Finder"
+            : damagedDetail
+        return "\(name) is damaged: \(d)"
+    }
+
+    /// The headline when part of the app was deleted for good.
+    private var permanentHeadline: String {
+        let would = dryRun
+        let rest: String = inTrash > 0
+            ? (would ? ", and \(inTrash == 1 ? "1 item would go" : "\(inTrash) items would go") to the Trash"
+                     : ", and \(inTrash == 1 ? "1 item went" : "\(inTrash) items went") to the Trash")
+            : ""
+        switch (mode, done) {
+        case (.uninstall, true):
+            return would ? "\(name) would be uninstalled and deleted for good\(rest)" : "\(name) was uninstalled and deleted for good\(rest)"
+        case (.reset, true):
+            return would ? "\(name) would be reset: its data would be deleted for good\(rest)" : "\(name) was reset: its data was deleted for good\(rest)"
+        case (.uninstall, false):
+            return would ? "\(name) would not be uninstalled; its data would be deleted for good\(rest)"
+                         : "\(name) was not uninstalled; its data was deleted for good\(rest)"
+        default:
+            return would ? "\(name) would not be fully reset; part of its data would be deleted for good\(rest)"
+                         : "\(name) was not fully reset; part of its data was deleted for good\(rest)"
+        }
+    }
+
     private var movedPhrase: String {
+        if permanentPlan && inTrash == 0 && unreported == 0 { return dryRun ? "none of its files would be removed" : "none of its files were removed" }
         if inTrash > 0 { return unreported > 0 ? "some of its files are in the Trash, and no result was received for others"
                                               : (dryRun ? "some of its files would go to the Trash" : "its files are in the Trash") }
         if unreported > 0 { return "no result was received for its items; the operations log has what was done" }
@@ -196,7 +349,7 @@ public enum AppPlan {
     /// The sentence for a reason of the plan or a run: the command line's, then
     /// the engine's remark, then the code.
     static func reasonText(_ reason: String, detail: String, isBundle: Bool) -> String {
-        if let s = AppText.reason(reason, isBundle: isBundle) { return s }
+        if let s = AppText.reason(reason, detail: detail, isBundle: isBundle) { return s }
         switch reason {
         case "no-result", "not-run": return "No result was received for this item; the operations log has what was done."
         case "gone": return "It was already gone, so nothing was moved for it."
@@ -242,8 +395,12 @@ public enum AppPlan {
     /// The confirmation's view of a plan. `declined` holds the keys of apps
     /// whose bundle the person answered No to.
     public static func preview(items: [ItemBody], requested: [String], accepted: [String],
-                               rejected: [RejectedBody], dryRun: Bool, declined: Set<String> = []) -> AppPlanPreview {
+                               rejected: [RejectedBody], dryRun: Bool, declined: Set<String> = [],
+                               plan: PlanReadyEvent? = nil) -> AppPlanPreview {
         let p = parse(items: items, requested: requested)
+        let permanentPlan = plan.map { $0.removal == PlanReadyEvent.permanentAction || $0.removal == Removal.deletePermanently.rawValue } ?? false
+        let rows = Dictionary((plan?.apps ?? []).filter { !$0.shared }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let actions = Dictionary((plan?.accepted ?? []).map { ($0.item, $0.action) }, uniquingKeysWith: { a, _ in a })
         let asked = Set(requested), ok = Set(accepted)
         var no: [String: RejectedBody] = [:]
         for r in rejected { no[r.item] = r }
@@ -302,6 +459,13 @@ public enum AppPlan {
                                  refused: refused, notSelectedCount: notCount, notSelectedBytes: notBytes)
             app.bundleItemID = b?.id ?? ""
             app.bundleDeclined = mode == .reset && declined.contains(key)
+            if permanentPlan {
+                app.engineRow = rows[key]
+                if mode == .uninstall, let b, let act = actions[b.id], act != PlanReadyEvent.permanentAction {
+                    app.bundleGoesToTrash = true
+                    app.bundleAction = act
+                }
+            }
             apps.append(app)
         }
         apps.sort { a, b in
@@ -331,8 +495,17 @@ public enum AppPlan {
         }
         shared.sort { $0.path < $1.path }
         otherRefused.sort { $0.path < $1.path }
-        return AppPlanPreview(apps: apps, shared: shared, leftoverCount: other, leftoverBytes: otherBytes,
-                              otherRefused: otherRefused, dryRun: dryRun)
+        var preview = AppPlanPreview(apps: apps, shared: shared, leftoverCount: other, leftoverBytes: otherBytes,
+                                     otherRefused: otherRefused, dryRun: dryRun)
+        if permanentPlan, let plan {
+            preview.permanent = PermanentFacts(plan: plan)
+            preview.planUnreadable = apps.contains { $0.mode != .staysInstalled && $0.engineRow == nil }
+            for id in requested where !handled.contains(id) && ok.contains(id) && actions[id] == PlanReadyEvent.permanentAction {
+                guard let it = p.byID[id], it.isAppItem || AppList.isLeftover(it) else { continue }
+                preview.leftoverGoodCount += 1; preview.leftoverGoodBytes += it.sizeOnDisk
+            }
+        }
+        return preview
     }
 
     /// What a run or a dry run did, app by app, from the `result` events. An
@@ -342,18 +515,19 @@ public enum AppPlan {
     /// interrupted run the app cannot know what happened to it.
     public static func outcomes(items: [ItemBody], requested: [String], accepted: [String],
                                 rejected: [RejectedBody], results: [ItemOutcome], dryRun: Bool,
-                                declined: Set<String> = []) -> [AppOutcome] {
+                                declined: Set<String> = [], plan: PlanReadyEvent? = nil) -> [AppOutcome] {
         let pv = preview(items: items, requested: requested, accepted: accepted, rejected: rejected,
-                         dryRun: dryRun, declined: declined)
+                         dryRun: dryRun, declined: declined, plan: plan)
         var by: [String: ItemOutcome] = [:]
         for r in results { by[r.itemID] = r }
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [AppOutcome] = []
         for app in pv.apps where app.mode != .staysInstalled {
             var stays = app.refused
-            var inTrash = 0, unreported = 0
+            var inTrash = 0, unreported = 0, forGood = 0
             var bundleMoved = false, bundleUnreported = false
             var bundleWhy = "", partWhy = "", partWords = "", bundleWords = ""
+            var damagedDetail = "", isDamaged = false
             var allPartsTrashed = true
             for id in app.acceptedIDs {
                 guard let it = byID[id] else { continue }
@@ -374,9 +548,20 @@ public enum AppPlan {
                     if isBundle { bundleMoved = true }
                     continue
                 }
+                // An item the run deleted for good counts as gone, as one moved to the Trash does.
+                if r.state == "deleted" && r.reason.isEmpty && r.action == PlanReadyEvent.permanentAction {
+                    forGood += 1
+                    if isBundle { bundleMoved = true }
+                    continue
+                }
                 let why = r.reason.isEmpty ? r.state : r.reason
                 let words = reasonText(why, detail: r.detail, isBundle: isBundle)
-                if isBundle { bundleWhy = why; bundleWords = words; continue }
+                if isBundle {
+                    bundleWhy = why; bundleWords = words
+                    // A bundle that failed part way: some of the app is gone for good and it cannot be put back.
+                    if r.state == "failed" && r.reason == "incomplete" && r.bytes > 0 { isDamaged = true; damagedDetail = r.detail }
+                    continue
+                }
                 allPartsTrashed = false
                 if partWhy.isEmpty { partWhy = why; partWords = words }
                 let fine = r.state == "skipped" && (r.reason == "gone" || r.reason == "ignored")
@@ -390,6 +575,12 @@ public enum AppPlan {
                                dryRun: dryRun, done: done, reason: reason, reasonText: words, inTrash: inTrash,
                                unreported: unreported, acceptedCount: app.itemCount, stays: stays,
                                notSelectedCount: app.notSelectedCount, notSelectedBytes: app.notSelectedBytes)
+            o.deletedPermanently = forGood
+            o.permanentPlan = pv.permanent != nil
+            if isDamaged && app.mode == .uninstall {
+                o.damaged = true
+                o.damagedDetail = damagedDetail
+            }
             o.showsIdentity = app.showsIdentity
             o.bundleUnreported = bundleUnreported && app.mode == .uninstall
             out.append(o)

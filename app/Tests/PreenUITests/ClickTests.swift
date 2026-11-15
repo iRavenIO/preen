@@ -207,4 +207,136 @@ struct ClickTests {
         #expect(m.cleanPrompt == nil && m.state == .results)
         #expect(e.requestTypes == sentBefore)
     }
+
+    // MARK: Delete permanently: nothing permanent is sent before the armed answer
+
+    private func permanentModel(_ e: ScreenEngine, clock: TestClock) async -> ModuleModel {
+        e.script("scan", Recorded.permScanSteps())
+        e.script("plan", [Recorded.permPlanStep()])
+        e.script("execute", [.event(.runDone(RunDoneEvent(requestID: "x",
+            summary: SummaryBody(deleted: 3, trashed: 2, freedBytes: 2_866_000_000, trashedBytes: 1_420_000_000,
+                                 deletedPermanently: 3, deletedPermanentlyBytes: 1_026_000_000))))])
+        let m = ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: [], client: e, now: { clock.date },
+                            preferences: Preferences(store: MemoryPreferenceStore()), supportsPermanentDelete: true)
+        await m.scan()
+        return m
+    }
+
+    /// A Return key, as the window gets it: first as a key equivalent, then as a key event.
+    private func pressReturn(_ w: NSWindow) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                           context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                           isARepeat: false, keyCode: 36) else { continue }
+            if type == .keyDown, w.performKeyEquivalent(with: e) { continue }
+            w.sendEvent(e)
+        }
+    }
+
+    @Test func theChoiceIsClickedAndTheButtonReadsDeletePermanently() async throws {
+        let e = ScreenEngine()
+        let m = await permanentModel(e, clock: TestClock())
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        #expect(m.removal == .trash)
+        try await click(w, at: centre(try #require(frame(w, "removal-permanent"), "the choice was not found")))
+        #expect(m.removal == .deletePermanently)
+        try await click(w, at: centre(try #require(frame(w, "removal-trash"))))
+        #expect(m.removal == .trash)
+    }
+
+    @Test func returnDoesAnswerADefaultButtonHere() async throws {
+        // Control for the next test: the Scan button of the start screen is the default button.
+        let e = ScreenEngine()
+        e.script("scan", Recorded.permScanSteps())
+        let m = ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: [], client: e, now: { Recorded.now })
+        let w = try await host(StartView(model: m)); defer { w.close() }
+        pressReturn(w)
+        for _ in 0..<40 { if m.state != .start { break }; try await Task.sleep(for: .milliseconds(50)) }
+        #expect(m.state != .start)
+    }
+
+    @Test func nothingPermanentIsSentBeforeTheArmedConfirmationAndReturnCannotAnswerIt() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        let m = await permanentModel(e, clock: clock)
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        try await click(w, at: centre(try #require(frame(w, "removal-permanent"))))
+        #expect(m.choosesPermanent)
+        // The main button asks for the plan, with the removal, and shows the confirmation.
+        try await click(w, at: centre(try #require(frame(w, "main-button"))))
+        for _ in 0..<60 { if case .confirmPermanent = m.state { break }; try await Task.sleep(for: .milliseconds(50)) }
+        guard case .confirmPermanent = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(e.planRemovals == [.deletePermanently])
+        #expect(e.executed.isEmpty)
+        // Return answers nothing, armed or not.
+        pressReturn(w)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(e.executed.isEmpty)
+        // Clicked before it is armed, the button does nothing.
+        try await click(w, at: centre(try #require(frame(w, "permanent-confirm"), "the button was not found")))
+        #expect(e.executed.isEmpty)
+        clock.advance(1)
+        try await Task.sleep(for: .milliseconds(800))
+        pressReturn(w)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(e.executed.isEmpty, "Return must not answer the confirmation")
+        // Clicked once armed, it sends the engine's count.
+        try await click(w, at: centre(try #require(frame(w, "permanent-confirm"))))
+        for _ in 0..<60 { if case .done = m.state { break }; try await Task.sleep(for: .milliseconds(50)) }
+        #expect(e.executed == [.init(dryRun: false, removal: .deletePermanently, confirmedPermanent: 3)])
+        #expect(m.removal == .trash)
+    }
+
+    @Test func backFromTheConfirmationSendsNothing() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        let m = await permanentModel(e, clock: clock)
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        m.setRemoval(.deletePermanently)
+        try await click(w, at: centre(try #require(frame(w, "main-button"))))
+        for _ in 0..<60 { if case .confirmPermanent = m.state { break }; try await Task.sleep(for: .milliseconds(50)) }
+        try await click(w, at: centre(try #require(frame(w, "permanent-back"))))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(m.state == .results && e.executed.isEmpty)
+    }
+
+    @Test func returnCannotAnswerTheApplicationsConfirmationOfAPermanentRun() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        e.script("scan", Recorded.appsScan())
+        let m = ModuleModel(id: "applications", title: "Applications", summary: "s",
+                            groups: [HelloModuleGroup(id: "installed-apps", title: "Installed apps"),
+                                     HelloModuleGroup(id: "leftovers", title: "Leftovers of removed apps")],
+                            client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()),
+                            supportsPermanentDelete: true)
+        await m.scan()
+        m.toggleUninstall(try #require(m.appRows.first { $0.id == "k2" }))
+        m.setRemoval(.deletePermanently)
+        let sel = m.selectedItems
+        let acts = sel.map { AcceptedBody(item: $0.id, action: "delete-permanently") }
+        let bytes = sel.reduce(Int64(0)) { $0 + $1.sizeOnDisk }
+        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1", accepted: acts, removal: "delete-permanently",
+            totals: [PlanTotal(action: "delete-permanently", items: acts.count, bytes: bytes)],
+            apps: [PlanAppTotal(key: "k2", name: "Old Notes", deleteItems: acts.count, deleteBytes: bytes)])))])
+        e.script("execute", [.event(.runDone(RunDoneEvent(requestID: "x", summary: SummaryBody(deleted: acts.count, freedBytes: bytes,
+            deletedPermanently: acts.count, deletedPermanentlyBytes: bytes))))])
+        await m.clean()
+        guard case .confirmPlan = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        // Not armed yet: Return and a click do nothing.
+        pressReturn(w)
+        #expect(e.executed.isEmpty)
+        // Armed: the sheet is redrawn once its delay is over.
+        clock.advance(1)
+        m.refreshArming()
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(m.canConfirmPlan)
+        pressReturn(w)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(e.executed.isEmpty, "Return must not answer the confirmation")
+        try await click(w, at: centre(try #require(frame(w, "plan-confirm"))))
+        for _ in 0..<60 { if case .done = m.state { break }; try await Task.sleep(for: .milliseconds(50)) }
+        #expect(e.executed == [.init(dryRun: false, removal: .deletePermanently, confirmedPermanent: acts.count)])
+    }
 }
