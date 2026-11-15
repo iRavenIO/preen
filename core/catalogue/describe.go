@@ -107,9 +107,10 @@ func loadDesc(fsys fs.FS) ([]Module, error) {
 // checkDesc ties the descriptions to the entries: every group an entry uses
 // is described under the entry's own module, and every described group is
 // used by some entry. The one exception is the groups of the applications
-// module when the catalogue has an app-locations table: that module's items
-// come from the app scanner, not from entries.
-func checkDesc(mods []Module, entries []Entry, appTable bool) error {
+// module when the catalogue has an app-locations table, and of the files module
+// when it has a file-kinds table: those modules' items come from their own
+// scanners, not from entries.
+func checkDesc(mods []Module, entries []Entry, appTable, fileTable bool) error {
 	groups := map[string]Group{}
 	for _, m := range mods {
 		for _, g := range m.Groups {
@@ -129,7 +130,7 @@ func checkDesc(mods []Module, entries []Entry, appTable bool) error {
 	}
 	for _, m := range mods {
 		for _, g := range m.Groups {
-			if !used[g.ID] && !(appTable && m.ID == appsModule) {
+			if !used[g.ID] && !(appTable && m.ID == appsModule) && !(fileTable && m.ID == filesModule) {
 				return fmt.Errorf("%w: group %q is described in %s but no entry uses it", ErrDescribe, g.ID, descFile)
 			}
 		}

@@ -306,7 +306,7 @@ func TestBuiltinPartThree(t *testing.T) {
 	if got := ids(c.Modules()); !reflect.DeepEqual(got, []string{"cleanup", "developer", "virtual-machines", "ai-models", "applications"}) {
 		t.Errorf("ready modules = %v", got)
 	}
-	if got := ids(c.AllModules()); !reflect.DeepEqual(got, []string{"cleanup", "developer", "virtual-machines", "ai-models", "applications"}) {
+	if got := ids(c.AllModules()); !reflect.DeepEqual(got, []string{"cleanup", "developer", "virtual-machines", "ai-models", "applications", "files"}) {
 		t.Errorf("all modules = %v", got)
 	}
 	for _, id := range []string{"developer", "virtual-machines", "ai-models"} {

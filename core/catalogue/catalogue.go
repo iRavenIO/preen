@@ -220,11 +220,12 @@ func (o Options) validate() error {
 
 // Catalogue is a validated set of entries.
 type Catalogue struct {
-	entries []Entry // sorted by id
-	byID    map[string]int
-	modules []Module // in modules.yaml order
-	tools   []Tool   // in tools.yaml order
-	apps    appData
+	entries   []Entry // sorted by id
+	byID      map[string]int
+	modules   []Module // in modules.yaml order
+	tools     []Tool   // in tools.yaml order
+	apps      appData
+	fileKinds fileKindData
 }
 
 //go:embed entries/*.yaml
@@ -298,6 +299,10 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 	if err != nil {
 		return nil, err
 	}
+	fileKinds, err := loadFileKinds(fsys)
+	if err != nil {
+		return nil, err
+	}
 	bc := buildCtx{modules: map[string]bool{}, tools: map[string]Tool{}}
 	for _, m := range mods {
 		bc.modules[m.ID] = true
@@ -328,14 +333,14 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 			entries = append(entries, e)
 		}
 	}
-	if err := checkDesc(mods, entries, len(apps.locations) > 0); err != nil {
+	if err := checkDesc(mods, entries, len(apps.locations) > 0, len(fileKinds.byEnding) > 0); err != nil {
 		return nil, err
 	}
 	if err := resolveOverlaps(entries); err != nil {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, tools: tools, apps: apps}
+	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, tools: tools, apps: apps, fileKinds: fileKinds}
 	for i, e := range entries {
 		c.byID[e.ID] = i
 	}
@@ -352,7 +357,7 @@ func yamlNames(fsys fs.FS) ([]string, error) {
 	}
 	var names []string
 	for _, it := range items {
-		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile && it.Name() != toolsFile && it.Name() != appLocationsFile && it.Name() != protectedAppsFile {
+		if !it.IsDir() && path.Ext(it.Name()) == ".yaml" && it.Name() != descFile && it.Name() != toolsFile && it.Name() != appLocationsFile && it.Name() != protectedAppsFile && it.Name() != fileKindsFile {
 			names = append(names, it.Name())
 		}
 	}
@@ -476,6 +481,17 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 		return Entry{}, fmt.Errorf("%w: %s: entry %q: never-auto must use remove: trash or command", ErrRemovePolicy, file, e.ID)
 	case e.Remove == RemoveDelete && e.Risk != RiskSafe && !(e.Risk == RiskReview && e.Group == GroupTrash):
 		return Entry{}, fmt.Errorf("%w: %s: entry %q: only safe entries may use remove: delete", ErrRemovePolicy, file, e.ID)
+	}
+
+	// Files are the person's own documents: they go to the Trash, and nothing
+	// of this module is safe.
+	if e.Module == filesModule {
+		switch {
+		case e.Remove != RemoveTrash:
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: files entries must use remove: trash", ErrRemovePolicy, file, e.ID)
+		case e.Risk == RiskSafe:
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: files entries may not be safe", ErrRemovePolicy, file, e.ID)
+		}
 	}
 
 	if e.Group == GroupBrowserCaches && len(e.Owners) == 0 {

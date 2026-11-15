@@ -1,0 +1,151 @@
+# How the Files module names what it finds, by the ending of the name.
+# Content is never read for this. Endings are lower case, start with a dot and
+# are matched against the lower-cased name; the longest ending wins.
+#
+# kinds: name endings to the kind shown on a row. The kinds library, vm and
+# package are not listed here: they come from the three lists below.
+kinds:
+  video:
+    - .mp4
+    - .m4v
+    - .mov
+    - .mkv
+    - .avi
+    - .wmv
+    - .webm
+    - .flv
+    - .mpg
+    - .mpeg
+    - .mts
+    - .m2ts
+    - .braw
+  audio:
+    - .mp3
+    - .m4a
+    - .aac
+    - .wav
+    - .aif
+    - .aiff
+    - .flac
+    - .ogg
+    - .opus
+    - .wma
+    - .caf
+  image:
+    - .jpg
+    - .jpeg
+    - .png
+    - .gif
+    - .heic
+    - .heif
+    - .tif
+    - .tiff
+    - .bmp
+    - .webp
+    - .raw
+    - .dng
+    - .cr2
+    - .cr3
+    - .nef
+    - .arw
+    - .psd
+    - .svg
+  archive:
+    - .zip
+    - .tar
+    - .tar.gz
+    - .tgz
+    - .tar.bz2
+    - .tbz2
+    - .tar.xz
+    - .txz
+    - .gz
+    - .bz2
+    - .xz
+    - .7z
+    - .rar
+  disk-image:
+    - .dmg
+    - .iso
+    - .img
+    - .cdr
+    - .sparseimage
+    - .sparsebundle
+  installer:
+    - .pkg
+    - .mpkg
+  document:
+    - .pdf
+    - .doc
+    - .docx
+    - .xls
+    - .xlsx
+    - .ppt
+    - .pptx
+    - .pages
+    - .numbers
+    - .key
+    - .txt
+    - .rtf
+    - .md
+    - .csv
+    - .epub
+  app:
+    - .app
+
+# Folders that Finder shows as one file. A folder with one of these endings is
+# one item, and the walk does not go into it.
+packages:
+  - .app
+  - .bundle
+  - .framework
+  - .plugin
+  - .component
+  - .kext
+  - .appex
+  - .xpc
+  - .prefpane
+  - .saver
+  - .rtfd
+  - .pages
+  - .numbers
+  - .key
+  - .xcodeproj
+  - .xcworkspace
+  - .playground
+  - .sparsebundle
+  - .photoslibrary
+  - .musiclibrary
+  - .tvlibrary
+  - .imovielibrary
+  - .fcpbundle
+  - .logicx
+  - .band
+  - .lrlibrary
+  - .utm
+  - .pvm
+  - .macvm
+  - .vmwarevm
+
+# Libraries that apps keep as one file or package. Never-auto: a yes for each.
+app_libraries:
+  - .photoslibrary
+  - .musiclibrary
+  - .tvlibrary
+  - .imovielibrary
+  - .fcpbundle
+  - .logicx
+  - .band
+  - .lrlibrary
+  - .lrcat
+
+# Virtual machines and their disks. Never-auto: a yes for each.
+virtual_machines:
+  - .utm
+  - .pvm
+  - .macvm
+  - .vmwarevm
+  - .vbox
+  - .qcow2
+  - .vmdk
+  - .vdi

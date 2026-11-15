@@ -18,6 +18,10 @@ modules:
     title: Applications
     summary: Installed apps with the files they keep, and the files left behind by apps that are gone, each removed only after a yes.
     ready: true
+  - id: files
+    title: Files
+    summary: Large and old files, the Downloads folder, duplicate files and folder sizes, each moved to the Trash only after a yes.
+    ready: false
 
 groups:
   - id: user-caches
@@ -89,3 +93,15 @@ groups:
   - id: leftovers
     title: Leftovers of removed apps
     module: applications
+  - id: large-old
+    title: Large and old files
+    module: files
+  - id: downloads
+    title: Downloads
+    module: files
+  - id: duplicates
+    title: Duplicates
+    module: files
+  - id: folder-sizes
+    title: Folder sizes
+    module: files

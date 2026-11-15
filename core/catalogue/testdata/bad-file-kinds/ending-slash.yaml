@@ -1,0 +1,5 @@
+kinds:
+  video: [.a/b]
+packages: [.app]
+app_libraries: [.lrcat]
+virtual_machines: [.utm]
