@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"gitlab.com/koushamad/preen/core/apps"
@@ -16,38 +17,53 @@ const (
 	ReasonSeveralCopies = "several-copies"
 	ReasonBadID         = "bad-id"
 	ReasonIndexUnsure   = "index-incomplete"
+	// ReasonBadPath is a bundle path that is not clean and absolute.
+	ReasonBadPath = "bad-path"
+	// ReasonDatabasesReadable refuses All when both privacy databases can be
+	// read: the precise reset of each service (ResetApp) is used then.
+	ReasonDatabasesReadable = "databases-readable"
 )
 
 // ServiceAll is the word tccutil takes for every service of one app. It is not
 // in the service table, so that ResetApp can never be given it.
 const ServiceAll = "All"
 
+// helpersNote is said in the detail of every result of a reset of all.
+const helpersNote = "only the app's own id was reset; permissions of its helpers may remain, see Privacy and Security"
+
 // ResetAllApp resets every privacy decision macOS holds for one app, with
 // `tccutil reset All <id>`. It is for an app whose privacy databases could not
 // be read, so that no list of services exists (design open point 5).
 //
-// It takes no id from its caller. The app is found in a snapshot the engine took,
-// by its key; the installed apps are read again, and the app must still be at
-// the same folder, be a top-level app, and be the only installed bundle that
-// carries its id, as its own or as a nested one. The id handed to tccutil is the
-// bundle id of that fresh read. An id that is not shaped like a bundle id, starts
-// with "-", is Apple's or Preen's, belongs to a protected app or is generic is
-// refused, and so is any reset as root. The program is run through the same
-// checked runner as ResetApp, with the fixed list `reset All <id>`.
+// It takes no id from its caller. The bundle path is only a lookup key: the
+// installed apps are read afresh, and the path must be clean and absolute and
+// be the path of exactly one app of a complete read. That app must be one the
+// scanner offers (apps.App.Offered), and no other installed bundle may carry its
+// id, as its own or as a nested one. The id handed to tccutil is the bundle id
+// of that fresh read; ExpectID, when set, must equal it. An id that is not
+// shaped like a bundle id, starts with "-", is Apple's or Preen's, belongs to a
+// protected app or is generic is refused, and so is any reset as root. The
+// program is run through the same checked runner as ResetApp, with the fixed
+// list `reset All <id>`.
+//
+// Both privacy databases are read here. When both can be read the reset is
+// refused (ReasonDatabasesReadable): ResetApp resets the services the app holds
+// and checks the result, and All would reach more than the person confirmed.
 //
 // A line "asked" with the service All is written before the run and an outcome
 // line after it, with verified unknown: the databases could not be read, so
 // nothing can be read back. With DryRun nothing is run and no line is written;
-// the command is named in Would. An error means no usable answer, as for
-// ResetApp; one that wraps ErrLog comes with a result.
-func ResetAllApp(ctx context.Context, l Logger, snapshotID, appKey string, o ResetOptions) (ResetResult, error) {
+// the command is named in Would. Only the main id is reset: the detail says that
+// the permissions of its helpers may remain. An error means no usable answer, as
+// for ResetApp; one that wraps ErrLog comes with a result.
+func ResetAllApp(ctx context.Context, l Logger, bundlePath string, o ResetOptions) (ResetResult, error) {
 	if l == nil && !o.DryRun {
 		return ResetResult{}, errors.New("perms: no log to write to")
 	}
 	if err := ctx.Err(); err != nil {
 		return ResetResult{}, err
 	}
-	res := ResetResult{DryRun: o.DryRun, AppKey: appKey}
+	res := ResetResult{DryRun: o.DryRun}
 	refuse := func(reason, detail string) (ResetResult, error) {
 		res.State, res.Reason, res.Detail = ResetRefused, reason, detail
 		return res, nil
@@ -55,20 +71,9 @@ func ResetAllApp(ctx context.Context, l Logger, snapshotID, appKey string, o Res
 	if effectiveUID() == 0 {
 		return refuse(ReasonRoot, "a reset is made as the person, never as root")
 	}
-	snap, ok := Find(snapshotID)
-	if !ok || keepClock().Sub(snap.Taken) > keepFor {
-		return refuse(ReasonStale, "the list is unknown or out of date: look again")
+	if bundlePath == "" || !filepath.IsAbs(bundlePath) || filepath.Clean(bundlePath) != bundlePath || !cleanText(bundlePath) {
+		return refuse(ReasonBadPath, "the app's folder is not a clean absolute path")
 	}
-	var app *AppRef
-	for i := range snap.Apps {
-		if snap.Apps[i].Key == appKey {
-			app = &snap.Apps[i]
-		}
-	}
-	if app == nil {
-		return refuse(ReasonNotInSnapshot, "this app is not in the list")
-	}
-	res.App = app.Name
 
 	index := o.Index
 	if index == nil {
@@ -85,29 +90,25 @@ func ResetAllApp(ctx context.Context, l Logger, snapshotID, appKey string, o Res
 		return refuse(ReasonIndexUnsure, "the list of installed apps is not complete, so it is not known that no other copy carries the id")
 	}
 	var fresh *apps.App
-	own := ix.ByID(app.ID)
-	for i := range own {
-		if own[i].Path == app.Path {
-			fresh = &own[i]
+	matches := 0
+	all := ix.Apps()
+	for i := range all {
+		if all[i].Path == bundlePath {
+			fresh = &all[i]
+			matches++
 		}
 	}
 	switch {
 	case fresh == nil:
-		return refuse(ReasonChangedApp, "the app is not the one the list showed")
-	case fresh.Depth > 1:
-		return refuse(ReasonNotTopLevel, "the app is not a top-level app")
-	case len(own) > 1:
-		return refuse(ReasonSeveralCopies, "another installed copy carries the same id")
+		return refuse(ReasonChangedApp, "no installed app is at this folder")
+	case matches > 1:
+		return refuse(ReasonSeveralCopies, "several installed apps are at this folder")
+	case !fresh.Offered():
+		return refuse(ReasonNotTopLevel, "the app is not one that is offered as an app")
 	}
-	for _, other := range ix.Apps() {
-		if other.Path == fresh.Path {
-			continue
-		}
-		for _, n := range other.NestedIDs {
-			if strings.EqualFold(n, fresh.BundleID) {
-				return refuse(ReasonSeveralCopies, "another installed bundle carries the same id")
-			}
-		}
+	res.App = fresh.Name
+	if o.ExpectID != "" && !strings.EqualFold(o.ExpectID, fresh.BundleID) {
+		return refuse(ReasonChangedApp, "the app at this folder is not the one that was planned")
 	}
 	id := fresh.BundleID
 	switch {
@@ -122,24 +123,49 @@ func ResetAllApp(ctx context.Context, l Logger, snapshotID, appKey string, o Res
 	case o.generic(id):
 		return refuse(ReasonGeneric, "the id is one that many apps share")
 	}
+	own := ix.ByID(id)
+	if len(own) != 1 || own[0].Path != fresh.Path {
+		return refuse(ReasonSeveralCopies, "another installed copy carries the same id")
+	}
+	for _, other := range all {
+		if other.Path == fresh.Path {
+			continue
+		}
+		for _, n := range other.NestedIDs {
+			if strings.EqualFold(n, id) {
+				return refuse(ReasonSeveralCopies, "another installed bundle carries the same id")
+			}
+		}
+	}
+
+	person, system := o.Person, o.System
+	if person == nil {
+		person = func(ctx context.Context) TCCResult { return ReadTCC(ctx, PersonDB) }
+	}
+	if system == nil {
+		system = func(ctx context.Context) TCCResult { return ReadTCC(ctx, SystemDB) }
+	}
+	if p, s := person(ctx), system(ctx); p.State == StateOK && s.State == StateOK {
+		return refuse(ReasonDatabasesReadable, "the privacy databases can be read, so each permission is reset and checked on its own")
+	}
+	if err := ctx.Err(); err != nil {
+		return ResetResult{}, err
+	}
 
 	args := resetArgs(ServiceAll, id)
 	item := ResetItem{Key: ServiceAll, Service: ServiceAll, BundleID: id, Args: args, Exit: -1, Pane: PanePrivacy}
 	if o.DryRun {
 		item.State = ResetDone
 		item.Would = "tccutil " + strings.Join(args, " ")
-		item.Detail = "dry run: nothing was run"
+		item.Detail = "dry run: nothing was run; " + helpersNote
 		res.Items = []ResetItem{item}
 		finishReset(&res)
 		return res, nil
 	}
 	line := func(state records.PermissionState, verified string) records.PermissionRecord {
-		r := records.PermissionRecord{Action: ActionReset, State: state, Plan: o.Plan, App: app.Name, AppKey: appKey,
+		r := records.PermissionRecord{Action: ActionReset, State: state, Plan: o.Plan, App: fresh.Name,
 			BundleID: id, Service: ServiceAll, Via: records.ViaPerson, Args: item.Args, Verified: verified,
 			Reason: item.Reason, Detail: item.Detail}
-		if o.Plan == "" {
-			r.Snapshot = snapshotID
-		}
 		if item.Ran {
 			e := item.Exit
 			r.Exit = &e
@@ -173,7 +199,7 @@ func ResetAllApp(ctx context.Context, l Logger, snapshotID, appKey string, o Res
 		item.State = ResetDone
 		item.Verified = records.VerifiedUnknown
 		item.Reason = ReasonUnverified
-		item.Detail = "macOS took the reset; the privacy databases could not be read, so Preen could not check it"
+		item.Detail = "macOS took the reset; the privacy databases could not be read, so Preen could not check it; " + helpersNote
 	}
 	state := records.PermissionDone
 	if item.State == ResetFailed {

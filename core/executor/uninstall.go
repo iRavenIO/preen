@@ -81,8 +81,9 @@ type PermControl interface {
 	Take(ctx context.Context) (*perms.Snapshot, error)
 	Reset(ctx context.Context, l perms.Logger, snapshotID, appKey string, services []string, o perms.ResetOptions) (perms.ResetResult, error)
 	// ResetAll resets all that macOS holds for the app's own id, for an app
-	// whose privacy databases could not be read (perms.ResetAllApp).
-	ResetAll(ctx context.Context, l perms.Logger, snapshotID, appKey string, o perms.ResetOptions) (perms.ResetResult, error)
+	// whose privacy databases could not be read (perms.ResetAllApp). The bundle
+	// path is only a lookup key: the app is read afresh.
+	ResetAll(ctx context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error)
 }
 
 // Ledger takes the lines of quits, job stops and permission resets, besides the
@@ -1006,8 +1007,7 @@ func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string)
 		// one of the app's by the tie rules is still a running job: the plist is
 		// not moved from under it.
 		for _, row := range snap.Rows {
-			if row.Domain == "gui" && row.Plist != "" && row.Loaded != startup.No &&
-				(strings.EqualFold(row.Plist, it.Path) || strings.EqualFold(row.Plist, resolved)) {
+			if row.Domain == "gui" && row.Loaded != startup.No && (isPlistOf(row.Plist, it.Path, resolved) || isPlistOf(row.LoadedFrom, it.Path, resolved)) {
 				return stop(ReasonJobNotStopped, "its job "+row.Label+" is loaded and Preen cannot tell that it belongs to the app, so it was not moved: stop it first")
 			}
 		}
@@ -1032,6 +1032,19 @@ func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string)
 	return "", nil
 }
 
+// isPlistOf says whether a path the row names is one of the two paths of the item.
+func isPlistOf(path string, itemPaths ...string) bool {
+	if path == "" {
+		return false
+	}
+	for _, p := range itemPaths {
+		if strings.EqualFold(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // settings is the settings phase of an app: right before its bundle goes, its
 // remaining jobs are stopped and its permissions reset and read back (design
 // 6.2 step 3). It never keeps the bundle from going unless the log fails. It
@@ -1049,22 +1062,32 @@ func (r *run) settings(ctx context.Context, a plan.Accepted) (string, *Result) {
 	rep := SettingsReport{Plan: r.planID, AppKey: sp.AppKey, Name: sp.Name, DryRun: r.dryRun, Left: append([]plan.LeftEntry(nil), sp.Left...),
 		ResetAll: sp.ResetAll}
 	if r.dryRun {
-		var would []string
-		for _, e := range sp.Reset {
-			rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: "would-reset"})
-			would = append(would, e.Plain)
-		}
-		if sp.ResetAll {
-			rep.Resets = append(rep.Resets, ResetReport{Key: perms.ServiceAll, Service: perms.ServiceAll, Plain: sp.ResetAllText(), State: "would-reset"})
-			would = append(would, sp.ResetAllText())
-			rep.Detail = sp.ResetAllText()
-		}
 		for _, j := range sp.Stop {
 			rep.Stops = append(rep.Stops, JobReport{Label: j.Label, State: "would-stop"})
+		}
+		// The resets are asked of perms with DryRun, which only reads: what it
+		// answers is what a real run would meet.
+		r.resetPermissions(ctx, a, sp, &rep)
+		var would, wouldNot []string
+		for _, x := range rep.Resets {
+			switch x.State {
+			case "would-reset":
+				would = append(would, x.Plain)
+			case "not-held":
+			default:
+				why := x.Reason
+				if why == "" {
+					why = x.State
+				}
+				wouldNot = append(wouldNot, x.Plain+" ("+why+")")
+			}
 		}
 		var parts []string
 		if len(would) > 0 {
 			parts = append(parts, "would reset: "+strings.Join(would, ", "))
+		}
+		if len(wouldNot) > 0 {
+			parts = append(parts, "would not reset: "+strings.Join(wouldNot, ", "))
 		}
 		r.emitSettings(rep)
 		return strings.Join(parts, "; "), nil
@@ -1087,14 +1110,26 @@ func (r *run) settings(ctx context.Context, a plan.Accepted) (string, *Result) {
 	return "", nil
 }
 
+// ReasonChangedApp is the refusal when the app that perms found at the bundle
+// path is not the app of the plan.
+const ReasonChangedApp = "changed-app"
+
+// helpersText is said when everything macOS holds for the app's own id was reset
+// (or would be): the ids of its helpers are not reset by that.
+const helpersText = "permissions of its helpers may remain; see Privacy and Security"
+
 // resetPermissions resets the services the plan names, through perms.ResetApp,
 // on a fresh permissions snapshot, and, for an app whose permissions the plan
-// could not read, everything macOS holds for its id through perms.ResetAllApp.
-// A service the app no longer holds is reported as not held; a service the plan
-// did not name is never reset. Whatever Preen declines to reset (another
-// installed copy carries the id, a rule forbids it) is listed as left for System
+// could not read, everything macOS holds for its id through perms.ResetAllApp,
+// which finds the app by its bundle path and refuses when both privacy
+// databases can be read: then the services the app holds now (a subset of what
+// the person confirmed) are reset one by one. A service the app no longer holds
+// is reported as not held; a service the plan did not name is never reset,
+// except in that fallback. Whatever Preen declines to reset (another installed
+// copy carries the id, a rule forbids it) is listed as left for System
 // Settings. A reset counts for the note on a bundle only when tccutil really
-// ran and took the request.
+// ran, took the request, and the permission is not still listed. In a dry run
+// perms is asked with DryRun, so that what it refuses is said before the run.
 func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.SettingsPlan, rep *SettingsReport) {
 	it := a.Item
 	if len(sp.Reset) == 0 && !sp.ResetAll {
@@ -1113,9 +1148,20 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 			rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security", Pane: perms.PanePrivacy})
 		}
 	}
-	if r.e.d.Perms == nil || r.e.d.Ledger == nil {
+	if r.e.d.Perms == nil || (!r.dryRun && r.e.d.Ledger == nil) {
+		if r.dryRun {
+			// Nothing to ask: say what the plan names.
+			for _, e := range entries {
+				rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: "would-reset"})
+			}
+			return
+		}
 		failAll(perms.ReasonNotRun, "this engine cannot reset permissions")
 		return
+	}
+	var logger perms.Logger
+	if r.e.d.Ledger != nil {
+		logger = r.e.d.Ledger
 	}
 	snap, err := r.e.d.Perms.Take(ctx)
 	if err != nil {
@@ -1141,14 +1187,17 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 	for _, e := range entries {
 		plain[e.Key] = e.Plain
 	}
-	opts := perms.ResetOptions{Plan: r.planID}
+	opts := perms.ResetOptions{Plan: r.planID, DryRun: r.dryRun, ExpectID: it.App}
 	add := func(res perms.ResetResult) {
 		for _, x := range res.Items {
 			rr := ResetReport{Key: x.Key, Service: x.Service, Plain: plain[x.Key], Reason: x.Reason, Detail: x.Detail, Pane: x.Pane}
-			if x.Ran && x.Exit == 0 {
-				r.u.noteReset(it.AppKey, rr.Plain)
+			if x.BundleID != "" && it.App != "" && !strings.EqualFold(x.BundleID, it.App) && !x.Ran {
+				x.State, x.Reason, x.Verified = perms.ResetRefused, ReasonChangedApp, ""
+				rr.Reason, rr.Detail = ReasonChangedApp, "the app found for this folder is not the app of the plan"
 			}
 			switch {
+			case x.State == perms.ResetDone && r.dryRun:
+				rr.State = "would-reset"
 			case x.State == perms.ResetDone && x.Verified == records.VerifiedGone:
 				rr.State = "gone"
 			case x.State == perms.ResetDone:
@@ -1160,12 +1209,16 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 			default:
 				rr.State = "failed"
 			}
+			// A permission that is still listed was not reset, whatever tccutil said.
+			if x.Ran && x.Exit == 0 && (rr.State == "gone" || rr.State == "unknown") {
+				r.u.noteReset(it.AppKey, rr.Plain)
+			}
 			if x.State == perms.ResetRefused {
 				pane := x.Pane
 				if pane == "" {
 					pane = perms.PanePrivacy
 				}
-				rep.Left = append(rep.Left, plan.LeftEntry{Plain: rr.Plain + " (not reset: " + x.Reason + ")", Pane: pane})
+				rep.Left = append(rep.Left, plan.LeftEntry{Plain: rr.Plain + " (not reset: " + rr.Reason + ")", Pane: pane})
 			}
 			rep.Resets = append(rep.Resets, rr)
 		}
@@ -1178,17 +1231,36 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 		rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: state, Reason: reason, Detail: detail})
 		rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security", Pane: perms.PanePrivacy})
 	}
+	// held lists the services the app holds now in the privacy databases, from
+	// the fresh snapshot, in order, with the words the snapshot has for them.
+	held := func() ([]string, map[string]string) {
+		var keys []string
+		words := map[string]string{}
+		for _, row := range snap.Rows {
+			if appKey == "" || row.AppKey != appKey || (row.Source != perms.SourcePersonTCC && row.Source != perms.SourceSystemTCC) {
+				continue
+			}
+			if row.Remove != perms.RemoveTccutil || row.Role == perms.RoleControlledBy {
+				continue
+			}
+			if _, ok := words[row.Service]; !ok {
+				keys = append(keys, row.Service)
+				words[row.Service] = row.Plain
+			}
+		}
+		return keys, words
+	}
 
 	if len(sp.Reset) > 0 {
-		held := map[string]bool{}
+		heldNow := map[string]bool{}
 		for _, row := range snap.Rows {
 			if appKey != "" && row.AppKey == appKey && (row.Source == perms.SourcePersonTCC || row.Source == perms.SourceSystemTCC) {
-				held[row.Service] = true
+				heldNow[row.Service] = true
 			}
 		}
 		var services []string
 		for _, e := range sp.Reset {
-			if held[e.Key] {
+			if heldNow[e.Key] {
 				services = append(services, e.Key)
 			} else {
 				rep.Resets = append(rep.Resets, ResetReport{Key: e.Key, Service: e.Short, Plain: e.Plain, State: "not-held",
@@ -1196,7 +1268,7 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 			}
 		}
 		if len(services) > 0 {
-			res, err := r.e.d.Perms.Reset(ctx, r.e.d.Ledger, snap.ID, appKey, services, opts)
+			res, err := r.e.d.Perms.Reset(ctx, logger, snap.ID, appKey, services, opts)
 			if errors.Is(err, perms.ErrLog) {
 				r.logErr = fmt.Errorf("executor: log: %w", err)
 			}
@@ -1229,21 +1301,57 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 	}
 	if sp.ResetAll && r.logErr == nil {
 		all := entries[len(entries)-1]
-		if appKey == "" {
-			rep.Resets = append(rep.Resets, ResetReport{Key: all.Key, Service: all.Short, Plain: all.Plain, State: "refused",
-				Reason: perms.ReasonNotInSnapshot, Detail: "the app is not in the permissions list, so Preen cannot reset what macOS holds for it"})
-			rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security", Pane: perms.PanePrivacy})
-			return
-		}
-		res, err := r.e.d.Perms.ResetAll(ctx, r.e.d.Ledger, snap.ID, appKey, opts)
+		res, err := r.e.d.Perms.ResetAll(ctx, logger, it.Path, opts)
 		if errors.Is(err, perms.ErrLog) {
 			r.logErr = fmt.Errorf("executor: log: %w", err)
 		}
 		if len(res.Items) == 0 {
+			if err == nil && res.State == perms.ResetRefused && res.Reason == perms.ReasonDatabasesReadable {
+				// The databases can be read now (Full Disk Access was granted after
+				// the plan): reset the services the app holds, one by one and checked.
+				// That is a subset of what the person confirmed.
+				done := map[string]bool{}
+				for _, e := range sp.Reset {
+					done[e.Key] = true // handled above
+				}
+				var keys []string
+				allKeys, words := held()
+				for _, k := range allKeys {
+					if !done[k] {
+						keys = append(keys, k)
+					}
+				}
+				if len(keys) == 0 {
+					rep.Resets = append(rep.Resets, ResetReport{Key: all.Key, Service: all.Short, Plain: all.Plain, State: "not-held",
+						Detail: "the permissions can be read now and the app holds none"})
+					return
+				}
+				for _, k := range keys {
+					plain[k] = words[k]
+				}
+				rep.Detail = "the permissions can be read now, so each one the app holds was reset and checked on its own"
+				fres, ferr := r.e.d.Perms.Reset(ctx, logger, snap.ID, appKey, keys, opts)
+				if errors.Is(ferr, perms.ErrLog) {
+					r.logErr = fmt.Errorf("executor: log: %w", ferr)
+				}
+				if len(fres.Items) == 0 {
+					refusedAll(all, fres, ferr)
+					return
+				}
+				add(fres)
+				return
+			}
 			refusedAll(all, res, err)
 			return
 		}
 		add(res)
+		for _, x := range res.Items {
+			if x.State == perms.ResetDone && (x.Ran || r.dryRun) {
+				rep.Detail += "; " + helpersText
+				rep.Left = append(rep.Left, plan.LeftEntry{Plain: "Privacy and Security (" + helpersText + ")", Pane: perms.PanePrivacy})
+				break
+			}
+		}
 	}
 }
 

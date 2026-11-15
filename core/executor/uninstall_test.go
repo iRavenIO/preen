@@ -254,6 +254,15 @@ type fakePerms struct {
 	// allFn answers ResetAll; allCalls counts them.
 	allFn    func() (perms.ResetResult, error)
 	allCalls int
+	// A dry run asks with DryRun: dryResets and dryAll count those calls, and
+	// dryAnswer, when set, answers a dry ResetAll. allPaths and allOpts are what
+	// a real ResetAll was given.
+	dryResets [][]string
+	dryAll    int
+	dryAnswer func() (perms.ResetResult, error)
+	dryItem   func(key string) perms.ResetItem
+	allPaths  []string
+	allOpts   []perms.ResetOptions
 }
 
 func (p *fakePerms) Take(context.Context) (*perms.Snapshot, error) {
@@ -264,6 +273,18 @@ func (p *fakePerms) Take(context.Context) (*perms.Snapshot, error) {
 }
 
 func (p *fakePerms) Reset(_ context.Context, l perms.Logger, snapshotID, appKey string, services []string, o perms.ResetOptions) (perms.ResetResult, error) {
+	if o.DryRun {
+		p.dryResets = append(p.dryResets, services)
+		res := perms.ResetResult{State: perms.ResetDone, AppKey: appKey, DryRun: true}
+		for _, k := range services {
+			it := perms.ResetItem{Key: k, Service: strings.TrimPrefix(k, "kTCCService"), State: perms.ResetDone, Would: "tccutil reset " + k, Exit: -1}
+			if p.dryItem != nil {
+				it = p.dryItem(k)
+			}
+			res.Items = append(res.Items, it)
+		}
+		return res, nil
+	}
 	p.resets = append(p.resets, services)
 	p.appKeys = append(p.appKeys, appKey)
 	p.plans = append(p.plans, o.Plan)
@@ -279,8 +300,18 @@ func (p *fakePerms) Reset(_ context.Context, l perms.Logger, snapshotID, appKey 
 	return res, p.resErr
 }
 
-func (p *fakePerms) ResetAll(_ context.Context, l perms.Logger, snapshotID, appKey string, o perms.ResetOptions) (perms.ResetResult, error) {
-	p.tr.add("resetall:%s", appKey)
+func (p *fakePerms) ResetAll(_ context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error) {
+	if o.DryRun {
+		p.dryAll++
+		if p.dryAnswer != nil {
+			return p.dryAnswer()
+		}
+		return perms.ResetResult{State: perms.ResetDone, DryRun: true, Items: []perms.ResetItem{{Key: "All", Service: "All", State: perms.ResetDone,
+			Would: "tccutil reset All x", Exit: -1}}}, nil
+	}
+	p.tr.add("resetall:%s", filepath.Base(bundlePath))
+	p.allPaths = append(p.allPaths, bundlePath)
+	p.allOpts = append(p.allOpts, o)
 	p.allCalls++
 	if p.allFn != nil {
 		return p.allFn()
@@ -954,6 +985,7 @@ func TestDryRunQuitsNothing(t *testing.T) {
 	f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true), {PID: 2, Name: "Foo Helper", Kind: memory.MemberOther}}}
 	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
 	sp.Stop = qp.Jobs
+	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
 	p := f.plan([]plan.QuitPlan{qp}, []plan.SettingsPlan{sp}, append(parts, b)...)
 	before := snap(t, f.home, true)
 	res, sum := f.mustRun(true, p)
@@ -984,6 +1016,9 @@ func TestDryRunQuitsNothing(t *testing.T) {
 	}
 	if len(f.setRep) != 1 || !f.setRep[0].DryRun || f.setRep[0].Resets[0].State != "would-reset" {
 		t.Errorf("settings %+v", f.setRep)
+	}
+	if len(f.perms.dryResets) != 1 {
+		t.Errorf("the dry run did not ask perms: %v", f.perms.dryResets)
 	}
 }
 
@@ -1168,7 +1203,12 @@ func TestSettingsThatCannotBeDoneDoNotStopTheUninstall(t *testing.T) {
 	for name, set := range map[string]func(f *qfix, sp *plan.SettingsPlan){
 		"snapshot fails": func(f *qfix, _ *plan.SettingsPlan) { f.perms.takeErr = errors.New("no access") },
 		"no seam":        func(f *qfix, _ *plan.SettingsPlan) { f.noPerms = true },
-		"reset all":      func(f *qfix, sp *plan.SettingsPlan) { sp.Reset, sp.ResetAll = nil, true },
+		"reset all": func(f *qfix, sp *plan.SettingsPlan) {
+			sp.Reset, sp.ResetAll = nil, true
+			f.perms.allFn = func() (perms.ResetResult, error) {
+				return perms.ResetResult{State: perms.ResetRefused, Reason: perms.ReasonIndexUnsure, Detail: "not complete"}, nil
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newQFix(t)
@@ -1183,7 +1223,7 @@ func TestSettingsThatCannotBeDoneDoNotStopTheUninstall(t *testing.T) {
 			}
 			res, _ := f.mustRun(false, f.plan(quits, []plan.SettingsPlan{sp}, append(parts, b)...))
 			want(t, byID(res)["Foo"], Trashed, "")
-			if len(f.perms.resets) != 0 || f.perms.allCalls != 0 {
+			if len(f.perms.resets) != 0 || (f.perms.allCalls != 0 && name != "reset all") {
 				t.Error("a reset ran")
 			}
 			if len(f.setRep) != 1 {
@@ -1458,9 +1498,6 @@ func TestABundleNeverClaimsAResetThatDidNotRun(t *testing.T) {
 				return perms.ResetResult{State: perms.ResetFailed, Items: []perms.ResetItem{{Key: "All", Service: "All", State: perms.ResetFailed,
 					Ran: true, Exit: 1, Reason: perms.ReasonResetFailed}}}, nil
 			}
-		},
-		"only reset all, app not in the snapshot": func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted) {
-			sp.Reset, sp.ResetAll = nil, true
 		},
 		"only the Local Network entry": func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted) {
 			sp.Reset = nil
@@ -1938,5 +1975,175 @@ func TestAPlanWithoutQuitsAndALaunchAgentUsesOnlyTheJobSeam(t *testing.T) {
 	want(t, byID(res)["com.acme.foo.plist"], Trashed, "")
 	if f.apps.nSet+f.apps.nQuit+f.apps.nClear+f.apps.nStill != 0 || f.jobs.nTake == 0 || len(f.perms.resets) != 0 || f.perms.allCalls != 0 {
 		t.Errorf("seams used: %v", f.tr.steps)
+	}
+}
+
+// ---- the follow-ups of the second review ----
+
+// tccHolds makes the snapshot say that the app holds these services, each as a
+// row tccutil may reset.
+func (f *qfix) tccHolds(path, id string, services ...string) {
+	f.holds(path, id, services...)
+	for i := range f.perms.snap.Rows {
+		f.perms.snap.Rows[i].Remove = perms.RemoveTccutil
+		f.perms.snap.Rows[i].Plain = strings.TrimPrefix(f.perms.snap.Rows[i].Service, "kTCCService")
+	}
+}
+
+// Reset all finds the app by its folder: it needs no row of the permissions
+// snapshot, which without Full Disk Access lists none. The plan's id goes along
+// as ExpectID, and the result says that the helpers' permissions may remain.
+func TestResetAllNeedsNoRowOfTheSnapshotAndPassesTheBundlePath(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path)
+	sp.ResetAll, sp.Why = true, "no Full Disk Access"
+	f.perms.snap = &perms.Snapshot{ID: "p-1"} // no app, no row
+	res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
+	want(t, byID(res)["Foo"], Trashed, "")
+	if f.perms.allCalls != 1 || f.perms.allPaths[0] != b.Item.Path || f.perms.allOpts[0].ExpectID != "com.acme.foo" || f.perms.allOpts[0].Plan != "plan-1" {
+		t.Fatalf("calls %d paths %v opts %+v", f.perms.allCalls, f.perms.allPaths, f.perms.allOpts)
+	}
+	rep := f.setRep[0]
+	if rep.Resets[0].State != "unknown" || !strings.Contains(rep.Detail, "permissions of its helpers may remain; see Privacy and Security") {
+		t.Errorf("%+v", rep)
+	}
+	found := false
+	for _, l := range rep.Left {
+		found = found || strings.Contains(l.Plain, "helpers may remain")
+	}
+	if !found {
+		t.Errorf("left %+v", rep.Left)
+	}
+}
+
+// Full Disk Access was granted between the plan and the run: Reset all is
+// refused, and the services the app holds now are reset one by one, a subset of
+// what the person confirmed.
+func TestResetAllFallsBackToTheServicesTheAppHolds(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path)
+	sp.ResetAll, sp.Why = true, "no Full Disk Access"
+	f.tccHolds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera", "kTCCServiceMicrophone")
+	f.perms.allFn = func() (perms.ResetResult, error) {
+		return perms.ResetResult{State: perms.ResetRefused, Reason: perms.ReasonDatabasesReadable, Detail: "readable"}, nil
+	}
+	res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
+	want(t, byID(res)["Foo"], Trashed, "")
+	if !reflect.DeepEqual(f.perms.resets, [][]string{{"kTCCServiceCamera", "kTCCServiceMicrophone"}}) || f.perms.allCalls != 1 {
+		t.Fatalf("resets %v all %d", f.perms.resets, f.perms.allCalls)
+	}
+	rep := f.setRep[0]
+	if len(rep.Resets) != 2 || rep.Resets[0].State != "gone" || rep.Resets[0].Plain != "Camera" || rep.Resets[1].State != "gone" {
+		t.Errorf("%+v", rep.Resets)
+	}
+	if strings.Contains(rep.Detail, "helpers") || !strings.Contains(rep.Detail, "reset and checked on its own") {
+		t.Errorf("detail %q", rep.Detail)
+	}
+}
+
+// The dry run asks perms, with DryRun, and says what it answers: a normal app
+// would be reset, a protected app and an app with a second installed copy would
+// not.
+func TestDryRunAsksPermsAndReportsItsRefusals(t *testing.T) {
+	refusal := func(reason string) func(string) perms.ResetItem {
+		return func(k string) perms.ResetItem {
+			return perms.ResetItem{Key: k, Service: strings.TrimPrefix(k, "kTCCService"), State: perms.ResetRefused, Reason: reason, Pane: "camera"}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		setup  func(f *qfix)
+		state  string
+		reason string
+	}{
+		{"normal app", func(f *qfix) {}, "would-reset", ""},
+		{"a second installed copy", func(f *qfix) { f.perms.dryItem = refusal(perms.ReasonChangedApp) }, "refused", perms.ReasonChangedApp},
+		{"a protected app", func(f *qfix) { f.perms.dryItem = refusal(perms.ReasonProtected) }, "refused", perms.ReasonProtected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newQFix(t)
+			f.running = false
+			b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+			sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
+			f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
+			tc.setup(f)
+			res, _ := f.mustRun(true, f.settingsOnly(sp, append(parts, b)...))
+			rep := f.setRep[0]
+			if len(f.perms.dryResets) != 1 || len(f.perms.resets) != 0 || len(rep.Resets) != 1 || rep.Resets[0].State != tc.state || rep.Resets[0].Reason != tc.reason {
+				t.Fatalf("dry %v resets %v rep %+v", f.perms.dryResets, f.perms.resets, rep.Resets)
+			}
+			d := byID(res)["Foo"].Detail
+			if tc.state == "would-reset" && !strings.Contains(d, "would reset: Camera") {
+				t.Errorf("detail %q", d)
+			}
+			if tc.state == "refused" && (!strings.Contains(d, "would not reset: Camera ("+tc.reason+")") || strings.Contains(d, "would reset")) {
+				t.Errorf("detail %q", d)
+			}
+			if tc.state == "refused" && len(rep.Left) != 1 {
+				t.Errorf("left %+v", rep.Left)
+			}
+		})
+	}
+	t.Run("reset all", func(t *testing.T) {
+		f := newQFix(t)
+		f.running = false
+		b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+		sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path)
+		sp.ResetAll = true
+		f.perms.dryAnswer = func() (perms.ResetResult, error) {
+			return perms.ResetResult{State: perms.ResetRefused, Reason: perms.ReasonSeveralCopies, Detail: "another copy"}, nil
+		}
+		res, _ := f.mustRun(true, f.settingsOnly(sp, append(parts, b)...))
+		rep := f.setRep[0]
+		if f.perms.dryAll != 1 || f.perms.allCalls != 0 || rep.Resets[0].State != "refused" || rep.Resets[0].Reason != perms.ReasonSeveralCopies {
+			t.Fatalf("%+v", rep)
+		}
+		if d := byID(res)["Foo"].Detail; !strings.Contains(d, "would not reset: all permissions macOS holds for com.acme.foo (several-copies)") {
+			t.Errorf("detail %q", d)
+		}
+	})
+}
+
+// A permission that is still listed after tccutil took the reset is not named
+// in the note on a bundle that stayed.
+func TestTheNoteLeavesOutAPermissionThatIsStillListed(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "Foo.app"}
+	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera", "kTCCServiceMicrophone")
+	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera", "kTCCServiceMicrophone")
+	f.perms.answer = func(k string) perms.ResetItem {
+		it := perms.ResetItem{Key: k, Service: strings.TrimPrefix(k, "kTCCService"), State: perms.ResetDone, Verified: records.VerifiedGone, Ran: true}
+		if k == "kTCCServiceMicrophone" {
+			it.State, it.Reason, it.Verified = perms.ResetFailed, perms.ReasonResetLeft, records.VerifiedStillThere
+		}
+		return it
+	}
+	res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
+	d := byID(res)["Foo"].Detail
+	if !strings.Contains(d, "its permissions were reset (Camera)") || strings.Contains(d, "Microphone") {
+		t.Errorf("%q", d)
+	}
+}
+
+// A job loaded from the item's plist that is tied to no app by the rules is
+// still a running job: the plist stays, found by the path launchd reports.
+func TestAnUntiedJobLoadedFromThePlistKeepsItInPlace(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	b := f.bundle("Foo", "k1", "com.acme.foo")
+	it := f.part("com.acme.foo.plist", "k1", "com.acme.foo")
+	it.Part = catalogue.PartLaunchAgent
+	f.items[it.ID] = it
+	f.jobs.rows = []startup.Row{{ID: "r1", Domain: "gui", Label: "other.agent", Loaded: startup.Yes, LoadedFrom: it.Path}}
+	res, _ := f.mustRun(false, f.plan(nil, nil, plan.Accepted{Item: it, Action: plan.ActionTrash}, plan.Accepted{Item: b, Action: plan.ActionTrash}))
+	want(t, byID(res)["com.acme.foo.plist"], Skipped, ReasonJobNotStopped)
+	if !exists(it.Path) {
+		t.Error("the plist moved")
 	}
 }
