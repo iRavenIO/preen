@@ -472,3 +472,22 @@ Applied on 2026-11-15:
 +- any real removal on the real home (`preen clean --apply`, `--apply --delete-permanently`, emptying the real
 +  Trash, the Trash bridge hand test);
 ```
+
+## Rulings after the review of P0 and P2
+
+Settled by the lead on 2026-11-15, binding for P3 and P4:
+
+1. In a permanent uninstall the bundle is deleted first, before any of the app's parts. If the bundle
+   is not fully deleted, none of the app's parts is deleted in that run, and the result says the app
+   was not uninstalled. This replaces "parts first" for this mode only. The reason: macOS can refuse
+   to change another developer's signed bundle (App Management, macOS 13 and later) in a way no file
+   mode or flag shows, so only the attempt itself proves the bundle can go.
+2. The removability walk also checks the folder that holds the item, refuses any entry that carries
+   an access control list, and refuses the flag that forbids unlinking. Any error of the walk that is
+   not nil means "not removable": the plan keeps the Trash for that item and the run skips it.
+3. The "asked" line is written after every check and right before the removal. Its synced write is
+   the one slow thing between the slow questions (owners, runs from inside, Launch Services) and the
+   removal. The removal re-checks identity, device and protected names itself. This window is
+   accepted and recorded here.
+4. A real permanent uninstall of an app of another developer is a hand test that needs the owner's
+   yes. Until it has run, the mode is "built, not run on the reference Mac".
