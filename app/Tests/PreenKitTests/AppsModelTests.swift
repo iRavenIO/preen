@@ -85,7 +85,8 @@ private func scannedApps(clock: Clock = appsClock, edit: (inout [ItemBody]) -> V
     let e = appsEngine(items, done)
     let m = appsModel(e, clock: clock)
     await m.scan()
-    #expect(m.state == .results)
+    // The list of apps opens at once.
+    #expect(m.state == .review(group: "installed-apps"))
     return (m, e)
 }
 

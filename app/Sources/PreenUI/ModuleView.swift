@@ -87,6 +87,7 @@ struct StartView: View {
                     .frame(width: Metrics.scanButton, height: Metrics.scanButton)
                     .background(Circle().fill(Palette.accent))
                     .overlay(Circle().strokeBorder(Palette.text.opacity(0.35), lineWidth: 2))
+                    .contentShape(Circle())
                     .shadow(color: Palette.pink.opacity(0.5), radius: 24)
             }
             .buttonStyle(.plain)

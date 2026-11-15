@@ -38,6 +38,7 @@ struct PillButtonStyle: ButtonStyle {
             .padding(.horizontal, Gap.l).padding(.vertical, Gap.s + 4)
             .background(Capsule().fill(prominent && enabled ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
             .overlay(Capsule().strokeBorder(Palette.tileStroke, lineWidth: 1))
+            .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
@@ -51,12 +52,15 @@ struct ChipButtonStyle: ButtonStyle {
             .foregroundStyle(Palette.text.opacity(enabled ? 1 : 0.35))
             .padding(.horizontal, Gap.m).padding(.vertical, Gap.s - 1)
             .background(Capsule().fill(Palette.chip))
+            .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 
 /// A tick drawn for this app: empty, ticked or mixed.
 struct TickBox: View {
+    /// The side of the square that takes a click.
+    static let target: CGFloat = 28
     var state: TickState
     var enabled = true
     var body: some View {
@@ -69,6 +73,11 @@ struct TickBox: View {
         .frame(width: 22, height: 22)
         .foregroundStyle(Palette.text)
         .opacity(enabled ? 1 : 0.35)
+        // The drawing is 22 points; the target is 28 and all of it takes the
+        // click, also inside the empty ring of an unticked box. A plain button
+        // hits only where its label draws, so this must say so.
+        .frame(width: TickBox.target, height: TickBox.target)
+        .contentShape(Rectangle())
         .accessibilityHidden(true)
     }
 }
@@ -90,6 +99,7 @@ struct DryRunSwitch: View {
                 Text("Dry run").font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(Palette.text)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!model.canChangeDryRun)
@@ -252,4 +262,41 @@ struct Scroller<Content: View>: View {
             ScrollView { content }
         }
     }
+}
+
+/// A test hook: it tells a test where a control is on screen, so a click test
+/// aims at the control and not at a guess. The app sets no recorder, and the
+/// modifier then adds nothing at all.
+final class FrameRecorder: @unchecked Sendable {
+    /// Frames by name, in the window's space with the origin at the top left.
+    var frames: [String: CGRect] = [:]
+}
+
+private struct FrameRecorderKey: EnvironmentKey { static let defaultValue: FrameRecorder? = nil }
+
+extension EnvironmentValues {
+    var frameRecorder: FrameRecorder? {
+        get { self[FrameRecorderKey.self] }
+        set { self[FrameRecorderKey.self] = newValue }
+    }
+}
+
+private struct RecordFrame: ViewModifier {
+    @Environment(\.frameRecorder) private var recorder
+    let name: String
+    func body(content: Content) -> some View {
+        if let recorder {
+            content.background {
+                GeometryReader { g in
+                    Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in recorder.frames[name] = f }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func recordFrame(_ name: String) -> some View { modifier(RecordFrame(name: name)) }
 }

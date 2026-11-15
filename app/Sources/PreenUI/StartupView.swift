@@ -294,6 +294,7 @@ struct StartupSwitch: View {
                 Circle().fill(Palette.text).padding(2)
             }
             .frame(width: 38, height: 22)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
