@@ -235,3 +235,10 @@ func runDone(_ s: SummaryBody, before: FreeBody? = nil, after: FreeBody? = nil, 
 }
 
 func errorStep(_ msg: String) -> Step { .event(.error(ErrorEvent(requestID: "x", code: "bad", message: msg))) }
+
+/// Developer mode on, kept in memory: the tests that expect Dry run to start on use it.
+/// Nothing here reads the real user defaults.
+@MainActor
+func kitDevPrefs() -> Preferences {
+    Preferences(store: MemoryPreferenceStore([Preferences.developerModeKey: true]))
+}

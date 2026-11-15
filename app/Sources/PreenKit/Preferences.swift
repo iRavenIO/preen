@@ -1,0 +1,69 @@
+import Foundation
+import Observation
+
+/// Where a preference of this app is kept. The app uses its own defaults;
+/// a test uses a store in memory and never reads the real defaults.
+public protocol PreferenceStore: AnyObject, Sendable {
+    func bool(forKey key: String) -> Bool
+    func set(_ value: Bool, forKey key: String)
+}
+
+/// The app's own user defaults. It reads and writes the app's own preferences and nothing else.
+public final class DefaultsPreferenceStore: PreferenceStore, @unchecked Sendable {
+    private let defaults: UserDefaults
+    public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+    public func bool(forKey key: String) -> Bool { defaults.bool(forKey: key) }
+    public func set(_ value: Bool, forKey key: String) { defaults.set(value, forKey: key) }
+}
+
+/// A store that lives in memory only.
+public final class MemoryPreferenceStore: PreferenceStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Bool]
+    public init(_ values: [String: Bool] = [:]) { self.values = values }
+    public func bool(forKey key: String) -> Bool { lock.withLock { values[key] ?? false } }
+    public func set(_ value: Bool, forKey key: String) { lock.withLock { values[key] = value } }
+}
+
+/// The settings of the window. Developer mode is off until the person turns it on.
+@MainActor
+@Observable
+public final class Preferences {
+    /// The one key under which developer mode is kept.
+    public static let developerModeKey = "developerMode"
+
+    /// The settings of the real app, kept in its own user defaults.
+    public static let standard = Preferences(store: DefaultsPreferenceStore())
+
+    /// Shows the Dry run switch. A dry run makes every check and removes nothing.
+    public var developerMode: Bool {
+        didSet {
+            guard developerMode != oldValue else { return }
+            store.set(developerMode, forKey: Self.developerModeKey)
+            for o in observers.values { o() }
+        }
+    }
+
+    @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
+
+    /// Calls `change` at once, on the main actor, whenever developer mode changes.
+    /// The returned id stops it with `removeObserver`.
+    @discardableResult
+    public func addObserver(_ change: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        observers[id] = change
+        return id
+    }
+
+    public func removeObserver(_ id: UUID) { observers[id] = nil }
+
+    @ObservationIgnored private let store: any PreferenceStore
+
+    public init(store: any PreferenceStore) {
+        self.store = store
+        developerMode = store.bool(forKey: Self.developerModeKey)
+    }
+
+    /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.
+    public convenience init() { self.init(store: MemoryPreferenceStore()) }
+}

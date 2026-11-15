@@ -52,11 +52,13 @@ public final class AppModel {
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let memoryTicker: any MemoryTicker
+    /// The window's settings, handed to every module.
+    public let preferences: Preferences
     @ObservationIgnored private var watcher: Task<Void, Never>?
 
     public init(client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
-                memoryTicker: any MemoryTicker = SystemTicker()) {
-        self.client = client; self.now = now; self.memoryTicker = memoryTicker
+                memoryTicker: any MemoryTicker = SystemTicker(), preferences: Preferences = Preferences()) {
+        self.client = client; self.now = now; self.memoryTicker = memoryTicker; self.preferences = preferences
     }
 
     public var selectedModule: ModuleModel? { modules.first { $0.id == selectedModuleID } }
@@ -138,7 +140,7 @@ public final class AppModel {
                 : offered
             modules = list.map {
                 ModuleModel(id: $0.id, title: $0.title.isEmpty ? $0.id : $0.title, summary: $0.summary,
-                            groups: $0.groups, client: client, now: now)
+                            groups: $0.groups, client: client, now: now, preferences: preferences)
             }
             for m in modules { m.logPath = logPath }
             capabilities = h.capabilities

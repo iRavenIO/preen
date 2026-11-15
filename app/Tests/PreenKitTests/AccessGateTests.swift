@@ -37,7 +37,7 @@ struct AccessGateTests {
     @Test func appModelFlowDeniedContinueThenGranted() async {
         let e = ScriptedEngine()
         e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "denied", locations: locs)))])
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.accessScreen == .firstLaunch(unreadable: ["Trash", "Downloads"]))
         app.continueWithoutAccess()
@@ -53,7 +53,7 @@ struct AccessGateTests {
     @Test func screenGoesAwayWhenAccessTurnsGranted() async {
         let e = ScriptedEngine()
         e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "denied", locations: locs)))])
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.accessScreen != .none)
         e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "granted")))])
@@ -188,11 +188,11 @@ struct AccessGateTests {
     }
 
     @Test func interruptedRealRunKeepsTheWarning() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         m.dryRun = false
         e.script("plan", [planReady(accepted: ["a"])])
         e.script("execute", [result("a", "deleted", dry: false), .fail(.badEvent("x"))])
-        await m.clean()
+        await cleanReal(m, clock)
         guard case .interrupted(let msg, _, _, let dry) = m.state else { Issue.record("\(m.state)"); return }
         #expect(!dry)
         #expect(msg.contains("may already have been removed"))
@@ -207,12 +207,14 @@ struct AccessGateTests {
         e.script("plan", [planReady(accepted: ["a"])])
         e.script("execute", [result("a", "deleted", dry: dry), .hold])
         e.onCancel = [.runDone(RunDoneEvent(requestID: "x", summary: SummaryBody(deleted: 1, dryRun: dry)))]
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         let m = app.modules[0]
         await m.scan()
         m.dryRun = dry
-        let t = Task { await m.clean() }
+        let t = Task { @MainActor in
+            if dry { await m.clean() } else { await cleanRealWaiting(m) }
+        }
         await waitUntil("running") { if case .running(1, _, _, _) = m.state { true } else { false } }
         _ = t
         return (app, e)
@@ -232,7 +234,7 @@ struct AccessGateTests {
     @Test func quitWithNothingRunningDoesNotAsk() async {
         let e = ScriptedEngine()
         e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "granted")))])
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.quitDecision == .quitNow)
         await app.shutdown()
@@ -276,7 +278,7 @@ struct AccessGateTests {
         let e = ScriptedEngine()
         e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t", logPath: "/a/log.jsonl"))
         e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "granted")))])
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.logPath == "/a/log.jsonl")
         #expect(app.modules[0].logPath == "/a/log.jsonl")
@@ -322,7 +324,7 @@ struct AccessGateTests {
     @Test func startAgainAfterAFailureStillRetries() async {
         let e = ScriptedEngine()
         e.helloResult = .failure(.protocolMismatch(app: 1, engine: 9))
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         guard case .failed = app.state else { Issue.record("\(app.state)"); return }
         e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t"))
@@ -333,7 +335,7 @@ struct AccessGateTests {
 
     @Test func closingTheLastWindowQuitsOnlyWithoutARealRun() async {
         let e = ScriptedEngine()
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.closingLastWindowQuits)
         await app.shutdown()

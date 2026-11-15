@@ -60,7 +60,7 @@ struct ClickTests {
         let m = ModuleModel(id: "applications", title: "Applications", summary: "s",
                             groups: [HelloModuleGroup(id: "installed-apps", title: "Installed apps"),
                                      HelloModuleGroup(id: "leftovers", title: "Leftovers of removed apps")],
-                            client: e, now: { Recorded.now })
+                            client: e, now: { Recorded.now }, preferences: uiDevPrefs())
         await m.scan()
         return m
     }
@@ -117,7 +117,7 @@ struct ClickTests {
     private func cleanupModel() async -> ModuleModel {
         let e = ScreenEngine()
         e.script("scan", Recorded.scanSteps())
-        let m = ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: [], client: e, now: { Recorded.now })
+        let m = ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: [], client: e, now: { Recorded.now }, preferences: uiDevPrefs())
         await m.scan()
         return m
     }
@@ -150,5 +150,61 @@ struct ClickTests {
         try await click(w, at: centre(f))
         #expect(m.tick(forGroup: row.id) != before)
         #expect(m.state == .results)
+    }
+
+    // MARK: Developer mode off: the main button asks first
+
+    /// A cleanup module with developer mode off, the way the app starts.
+    private func realCleanupModel(_ e: ScreenEngine, clock: TestClock) async -> ModuleModel {
+        e.script("scan", Recorded.scanSteps())
+        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p1",
+            accepted: ["a1", "a2", "a3", "a4", "l1", "l2", "d1"].map { AcceptedBody(item: $0, action: "delete") })))])
+        e.script("execute", [.event(.runDone(RunDoneEvent(requestID: "x",
+            summary: SummaryBody(deleted: 7, freedBytes: 6_234_000_000, dryRun: false))))])
+        let m = ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: [], client: e,
+                            now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        await m.scan()
+        return m
+    }
+
+    @Test func theMainButtonOpensTheQuestionAndSendsNothingUntilItIsAnswered() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        let m = await realCleanupModel(e, clock: clock)
+        #expect(!m.dryRun && !m.showsDryRunSwitch)
+        let sentBefore = e.requestTypes
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        let main = try #require(frame(w, "main-button"), "the main button was not found")
+        try await click(w, at: centre(main))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(m.cleanPrompt != nil)
+        #expect(e.requestTypes == sentBefore)
+        // The button of the question does nothing until it is armed.
+        let go = try #require(frame(w, "clean-confirm"), "the button of the question was not found")
+        try await click(w, at: centre(go))
+        #expect(m.cleanPrompt != nil)
+        #expect(e.requestTypes == sentBefore)
+        clock.advance(1)
+        try await Task.sleep(for: .milliseconds(800))
+        let go2 = try #require(frame(w, "clean-confirm"))
+        try await click(w, at: centre(go2))
+        for _ in 0..<60 { if case .done = m.state { break }; try await Task.sleep(for: .milliseconds(50)) }
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(!r.dryRun)
+        #expect(e.requestTypes == sentBefore + ["plan", "execute"])
+    }
+
+    @Test func cancellingTheQuestionSendsNothing() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        let m = await realCleanupModel(e, clock: clock)
+        let sentBefore = e.requestTypes
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        try await click(w, at: centre(try #require(frame(w, "main-button"))))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(m.cleanPrompt != nil)
+        try await click(w, at: centre(try #require(frame(w, "clean-cancel"))))
+        #expect(m.cleanPrompt == nil && m.state == .results)
+        #expect(e.requestTypes == sentBefore)
     }
 }

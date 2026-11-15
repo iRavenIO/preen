@@ -170,6 +170,7 @@ struct ActionBar: View {
                 .buttonStyle(PillButtonStyle())
                 .disabled(model.selectedCount == 0)
                 .accessibilityLabel(label)
+                .recordFrame("main-button")
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
         .background(Color.black.opacity(0.12))

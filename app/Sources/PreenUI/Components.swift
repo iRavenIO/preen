@@ -263,8 +263,13 @@ struct ToggleCapsule: View {
 struct DryRunSwitch: View {
     let model: ModuleModel
     var body: some View {
+        // Only in developer mode; otherwise nothing is drawn.
+        if model.showsDryRunSwitch { switchView }
+    }
+
+    private var switchView: some View {
         let on = model.dryRun
-        Button {
+        return Button {
             model.dryRun.toggle()
         } label: {
             HStack(spacing: Gap.s) {

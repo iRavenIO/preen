@@ -77,17 +77,18 @@ func snapshot(_ name: String, _ view: some View, tall: Bool = false) async throw
 func window(_ app: AppModel) -> some View { RootView(app: app, autoStart: false, plainSidebar: true).environment(\.renderNow, Recorded.now) }
 
 @MainActor
-private func ready(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
-    let app = AppModel(client: e, now: { clock.date })
+private func ready(_ e: ScreenEngine, clock: TestClock = TestClock(), developerMode: Bool = true) async -> (AppModel, ModuleModel) {
+    let app = AppModel(client: e, now: { clock.date },
+                       preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()))
     await app.start()
     return (app, app.modules[0])
 }
 
 @MainActor
-private func scanned(noAccess: Bool = false, clock: TestClock = TestClock()) async -> (ScreenEngine, AppModel, ModuleModel) {
+private func scanned(noAccess: Bool = false, clock: TestClock = TestClock(), developerMode: Bool = true) async -> (ScreenEngine, AppModel, ModuleModel) {
     let e = ScreenEngine()
     e.script("scan", Recorded.scanSteps(noAccess: noAccess))
-    let (app, m) = await ready(e, clock: clock)
+    let (app, m) = await ready(e, clock: clock, developerMode: developerMode)
     await m.scan()
     return (e, app, m)
 }
@@ -175,6 +176,44 @@ struct ScreenTests {
         try await snapshot("06-confirm", window(app))
     }
 
+    // MARK: Developer mode off and on
+
+    @Test func startDeveloperModeOff() async throws {
+        let (app, m) = await ready(ScreenEngine(), developerMode: false)
+        #expect(!m.showsDryRunSwitch && !m.dryRun)
+        try await snapshot("01b-start-developer-off", window(app))
+    }
+
+    @Test func resultsDeveloperModeOff() async throws {
+        let (_, app, m) = await scanned(developerMode: false)
+        #expect(!m.showsDryRunSwitch && !m.dryRun)
+        try await snapshot("03b-results-developer-off", window(app))
+    }
+
+    @Test func reviewDeveloperModeOff() async throws {
+        let (_, app, m) = await scanned(developerMode: false)
+        m.openReview(group: "caches")
+        try await snapshot("05b-review-developer-off", window(app))
+    }
+
+    @Test func cleanQuestionDeveloperModeOff() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await scanned(clock: clock, developerMode: false)
+        await m.clean()
+        let prompt = try #require(m.cleanPrompt)
+        #expect(prompt.title == "Clean 6.23 GB?" && prompt.summary == "7 items.")
+        #expect(!e.requestTypes.contains("plan") && !e.requestTypes.contains("execute"))
+        clock.advance(1)
+        try await snapshot("06d-clean-question", window(app))
+    }
+
+    @Test func cleanQuestionNotArmed() async throws {
+        let (_, app, m) = await scanned(developerMode: false)
+        await m.clean()
+        #expect(m.cleanPrompt != nil && !m.canConfirmClean)
+        try await snapshot("06e-clean-question-not-armed", window(app))
+    }
+
     @Test func confirmNotArmed() async throws {
         let (_, app, m) = await scanned()
         m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
@@ -190,6 +229,10 @@ struct ScreenTests {
         m.dryRun = false
         m.toggle(try #require(m.items.first { $0.risk == "never-auto" }))
         await m.clean()
+        // A real clean asks once for the whole clean, then item by item.
+        #expect(m.cleanPrompt != nil && m.currentConfirmation == nil)
+        clock.advance(1)
+        await m.confirmClean()
         #expect(m.currentConfirmation != nil)
         clock.advance(1)
         try await snapshot("06b-confirm-real", window(app))
@@ -203,10 +246,15 @@ struct ScreenTests {
         e.script("execute", [Recorded.result("a1", "deleted", mb: 1_840, dry: false),
                              Recorded.result("a2", "deleted", mb: 620, dry: false),
                              Recorded.result("a3", "deleted", mb: 310, dry: false), .hold])
-        let (app, m) = await ready(e)
+        let clock = TestClock()
+        let (app, m) = await ready(e, clock: clock)
         await m.scan()
         m.dryRun = false
-        let task = Task { await m.clean() }
+        let task = Task { @MainActor in
+            await m.clean()
+            clock.advance(1)
+            await m.confirmClean()
+        }
         try await waitUntil("three results") { if case .running(let d, _, _, _) = m.state { d == 3 } else { false } }
         try await snapshot("07-running", window(app))
         e.finishHeld(); await task.value
@@ -232,10 +280,15 @@ struct ScreenTests {
             freeBefore: FreeBody(raw: 48_200_000_000),
             freeAfter: dry ? nil : FreeBody(raw: 50_970_000_000)))))
         e.script("execute", steps)
-        let (app, m) = await ready(e)
+        let clock = TestClock()
+        let (app, m) = await ready(e, clock: clock)
         await m.scan()
         m.dryRun = dry
         await m.clean()
+        if !dry {
+            clock.advance(1)
+            await m.confirmClean()
+        }
         return (app, m)
     }
 
@@ -290,7 +343,7 @@ struct ScreenTests {
     }
 
     @Test func launching() async throws {
-        let app = AppModel(client: ScreenEngine())
+        let app = AppModel(client: ScreenEngine(), preferences: uiDevPrefs())
         #expect(app.state == .launching)
         try await snapshot("12-launching", window(app))
     }
@@ -318,7 +371,7 @@ struct ScreenTests {
     /// The window on one of the three newer modules, with the four-module sidebar.
     private func moduleWindow(_ id: String, _ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
-        let app = AppModel(client: e, now: { clock.date })
+        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs())
         await app.start()
         app.selectedModuleID = id
         return (app, app.selectedModule!)
@@ -369,8 +422,10 @@ struct ScreenTests {
         m.dryRun = false
         m.toggle(try #require(m.items.first { $0.id == "o1" }))
         await m.clean()
-        #expect(m.currentConfirmation?.commandLine == "ollama rm llama3:8b")
         clock.advance(1)
+        await m.confirmClean()
+        clock.advance(1)
+        #expect(m.currentConfirmation?.commandLine == "ollama rm llama3:8b")
         #expect(m.canAnswerYes)
         try await snapshot("19-confirm-command", window(app))
     }
