@@ -1,0 +1,5 @@
+kinds:
+  disk-image: [.vmdk]
+packages: [.app]
+app_libraries: [.lrcat]
+virtual_machines: [.vmdk]
