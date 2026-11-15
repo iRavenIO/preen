@@ -2,7 +2,9 @@
 
 Date: 2026-11-15
 Design: [../design/2026-11-15-part6-startup.md](../design/2026-11-15-part6-startup.md)
-Status: not started
+Status: S1 to S5 and the Go part of S6 are done. The window's tests were written and run in a
+stand-in harness; `swift test` itself waits for the Xcode licence. The hand tests of S6 are open:
+built, not run on the reference Mac.
 
 ## Outcome
 
@@ -30,7 +32,7 @@ Done means:
   run one after another.
 - Every step that runs `launchctl`, moves a file or talks to the engine gets an independent review
   before the commit, and its findings are fixed first.
-- The module stays hidden from `hello` until S6.
+- The module is shown in `hello` in every build; the hidden-module seam is gone.
 
 ## Steps
 

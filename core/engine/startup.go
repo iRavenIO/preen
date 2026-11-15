@@ -67,8 +67,3 @@ func (e *Engine) StartupChange(ctx context.Context, snapshotID, row, action stri
 	}
 	return act(ctx, e.store, snapshotID, row, dryRun)
 }
-
-// StartupVisible says whether the engine announces the startup module to the
-// app. A release build never does, until the module is released; a test build
-// does when a test says so.
-func (e *Engine) StartupVisible() bool { return startupVisible() }

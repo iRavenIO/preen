@@ -19,9 +19,11 @@ virtual machine disks and local AI models. Some of these are removed by their ow
 Part 4 adds the Applications module: uninstall an app with the files it keeps around your home
 folder, remove only an app's data and keep the app (reset), and find the leftovers of apps that
 are gone. Part 6 adds Memory: the memory figures, the biggest consumers, Quit for one named app,
-and emptying the file cache. Both are in the command line and in the window. A real uninstall and
+and emptying the file cache. Both are in the command line and in the window. Startup lists what
+starts by itself (login items, launch agents, launch daemons) and switches one off, on again or
+to the Trash; it is in the command line and the window is being built. A real uninstall and
 a real reset, a real quit and the real `purge` have not yet been run on the reference Mac, so treat
-them as new. The root helper for system folders and the menu bar app come later. The design is in
+them as new; Startup has not been run on the reference Mac either. The root helper for system folders and the menu bar app come later. The design is in
 `docs/design/`, the plans in `docs/plans/`, and pictures of every window screen in
 `docs/screens/`.
 
@@ -200,6 +202,22 @@ sudo preen memory free        # empty the file cache
   is `sudo preen memory free`; the window shows the button and says so. The result shows free
   memory and cached files before and after. The effect is temporary: macOS fills the cache again
   as you work.
+
+## Startup
+
+```
+preen startup                          # login items, launch agents and launch daemons
+preen startup --json
+preen startup disable "Name"           # switch one off and stop it now (a dry run without --apply)
+preen startup enable "Name"            # switch it on again and load it
+preen startup remove "Name"            # stop it and move its plist to the Trash
+sudo preen root disable-daemon LABEL   # the same for a launch daemon
+sudo preen root enable-daemon LABEL
+```
+
+Every change is a dry run until you add `--apply`. `remove` always asks for a typed yes at a
+terminal. Preen moves a plist to the Trash and never deletes it. Jobs of Apple's in
+/System/Library are macOS and are not listed.
 
 ## Full Disk Access
 

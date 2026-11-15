@@ -18,12 +18,10 @@ var goldenUID string
 
 // startupMac sets up a fake Mac with three agents of the person (r2 alpha,
 // loaded; r3 beta, switched off; r4 gamma, loaded), an agent of Apple's (r1)
-// and a daemon with a token in its arguments (r5). The module is announced,
-// as a test may. Nothing here starts launchctl, reads a real launch folder or
+// and a daemon with a token in its arguments (r5). Nothing here starts launchctl, reads a real launch folder or
 // moves a real file.
 func startupMac(t *testing.T, sim **engine.StartupSim) func(home string) {
 	return func(home string) {
-		t.Cleanup(engine.SetStartupVisibleForTest(true))
 		s := engine.NewStartupSim(t, home)
 		goldenSystemRoot = s.Sys
 		goldenUID = strconv.Itoa(os.Getuid())

@@ -30,6 +30,10 @@ public final class AppModel {
     /// The sidebar choice that stands for the Memory screen. It is no module
     /// of the engine, so it never clashes with one.
     public static let memoryID = "memory"
+    /// The Startup screen's model; nil when the engine does not offer startup.
+    public private(set) var startup: StartupModel?
+    /// The sidebar choice that stands for the Startup screen.
+    public static let startupID = "startup"
     public var selectedModuleID: String?
     /// Unknown until the engine answers, and when it cannot.
     public private(set) var access: FullDiskAccess = .unknown
@@ -60,6 +64,13 @@ public final class AppModel {
     /// True when the sidebar shows the Memory entry: only when the engine says
     /// it offers memory.
     public var hasMemory: Bool { memory != nil }
+
+    /// True when the sidebar shows the Startup entry: only when the engine
+    /// says it offers startup.
+    public var hasStartup: Bool { startup != nil }
+
+    /// True while the Startup screen is the one chosen.
+    public var startupSelected: Bool { selectedModuleID == Self.startupID && startup != nil }
 
     /// True while the Memory screen is the one chosen.
     public var memorySelected: Bool { selectedModuleID == Self.memoryID && memory != nil }
@@ -133,6 +144,7 @@ public final class AppModel {
             capabilities = h.capabilities
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
+            startup = h.capabilities.contains("startup") ? StartupModel(client: client, now: now) : nil
             if selectedModule == nil { selectedModuleID = modules.first?.id }
             watchExits()
             state = .ready
@@ -191,6 +203,7 @@ public final class AppModel {
         if e.requested { return }
         for m in modules { await m.engineDidExit(e) }
         memory?.engineDidExit(e)
+        startup?.engineDidExit(e)
     }
 
     private static func describe(_ e: EngineError) -> String {

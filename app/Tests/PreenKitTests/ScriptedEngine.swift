@@ -61,6 +61,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     /// request is not recorded while it waits.
     func gateQuit() { gate("quit") }
     func releaseQuit() { release("quit") }
+    func gateStartupChange() { gate("startup_change") }
+    func releaseStartupChange() { release("startup_change") }
     func gateFree() { gate("free") }
     func releaseFree() { release("free") }
     private func gate(_ type: String) {
@@ -173,6 +175,11 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func free() async throws -> EngineCall {
         if let gate = lock.withLock({ gates["free"] }) { for await _ in gate { break } }
         return try open(.free)
+    }
+    func startup() async throws -> EngineCall { try open(.startup) }
+    func startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool) async throws -> EngineCall {
+        if let gate = lock.withLock({ gates["startup_change"] }) { for await _ in gate { break } }
+        return try open(.startupChange(snapshot: snapshot, row: row, action: action, dryRun: dryRun))
     }
     func cancel(_ requestID: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }

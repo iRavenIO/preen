@@ -63,6 +63,9 @@ struct Sidebar: View {
             if app.hasMemory {
                 SidebarRow(title: "Memory", chosen: app.memorySelected) { app.selectedModuleID = AppModel.memoryID }
             }
+            if app.hasStartup {
+                SidebarRow(title: StartupText.title, chosen: app.startupSelected) { app.selectedModuleID = AppModel.startupID }
+            }
             Spacer()
             if !app.engineVersion.isEmpty {
                 Text("Engine \(app.engineVersion)").font(.system(size: 11)).foregroundStyle(Palette.secondary)
@@ -105,6 +108,8 @@ struct ModuleHost: View {
     var body: some View {
         if app.memorySelected, let memory = app.memory {
             MemoryView(model: memory)
+        } else if app.startupSelected, let startup = app.startup {
+            StartupView(model: startup)
         } else if let m = app.selectedModule {
             ModuleView(model: m).id(m.id)
         } else {

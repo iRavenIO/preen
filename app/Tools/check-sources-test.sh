@@ -111,6 +111,75 @@ if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
 	bad=1
 fi
 
+# The Login Items call is allowed in its own file, as the real sources have it.
+# That file must hold it exactly once.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+if ! "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: the Login Items call in its own file was refused" >&2
+	bad=1
+fi
+if [ ! -f "$tmp/s/PreenUI/LoginItemsSettings.swift" ]; then
+	echo "check-sources-test: no PreenUI/LoginItemsSettings.swift to test" >&2
+	bad=1
+fi
+
+# The same call is refused in any other file, and so is any other SMAppService
+# use, and so is the framework's import.
+plant 'func v1() { SMAppService.openSystemSettingsLoginItems() }'
+plant 'func v2() { try? SMAppService.mainApp.register() }'
+plant 'func v3() { _ = SMAppService.loginItem(identifier: "x") }'
+plant 'func v4() { _ = SMAppService . agent ( plistName: "x" ) }'
+plant 'import ServiceManagement'
+plant 'import func ServiceManagement.SMJobBless'
+plant '@_exported import ServiceManagement'
+plant '@testable import ServiceManagement'
+plant 'import ServiceManagement.Foo'
+plant 'func v7() { _ = ServiceManagement.SMLoginItemSetEnabled }'
+plant '@_exported import Foundation'
+plant 'func v5() { _ = SMLoginItemSetEnabled("x" as CFString, true) }'
+plant 'func v6() { _ = SMJobBless(kSMDomainSystemLaunchd, "x" as CFString, nil, nil) }'
+
+plant_in_settings() {
+	rm -rf "$tmp/s"
+	cp -R "$src" "$tmp/s"
+	printf '%s\n' "$1" >> "$tmp/s/PreenUI/LoginItemsSettings.swift"
+	if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+		echo "check-sources-test: not refused in LoginItemsSettings.swift: $1" >&2
+		bad=1
+	fi
+}
+plant_in_settings '@_exported import ServiceManagement'
+plant_in_settings 'import func ServiceManagement.SMJobBless'
+plant_in_settings '@testable import ServiceManagement'
+plant_in_settings 'import ServiceManagement'
+plant_in_settings 'import ServiceManagement.Foo'
+plant_in_settings 'func w0() { _ = ServiceManagement.SMLoginItemSetEnabled }'
+plant_in_settings 'func w1() { try? SMAppService.mainApp.register() }'
+plant_in_settings 'func w2() { try? SMAppService.mainApp.unregister() }'
+plant_in_settings 'func w3() { _ = SMAppService.mainApp.status }'
+plant_in_settings 'SMAppService.openSystemSettingsLoginItems()'
+plant_in_settings 'func w4() { SMAppService.openSystemSettingsLoginItems(); SMAppService.mainApp.unregister { _ in } }'
+plant_in_settings 'func w5() { let x = SMAppService.openSystemSettingsLoginItems() }'
+
+# An import split over two lines is refused in another file.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+printf 'import\nServiceManagement\n' >> "$tmp/s/PreenUI/Theme.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: a split ServiceManagement import was not refused" >&2
+	bad=1
+fi
+
+# A Login Items file that has lost its call is noticed.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+sed -i '' 's/SMAppService.openSystemSettingsLoginItems()/print("x")/' "$tmp/s/PreenUI/LoginItemsSettings.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: a Login Items file without its call was not noticed" >&2
+	bad=1
+fi
+
 # A file that is not Swift is refused.
 rm -rf "$tmp/s"
 cp -R "$src" "$tmp/s"

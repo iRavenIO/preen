@@ -15,9 +15,8 @@ import (
 
 func init() { commands = append(commands, newStartupCmd) }
 
-// startupNew marks the command in its help. The module is not shown in the
-// window yet; the command works all the same.
-const startupNew = "New command. The Startup module is not shown in the window yet; this command works without it."
+// startupNew marks the command in its help as new.
+const startupNew = "New command."
 
 // startupSections are the three sections of the list, in order.
 var startupSections = []struct {

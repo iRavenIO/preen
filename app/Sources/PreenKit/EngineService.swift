@@ -14,6 +14,8 @@ public protocol EngineService: Sendable {
     func memory() async throws -> EngineCall
     func quit(snapshot: String, row: String, force: Bool) async throws -> EngineCall
     func free() async throws -> EngineCall
+    func startup() async throws -> EngineCall
+    func startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool) async throws -> EngineCall
     func cancel(_ requestID: String) async throws
     func recentLog() async -> [String]
     func stop() async

@@ -32,32 +32,25 @@ func startupSnap() *startup.Snapshot {
 	}
 }
 
-// hello names the startup capability only when the engine says the module is
-// shown.
-func TestHelloOffersStartupOnlyWhenTheEngineSaysSo(t *testing.T) {
-	for _, visible := range []bool{false, true} {
-		c := start(t, testServer(&fakeEngine{store: openStore(t), startVisible: visible}))
-		c.send(`{"type":"hello","request_id":"1","protocol":1}`)
-		e := c.next()
-		var caps []string
-		for _, v := range e["capabilities"].([]any) {
-			caps = append(caps, v.(string))
-		}
-		want := []string{"memory"}
-		if visible {
-			want = append(want, "startup")
-		}
-		if !reflect.DeepEqual(caps, want) {
-			t.Errorf("visible %v: capabilities = %v, want %v", visible, caps, want)
-		}
-		if err := c.finish(); err != nil {
-			t.Fatal(err)
-		}
+// hello always names the startup capability.
+func TestHelloOffersStartup(t *testing.T) {
+	c := start(t, testServer(&fakeEngine{store: openStore(t)}))
+	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
+	e := c.next()
+	var caps []string
+	for _, v := range e["capabilities"].([]any) {
+		caps = append(caps, v.(string))
+	}
+	if want := []string{"memory", "startup"}; !reflect.DeepEqual(caps, want) {
+		t.Errorf("capabilities = %v, want %v", caps, want)
+	}
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestStartupRequestAnswersWithTheRowsAndNotes(t *testing.T) {
-	c := start(t, testServer(&fakeEngine{store: openStore(t), startVisible: true, startSnap: func(context.Context) (*startup.Snapshot, error) { return startupSnap(), nil }}))
+	c := start(t, testServer(&fakeEngine{store: openStore(t), startSnap: func(context.Context) (*startup.Snapshot, error) { return startupSnap(), nil }}))
 	c.hello()
 	c.send(`{"type":"startup","request_id":"s"}`)
 	e := c.next()
@@ -85,7 +78,7 @@ func TestStartupRequestAnswersWithTheRowsAndNotes(t *testing.T) {
 // the identity, the owner or the domain the engine keeps for its checks, not
 // the path of the app, and nothing of the job's arguments or environment.
 func TestStartupRowFieldsAreExactlyTheListedOnes(t *testing.T) {
-	c := start(t, testServer(&fakeEngine{store: openStore(t), startVisible: true, startSnap: func(context.Context) (*startup.Snapshot, error) { return startupSnap(), nil }}))
+	c := start(t, testServer(&fakeEngine{store: openStore(t), startSnap: func(context.Context) (*startup.Snapshot, error) { return startupSnap(), nil }}))
 	c.hello()
 	c.send(`{"type":"startup","request_id":"s"}`)
 	e := c.next()
@@ -111,7 +104,7 @@ func TestStartupRowFieldsAreExactlyTheListedOnes(t *testing.T) {
 }
 
 func TestStartupRequestFailure(t *testing.T) {
-	c := start(t, testServer(&fakeEngine{store: openStore(t), startVisible: true, startSnap: func(context.Context) (*startup.Snapshot, error) { return nil, errors.New("no folders") }}))
+	c := start(t, testServer(&fakeEngine{store: openStore(t), startSnap: func(context.Context) (*startup.Snapshot, error) { return nil, errors.New("no folders") }}))
 	c.hello()
 	c.send(`{"type":"startup","request_id":"s"}`)
 	c.expectError("s", "startup-failed")
@@ -130,7 +123,7 @@ type changeCall struct {
 // them has them ignored.
 func TestStartupChangePassesTheNamesAndTheDryFlag(t *testing.T) {
 	var got []changeCall
-	f := &fakeEngine{store: openStore(t), startVisible: true, startChange: func(_ context.Context, snap, row, action string, dry bool) (startup.Result, error) {
+	f := &fakeEngine{store: openStore(t), startChange: func(_ context.Context, snap, row, action string, dry bool) (startup.Result, error) {
 		got = append(got, changeCall{snap, row, action, dry})
 		return startup.Result{Action: startup.ActionOff, State: startup.ResultDone, DryRun: dry, Label: "com.example.a", Kind: "agent", Scope: "user",
 			Detail: "switched off, and stopped now", Enabled: "off", Loaded: "no",
@@ -160,7 +153,7 @@ func TestStartupChangePassesTheNamesAndTheDryFlag(t *testing.T) {
 // the engine: a missing field must never mean a real change.
 func TestStartupChangeNeedsDryRunSnapshotRowAndAction(t *testing.T) {
 	called := false
-	f := &fakeEngine{store: openStore(t), startVisible: true, startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
+	f := &fakeEngine{store: openStore(t), startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
 		called = true
 		return startup.Result{}, nil
 	}}
@@ -197,7 +190,7 @@ func TestStartupChangeErrorsHaveTheirCodes(t *testing.T) {
 		{engine.ErrBadStartupAction, "bad-request"},
 		{errors.New("boom"), "startup-change-failed"},
 	} {
-		f := &fakeEngine{store: openStore(t), startVisible: true, startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
+		f := &fakeEngine{store: openStore(t), startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
 			return startup.Result{}, tt.err
 		}}
 		c := start(t, testServer(f))
@@ -212,7 +205,7 @@ func TestStartupChangeErrorsHaveTheirCodes(t *testing.T) {
 
 // A refusal of the checks is an answer, not an error.
 func TestStartupChangeRefusalIsAnAnswer(t *testing.T) {
-	f := &fakeEngine{store: openStore(t), startVisible: true, startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
+	f := &fakeEngine{store: openStore(t), startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
 		return startup.Result{Action: startup.ActionOff, State: startup.ResultRefused, Reason: startup.ReasonApple, Detail: "locked: apple", Label: "com.apple.x"}, nil
 	}}
 	c := start(t, testServer(f))
@@ -229,7 +222,7 @@ func TestStartupChangeRefusalIsAnAnswer(t *testing.T) {
 
 // A change whose line could not be written still reports what became of it.
 func TestStartupChangeLogFailureStillReportsTheOutcome(t *testing.T) {
-	f := &fakeEngine{store: openStore(t), startVisible: true, startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
+	f := &fakeEngine{store: openStore(t), startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
 		return startup.Result{State: startup.ResultDone, Label: "com.example.a", Detail: "the operations log could not be written: disk full"},
 			fmt.Errorf("%w: disk full", startup.ErrLog)
 	}}
@@ -245,7 +238,7 @@ func TestStartupChangeLogFailureStillReportsTheOutcome(t *testing.T) {
 }
 
 func TestStartupRequestsNeedHello(t *testing.T) {
-	c := start(t, testServer(&fakeEngine{store: openStore(t), startVisible: true}))
+	c := start(t, testServer(&fakeEngine{store: openStore(t)}))
 	for _, typ := range []string{"startup", "startup_change"} {
 		c.send(`{"type":"` + typ + `","request_id":"r-` + typ + `"}`)
 		c.expectError("r-"+typ, "hello-required")
@@ -257,7 +250,7 @@ func TestStartupRequestsNeedHello(t *testing.T) {
 
 func TestStartupChangeCancelled(t *testing.T) {
 	started := make(chan struct{})
-	f := &fakeEngine{store: openStore(t), startVisible: true, startChange: func(ctx context.Context, _, _, _ string, _ bool) (startup.Result, error) {
+	f := &fakeEngine{store: openStore(t), startChange: func(ctx context.Context, _, _, _ string, _ bool) (startup.Result, error) {
 		close(started)
 		<-ctx.Done()
 		return startup.Result{}, ctx.Err()
@@ -268,30 +261,6 @@ func TestStartupChangeCancelled(t *testing.T) {
 	<-started
 	c.send(`{"type":"cancel","request_id":"x","target":"q"}`)
 	c.expectError("q", "cancelled")
-	if err := c.finish(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// While the engine does not announce the module, both requests are answered as
-// an unknown request type and reach nothing.
-func TestStartupRequestsAreRefusedWhileTheModuleIsHidden(t *testing.T) {
-	called := false
-	f := &fakeEngine{store: openStore(t), startVisible: false,
-		startSnap: func(context.Context) (*startup.Snapshot, error) { called = true; return startupSnap(), nil },
-		startChange: func(context.Context, string, string, string, bool) (startup.Result, error) {
-			called = true
-			return startup.Result{}, nil
-		}}
-	c := start(t, testServer(f))
-	c.hello()
-	c.send(`{"type":"startup","request_id":"a"}`)
-	c.expectError("a", "unknown-request")
-	c.send(`{"type":"startup_change","request_id":"b","snapshot":"s","row":"r","action":"disable","dry_run":false}`)
-	c.expectError("b", "unknown-request")
-	if called {
-		t.Error("a request reached the engine while the module is hidden")
-	}
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
 	}

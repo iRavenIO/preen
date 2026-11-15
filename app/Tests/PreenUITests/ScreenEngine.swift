@@ -51,6 +51,8 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func memory() async throws -> EngineCall { open("memory") }
     func quit(snapshot: String, row: String, force: Bool) async throws -> EngineCall { open("quit") }
     func free() async throws -> EngineCall { open("free") }
+    func startup() async throws -> EngineCall { open("startup") }
+    func startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool) async throws -> EngineCall { open("startup_change") }
     func cancel(_ requestID: String) async throws {}
     func recentLog() async -> [String] { log }
     func stop() async {}
