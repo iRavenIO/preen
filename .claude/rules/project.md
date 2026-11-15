@@ -29,6 +29,12 @@ app, and resetting an app (remove its data, keep the app).
   privacy permissions, its login and background items. The window shows which permissions each app holds.
 - The app may ask for what it needs, including an administrator password and a root helper. Do not cut a
   feature because it needs root.
+- Preen has full root reach (owner's decision, 2026-11-15): once an administrator approved the helper, Preen can
+  scan and clean everything on the Mac that macOS lets root touch, without a password each time: system caches
+  and logs, root-owned apps and leftovers, launch daemons, other system places. The helper is a root copy of the
+  engine with the same checks, plans, confirmations and records, never a channel that runs a command or a path
+  a client hands it. The window itself does not run as root. Later parts build on this helper: watching files as
+  they change and holding back harmful ones, as security tools do.
 - On a design question, find what CleanMyMac does and do the same. Copy behaviour only, never name, logo,
   icons, wording or code. Record the decision in the design document (section 17). A Preen safety rule wins.
 
