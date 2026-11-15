@@ -22,7 +22,9 @@ app, and resetting an app (remove its data, keep the app).
   emptied, with count and size (owner's decision, 2026-11-15).
 - In the window a clean is real: the button cleans after its confirmation. The Dry run switch shows only in
   developer mode, a setting that is off by default. The command line stays a dry run without `--apply`.
-- The window opens on the Overview, the full scan of the Mac.
+- The window opens on the Overview, the full scan of the Mac. It scans every group, Startup included, and ends
+  in one plan with one button: the selected storage items and the broken startup items the person can remove,
+  all named in one confirmation. The Startup screen has the same button for its broken items.
 - An uninstall also removes what the app left in the system's settings where macOS offers a supported way: its
   privacy permissions, its login and background items. The window shows which permissions each app holds.
 - The app may ask for what it needs, including an administrator password and a root helper. Do not cut a
