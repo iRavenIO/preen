@@ -186,7 +186,8 @@ type Deps struct {
 	// that app is refused as quit-refused and nothing of it is removed. Jobs,
 	// with Ledger, makes the stop of a launch agent's job before its plist moves
 	// (design 6.6) and of the jobs of an app; without either, a launch agent is
-	// moved as it always was. Perms, with Ledger, resets permissions.
+	// never moved (job-not-stopped). The engine always wires both. Perms, with
+	// Ledger, resets permissions.
 	Apps   AppControl
 	Jobs   JobControl
 	Perms  PermControl

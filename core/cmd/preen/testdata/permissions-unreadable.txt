@@ -1,0 +1,8 @@
+Acme Foo (com.acme.foo)
+  Location Services                has settings  only in System Settings (location)
+
+Not read in full
+  tcc-person: unknown (Give Preen Full Disk Access to see them)
+  tcc-system: unknown (Give Preen Full Disk Access to see them)
+
+Local Network permissions cannot be read by Preen. Open System Settings, Privacy and Security, Local Network to see them.

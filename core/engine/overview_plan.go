@@ -380,7 +380,7 @@ func (e *Engine) ExecuteOverview(ctx context.Context, planID string, dryRun bool
 		}
 	}
 	if sp != nil {
-		o, err := e.runPlan(ctx, sp, dryRun, rec.id, emit)
+		o, err := e.runPlan(ctx, sp, dryRun, rec.id, ExecuteOptions{}, emit)
 		out.Storage = o
 		if err != nil {
 			return out, err

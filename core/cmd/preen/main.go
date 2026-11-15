@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
@@ -53,11 +55,21 @@ type app struct {
 	stdin     io.Reader
 	// rd is the one buffered reader of stdin, made when the first answer is
 	// read, so that no two questions each take part of the input.
-	rd         *bufio.Reader
-	stdout     io.Writer
-	stderr     io.Writer
-	version    string
-	isTerminal func(io.Reader) bool
+	rd *bufio.Reader
+	// lineMu guards lineCh: the one read of stdin that may be waiting for the
+	// answer to a Force Quit question. Only one read is ever in flight, so a
+	// question that timed out cannot take the answer of the next one.
+	lineMu sync.Mutex
+	lineCh chan stampedLine
+	// clock tells the time; nil means time.Now. Tests replace it.
+	clock func() time.Time
+	// quitTimedOut is set when a question about an app that stayed ran out of
+	// time; guarded by lineMu.
+	quitTimedOut bool
+	stdout       io.Writer
+	stderr       io.Writer
+	version      string
+	isTerminal   func(io.Reader) bool
 	// isTerminalOut reports whether a writer is a terminal. The stages of a slow
 	// scan are printed to stderr only when it is.
 	isTerminalOut func(io.Writer) bool

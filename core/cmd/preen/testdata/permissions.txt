@@ -1,0 +1,11 @@
+Acme Foo (com.acme.foo)
+  Camera                           allowed       Preen can reset it
+  Screen recording                 allowed       Preen can reset it
+  Location Services                has settings  only in System Settings (location)
+  Microphone                       denied        only in System Settings (privacy) (a program, tool)
+
+Apps no longer installed
+  com.gone.old.app
+    Camera                           allowed       only in System Settings (camera)
+
+Local Network permissions cannot be read by Preen. Open System Settings, Privacy and Security, Local Network to see them.

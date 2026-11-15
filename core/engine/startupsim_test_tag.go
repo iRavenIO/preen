@@ -173,6 +173,19 @@ func (s *StartupSim) AgentWithSecrets(label, program string) string {
 	return plist
 }
 
+// LoadedAgentWithSecrets is AgentWithSecrets for an agent that launchd has
+// loaded, from its plist, with the given pid.
+func (s *StartupSim) LoadedAgentWithSecrets(label, program string, pid int) string {
+	s.t.Helper()
+	plist := s.AgentWithSecrets(label, program)
+	s.mu.Lock()
+	s.loaded[label] = plist
+	s.pid[label] = pid
+	s.mu.Unlock()
+	s.sync()
+	return plist
+}
+
 // AllUsersAgent writes the plist of one launch agent in the system's
 // LaunchAgents folder, which runs for every user, and says whether launchd has
 // it loaded.

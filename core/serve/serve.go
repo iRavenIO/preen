@@ -266,6 +266,12 @@ func (s *server) handle(line []byte) {
 		s.startupSnapshot(req)
 	case "startup_change":
 		s.startupChange(req)
+	case "quit_decision":
+		s.quitDecision(req)
+	case "permissions":
+		s.permissionsSnapshot(req)
+	case "permissions_reset":
+		s.permissionsReset(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -294,6 +300,12 @@ func (s *server) hello(req request) {
 	caps := []string{"memory", "startup", "delete-permanently"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
+	}
+	if _, ok := s.eng.(uninstallEngine); ok {
+		caps = append(caps, "quit-to-uninstall")
+	}
+	if _, ok := s.eng.(permissionsEngine); ok {
+		caps = append(caps, "permissions")
 	}
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
@@ -532,6 +544,16 @@ func (s *server) canDeletePermanently(it scanner.Item) bool {
 }
 
 func (s *server) plan(req request) {
+	if (len(req.QuitApps) > 0 || len(req.SettingsApps) > 0) && (req.Scope != "" || req.Startup != nil) {
+		s.sendError(req.RequestID, codeBadRequest, "quit_apps and settings_apps are not part of an overview plan")
+		return
+	}
+	if len(req.QuitApps) > 0 {
+		if _, ok := s.eng.(uninstallEngine); !ok {
+			s.sendError(req.RequestID, codeBadRequest, "this engine cannot quit apps")
+			return
+		}
+	}
 	if req.Scope != "" || req.Startup != nil {
 		oe, ok := s.overviewEngine()
 		switch {
@@ -555,8 +577,10 @@ func (s *server) plan(req request) {
 		defer s.wg.Done()
 		id := req.RequestID
 		p, err := s.eng.Plan(plan.Request{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed,
-			Removal: plan.Removal(req.Removal)})
+			Removal: plan.Removal(req.Removal), QuitApps: req.QuitApps, SettingsApps: req.SettingsApps})
 		switch {
+		case errors.Is(err, plan.ErrQuitNeedsBundle), errors.Is(err, plan.ErrSettingsNeedsBundle):
+			s.sendError(id, codeBadRequest, err.Error())
 		case errors.Is(err, plan.ErrUnknownRemoval):
 			s.sendError(id, codeBadRequest, err.Error())
 		case errors.Is(err, plan.ErrPermanentAsRoot):
@@ -574,7 +598,7 @@ func (s *server) plan(req request) {
 		default:
 			ev := planReadyEvent{Type: "plan_ready", RequestID: id, Plan: p.ID, Accepted: []acceptedBody{}, Rejected: []rejectedBody{}}
 			for _, a := range p.Accepted {
-				ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action)})
+				ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action), NeedsQuit: a.NeedsQuit})
 			}
 			for _, r := range p.Rejected {
 				ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
@@ -587,6 +611,7 @@ func (s *server) plan(req request) {
 						DeleteItems: t.DeleteItems, DeleteBytes: t.DeleteBytes, TrashItems: t.TrashItems, TrashBytes: t.TrashBytes})
 				}
 			}
+			ev.Quits, ev.Settings = quitsOf(p), settingsOf(p)
 			s.send(ev)
 		}
 	}()
@@ -626,12 +651,17 @@ func (s *server) execute(req request) {
 		defer s.wg.Done()
 		id := req.RequestID
 		if oe, ok := s.overviewEngine(); ok && oe.IsOverviewPlan(req.Plan) {
+			if len(req.QuitApps) > 0 || len(req.SettingsApps) > 0 {
+				s.finish(id)
+				s.sendError(id, codeQuitMismatch, "an overview plan has no apps to quit or whose settings are handled")
+				return
+			}
 			s.runOverviewPlan(ctx, req, id, dry, oe)
 			return
 		}
 		results := 0
 		out, err := s.eng.ExecuteWith(ctx, req.Plan, dry,
-			engine.ExecuteOptions{Removal: plan.Removal(req.Removal), ConfirmedPermanent: req.ConfirmedPermanent},
+			s.executeOptions(req, id),
 			func(r executor.Result) {
 				results++
 				ev := resultEvent{
@@ -664,6 +694,12 @@ func (s *server) execute(req request) {
 		case errors.Is(err, engine.ErrConfirmMismatch):
 			s.sendError(id, codeConfirmMismatch, err.Error())
 			return
+		case errors.Is(err, engine.ErrQuitMismatch):
+			s.sendError(id, codeQuitMismatch, err.Error())
+			return
+		case errors.Is(err, engine.ErrSettingsMismatch):
+			s.sendError(id, codeSettingsMismatch, err.Error())
+			return
 		case err != nil && results == 0:
 			s.sendError(id, codeRunFailed, err.Error())
 			return
@@ -674,6 +710,7 @@ func (s *server) execute(req request) {
 			Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
 			FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: sum.DryRun,
 			DeletedPermanently: sum.DeletedPermanently, DeletedPermanentlyBytes: sum.DeletedPermanentlyBytes,
+			Quits: sum.Quits, Settings: sum.Settings,
 		}}
 		if err != nil {
 			done.Error = &errorBody{Code: codeRunFailed, Message: err.Error()}

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,6 +114,22 @@ type opts struct {
 	// reader replaces the input; flush replaces the flush of pending input.
 	reader io.Reader
 	flush  func(io.Reader)
+	// clock replaces the clock of the command. By default every reading of it
+	// is two seconds after the one before, so that an answer that is already
+	// waiting counts as typed after the question was shown.
+	clock func() time.Time
+}
+
+// steppingClock moves two seconds at each reading.
+func steppingClock() func() time.Time {
+	var mu sync.Mutex
+	t := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	return func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		t = t.Add(2 * time.Second)
+		return t
+	}
 }
 
 // runCmd runs preen with a fake home already set, free space and the Full Disk
@@ -129,6 +146,10 @@ func runCmd(t *testing.T, o opts, args ...string) result {
 		a.flushInput = o.flush
 	}
 	a.version = "v0.0.0-test"
+	a.clock = o.clock
+	if a.clock == nil {
+		a.clock = steppingClock()
+	}
 	a.isTerminal = func(io.Reader) bool { return o.terminal }
 	a.freeSpace = func(string) (int64, int64, error) { return 100_000_000_000, 120_000_000_000, nil }
 	a.probeFDA = func() string { return o.fda }

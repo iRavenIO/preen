@@ -1,0 +1,7 @@
+# The app stays: quit_pending, then a Force Quit the person answers, then the app is removed.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[2]","$ITEM[4]","$ITEM[5]"],"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false,"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"],"$until":"quit_pending"}
+{"type":"quit_decision","request_id":"5","plan":"$PLAN","app_key":"$APP[0]","pending":1,"decision":"force"}
+{"$wait":"run_done"}

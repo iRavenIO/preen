@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
@@ -23,7 +24,74 @@ var (
 	hookNotReady bool                  // a module that is not ready may be scanned
 	hookAppKnown func(id string) (bool, error)
 	hookExe      *string // the executable declared as running the engine
+	// The system actions of an uninstall and the wait for a decision. With none
+	// set, the real controls are used, and package memory, startup and perms are
+	// closed in a test build: nothing can be quit, stopped or reset.
+	hookApps         executor.AppControl
+	hookJobs         executor.JobControl
+	hookPerms        executor.PermControl
+	hookDecisionWait time.Duration
 )
+
+// SetAppControlForTest replaces what the quit asks of the system, for every
+// engine built from now on that has no control of its own. It exists only in
+// test builds. The returned function puts the previous setting back.
+func SetAppControlForTest(c executor.AppControl) (restore func()) {
+	hookMu.Lock()
+	prev := hookApps
+	hookApps = c
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookApps = prev
+		hookMu.Unlock()
+	}
+}
+
+// SetJobControlForTest replaces what the stop of a job asks of launchd. It
+// exists only in test builds. The returned function puts the previous setting
+// back.
+func SetJobControlForTest(c executor.JobControl) (restore func()) {
+	hookMu.Lock()
+	prev := hookJobs
+	hookJobs = c
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookJobs = prev
+		hookMu.Unlock()
+	}
+}
+
+// SetPermControlForTest replaces what the permissions list and the reset ask of
+// macOS. It exists only in test builds. The returned function puts the previous
+// setting back.
+func SetPermControlForTest(c executor.PermControl) (restore func()) {
+	hookMu.Lock()
+	prev := hookPerms
+	hookPerms = c
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookPerms = prev
+		hookMu.Unlock()
+	}
+}
+
+// SetDecisionWaitForTest shortens how long a run waits for the person's
+// decision about an app that stayed running. It exists only in test builds. The
+// returned function puts the previous setting back.
+func SetDecisionWaitForTest(d time.Duration) (restore func()) {
+	hookMu.Lock()
+	prev := hookDecisionWait
+	hookDecisionWait = d
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookDecisionWait = prev
+		hookMu.Unlock()
+	}
+}
 
 // SetAllowNotReadyForTest lets Engine.Scan accept a module that is described
 // but not ready, so that a test can scan a module before it is released. The
@@ -233,6 +301,20 @@ func hookCheck() scanner.OwnerCheck {
 // hookSeams fills the process seams that a test left empty. Free space is
 // not measured by default in a test build, so no test reads the real disk.
 func hookSeams(s *seams) {
+	hookMu.Lock()
+	if s.apps == nil {
+		s.apps = hookApps
+	}
+	if s.jobs == nil {
+		s.jobs = hookJobs
+	}
+	if s.perms == nil {
+		s.perms = hookPerms
+	}
+	if s.decisionWait == 0 {
+		s.decisionWait = hookDecisionWait
+	}
+	hookMu.Unlock()
 	if s.free == nil {
 		s.free = func() (int64, error) {
 			hookMu.Lock()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -81,8 +82,8 @@ type jsonStayInstalled struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
-	// data says whether the app has a part that --reset would take. It is
-	// not part of the JSON.
+	// data says whether the plan accepted a part of the app besides its bundle,
+	// that is, whether its data would go on its own. It is not part of the JSON.
 	data bool
 }
 
@@ -99,6 +100,53 @@ type jsonSummary struct {
 	DeletedPermanentlyBytes int64 `json:"deleted_permanently_bytes,omitempty"`
 }
 
+// jsonJob is what became of one job of an app that an uninstall stops.
+type jsonJob struct {
+	Label  string `json:"label"`
+	State  string `json:"state"`
+	Ran    bool   `json:"ran,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// jsonQuit is what became of the quit of one app (or, for a dry run, what would
+// become of it). State is gone, quit, force-quit, skipped, refused or would-quit.
+type jsonQuit struct {
+	Name    string    `json:"name"`
+	State   string    `json:"state"`
+	Reason  string    `json:"reason,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+	Asked   []string  `json:"asked"`
+	Running []string  `json:"running"`
+	Jobs    []jsonJob `json:"jobs"`
+	Forced  bool      `json:"force_quit,omitempty"`
+}
+
+// jsonReset is one permission that an uninstall resets, with what became of it.
+type jsonReset struct {
+	Key    string `json:"key"`
+	Plain  string `json:"plain"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Pane   string `json:"pane,omitempty"`
+}
+
+type jsonLeft struct {
+	Plain string `json:"plain"`
+	Pane  string `json:"pane"`
+}
+
+// jsonSettings is what became of the permissions and settings of one app.
+type jsonSettings struct {
+	Name     string      `json:"name"`
+	Resets   []jsonReset `json:"resets"`
+	Stops    []jsonJob   `json:"stops"`
+	Left     []jsonLeft  `json:"left"`
+	ResetAll bool        `json:"reset_all,omitempty"`
+	Detail   string      `json:"detail,omitempty"`
+}
+
 type jsonClean struct {
 	Plan    string `json:"plan"`
 	Session string `json:"session"`
@@ -110,6 +158,10 @@ type jsonClean struct {
 	Rejections []jsonRejection `json:"rejections"`
 	// Apps is left out unless an app's bundle is in the plan.
 	Apps []jsonAppLeft `json:"apps,omitempty"`
+	// Quits and Settings say what became of the quit and of the permissions and
+	// settings of the apps of an uninstall. They are left out when empty.
+	Quits    []jsonQuit     `json:"quits,omitempty"`
+	Settings []jsonSettings `json:"settings,omitempty"`
 	// StaysInstalled and Notes are left out when empty.
 	StaysInstalled []jsonStayInstalled `json:"stays_installed,omitempty"`
 	Notes          []string            `json:"notes,omitempty"`
@@ -152,6 +204,7 @@ func newCleanCmd(a *app) *cobra.Command {
 		exRules                  []string
 		modules                  []string
 		deletePermanently        bool
+		quit, keepSettings, yes  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "clean [module...]",
@@ -183,10 +236,19 @@ func newCleanCmd(a *app) *cobra.Command {
 			"leftovers. Everything else in the same run still goes to the Trash. Without --apply it\n" +
 			"is a dry run that says what would be deleted permanently. With --apply you type the\n" +
 			"number of items at a terminal; no flag stands for it. It cannot be undone and the Trash\n" +
-			"keeps no copy. It is never done as root.",
+			"keeps no copy. It is never done as root.\n\n" +
+			"An app that runs is not uninstalled unless --quit says it may be asked to quit, the way Quit in\n" +
+			"the Dock does (it may ask to save). Its jobs are stopped, and its permissions that macOS can\n" +
+			"reset are reset; --keep-settings leaves the permissions alone. With --apply the quit asks a\n" +
+			"yes at a terminal, which --yes says in advance. An app that stays running is then asked\n" +
+			"about at the terminal: ask again, Force Quit (typed, never --yes) or skip; without a\n" +
+			"terminal it is skipped. A dry run says what would be quit, stopped and reset.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all && none {
 				return usageErr("--all and --none cannot be used together")
+			}
+			if yes && !(apply && quit) {
+				return usageErr("--yes goes with --apply and --quit; it says the yes to quit apps in advance, and without them nothing asks it")
 			}
 			removal := plan.Removal("")
 			if deletePermanently {
@@ -217,6 +279,9 @@ func newCleanCmd(a *app) *cobra.Command {
 				None: none, All: all, Groups: groups, Rules: rules, Named: items,
 				ExceptGroups: exGroups, ExceptRules: exRules, ExceptNamed: exItems,
 				Apps: appNames, Resets: resetNames,
+				// A dry run plans the quit of a running app, to say what it would
+				// do; a real run does so only when --quit says it may.
+				QuitRunning: quit || !apply,
 			})
 			ids := res.IDs
 			if len(res.Unmatched) > 0 || len(res.Refused) > 0 || len(res.Ambiguous) > 0 ||
@@ -270,8 +335,10 @@ func newCleanCmd(a *app) *cobra.Command {
 			}
 			var execErr error
 			if len(ids) > 0 {
-				confirmed := a.confirm(sess.Item, ids, apply)
-				p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids, Confirmed: confirmed, Removal: removal})
+				quitApps, settingsApps := uninstallApps(sess, res.Uninstalls, keepSettings)
+				confirmed := a.confirm(sess.Item, ids, apply, quitApps)
+				p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids, Confirmed: confirmed, Removal: removal,
+					QuitApps: quitApps, SettingsApps: settingsApps})
 				if err != nil {
 					return fmt.Errorf("plan: %w", err)
 				}
@@ -296,7 +363,7 @@ func newCleanCmd(a *app) *cobra.Command {
 					}
 					it, _ := sess.Item(id)
 					out.StaysInstalled = append(out.StaysInstalled, jsonStayInstalled{App: it.App, Name: it.AppName,
-						Reason: string(r.Reason), Detail: r.Detail, data: hasResetParts(sess, it.AppKey)})
+						Reason: string(r.Reason), Detail: r.Detail, data: planHasAppData(p, it.AppKey)})
 				}
 				if apply && len(out.StaysInstalled) > 0 {
 					for _, si := range out.StaysInstalled {
@@ -324,10 +391,22 @@ func newCleanCmd(a *app) *cobra.Command {
 						fmt.Fprintln(a.stdout)
 					}
 				}
+				// The yes to quit apps comes first: nothing is asked of an app
+				// without it.
+				if apply {
+					if code := a.confirmQuit(p, yes, asJSON); code != nil {
+						return code
+					}
+				}
+				opts := engine.ExecuteOptions{Removal: removal, QuitApps: p.QuitApps, SettingsApps: p.SettingsApps}
+				opts.OnQuit = func(q executor.QuitReport) { out.Quits = append(out.Quits, quitOf(q)) }
+				opts.OnSettings = func(s executor.SettingsReport) { out.Settings = append(out.Settings, settingsOf(s)) }
+				if apply {
+					opts.Decide = a.decideQuit
+				}
 				// The typed count of a permanent delete, before anything runs. It is the
 				// engine's own count; a plain Enter, another number or a closed input
 				// stops everything and leaves the plan unused.
-				opts := engine.ExecuteOptions{Removal: removal}
 				if removal.Permanent() {
 					n := p.Totals()[plan.ActionDeletePermanently].Items
 					opts.ConfirmedPermanent = &n
@@ -350,13 +429,9 @@ func newCleanCmd(a *app) *cobra.Command {
 						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, r.Detail,
 						r.Args, filepath.Base(r.Binary), act})
 				}
-				if removal.Permanent() {
-					var o engine.Outcome
-					o, execErr = e.ExecuteWith(cmd.Context(), p.ID, !apply, opts, emit)
-					sum = o.Summary
-				} else {
-					sum, execErr = e.Execute(cmd.Context(), p.ID, !apply, emit)
-				}
+				var o engine.Outcome
+				o, execErr = e.ExecuteWith(cmd.Context(), p.ID, !apply, opts, emit)
+				sum = o.Summary
 				settle(lbs, out.Results, !apply)
 				for _, lb := range lbs {
 					al := jsonAppLeft{App: lb.ID, Name: lb.Name, Outcome: lb.Outcome, Reason: lb.Reason, InTrash: lb.InTrash, Deleted: lb.Deleted,
@@ -397,6 +472,9 @@ func newCleanCmd(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
 	f := cmd.Flags()
 	f.StringArrayVar(&modules, "module", nil, moduleFlagHelp)
+	f.BoolVar(&quit, "quit", false, "ask an app of --app that runs to quit first, the way Quit in the Dock does (with --apply a yes is asked at a terminal)")
+	f.BoolVar(&keepSettings, "keep-settings", false, "leave the permissions and settings of the apps of --app alone (they are reset with the app by default)")
+	f.BoolVar(&yes, "yes", false, "answer the question to quit apps with yes in advance (never the one for Force Quit)")
 	f.BoolVar(&deletePermanently, "delete-permanently", false, "delete what may be deleted directly instead of moving it to the Trash (with --apply the item count is typed at a terminal)")
 	f.BoolVar(&all, "all", false, "take every item listed")
 	f.BoolVar(&none, "none", false, "start from nothing instead of the safe items")
@@ -452,10 +530,11 @@ func ambiguousText(am plan.Ambiguity) []string {
 }
 
 // confirm asks, one item at a time, about the never-auto items among ids and
-// about the app bundles that only the Finder can move.
+// about the app bundles that only the Finder can move, and, for the apps of
+// quitApps, the ones their running owner blocks.
 // It asks only when the run is real and stdin is a terminal. The prompt goes
 // to stderr so that --json output stays clean.
-func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, apply bool) map[string]bool {
+func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, apply bool, quitApps []string) map[string]bool {
 	if !apply || !a.isTerminal(a.stdin) {
 		return nil
 	}
@@ -467,7 +546,9 @@ func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, ap
 			continue
 		}
 		// An item that the plan refuses whatever is answered is not asked about.
-		if it.Blocked != "" || it.ToolRefuses {
+		// One whose owner runs is asked about when the run will quit that app:
+		// by then the owner is gone, and the plan needs this yes.
+		if it.Blocked != "" && !(it.Blocked == string(plan.ReasonOwnerRunning) && it.AppKey != "" && slices.Contains(quitApps, it.AppKey)) || it.ToolRefuses {
 			continue
 		}
 		if in == nil {
@@ -600,14 +681,27 @@ func stayInstalledText(si jsonStayInstalled, dry bool) string {
 	} else if si.Detail != "" {
 		why += ": " + si.Detail
 	}
-	verb, data := "stays", "goes"
-	if dry {
-		verb, data = "would stay", "would go"
+	if !dry {
+		return fmt.Sprintf("%s stays installed (%s)", visible(si.Name), why)
 	}
 	if !si.data {
-		return fmt.Sprintf("%s %s installed (%s); nothing of it %s to the Trash", visible(si.Name), verb, why, data)
+		return fmt.Sprintf("%s would stay installed (%s); nothing of it would be removed", visible(si.Name), why)
 	}
-	return fmt.Sprintf("%s %s installed (%s); only its data %s to the Trash", visible(si.Name), verb, why, data)
+	return fmt.Sprintf("%s would stay installed (%s); only its data would go to the Trash", visible(si.Name), why)
+}
+
+// planHasAppData says whether the plan accepted a part of the app with this key
+// besides its bundle, so that a bundle that stays does not hide data that goes.
+func planHasAppData(p *plan.Plan, appKey string) bool {
+	if appKey == "" {
+		return false
+	}
+	for _, ac := range p.Accepted {
+		if ac.Item.AppKey == appKey && !plan.IsBundle(ac.Item) {
+			return true
+		}
+	}
+	return false
 }
 
 // isAppFlagKind says whether an unmatched kind is one of the app selectors.
@@ -647,7 +741,9 @@ func blockedAppText(b plan.BlockedApp, hasData bool) string {
 		why = b.Blocked
 		switch b.Blocked {
 		case "owner-running":
-			why += ": quit " + visible(b.BlockedBy)
+			// The one blocked app that --quit can still uninstall.
+			return fmt.Sprintf("--app %q: %s is running; add --quit to quit it first, so nothing of it is selected%s",
+				b.Arg, visible(b.Name), map[bool]string{true: "; use --reset to remove only its data"}[hasData])
 		case "owner-unknown":
 			why += ": cannot tell whether it is running"
 		default:
@@ -772,6 +868,7 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 		}
 	}
 	a.printStaysBehind(o.Apps, o.StaysInstalled, apply)
+	a.printUninstall(o)
 	s := o.Summary
 	fmt.Fprintln(w)
 	del, tr := "Deleted", "Moved to the Trash"

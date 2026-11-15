@@ -28,6 +28,10 @@ type Selection struct {
 	// items; a reset picks the same without the bundle.
 	Apps   []string
 	Resets []string
+	// QuitRunning lets --app pick an app whose bundle is blocked only because
+	// the app runs: the caller then plans its quit (QuitApps of the plan
+	// request). Without it such an app is refused as before.
+	QuitRunning bool
 }
 
 // Unmatched is a name in a Selection that picks nothing: a group or rule that
@@ -274,7 +278,7 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 		b := bundleOf[p.key]
 		names[p.key] = b.AppName
 		if p.flag == "app" {
-			if b.Blocked != "" || b.Partial {
+			if (b.Blocked != "" && !(sel.QuitRunning && b.Blocked == string(ReasonOwnerRunning))) || b.Partial {
 				res.BlockedApps = append(res.BlockedApps, BlockedApp{Arg: p.arg, Name: b.AppName, Path: b.Path,
 					Blocked: b.Blocked, BlockedBy: b.BlockedBy, Partial: b.Partial})
 				continue

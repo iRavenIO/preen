@@ -119,6 +119,9 @@ type Pending struct {
 	ForceOK     bool
 	// TryAgainLeft is true until the person has tried again once.
 	TryAgainLeft bool
+	// Deadline is when the wait for the person's decision about this app ends.
+	// It carries on across a Try Again, so a second question has less time.
+	Deadline time.Time
 }
 
 // Decider blocks until the person answers for one app. The context ends after
@@ -743,6 +746,7 @@ func (r *run) decide(ctx context.Context, p Pending) Decision {
 	if r.u.deadline.IsZero() || r.u.deadlineKey != p.AppKey {
 		r.u.deadline, r.u.deadlineKey = time.Now().Add(wait), p.AppKey
 	}
+	p.Deadline = r.u.deadline
 	dctx, cancel := context.WithDeadline(ctx, r.u.deadline)
 	defer cancel()
 	type answer struct {
@@ -947,29 +951,15 @@ func (r *run) dryNote(it scanner.Item) string {
 	return r.u.notes[it.AppKey]
 }
 
-// uninstalling says whether an item belongs to an uninstall: the plan has quits
-// or settings, or the bundle of the item's app is in the plan.
-func (r *run) uninstalling(it scanner.Item) bool {
-	if len(r.pl.Quits) > 0 || len(r.pl.Settings) > 0 {
-		return true
-	}
-	if it.AppKey == "" {
-		return false
-	}
-	_, ok := bundleItem(r.pl, it.AppKey)
-	return ok
-}
-
 // launchAgent stops the job of a launch-agent part before its plist moves
 // (design 6.6). It returns the detail of a dry run, and a result when the item
 // must not go on: the job is loaded and could not be stopped, or there is no way
 // to tell or to stop it.
 //
-// Without job control an item of an uninstall (see uninstalling) is skipped as
-// job-not-stopped, since moving the plist of a loaded job leaves it running. A
-// launch-agent part that is not part of an uninstall (no bundle and no quits or
-// settings in the plan) is moved as it always was: the engine has not wired job
-// control everywhere yet, and a plan of that kind is not an uninstall.
+// Without job control a launch-agent part is never moved: it is skipped as
+// job-not-stopped, since moving the plist of a loaded job leaves it running. The
+// engine always wires job control, so this is the answer of an executor built
+// without it, and the only one.
 func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string) (string, *Result) {
 	it := a.Item
 	if !plan.IsAppItem(it) || it.Part != catalogue.PartLaunchAgent || plan.IsShared(it) {
@@ -981,10 +971,7 @@ func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string)
 		return "", &res
 	}
 	if !r.jobsOn() {
-		if r.uninstalling(it) {
-			return stop(ReasonJobNotStopped, DetailNoJobControl+", so the plist of its job was not moved")
-		}
-		return "", nil
+		return stop(ReasonJobNotStopped, DetailNoJobControl+", so the plist of its job was not moved")
 	}
 	snap, err := r.e.d.Jobs.Take(ctx)
 	if err != nil {

@@ -780,7 +780,15 @@ func TestAnAppThatStaysIsSkippedUnlessThePersonDecides(t *testing.T) {
 			// What the person was shown.
 			if name == "skip" || name == "junk" {
 				want := Pending{Plan: "plan-1", AppKey: "k1", Name: "Foo", Running: []string{"Foo", "Foo Helper"}, MainRunning: true, ForceOK: true, TryAgainLeft: true}
-				if len(f.dec.asked) != 1 || !reflect.DeepEqual(f.dec.asked[0], want) {
+				if len(f.dec.asked) != 1 {
+					t.Fatalf("asked %+v", f.dec.asked)
+				}
+				got := f.dec.asked[0]
+				if got.Deadline.IsZero() || time.Until(got.Deadline) > DecisionWindow {
+					t.Errorf("the deadline of the wait is %v", got.Deadline)
+				}
+				got.Deadline = time.Time{}
+				if !reflect.DeepEqual(got, want) {
 					t.Errorf("asked %+v", f.dec.asked)
 				}
 			}
@@ -1370,11 +1378,14 @@ func TestLaunchAgentJobIsStoppedBeforeThePlistMoves(t *testing.T) {
 		res, _ := f.mustRun(false, f.plan(nil, nil, agent, b))
 		want(t, byID(res)["com.acme.foo.plist"], Skipped, ReasonJobNotStopped)
 	})
-	t.Run("no job control and no bundle in the plan: as before", func(t *testing.T) {
+	t.Run("no job control and no bundle in the plan: not moved either", func(t *testing.T) {
 		f, agent, _ := mk(t)
 		f.noJobs = true
 		res, _ := f.mustRun(false, f.plan(nil, nil, agent))
-		want(t, byID(res)["com.acme.foo.plist"], Trashed, "")
+		want(t, byID(res)["com.acme.foo.plist"], Skipped, ReasonJobNotStopped)
+		if !exists(agent.Item.Path) {
+			t.Error("the plist moved without job control")
+		}
 	})
 	t.Run("loaded job the tie rules do not cover", func(t *testing.T) {
 		f, agent, b := mk(t)
