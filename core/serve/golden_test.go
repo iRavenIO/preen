@@ -113,12 +113,17 @@ func (g *golden) norm(v any) any {
 	case map[string]any:
 		for k, e := range x {
 			switch k {
-			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size":
+			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size", "unused_size", "unknown_size", "step_bytes":
 				if f, ok := e.(float64); ok && f > 0 {
 					x[k] = "$SIZE"
 					continue
 				}
-			case "last_used", "taken":
+			case "expires_in_seconds":
+				if f, ok := e.(float64); ok && f > 0 {
+					x[k] = "$SECONDS"
+					continue
+				}
+			case "last_used", "taken", "started", "ended", "at", "last_opened":
 				if e != nil {
 					x[k] = "$DATE"
 					continue
@@ -184,6 +189,22 @@ func (g *golden) learn(evs []event) {
 		case "scan_done":
 			g.sess = e.str("session")
 			g.rev[g.sess] = "$SESSION"
+			// An Overview also took a startup list and a memory reading.
+			if ov, ok := e["overview"].(map[string]any); ok {
+				if st, ok := ov["startup"].(map[string]any); ok {
+					if id, ok := st["snapshot"].(string); ok && id != "" {
+						g.snap = id
+						g.rev[id] = "$SNAP"
+					}
+				}
+				if sum, ok := ov["summary"].(map[string]any); ok {
+					if m, ok := sum["memory"].(map[string]any); ok {
+						if id, ok := m["snapshot"].(string); ok && id != "" {
+							g.rev[id] = "$MEMSNAP"
+						}
+					}
+				}
+			}
 		case "plan_ready":
 			g.plan = e.str("plan")
 			g.rev[g.plan] = "$PLAN"

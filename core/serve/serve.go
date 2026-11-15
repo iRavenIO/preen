@@ -77,6 +77,8 @@ type freeFunc func(path string) (raw, withPurgeable int64, err error)
 type job struct {
 	kind   string // "scan" or "execute"
 	cancel context.CancelFunc
+	// ctl skips steps of a running Overview. It is nil for every other job.
+	ctl *engine.OverviewControl
 }
 
 type server struct {
@@ -290,6 +292,9 @@ func (s *server) hello(req request) {
 		mods = append(mods, b)
 	}
 	caps := []string{"memory", "startup", "delete-permanently"}
+	if _, ok := s.overviewEngine(); ok {
+		caps = append(caps, "overview")
+	}
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 
@@ -358,12 +363,49 @@ func (s *server) cancel(req request) {
 		s.sendError(req.RequestID, codeUnknownTarget, fmt.Sprintf("no running scan or run has request_id %q", req.Target))
 		return
 	}
+	if req.Step != "" {
+		// Skip one step of a running Overview; the Overview itself goes on.
+		if j.ctl == nil {
+			s.sendError(req.RequestID, codeUnknownTarget, fmt.Sprintf("request %q is not a running Overview", req.Target))
+			return
+		}
+		if err := j.ctl.Skip(req.Step); err != nil {
+			s.sendError(req.RequestID, codeUnknownTarget, err.Error())
+		}
+		return
+	}
 	j.cancel()
 }
 
 func (s *server) scan(req request) {
+	var oe overviewEngine
+	if req.Overview {
+		var ok bool
+		switch oe, ok = s.overviewEngine(); {
+		case len(req.Modules) > 0:
+			s.sendError(req.RequestID, codeBadRequest, "an overview scan picks its own steps: modules must be empty")
+			return
+		case !ok:
+			s.sendError(req.RequestID, codeBadRequest, "this engine has no overview")
+			return
+		}
+	} else if len(req.Skip) > 0 {
+		s.sendError(req.RequestID, codeBadRequest, "skip is for an overview scan")
+		return
+	}
 	ctx, ok := s.start(req.RequestID, "scan")
 	if !ok {
+		return
+	}
+	if oe != nil {
+		ctl := engine.NewOverviewControl()
+		s.mu.Lock()
+		s.jobs[req.RequestID].ctl = ctl
+		s.mu.Unlock()
+		go func() {
+			defer s.wg.Done()
+			s.doOverview(ctx, req, oe, ctl)
+		}()
 		return
 	}
 	go func() {
@@ -458,7 +500,7 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy, ViaFinder: it.ViaFinder, Note: it.Note,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
 		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
-		Holds: it.Holds, AppDefault: it.AppDefault,
+		Holds: it.Holds, AppDefault: it.AppDefault, Unused: it.Unused,
 		CanDeletePermanently: s.canDeletePermanently(it),
 	}
 	if len(it.AppKeys) > 0 {
@@ -490,6 +532,24 @@ func (s *server) canDeletePermanently(it scanner.Item) bool {
 }
 
 func (s *server) plan(req request) {
+	if req.Scope != "" || req.Startup != nil {
+		oe, ok := s.overviewEngine()
+		switch {
+		case req.Scope == "":
+			s.sendError(req.RequestID, codeBadRequest, fmt.Sprintf("startup rows belong to a plan with scope %q", scopeOverview))
+		case req.Scope != scopeOverview:
+			s.sendError(req.RequestID, codeBadRequest, fmt.Sprintf("plan scope %q is not %q", req.Scope, scopeOverview))
+		case !ok:
+			s.sendError(req.RequestID, codeBadRequest, "this engine has no overview")
+		default:
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.planOverview(req, oe)
+			}()
+		}
+		return
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -565,6 +625,10 @@ func (s *server) execute(req request) {
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
+		if oe, ok := s.overviewEngine(); ok && oe.IsOverviewPlan(req.Plan) {
+			s.runOverviewPlan(ctx, req, id, dry, oe)
+			return
+		}
 		results := 0
 		out, err := s.eng.ExecuteWith(ctx, req.Plan, dry,
 			engine.ExecuteOptions{Removal: plan.Removal(req.Removal), ConfirmedPermanent: req.ConfirmedPermanent},
