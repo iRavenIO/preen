@@ -5,16 +5,16 @@ import Foundation
 /// own names stay as they are, and so does the command line.
 public enum ModuleNames {
     /// One block of the sidebar. A section without a title is a first row that
-    /// stands alone (the Overview, once it is built).
+    /// stands alone (the Overview).
     public struct Section: Equatable, Sendable {
         public let title: String?
         public let ids: [String]
     }
 
-    /// The sidebar, top to bottom. To add the Overview, put "overview" in the
-    /// first section's list: the row is drawn as soon as the window has it.
+    /// The sidebar, top to bottom. The Overview stands first, alone, and is
+    /// drawn only when the window offers it (the engine says it has the capability).
     public static let sections: [Section] = [
-        Section(title: nil, ids: []),
+        Section(title: nil, ids: ["overview"]),
         Section(title: "Space", ids: ["cleanup", "applications"]),
         Section(title: "Speed", ids: ["memory", "startup"]),
         Section(title: "For Developers", ids: ["developer", "virtual-machines", "ai-models"]),

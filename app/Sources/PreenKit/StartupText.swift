@@ -416,6 +416,29 @@ public enum StartupText {
         }
     }
 
+    // MARK: The batch
+
+    public static func batchButton(_ n: Int) -> String { n == 1 ? "Remove 1 Broken Item" : "Remove \(n) Broken Items" }
+
+    public static func batchTitle(_ n: Int) -> String {
+        n == 1 ? "Remove 1 broken startup item?" : "Remove \(n) broken startup items?"
+    }
+
+    /// The lines of the batch confirmation: each row by name and program, then what happens.
+    public static func batchLines(_ rows: [StartupRowBody]) -> [String] {
+        var out = [rows.count == 1 ? "This item is stopped and its file goes to your Trash:"
+                                   : "These items are stopped and their files go to your Trash:"]
+        for r in rows { out.append("\(name(r)): \(program(r))") }
+        out.append("Put Back in Finder restores a file. Each item is checked again right before it is removed; one that changed is left alone.")
+        return out
+    }
+
+    /// The line after a batch in which some rows were not as listed.
+    public static func batchChanged(_ n: Int, read: Bool) -> String {
+        let what = n == 1 ? "1 item was not as it was listed and was left alone." : "\(n) items were not as they were listed and were left alone."
+        return read ? what + " The list below is read again." : what
+    }
+
     /// True for a result that says the list is old.
     public static func isOutOfDate(_ d: StartupDoneEvent) -> Bool {
         d.state == "refused" && d.reason == "changed"

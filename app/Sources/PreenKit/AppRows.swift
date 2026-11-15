@@ -28,6 +28,9 @@ public struct AppRow: Identifiable, Equatable, Sendable {
     public var size: Int64
     /// When the bundle was last opened, by the engine's date. Nil is unknown.
     public var lastOpened: Date?
+    /// True when the engine marked the bundle unused (`item.unused`): not
+    /// opened for its unused period, six months. The engine decides it.
+    public var unused = false
 
     /// The bundle and then the parts.
     public var items: [ItemBody] { (bundle.map { [$0] } ?? []) + parts }
@@ -99,7 +102,7 @@ public enum AppList {
             return AppRow(id: key, name: shown.isEmpty ? (id.isEmpty ? "Unnamed app" : id) : shown, bundleID: id,
                           bundle: b, parts: parts,
                           size: (b?.sizeOnDisk ?? 0) + mine.reduce(0) { $0 + $1.sizeOnDisk },
-                          lastOpened: date(b?.lastUsed))
+                          lastOpened: date(b?.lastUsed), unused: b?.unused ?? false)
         }
         return (rows, sortParts(unplaced))
     }
@@ -114,23 +117,15 @@ public enum AppList {
     /// The leftovers: items of apps that are gone, one row each.
     public static func leftovers(from items: [ItemBody]) -> [ItemBody] { items.filter(isLeftover) }
 
-    /// An app is unused when its bundle was last opened more than six months
-    /// before `now`. An unknown date is never unused.
-    public static func isUnused(_ row: AppRow, now: Date) -> Bool {
-        guard let d = row.lastOpened else { return false }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC") ?? .current
-        guard let limit = cal.date(byAdding: .month, value: -6, to: now) else { return false }
-        return d < limit
-    }
-
     /// The lines of the list for a filter and a sort. Installed apps come
-    /// first, leftovers at the end of All, and alone under Leftovers.
-    public static func entries(items: [ItemBody], filter: AppFilter, sort: AppSort, now: Date) -> [AppEntry] {
+    /// first, leftovers at the end of All, and alone under Leftovers. The
+    /// Unused filter lists the bundles the engine marked `unused`. `now` is no
+    /// longer read: the six-month rule lives in the engine, in one place.
+    public static func entries(items: [ItemBody], filter: AppFilter, sort: AppSort, now: Date = Date()) -> [AppEntry] {
         let (rows, _) = apps(from: items)
         var out: [AppEntry] = []
         if filter != .leftovers {
-            let shown = filter == .unused ? rows.filter { isUnused($0, now: now) } : rows
+            let shown = filter == .unused ? rows.filter(\.unused) : rows
             out += sorted(shown, by: sort).map(AppEntry.app)
         }
         if filter != .unused {

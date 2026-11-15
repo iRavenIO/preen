@@ -1,0 +1,200 @@
+import Foundation
+import Testing
+@testable import PreenKit
+
+// The batch of the Startup screen: "Remove N Broken Items" under the Broken
+// filter, and a list handed over by the Overview.
+
+private func bRow(_ id: String, label: String, kind: String = "agent", scope: String = "user", app: String = "",
+                  appName: String = "", programState: String = "missing", broken: Bool = true, change: String = "you",
+                  whyNot: String = "", state: String = "ok") -> StartupRowBody {
+    StartupRowBody(id: id, kind: kind, scope: scope, label: label, plist: "/Users/t/Library/LaunchAgents/\(label).plist",
+                   state: state, app: app, appName: appName, program: "/usr/local/bin/\(label)", programState: programState,
+                   starts: ["at load"], enabled: "on", loaded: "no", running: "no", broken: broken,
+                   brokenWhy: broken ? "its program is missing" : "", change: change, whyNot: whyNot,
+                   locks: whyNot.isEmpty ? [] : [whyNot])
+}
+
+private let bRemovable1 = bRow("b1", label: "com.example.alpha")
+private let bRemovable2 = bRow("b2", label: "com.example.beta")
+/// Broken, but its app is installed: it goes with the app, so it is not for the batch.
+private let bWithApp = bRow("b3", label: "com.example.gamma", app: "com.example.gamma.app", appName: "Gamma")
+private let bHelper = bRow("b4", label: "com.example.helper", kind: "login-helper", programState: "unknown", change: "nobody")
+private let bApple = bRow("b5", label: "com.apple.broken", whyNot: "apple")
+private let bDaemon = bRow("b6", label: "com.example.daemon", kind: "daemon", scope: "system", change: "administrator")
+private let bFine = bRow("b7", label: "com.example.fine", programState: "present", broken: false)
+private let bShared = bRow("b8", label: "com.example.shared", scope: "all-users")
+private let bRows = [bRemovable1, bRemovable2, bWithApp, bHelper, bApple, bDaemon, bFine, bShared]
+
+private func bList(_ rows: [StartupRowBody] = bRows) -> Step {
+    .event(.startup(StartupEvent(requestID: "x", snapshot: "snap1", taken: "2026-11-15T10:00:00Z", rows: rows)))
+}
+
+private func bDone(_ label: String, state: String = "done", reason: String = "") -> [Step] {
+    [.event(.startupDone(StartupDoneEvent(requestID: "x", action: "remove", state: state, reason: reason, label: label, kind: "agent",
+                                          scope: "user", trashedTo: state == "done" ? "/Users/t/.Trash/\(label).plist" : "")))]
+}
+
+@MainActor
+private func bShown(_ e: ScriptedEngine, clock: Clock = Clock(), filter: StartupText.Filter = .broken) async -> StartupModel {
+    e.script("startup", [bList()])
+    let m = StartupModel(client: e, now: { clock.date })
+    await m.screenAppeared()
+    m.filter = filter
+    return m
+}
+
+private func bChanges(_ e: ScriptedEngine) -> [EngineRequest] {
+    e.requests.filter { if case .startupChange = $0 { true } else { false } }
+}
+
+private func bReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .startup }.count }
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct StartupBatchTests {
+    @Test func theButtonCountsOnlyTheRemovableBrokenRowsOfTheBrokenFilter() async {
+        let e = ScriptedEngine()
+        let m = await bShown(e, filter: .all)
+        // Under any other filter there is no batch.
+        #expect(m.removableBrokenRows.isEmpty && m.batchButtonTitle == nil)
+        m.filter = .broken
+        // A row with an app installed, a login helper, a locked row, a daemon, a row that is not broken and a
+        // row for all users are listed on screen and never part of the batch.
+        #expect(Set(m.removableBrokenRows.map(\.id)) == ["b1", "b2"])
+        #expect(m.batchButtonTitle == "Remove 2 Broken Items")
+        m.search = "alpha"
+        #expect(m.removableBrokenRows.map(\.id) == ["b1"] && m.batchButtonTitle == "Remove 1 Broken Item")
+        m.search = "daemon"
+        #expect(m.removableBrokenRows.isEmpty && m.batchButtonTitle == nil)
+        m.askRemoveBroken()
+        #expect(m.batchPending == nil)
+    }
+
+    @Test func oneConfirmationListsEachRowByNameAndProgramAndSendsNothing() async {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        m.askRemoveBroken()
+        let b = m.batchPending
+        #expect(b?.rows.count == 2 && b?.title == "Remove 2 broken startup items?" && b?.button == "Remove 2 Broken Items")
+        let lines = b?.lines ?? []
+        #expect(lines.contains("com.example.alpha: /usr/local/bin/com.example.alpha"))
+        #expect(lines.contains("com.example.beta: /usr/local/bin/com.example.beta"))
+        #expect(!lines.joined().contains("gamma") && !lines.joined().contains("apple"))
+        #expect(lines.contains { $0.contains("Put Back in Finder") && $0.contains("checked again") })
+        // Nothing is asked of the engine before the yes, and the yes is armed a moment later.
+        #expect(bChanges(e).isEmpty && !m.canConfirmBatch && !m.canAsk)
+        await m.confirmRemoveBroken()
+        #expect(bChanges(e).isEmpty && m.batchPending != nil)
+        // Leaving the screen closes it.
+        m.screenLeft()
+        #expect(m.batchPending == nil && bChanges(e).isEmpty)
+    }
+
+    @Test func confirmingSendsOneRemovePerRowAndNothingForTheOthers() async throws {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        e.scriptEach("startup_change", [bDone("com.example.alpha"), bDone("com.example.beta")])
+        m.askRemoveBroken()
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmRemoveBroken()
+        let sent = bChanges(e)
+        #expect(sent == [.startupChange(snapshot: "snap1", row: "b1", action: .remove, dryRun: false),
+                         .startupChange(snapshot: "snap1", row: "b2", action: .remove, dryRun: false)])
+        #expect(m.batchOutcomes.map(\.state) == ["done", "done"] && m.batchOutcomes.map(\.rowID) == ["b1", "b2"])
+        #expect(m.batchOutcomes[0].text == "com.example.alpha was moved to your Trash.")
+        // The list is read again at the end, and the screen is free.
+        #expect(bReads(e) == 2 && m.activity == .idle && m.batchPending == nil && m.notice == nil)
+        // No request names a path or a label.
+        for r in sent {
+            let line = String(decoding: try r.encoded(id: "1"), as: UTF8.self)
+            #expect(!line.contains("/Users"))
+        }
+    }
+
+    @Test func aRowThatChangedIsReportedAndTheNextRowStillRuns() async {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        e.scriptEach("startup_change", [bDone("com.example.alpha", state: "refused", reason: "changed"), bDone("com.example.beta")])
+        m.askRemoveBroken()
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmRemoveBroken()
+        #expect(bChanges(e).count == 2)
+        #expect(m.batchOutcomes.map(\.state) == ["refused", "done"])
+        #expect(m.batchOutcomes[0].text.hasPrefix("com.example.alpha was not changed."))
+        #expect(m.notice == "1 item was not as it was listed and was left alone. The list below is read again.")
+    }
+
+    @Test func stoppingStopsBeforeTheNextRowAndTheRowInFlightFinishes() async {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        e.scriptEach("startup_change", [bDone("com.example.alpha"), bDone("com.example.beta")])
+        e.gateStartupChange()
+        m.askRemoveBroken()
+        clock.advance(1)
+        m.refreshArming()
+        let t = Task { await m.confirmRemoveBroken() }
+        await waitUntil { if case .removingBroken(0, 2, _) = m.activity { true } else { false } }
+        m.stopBatch()
+        e.releaseStartupChange()
+        await finish(t)
+        #expect(bChanges(e).count == 1)
+        #expect(m.batchOutcomes.map(\.state) == ["done", "not-run"])
+        #expect(m.batchOutcomes[1].text == "com.example.beta was not reached: the batch was stopped before it.")
+        #expect(m.activity == .idle && bReads(e) == 2)
+    }
+
+    @Test func aListThatIsOutOfDateEndsTheBatchAtOnce() async {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        e.scriptEach("startup_change", [[.event(.error(ErrorEvent(requestID: "x", code: "unknown-snapshot", message: "old")))]])
+        m.askRemoveBroken()
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmRemoveBroken()
+        #expect(bChanges(e).count == 1)
+        #expect(m.batchOutcomes.map(\.state) == ["refused", "not-run"])
+        #expect(m.notice == StartupText.outOfDateRead)
+    }
+
+    @Test func theEngineExitingMidBatchSendsNoMoreRows() async {
+        let clock = Clock()
+        let e = ScriptedEngine()
+        let m = await bShown(e, clock: clock)
+        e.scriptEach("startup_change", [[.hold]])
+        m.askRemoveBroken()
+        clock.advance(1)
+        m.refreshArming()
+        let t = Task { await m.confirmRemoveBroken() }
+        await waitUntil { if case .removingBroken = m.activity { true } else { false } }
+        e.exitEngine(EngineExit(status: 2))
+        m.engineDidExit(EngineExit(status: 2))
+        await finish(t)
+        #expect(bChanges(e).count == 1)
+        #expect(m.batchOutcomes.map(\.state) == ["failed", "not-run"])
+        #expect(m.engineGone != nil)
+    }
+
+    @Test func aListFromTheOverviewIsShownWithNoReadAndOnlyOnce() async {
+        let e = ScriptedEngine()
+        let m = StartupModel(client: e, now: { Date(timeIntervalSince1970: 1_000_000) })
+        let list = OverviewStartupList(snapshot: "ov-snap", taken: "2026-11-15T10:00:00Z", rows: bRows)
+        #expect(m.adopt(snapshot: list, at: Date(timeIntervalSince1970: 1_000_000), openOnBroken: true))
+        #expect(m.snapshot?.id == "ov-snap" && m.filter == .broken && m.total == 8 && m.fromOverviewAt != nil)
+        await m.screenAppeared()
+        #expect(e.requests.isEmpty)
+        #expect(Set(m.removableBrokenRows.map(\.id)) == ["b1", "b2"])
+        // Without the option it opens on All.
+        #expect(m.adopt(snapshot: list, at: Date(), openOnBroken: false) && m.filter == .all)
+        // A confirmation that waits keeps the list it is about: a hand-over is refused.
+        m.filter = .broken
+        m.askRemoveBroken()
+        #expect(!m.adopt(snapshot: OverviewStartupList(snapshot: "other"), at: Date()) && m.snapshot?.id == "ov-snap")
+    }
+}

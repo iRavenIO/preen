@@ -338,7 +338,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
             ItemBody(id: "b-\(key)", path: "/Applications/\(name).app", rule: "apps.bundle", module: "applications",
                      group: "installed-apps", risk: "review", remove: "trash", sizeOnDisk: size,
                      lastUsed: days.map(iso), appKey: key, app: "com.x.\(key)", appName: name, part: "bundle",
-                     match: "bundle", appDefault: true)
+                     match: "bundle", appDefault: true, unused: (days ?? 0) > 183)
         }
         let left = ItemBody(id: "l1", path: "/Users/t/Library/Application Support/com.gone.a", rule: "apps.leftover",
                             module: "applications", group: "leftovers", risk: "review", remove: "trash", sizeOnDisk: 40,
@@ -358,20 +358,25 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         #expect(names(.lastOpened) == ["Zeta", "alpha", "Mid", "com.gone.a"])   // unknown date last
     }
 
-    @Test func unusedMeansMoreThanSixMonthsAndAnUnknownDateIsNeverUnused() {
+    @Test func theUnusedFilterListsTheBundlesTheEngineMarkedUnused() {
         let items = two()
         let unused = AppList.entries(items: items, filter: .unused, sort: .name, now: now)
         #expect(unused.count == 1)
-        if case .app(let r) = unused[0] { #expect(r.name == "alpha") } else { Issue.record("not an app") }
+        if case .app(let r) = unused[0] { #expect(r.name == "alpha" && r.unused) } else { Issue.record("not an app") }
         let rows = AppList.apps(from: items).rows
+        // An unknown last-opened date is never marked, so it is never listed.
         let mid = rows.first { $0.name == "Mid" }!
-        #expect(mid.lastOpened == nil && !AppList.isUnused(mid, now: now))
-        // Just inside and just outside six months.
-        var inside = rows.first { $0.name == "Zeta" }!
-        inside.lastOpened = now.addingTimeInterval(-170 * 86_400)
-        #expect(!AppList.isUnused(inside, now: now))
-        inside.lastOpened = now.addingTimeInterval(-190 * 86_400)
-        #expect(AppList.isUnused(inside, now: now))
+        #expect(mid.lastOpened == nil && !mid.unused)
+        // The filter reads the engine's field, not the date: an old date the engine did not mark is not listed,
+        // and a recent date the engine did mark is.
+        var marked = items
+        let ia = marked.firstIndex { $0.appKey == "a" }!, ib = marked.firstIndex { $0.appKey == "b" }!
+        marked[ia].unused = true
+        marked[ib].unused = false
+        let names = AppList.entries(items: marked, filter: .unused, sort: .name, now: now).map { e -> String in
+            if case .app(let r) = e { r.name } else { "" }
+        }
+        #expect(names == ["Zeta"])
     }
 
     @Test func leftoversAreTheirOwnRowsUnderTheirFilter() {

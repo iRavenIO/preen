@@ -35,6 +35,26 @@ public struct StartupSectionRows: Equatable, Sendable {
     public var rows: [StartupRowBody]
 }
 
+/// The one confirmation of the batch: the broken rows it removes, by name and
+/// program, as listed when it was asked.
+public struct StartupBatch: Equatable, Sendable {
+    public var rows: [StartupRowBody]
+    public var title: String { StartupText.batchTitle(rows.count) }
+    public var button: String { StartupText.batchButton(rows.count) }
+    public var lines: [String] { StartupText.batchLines(rows) }
+}
+
+/// What one row of the batch came to.
+public struct StartupBatchOutcome: Equatable, Sendable, Identifiable {
+    public var rowID: String
+    /// done, refused, failed or not-run.
+    public var state: String
+    public var text: String
+    public var detail: String
+    public var trashedTo: String
+    public var id: String { rowID }
+}
+
 /// Logic of the Startup screen. It sends `startup` and `startup_change`
 /// requests and keeps what the engine says. It holds no rule of its own about
 /// which item may be changed: the engine's `change` and `why_not` decide, and
@@ -51,6 +71,8 @@ public final class StartupModel {
         case reading
         /// A change was sent and waits for the engine.
         case changing(name: String, action: StartupAction)
+        /// The batch "Remove N Broken Items" is going: one row after another.
+        case removingBroken(done: Int, total: Int, name: String)
     }
 
     public private(set) var snapshot: StartupSnapshot?
@@ -65,6 +87,14 @@ public final class StartupModel {
     /// Set once the engine has exited: nothing more is asked.
     public private(set) var engineGone: String?
     public private(set) var visible = false
+    /// The confirmation of the batch, while it waits for the person.
+    public private(set) var batchPending: StartupBatch?
+    /// What each row of the last batch came to, in the order they were sent.
+    public private(set) var batchOutcomes: [StartupBatchOutcome] = []
+    /// When the list on screen is the Overview's, the time it was taken from.
+    public private(set) var fromOverviewAt: Date?
+    @ObservationIgnored private var skipNextRead = false
+    @ObservationIgnored private var batchStopRequested = false
 
     public var filter: StartupText.Filter = .all
     public var search = ""
@@ -86,7 +116,24 @@ public final class StartupModel {
     /// The screen came into view: read the list.
     public func screenAppeared() async {
         visible = true
+        // A list handed over by the Overview is shown as it is, once, with no new read.
+        if skipNextRead { skipNextRead = false; return }
         await load()
+    }
+
+    /// Shows the startup list the Overview took, with no new read. The screen
+    /// opens on the Broken filter when `openOnBroken` is set. Refused while a
+    /// change, a read or a confirmation is going on.
+    @discardableResult
+    public func adopt(snapshot list: OverviewStartupList, at: Date, openOnBroken: Bool = false) -> Bool {
+        guard activity == .idle, pending == nil, batchPending == nil, engineGone == nil else { return false }
+        snapshot = StartupSnapshot(id: list.snapshot, taken: list.taken, rows: list.rows, notes: list.notes)
+        readFailure = nil
+        outcome = nil; notice = nil; batchOutcomes = []
+        filter = openOnBroken ? .broken : .all
+        fromOverviewAt = at
+        skipNextRead = true
+        return true
     }
 
     /// The screen was left. A confirmation does not wait for the person to
@@ -94,6 +141,7 @@ public final class StartupModel {
     public func screenLeft() {
         visible = false
         cancelPending()
+        cancelBatch()
     }
 
     public var busy: Bool { activity != .idle }
@@ -118,8 +166,9 @@ public final class StartupModel {
                     readFailure = nil
                     // A confirmation is about the list on screen: it stays
                     // as it is until it is closed, and a new snapshot waits.
-                    if pending == nil {
+                    if pending == nil && batchPending == nil {
                         snapshot = StartupSnapshot(id: s.snapshot, taken: s.taken, rows: s.rows, notes: s.notes)
+                        fromOverviewAt = nil
                     }
                 case .error(let e):
                     answered = true
@@ -150,6 +199,7 @@ public final class StartupModel {
     public func engineDidExit(_ e: EngineExit) {
         engineGone = "Preen's engine has stopped, so nothing more can be read or asked."
         pending = nil
+        batchPending = nil
         shownAt = nil
     }
 
@@ -213,7 +263,7 @@ public final class StartupModel {
 
     /// True when a change may be asked for this row now: the controls are
     /// offered and nothing else is going on.
-    public var canAsk: Bool { activity == .idle && pending == nil && engineGone == nil }
+    public var canAsk: Bool { activity == .idle && pending == nil && batchPending == nil && engineGone == nil }
 
     /// Opens the confirmation for one action on one row of the list on
     /// screen. Nothing is sent. An action the row's controls do not offer is
@@ -315,5 +365,143 @@ public final class StartupModel {
     public func dismissMessages() {
         outcome = nil
         notice = nil
+        batchOutcomes = []
+    }
+
+    // MARK: Removing every broken item
+
+    /// True for a row the batch may remove: a broken launch agent in your own
+    /// folder that you can change, with no lock, whose app is gone or that has
+    /// none. This is the Overview's rule (design section 19); the engine
+    /// checks each row again when it is asked.
+    public static func isBatchRemovable(_ r: StartupRowBody) -> Bool {
+        guard passes(r, filter: .broken), r.state == "ok", r.app.isEmpty, r.apps.isEmpty else { return false }
+        return offers(StartupText.control(r), .remove)
+    }
+
+    /// The rows the batch would remove: the removable broken rows on screen
+    /// under the Broken filter and the search. Empty under any other filter.
+    public var removableBrokenRows: [StartupRowBody] {
+        guard filter == .broken else { return [] }
+        return sections.flatMap(\.rows).filter(Self.isBatchRemovable)
+    }
+
+    /// The label of the batch button, or nil when there is nothing to remove.
+    public var batchButtonTitle: String? {
+        let n = removableBrokenRows.count
+        return n == 0 ? nil : StartupText.batchButton(n)
+    }
+
+    /// Opens the one confirmation of the batch. Nothing is sent.
+    public func askRemoveBroken() {
+        guard canAsk else { return }
+        let rows = removableBrokenRows
+        guard !rows.isEmpty else { return }
+        notice = nil; outcome = nil; batchOutcomes = []
+        batchPending = StartupBatch(rows: rows)
+        shownAt = now()
+    }
+
+    /// Closes the confirmation of the batch. Nothing is sent.
+    public func cancelBatch() {
+        guard batchPending != nil else { return }
+        batchPending = nil
+        shownAt = nil
+    }
+
+    /// True once the batch confirmation has been on screen for `ModuleModel.armAfter`.
+    public var canConfirmBatch: Bool {
+        _ = armingTick
+        guard batchPending != nil, let t = shownAt, activity == .idle, engineGone == nil else { return false }
+        return now().timeIntervalSince(t) >= ModuleModel.armAfter
+    }
+
+    /// Asks the batch to stop before its next row. The row being changed is
+    /// not interrupted; the rows after it are not sent.
+    public func stopBatch() { if case .removingBroken = activity { batchStopRequested = true } }
+
+    /// Sends one `startup_change` with action remove for each row the
+    /// confirmation listed, one after another, naming the snapshot on screen
+    /// and the row, with `dry_run` false. A row that is not in the list on
+    /// screen, or has changed since, is not sent. The list is read again at the end.
+    public func confirmRemoveBroken() async {
+        guard let batch = batchPending, canConfirmBatch, let snap = snapshot else { return }
+        batchPending = nil
+        shownAt = nil
+        notice = nil
+        outcome = nil
+        batchOutcomes = []
+        batchStopRequested = false
+        let total = batch.rows.count
+        var staleList = false
+        var outcomes: [StartupBatchOutcome] = []
+        var changedRows = 0
+        for (i, row) in batch.rows.enumerated() {
+            let name = StartupText.name(row)
+            if batchStopRequested || engineGone != nil || staleList {
+                let why = staleList ? "the list turned out to be out of date" : "the batch was stopped before it"
+                outcomes.append(StartupBatchOutcome(rowID: row.id, state: "not-run",
+                    text: "\(name) was not reached: \(why).", detail: "", trashedTo: ""))
+                continue
+            }
+            // Only a row of the list on screen, as it was confirmed, is sent.
+            guard let current = snap.rows.first(where: { $0.id == row.id }), current == row, Self.isBatchRemovable(current) else {
+                outcomes.append(StartupBatchOutcome(rowID: row.id, state: "not-run",
+                    text: "\(name) was not sent: it is not as it was listed.", detail: "", trashedTo: ""))
+                continue
+            }
+            activity = .removingBroken(done: i, total: total, name: name)
+            let (o, stale) = await removeOne(snapshot: snap.id, row: current, name: name)
+            outcomes.append(o)
+            batchOutcomes = outcomes
+            if stale { staleList = true }
+            if o.state == "refused" && !stale { changedRows += 1 }
+        }
+        batchOutcomes = outcomes
+        activity = .reading
+        await read()
+        if staleList {
+            notice = readFailure == nil ? StartupText.outOfDateRead : StartupText.outOfDate
+        } else if changedRows > 0 {
+            notice = StartupText.batchChanged(changedRows, read: readFailure == nil)
+        }
+        activity = .idle
+    }
+
+    /// One remove of the batch. Returns what it came to and whether the whole
+    /// list turned out to be old, which ends the batch. A row that changed is
+    /// refused on its own and the batch goes on with the next one.
+    private func removeOne(snapshot: String, row: StartupRowBody, name: String) async -> (StartupBatchOutcome, Bool) {
+        func make(_ state: String, _ text: String, detail: String = "", trashedTo: String = "") -> StartupBatchOutcome {
+            StartupBatchOutcome(rowID: row.id, state: state, text: text, detail: detail, trashedTo: trashedTo)
+        }
+        do {
+            let call = try await client.startupChange(snapshot: snapshot, row: row.id, action: .remove, dryRun: false)
+            var result: StartupBatchOutcome?
+            var stale = false
+            for try await ev in call.events {
+                switch ev {
+                case .startupDone(let d):
+                    result = make(d.state, StartupText.outcome(d, name: name),
+                                  detail: StartupText.capitalised(StartupText.visible(d.detail)), trashedTo: d.trashedTo)
+                case .error(let e):
+                    switch e.code {
+                    case "unknown-snapshot":
+                        stale = true
+                        result = make("refused", "\(name) was not changed. \(StartupText.outOfDate)")
+                    case "unknown-row":
+                        result = make("refused", "\(name) was not changed. \(StartupText.reason("changed"))")
+                    case "cancelled":
+                        result = make("failed", "\(name) was not changed: the request was cancelled.")
+                    default:
+                        result = make("failed", "\(name): \(StartupText.changeFailed(code: e.code, message: e.message))")
+                    }
+                default: break
+                }
+            }
+            return (result ?? make("failed", "\(name): the engine ended the request without an answer. Look at the list before trying again."), stale)
+        } catch {
+            return (make("failed", "\(name): no answer came: \(Self.describe(error)) Look at the list before trying again."), false)
+        }
     }
 }

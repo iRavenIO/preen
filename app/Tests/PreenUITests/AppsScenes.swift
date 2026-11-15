@@ -36,7 +36,8 @@ extension Recorded {
                         group: "installed-apps", title: "\(name).app", risk: risk, remove: "trash", sizeOnDisk: size,
                         nominalSize: size, lastUsed: opened.map(ago), partial: partial, blocked: blocked, blockedBy: by,
                         appKey: key, app: appID, appName: name, part: "bundle", match: "bundle",
-                        appDefault: blocked.isEmpty && !partial && risk == "review")
+                        appDefault: blocked.isEmpty && !partial && risk == "review",
+                        unused: (opened ?? 0) > 183)
     }
 
     private static func leftover(_ id: String, _ appID: String, _ kind: String, _ dir: String, mb: Double, days: Double,

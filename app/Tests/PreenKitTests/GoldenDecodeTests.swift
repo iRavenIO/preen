@@ -312,3 +312,159 @@ private func fill(_ line: String) -> String {
     }
     for code in StartupText.lockCodes { #expect(StartupText.lock(code) != code) }
 }
+
+// MARK: The Overview's recorded streams
+
+@Test func everyRecordedOverviewEventDecodes() throws {
+    let root = try #require(repoRoot(), "repo root not found")
+    let dir = root.appendingPathComponent("core/serve/testdata/overview")
+    let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".out.jsonl") }.sorted()
+    #expect(files.count == 8)
+    var types = Set<String>()
+    var total = 0
+    for f in files {
+        let text = try String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)
+        for line in text.split(separator: "\n") where !line.isEmpty {
+            let ev = try EngineEvent.decode(line: Data(ovFill(String(line)).utf8))
+            if case .unknown(let t, _) = ev { Issue.record("\(f): unknown type \(t)") }
+            // The step and the startup row result end no request; the others that end one do.
+            if case .step = ev { #expect(!ev.isTerminal) }
+            if case .startupResult = ev { #expect(!ev.isTerminal) }
+            if case .item(let i) = ev { #expect(i.item.sizeOnDisk == 4096) }
+            types.insert(String(describing: ev).prefix { $0 != "(" }.description)
+            total += 1
+        }
+    }
+    #expect(total > 200)
+    for t in ["hello", "step", "item", "scanDone", "planReady", "startupResult", "startupDone", "runDone", "result", "error", "startup"] {
+        #expect(types.contains(t), "no recorded \(t) event")
+    }
+}
+
+@Test func theOverviewScanStreamDecodesIntoSteps() throws {
+    let rec = try ovRecording("scan")
+    #expect(rec.hello?.capabilities == ["memory", "startup", "delete-permanently", "overview"])
+    let evs = rec.events["2"] ?? []
+    let steps = evs.compactMap { if case .step(let s) = $0 { s.body } else { nil } }
+    // Seven steps, each announced, started and ended, in order.
+    #expect(steps.count == 21)
+    #expect(steps.prefix(7).map(\.state) == Array(repeating: "waiting", count: 7))
+    #expect(steps.prefix(7).map(\.step) == ["cleanup", "developer", "virtual-machines", "ai-models", "applications", "memory", "startup"])
+    #expect(steps.prefix(7).map(\.index) == [1, 2, 3, 4, 5, 6, 7] && steps.allSatisfy { $0.count == 7 })
+    #expect(steps[7].state == "running" && steps[7].started == "2026-11-13T10:00:00Z" && steps[7].figures == nil)
+    let ends = steps.filter { $0.stepState?.isEnded == true }
+    #expect(ends.count == 7 && ends.allSatisfy { $0.stepState == .done && $0.figures != nil && $0.ended != nil })
+    #expect(ends[0].figures?.storage?.ready == OverviewCount(items: 3, size: 4096))
+    #expect(ends[3].figures?.storage?.look == OverviewCount(items: 1, size: 4096))
+    #expect(ends[4].figures?.apps?.installed == 1)
+    #expect(ends[5].figures?.memory == OverviewMemoryFigures(pressure: "normal", estimate: 0, apps: 0, unread: 3))
+    #expect(ends[6].figures?.startup == OverviewStartupFigures(rows: 7, on: 7, broken: 5, actionable: 4, removable: 4))
+
+    guard case .scanDone(let d) = try #require(evs.last) else { Issue.record("no scan_done"); return }
+    let ov = try #require(d.overview)
+    #expect(d.state == "finished" && d.session == ovSession && ov.steps.count == 7 && ov.steps.allSatisfy { $0.state == "done" })
+    #expect(ov.summary.rules == OverviewRules())
+    #expect(ov.summary.storage.ready.items == 4 && ov.summary.storage.ready.modules.map(\.module) == ["cleanup", "developer"])
+    #expect(ov.summary.storage.look.groups.first == OverviewLookGroup(group: "hugging-face", module: "ai-models", risk: "never-auto",
+                                                                     remove: "trash", toTrash: true, items: 1, size: 4096))
+    #expect(ov.summary.storage.modules.count == 4 && ov.summary.storage.noAccess.isEmpty)
+    #expect(ov.summary.memory.unread == 3 && ov.summary.memory.pressure == "normal" && ov.summary.memory.installed == 17_179_869_184)
+    let st = ov.summary.startup
+    #expect(st.brokenCount == 5 && st.removableCount == 4 && st.cannotCount == 1 && st.needsAdminCount == 0 && st.snapshot == ovSnapshot)
+    #expect(st.broken.map(\.row) == ["r2", "r4", "r5", "r6", "r7"])
+    #expect(st.broken.map(\.rowOutcome) == [.cannotRemove, .removable, .removable, .removable, .removable])
+    #expect(st.broken[0].cannotWhy == "Preen leaves it alone: it belongs to macOS or an Apple app" && !st.broken[0].ticked)
+    #expect(st.broken[1].ticked && st.broken[1].snapshot == ovSnapshot && st.broken[1].program == "/usr/local/bin/missing1")
+    #expect(st.broken[1].name == "com.example.gone1")
+    // The startup list is the one the Startup screen's `startup` event carries.
+    #expect(ov.startup?.snapshot == ovSnapshot && ov.startup?.rows.count == 7 && ov.startup?.notes.appleJobsKnown == true)
+    #expect(ov.startup?.rows.first { $0.id == "r2" }?.whyNot == "apple")
+    #expect(d.free == FreeBody(raw: 1000, withPurgeable: 2000))
+}
+
+@Test func theItemEventCarriesTheUnusedMark() throws {
+    let rec = try ovRecording("with-rows")
+    let items = (rec.events["2"] ?? []).compactMap { if case .item(let i) = $0 { i.item } else { nil } }
+    #expect(items.count == 6)
+    #expect(items.filter(\.unused).map(\.id) == [ovItem(5)])
+    let old = #"{"type":"item","request_id":"2","item":{"id":"a","remove":"trash"}}"#
+    guard case .item(let o) = try EngineEvent.decode(line: Data(old.utf8)) else { Issue.record("not item"); return }
+    #expect(!o.item.unused)
+}
+
+@Test func thePlanAndTheRunCarryTheStartupParts() throws {
+    let rec = try ovRecording("with-rows")
+    guard case .planReady(let p) = try #require(rec.events["3"]?.first) else { Issue.record("no plan_ready"); return }
+    #expect(p.plan == ovPlanID && p.accepted == [AcceptedBody(item: ovItem(1), action: "delete")])
+    #expect(p.expiresInSeconds == 900 && p.removal == "")
+    let rows = try #require(p.startup).accepted
+    #expect(rows.map(\.row) == ["r4", "r5", "r6"] && rows.allSatisfy { $0.snapshot == ovSnapshot })
+    #expect(rows[0] == PlanStartupRow(snapshot: ovSnapshot, row: "r4", label: "com.example.gone1", name: "com.example.gone1",
+                                      program: "/usr/local/bin/missing1"))
+    #expect(p.startup?.rejected.isEmpty == true)
+    let run = rec.events["4"] ?? []
+    let results = run.compactMap { if case .startupResult(let r) = $0 { r } else { nil } }
+    #expect(results.map(\.state) == ["done", "done", "done"] && results.allSatisfy { !$0.dryRun && $0.trashedTo.hasSuffix(".plist") })
+    guard case .runDone(let d) = try #require(run.last) else { Issue.record("no run_done"); return }
+    #expect(d.startup == StartupTotals(removed: 3) && d.error == nil && d.summary.deleted == 1)
+    // A plan that left rows out says why, with the engine's three reasons.
+    let refused = try ovRecording("refused")
+    guard case .planReady(let q) = try #require(refused.events["3"]?.first) else { Issue.record("no plan_ready"); return }
+    #expect(Set(q.startup?.rejected.map(\.reason) ?? []) == ["not-broken", "not-removable", "unknown-row"])
+    #expect(q.rejected.map(\.reason) == ["not-in-scope", "needs-confirmation"])
+    // A dry run reports `would` and never `done`, and counts would_remove.
+    let dry = (refused.events["4"] ?? []).compactMap { if case .startupResult(let r) = $0 { r } else { nil } }
+    #expect(dry.map(\.state) == ["would", "would"] && dry.allSatisfy(\.dryRun) && dry[0].would.count == 2)
+    guard case .runDone(let dd) = try #require(refused.events["4"]?.last) else { Issue.record("no run_done"); return }
+    #expect(dd.startup == StartupTotals(wouldRemove: 2) && dd.summary.dryRun)
+    // A row that changed is refused with its reason, and the next row still ran.
+    let changed = try ovRecording("changed")
+    let ch = (changed.events["5"] ?? []).compactMap { if case .startupResult(let r) = $0 { r } else { nil } }
+    #expect(ch.map(\.state) == ["refused", "done"] && ch[0].reason == "changed")
+}
+
+@Test func everyStepStateAndStartupResultStateDecodes() throws {
+    for st in OverviewStepState.allCases {
+        let line = #"{"type":"step","request_id":"2","step":"memory","title":"Memory","index":6,"count":7,"state":"\#(st.rawValue)"}"#
+        guard case .step(let e) = try EngineEvent.decode(line: Data(line.utf8)) else { Issue.record("not step"); return }
+        #expect(e.body.stepState == st && e.body.started == nil && e.body.ended == nil && e.body.figures == nil)
+    }
+    let failed = #"{"type":"step","request_id":"2","step":"developer","title":"Developer","index":2,"count":7,"state":"failed","started":"2026-11-15T10:00:00Z","error":{"code":"step-failed","message":"boom"}}"#
+    guard case .step(let f) = try EngineEvent.decode(line: Data(failed.utf8)) else { Issue.record("not step"); return }
+    #expect(f.body.error == ErrorBody(code: "step-failed", message: "boom"))
+    #expect(StepBody(step: "x", state: "never-heard-of").stepState == nil)
+    for state in ["done", "would", "refused", "failed", "not-run"] {
+        let line = #"{"type":"startup_result","request_id":"4","snapshot":"s","row":"r1","label":"l","state":"\#(state)","reason":"cancelled","dry_run":false}"#
+        guard case .startupResult(let r) = try EngineEvent.decode(line: Data(line.utf8)) else { Issue.record("not startup_result"); return }
+        #expect(r.state == state && r.reason == "cancelled" && r.row == "r1")
+    }
+}
+
+@Test func theProgressEventCarriesTheRunningStepsOwnCounts() throws {
+    let line = #"{"type":"progress","request_id":"2","items":12,"bytes":900,"step":"developer","step_items":5,"step_bytes":400}"#
+    guard case .progress(let p) = try EngineEvent.decode(line: Data(line.utf8)) else { Issue.record("not progress"); return }
+    #expect(p.step == "developer" && p.stepItems == 5 && p.stepBytes == 400 && p.items == 12)
+    let plain = #"{"type":"progress","request_id":"2","items":1,"bytes":2,"stage":"matching"}"#
+    guard case .progress(let q) = try EngineEvent.decode(line: Data(plain.utf8)) else { Issue.record("not progress"); return }
+    #expect(q.step == "" && q.stepItems == nil && q.stepBytes == nil && q.stage == "matching")
+}
+
+@Test func aRunDoneWithAnErrorAfterRowsRanDecodesWithItsTotals() throws {
+    let line = #"{"type":"run_done","request_id":"4","summary":{"deleted":0,"dry_run":false},"error":{"code":"run-failed","message":"the operations log could not be written"},"startup":{"removed":2,"would_remove":0,"refused":0,"failed":0,"not_run":1}}"#
+    guard case .runDone(let d) = try EngineEvent.decode(line: Data(line.utf8)) else { Issue.record("not run_done"); return }
+    #expect(d.error?.code == "run-failed" && d.startup == StartupTotals(removed: 2, notRun: 1))
+    // The older shapes still decode: no overview, no startup part.
+    let scan = #"{"type":"scan_done","request_id":"2","session":"s","state":"finished"}"#
+    guard case .scanDone(let s) = try EngineEvent.decode(line: Data(scan.utf8)) else { Issue.record("not scan_done"); return }
+    #expect(s.overview == nil)
+    let plan = #"{"type":"plan_ready","request_id":"3","plan":"p","accepted":[],"rejected":[]}"#
+    guard case .planReady(let p) = try EngineEvent.decode(line: Data(plan.utf8)) else { Issue.record("not plan_ready"); return }
+    #expect(p.startup == nil && p.expiresInSeconds == nil)
+}
+
+@Test func theBlockedFiguresOfALaterEngineDecode() throws {
+    let line = #"{"type":"scan_done","request_id":"2","session":"s","state":"finished","overview":{"steps":[],"summary":{"storage":{"blocked":{"items":3,"size":30,"by":[{"name":"Safari","items":1,"size":10}],"background":{"items":2,"size":20},"empty_owners":1,"unknown_items":0,"unknown_size":0},"future":1}}}}"#
+    guard case .scanDone(let d) = try EngineEvent.decode(line: Data(line.utf8)) else { Issue.record("not scan_done"); return }
+    let b = try #require(d.overview?.summary.storage.blocked)
+    #expect(b.items == 3 && b.by.map(\.name) == ["Safari"] && b.background == OverviewCount(items: 2, size: 20) && b.emptyOwners == 1)
+}

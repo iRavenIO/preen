@@ -194,6 +194,21 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     }
     func recentLog() async -> [String] { log }
     func stop() async {}
+
+    // The Overview requests. They are recorded like the others; a skip of one
+    // step only records itself and ends nothing.
+    func scanOverview(skip: [String]) async throws -> EngineCall { try open(.overviewScan(skip: skip)) }
+    func planOverview(session: String, items: [String], confirmed: [String: Bool],
+                      startup: OverviewStartupRequest?) async throws -> EngineCall {
+        try open(.overviewPlan(session: session, items: items, confirmed: confirmed, startup: startup))
+    }
+    func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall {
+        try open(.overviewExecute(plan: plan, dryRun: dryRun, startupCount: startupCount))
+    }
+    func cancel(_ requestID: String, step: String) async throws {
+        if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
+        lock.withLock { _requests.append(.cancelStep(target: requestID, step: step)) }
+    }
 }
 
 // MARK: Event builders

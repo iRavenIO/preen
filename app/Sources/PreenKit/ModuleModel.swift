@@ -39,7 +39,7 @@ public final class ModuleModel {
     /// True for the applications module, which lists apps and not paths.
     public var isApplications: Bool { id == "applications" }
 
-    public private(set) var state: State = .start
+    public internal(set) var state: State = .start
     /// True only in developer mode, where it starts on. With developer mode
     /// off it is false and cannot be changed: a clean is real. It changes only
     /// on the start, results and review screens; anywhere else a new value is
@@ -60,11 +60,21 @@ public final class ModuleModel {
     /// Set when the engine stopped while the Done screen was shown.
     public private(set) var notice: String?
 
-    public private(set) var items: [ItemBody] = []
-    public internal(set) var selected: Set<String> = []
-    public private(set) var notes: [NoteBody] = []
-    public private(set) var free = FreeBody()
-    public private(set) var scanFinishedAt: Date?
+    public internal(set) var items: [ItemBody] = []
+    /// The ticked item ids. In the mode of a module opened from the Overview, a
+    /// storage module reads and writes the Overview's one selection.
+    public internal(set) var selected: Set<String> {
+        get { adoption?.selection?.selected ?? ownSelected }
+        set {
+            if let shared = adoption?.selection { shared.selected = newValue } else { ownSelected = newValue }
+        }
+    }
+    var ownSelected: Set<String> = []
+    /// Set while the module shows the Overview's scan (see `adopt`). Nil otherwise.
+    public internal(set) var adoption: OverviewAdoption?
+    public internal(set) var notes: [NoteBody] = []
+    public internal(set) var free = FreeBody()
+    public internal(set) var scanFinishedAt: Date?
     /// True when a scan has shown no event for a while, for example because
     /// macOS is asking the person about a folder. Driven by `refreshStall()`.
     public private(set) var scanLooksStalled = false
@@ -103,10 +113,10 @@ public final class ModuleModel {
 
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored let now: @Sendable () -> Date
-    @ObservationIgnored private var session = ""
+    @ObservationIgnored var session = ""
     @ObservationIgnored private var lastEventAt: Date?
-    @ObservationIgnored private var scanGroups: [GroupBody] = []
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored var scanGroups: [GroupBody] = []
+    @ObservationIgnored var generation = 0
     @ObservationIgnored private var currentCallID: String?
     @ObservationIgnored private var cancelRequested = false
     /// True once execute was sent for the current run.
@@ -236,7 +246,10 @@ public final class ModuleModel {
 
     // MARK: Selection
 
-    public func canSelect(_ item: ItemBody) -> Bool {
+    public func canSelect(_ item: ItemBody) -> Bool { Self.canSelect(item) }
+
+    /// The rule of the tick, which the Overview uses too.
+    nonisolated public static func canSelect(_ item: ItemBody) -> Bool {
         // A partial command item is allowed: partial there means its size may
         // be incomplete, and the tool removes the whole thing.
         (!item.partial || item.isCommandItem) && item.blocked.isEmpty && !item.toolRefuses && !item.commandUnknown
@@ -373,12 +386,13 @@ public final class ModuleModel {
         }
         guard cleanPrompt == nil else { return }
         generation += 1
+        adoption = nil
         reset()
         state = .start
     }
 
-    private func reset() {
-        items = []; selected = []; notes = []; free = FreeBody(); scanFinishedAt = nil
+    func reset() {
+        items = []; ownSelected = []; notes = []; free = FreeBody(); scanFinishedAt = nil
         pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
         cleanPrompt = nil; cleanPromptShownAt = nil; removal = .trash
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
@@ -415,6 +429,7 @@ public final class ModuleModel {
         }
         generation += 1
         let g = generation
+        adoption = nil
         reset()
         state = .scanning(items: 0, bytes: 0)
         noteScanEvent()
@@ -525,6 +540,8 @@ public final class ModuleModel {
         case .results, .review: break
         default: return
         }
+        // In the mode of a storage module opened from the Overview, the main button of the Overview cleans.
+        guard hasCleanAction else { return }
         guard pendingConfirmations.isEmpty, cleanPrompt == nil, !selected.isEmpty else { return }
         if isScanExpired { state = .needsNewScan; return }
         runDry = dryRun
@@ -822,6 +839,7 @@ public final class ModuleModel {
                     // A real run ends the choice: the next one starts at the Trash.
                     if !dry { removal = .trash }
                     state = .done(report)
+                    adoption?.onRunResults?(runOutcomes, dry)
                     return
                 case .error(let e):
                     // The engine answers execute with error only when nothing
@@ -1055,6 +1073,7 @@ public final class ModuleModel {
         // A dry run that never finished says nothing per app.
         interruptedApps = dryRun ? [] : (pending.map { appOutcomes($0, results: done) } ?? [])
         state = .interrupted(message: text, logTail: [], outcomes: done, dryRun: dryRun)
+        adoption?.onRunResults?(done, dryRun)
         if let runID { try? await client.cancel(runID) }
         let tail = Array((await client.recentLog()).suffix(20))
         // The state is set before any wait, so a late event cannot slip in;
