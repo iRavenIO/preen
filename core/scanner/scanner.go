@@ -37,6 +37,10 @@ type OwnerCheck struct {
 	Running func(owners []string) (running bool, who string, err error)
 	// Name gives the name to show for a running owner. It may be nil.
 	Name func(owner string) string
+	// Background says whether a running owner is a background process of
+	// macOS and not an app a person quits. It may be nil; then every owner is
+	// taken for an app. It is for display only.
+	Background func(owner string) bool
 }
 
 // Scanner scans a catalogue. Now defaults to time.Now.
@@ -338,6 +342,9 @@ func (r *run) markBlocked(it *Item) {
 			if n := r.owners.Name(who); n != "" {
 				it.BlockedBy = n
 			}
+		}
+		if r.owners.Background != nil {
+			it.BlockedBackground = r.owners.Background(who)
 		}
 	}
 }

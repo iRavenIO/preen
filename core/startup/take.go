@@ -118,6 +118,9 @@ func takeWith(ctx context.Context, uid uint32, self selfInfo, ix appView, protec
 	if records.Note != "" {
 		addLine(records.Note)
 	}
+	if n := versionsWithoutHelper(records, helpers); n > 0 {
+		addLine(fmt.Sprintf("%d version entries of launchd's list of login helpers name no helper, so they are not shown.", n))
+	}
 	notes.LoginRecordsUnread = records.Unread
 	notes.AppleJobs, notes.AppleJobsKnown = countAppleJobs()
 	if !notes.AppleJobsKnown {

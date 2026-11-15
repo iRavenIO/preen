@@ -392,6 +392,11 @@
         "items": 0,
         "size": 0,
         "by": [],
+        "background": {
+          "items": 0,
+          "size": 0
+        },
+        "empty_owners": 0,
         "unknown_items": 0,
         "unknown_size": 0
       },

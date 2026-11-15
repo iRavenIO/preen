@@ -284,7 +284,7 @@ func TestOverviewSummaryWording(t *testing.T) {
 		{Group: "trash", Module: "cleanup", Risk: "review", Remove: "delete", Items: 1, Size: 1_000_000},
 		{Group: "docker", Module: "virtual-machines", Risk: "never-auto", Remove: "trash", ToTrash: true, Items: 1, Size: 8_000_000},
 	}}
-	s.Storage.Blocked = overview.Blocked{Items: 1, Size: 500_000, By: []overview.BlockedBy{{Name: "Firefox", Items: 1, Size: 500_000}}, UnknownItems: 1, UnknownSize: 100_000}
+	s.Storage.Blocked = overview.Blocked{Items: 1, Size: 500_000, By: []overview.BlockedBy{{Name: "Firefox", Items: 1, Size: 500_000}}, Background: overview.Count{Items: 2, Size: 22_000}, EmptyOwners: 4, UnknownItems: 1, UnknownSize: 100_000}
 	s.Storage.NoAccess = []string{"mail-downloads"}
 	s.Storage.Modules = []overview.ModuleState{{Module: "ai-models", State: scanner.StepTimedOut}}
 	s.Apps = overview.Apps{State: scanner.StepDone, UnusedCount: 12, UnusedSize: 900_000_000, NoDateCount: 2, Unused: []overview.UnusedApp{
@@ -306,6 +306,8 @@ func TestOverviewSummaryWording(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"emptying deletes for good", "to the Trash, each needs a yes", "more after you quit Firefox", "needs Full Disk Access",
+		"22.0 kB more is in use by background services of macOS and is left alone", "4 other running apps or services hold only items of 0 B",
+		"1 group could not be read because Preen has no Full Disk Access",
 		"ai-models: timed-out", "heavy", "about 4.0 GB"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the cards lack %q", want)
