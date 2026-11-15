@@ -38,6 +38,10 @@ const (
 	ReasonPreferenceShape Reason = "preference-shape"
 	ReasonPreferenceLink  Reason = "preference-link"
 	ReasonNotRegular      Reason = "not-regular"
+
+	// Reasons of CheckLaunchAgent.
+	ReasonLaunchAgentShape Reason = "launchagent-shape"
+	ReasonLaunchAgentLink  Reason = "launchagent-link"
 )
 
 // Verdict is the answer of Check. Protected names the list entry that

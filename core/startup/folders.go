@@ -158,26 +158,34 @@ func readPlists(d *fsx.Dir, plain, source string, app *apps.App) folderRead {
 			break
 		}
 		n++
-		it := plistItem{Source: source, Folder: plain, Name: e.Name, Path: plain + "/" + e.Name, App: app}
-		data, id, owner, rerr := readSmallFile(d, e.Name, maxPlist)
-		it.Identity, it.Owner = id, owner
-		switch {
-		case errors.Is(rerr, errLinkFile):
-			it.Link = true
-			it.Problem = "the plist is a link, so it is not read"
-		case rerr != nil:
-			it.Problem = "the plist cannot be read: " + rerr.Error()
-		default:
-			keys, perr := apps.ParseLaunchKeys(data, e.Name, isInterpreter)
-			if perr != nil {
-				it.Problem = "the plist cannot be parsed"
-			} else {
-				it.Keys, it.Parsed = keys, true
-			}
-		}
+		it := readPlistItem(d, plain, e.Name, source, app)
 		fr.Items = append(fr.Items, it)
 	}
 	return fr
+}
+
+// readPlistItem reads and parses the plist called name in the folder d, which
+// is shown as plain. A link, a file that cannot be read and one that cannot be
+// parsed are items with Problem set.
+func readPlistItem(d *fsx.Dir, plain, name, source string, app *apps.App) plistItem {
+	it := plistItem{Source: source, Folder: plain, Name: name, Path: plain + "/" + name, App: app}
+	data, id, owner, rerr := readSmallFile(d, name, maxPlist)
+	it.Identity, it.Owner = id, owner
+	switch {
+	case errors.Is(rerr, errLinkFile):
+		it.Link = true
+		it.Problem = "the plist is a link, so it is not read"
+	case rerr != nil:
+		it.Problem = "the plist cannot be read: " + rerr.Error()
+	default:
+		keys, perr := apps.ParseLaunchKeysFound(data, name, isInterpreter, programFound)
+		if perr != nil {
+			it.Problem = "the plist cannot be parsed"
+		} else {
+			it.Keys, it.Parsed = keys, true
+		}
+	}
+	return it
 }
 
 func hasSuffixFold(name, suffix string) bool {

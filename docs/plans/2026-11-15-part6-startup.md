@@ -62,8 +62,9 @@ Done means:
 - The `startup` record kind, asked then outcome; nothing runs when the asked line fails.
 - Dry run for every action.
 - Files: `core/startup`, `core/records`, `core/paths` (the narrow check only).
-- Proven by: `make vet`, `make test` (both tags, `-race`); a test that the executor's general path
-  check still refuses everything in `~/Library/LaunchAgents`.
+- Proven by: `make vet`, `make test` (both tags, `-race`); a test that the general path check gives
+  the same answers as before for `~/Library/LaunchAgents` (the folder itself is refused, a file
+  inside it was already allowed, as the leftovers of apps need).
 - Review: yes (it changes launchd state and moves files).
 - After S1.
 
