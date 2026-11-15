@@ -92,11 +92,13 @@ struct ReviewView: View {
             .buttonStyle(PillButtonStyle(prominent: false))
             .keyboardShortcut(.cancelAction)
             .recordFrame("review-back")
-            Button { Task { await model.clean() } } label: { Text(label) }
-                .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
-                .disabled(model.selectedCount == 0)
-                .accessibilityLabel(label)
-                .recordFrame("review-clean")
+            if model.hasCleanAction {
+                Button { Task { await model.clean() } } label: { Text(label) }
+                    .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
+                    .disabled(model.selectedCount == 0)
+                    .accessibilityLabel(label)
+                    .recordFrame("review-clean")
+            }
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
         .background(Color.black.opacity(0.12))

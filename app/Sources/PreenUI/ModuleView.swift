@@ -6,6 +6,9 @@ import PreenKit
 /// choice is made by `ModuleModel`.
 struct ModuleView: View {
     let model: ModuleModel
+    /// Set by the window when the Overview exists: the line above a screen
+    /// that shows the Overview's scan leads back to it.
+    var backToOverview: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Which screen the module is on. A change of it fades one screen into the
@@ -23,6 +26,14 @@ struct ModuleView: View {
         }
     }
 
+    /// The "From the Overview scan" line sits over the screens that show the scan, not over a run or a report.
+    private var showsFromLine: Bool {
+        switch model.state {
+        case .results, .review, .confirmPlan, .confirmPermanent: true
+        default: false
+        }
+    }
+
     private var screenTransition: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Motion.screenScale))
     }
@@ -33,6 +44,7 @@ struct ModuleView: View {
     var body: some View {
         ZStack {
             screen
+                .fromOverviewLine(model.fromOverviewLine, show: showsFromLine, back: backToOverview)
                 .id(phase)
                 .transition(screenTransition)
                 .disabled(model.currentConfirmation != nil || model.cleanPrompt != nil)
@@ -355,6 +367,30 @@ struct ConfirmationOverlay: View {
     }
 
     var body: some View {
+        QuestionCard(confirmation: confirmation, title: title, detail: detail,
+                     warning: model.choosesPermanent && !model.dryRun && confirmation.remove != "command"
+                        ? RemovalText.neverAutoStillTrash : nil,
+                     canYes: model.canAnswerYes,
+                     cancelAll: { model.cancelConfirmations() },
+                     answer: { yes in Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: yes) } },
+                     arm: { model.refreshArming() })
+    }
+}
+
+/// The card of one question, for the module screens and the Overview: the
+/// item, what a yes does, and No, Yes and Cancel All. Yes works once the
+/// question has been on screen for a moment.
+struct QuestionCard: View {
+    let confirmation: Confirmation
+    let title: String
+    let detail: String
+    var warning: String? = nil
+    let canYes: Bool
+    let cancelAll: () -> Void
+    let answer: (Bool) -> Void
+    let arm: () -> Void
+
+    var body: some View {
         let name = !confirmation.label.isEmpty ? confirmation.label
             : confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title
         DialogOverlay(width: 520) {
@@ -381,26 +417,29 @@ struct ConfirmationOverlay: View {
                 .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
                 Text(detail).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if model.choosesPermanent && !model.dryRun && confirmation.remove != "command" {
-                    Text(RemovalText.neverAutoStillTrash).font(Typo.body).foregroundStyle(Palette.warn)
+                if let warning {
+                    Text(warning).font(Typo.body).foregroundStyle(Palette.warn)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: Gap.s) {
-                    Button("Cancel all") { model.cancelConfirmations() }
+                    Button("Cancel All") { cancelAll() }
                         .buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
+                        .recordFrame("question-cancel")
                     Spacer()
-                    Button("No") { Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: false) } }
+                    Button("No") { answer(false) }
                         .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.defaultAction)
-                    Button("Yes") { Task { await model.answerConfirmation(itemID: confirmation.itemID, yes: true) } }
+                        .recordFrame("question-no")
+                    Button("Yes") { answer(true) }
                         .buttonStyle(PillButtonStyle())
-                        .disabled(!model.canAnswerYes)
+                        .disabled(!canYes)
+                        .recordFrame("question-yes")
                 }
             }
         }
         .task {
             // Yes works once the question has been on screen for a moment.
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
-            model.refreshArming()
+            arm()
         }
     }
 }

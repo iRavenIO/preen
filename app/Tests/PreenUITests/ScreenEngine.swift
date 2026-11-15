@@ -30,6 +30,19 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     var executed: [Executed] { lock.withLock { executes } }
     /// The kind of every request that reached the engine, in order.
     var requestTypes: [String] { lock.withLock { sent } }
+    private var cancelled: [String] = []
+    private var skipped: [String] = []
+    private var cancelEvents: [EngineEvent] = []
+    private var overviewPlans: [(items: [String], startup: OverviewStartupRequest?)] = []
+    private var overviewExecutes: [(dryRun: Bool, startupCount: Int?)] = []
+    /// The id of every request that was cancelled, and every step that was skipped, in order.
+    var cancels: [String] { lock.withLock { cancelled } }
+    var skippedSteps: [String] { lock.withLock { skipped } }
+    /// What the Overview's plan and execute requests asked for.
+    var overviewPlanRequests: [(items: [String], startup: OverviewStartupRequest?)] { lock.withLock { overviewPlans } }
+    var overviewExecuteRequests: [(dryRun: Bool, startupCount: Int?)] { lock.withLock { overviewExecutes } }
+    /// Events the held stream gets when it is cancelled; it ends after them.
+    func onCancel(_ events: [EngineEvent]) { lock.withLock { cancelEvents = events } }
 
     init() { (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self) }
 
@@ -68,7 +81,27 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func free() async throws -> EngineCall { open("free") }
     func startup() async throws -> EngineCall { open("startup") }
     func startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool) async throws -> EngineCall { open("startup_change") }
-    func cancel(_ requestID: String) async throws {}
+    func cancel(_ requestID: String) async throws {
+        lock.withLock {
+            cancelled.append(requestID)
+            guard let cont = held else { return }
+            for e in cancelEvents { cont.yield(e) }
+            if !cancelEvents.isEmpty { cont.finish(); held = nil }
+        }
+    }
+
+    // The Overview's requests: one script each, and a record of what they asked for.
+    func scanOverview(skip: [String]) async throws -> EngineCall { open("overview_scan") }
+    func cancel(_ requestID: String, step: String) async throws { lock.withLock { skipped.append(step) } }
+    func planOverview(session: String, items: [String], confirmed: [String: Bool],
+                      startup: OverviewStartupRequest?) async throws -> EngineCall {
+        lock.withLock { overviewPlans.append((items, startup)) }
+        return open("overview_plan")
+    }
+    func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall {
+        lock.withLock { overviewExecutes.append((dryRun, startupCount)) }
+        return open("overview_execute")
+    }
     func recentLog() async -> [String] { log }
     func stop() async {}
 }

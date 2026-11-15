@@ -283,17 +283,22 @@ struct ActionBar: View {
     var body: some View {
         HStack(spacing: Gap.m) {
             VStack(alignment: .leading, spacing: Gap.xs) {
-                DryRunSwitch(model: model)
-                RemovalChoice(model: model)
+                // Over the Overview's scan the Overview's one button cleans: no switch or choice here.
+                if model.hasCleanAction {
+                    DryRunSwitch(model: model)
+                    RemovalChoice(model: model)
+                }
                 Text(freeText).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
             Spacer()
             Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
-            Button { Task { await model.clean() } } label: { Text(label) }
-                .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
-                .disabled(model.selectedCount == 0)
-                .accessibilityLabel(label)
-                .recordFrame("main-button")
+            if model.hasCleanAction {
+                Button { Task { await model.clean() } } label: { Text(label) }
+                    .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
+                    .disabled(model.selectedCount == 0)
+                    .accessibilityLabel(label)
+                    .recordFrame("main-button")
+            }
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
         .background(Color.black.opacity(0.12))

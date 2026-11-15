@@ -89,6 +89,16 @@ enum CategorySymbol {
         "rejected": CategoryStyle(symbol: "hand.raised.fill", tint: Tint.slate),
     ]
 
+    /// The cards of the Overview's summary, by `OverviewCard.Kind`.
+    static let overviewCards: [String: CategoryStyle] = [
+        "ready": CategoryStyle(symbol: "sparkles", tint: Tint.pink),
+        "look": CategoryStyle(symbol: "eye.fill", tint: Tint.sky),
+        "apps": CategoryStyle(symbol: "square.grid.2x2.fill", tint: Tint.sky),
+        "leftovers": CategoryStyle(symbol: "tray.full.fill", tint: Tint.brown),
+        "memory": CategoryStyle(symbol: "memorychip.fill", tint: Tint.teal),
+        "startup": CategoryStyle(symbol: "power", tint: Tint.indigo),
+    ]
+
     /// The marks of the message screens.
     static let needsNewScan = CategoryStyle(symbol: "clock.arrow.circlepath", tint: Tint.violet)
     static let failed = CategoryStyle(symbol: "exclamationmark.octagon.fill", tint: Tint.red)
@@ -98,12 +108,13 @@ enum CategorySymbol {
     static func group(_ id: String) -> CategoryStyle { groups[id] ?? fallback }
     static func startup(kind: String) -> CategoryStyle { startupKinds[kind] ?? fallback }
     static func outcome(_ state: String) -> CategoryStyle { outcomes[state] ?? fallback }
+    static func overviewCard(_ kind: String) -> CategoryStyle { overviewCards[kind] ?? fallback }
 
     /// Every symbol the table uses, for the test that checks they exist.
     static var allSymbols: [String] {
         var s = Set<String>([fallback.symbol, memoryApp.symbol, memoryProcess.symbol,
                              needsNewScan.symbol, failed.symbol, interrupted.symbol])
-        for t in [modules, groups, startupKinds, outcomes] { for v in t.values { s.insert(v.symbol) } }
+        for t in [modules, groups, startupKinds, outcomes, overviewCards] { for v in t.values { s.insert(v.symbol) } }
         return s.sorted()
     }
 }
