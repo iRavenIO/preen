@@ -16,6 +16,8 @@ protected:
   - {id: com.wireguard.macos, kind: vpn}
   - {id: net.tunnelblick.tunnelblick, kind: vpn}
   - {id: com.tailscale.ipn.macos, kind: vpn}
+  - {id: io.tailscale.ipn.macos, kind: vpn}
+  - {id: io.tailscale.ipn.macsys, kind: vpn}
   - {id: com.cisco.anyconnect.gui, kind: vpn}
   - {id: com.cisco.secureclient.gui, kind: vpn}
   - {id: at.obdev.LittleSnitchConfiguration, kind: security}

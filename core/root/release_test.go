@@ -111,7 +111,9 @@ var allowedImports = map[string]bool{
 	"gitlab.com/koushamad/preen/core/catalogue": true,
 	"gitlab.com/koushamad/preen/core/memory":    true,
 	"gitlab.com/koushamad/preen/core/owner":     true,
+	"gitlab.com/koushamad/preen/core/launchd":   true,
 	"gitlab.com/koushamad/preen/core/paths":     true,
+	"gitlab.com/koushamad/preen/core/progpath":  true,
 	"gitlab.com/koushamad/preen/core/procs":     true,
 	"gitlab.com/koushamad/preen/core/records":   true,
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"gitlab.com/koushamad/preen/core/launchd"
 )
 
 // launchctlBinary is the one program the root engine ever starts, by its
@@ -15,36 +17,9 @@ const launchctlBinary = "/bin/launchctl"
 // domain.
 const systemDomain = "system/"
 
-// The label limits of a daemon that is stopped or asked about.
-const (
-	maxLabel      = 200
-	minLabelParts = 3
-)
-
 // validLabel is the check every launchctl call makes on its own, whoever
-// calls: a label is not empty, has only letters, digits, dots, hyphens and
-// underscores, has at least three dot-separated parts and at most 200 bytes.
-// An empty label would name the whole system domain.
-func validLabel(label string) error {
-	switch {
-	case label == "":
-		return errors.New("the label is empty")
-	case len(label) > maxLabel:
-		return fmt.Errorf("the label is longer than %d bytes", maxLabel)
-	case !allIDChars(label):
-		return errors.New("the label has a character that is not a letter, a digit, a dot, a hyphen or an underscore")
-	}
-	parts := strings.Split(label, ".")
-	for _, p := range parts {
-		if p == "" {
-			return errors.New("the label has an empty part")
-		}
-	}
-	if len(parts) < minLabelParts {
-		return fmt.Errorf("the label has fewer than %d parts", minLabelParts)
-	}
-	return nil
-}
+// calls. The rule lives in package launchd.
+func validLabel(label string) error { return launchd.ValidLabel(label) }
 
 // bootoutArgs is the whole argument list of the one command that stops a
 // daemon.
@@ -64,28 +39,8 @@ func printArgs(label string) ([]string, error) {
 }
 
 // parsePrintPath finds the path of the plist a service was loaded from in the
-// text of launchctl print. Only the line "path = ..." one level inside the
-// service's own block counts, so a path deeper in the text, such as one of an
-// endpoint, is never taken for it. It is not found when there is no such line,
-// or more than one.
-func parsePrintPath(text string) (string, bool) {
-	found, path := 0, ""
-	for _, line := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") || strings.HasPrefix(line, "\t ") {
-			continue
-		}
-		rest, ok := strings.CutPrefix(line, "\tpath = ")
-		if !ok {
-			continue
-		}
-		found++
-		path = strings.TrimRight(rest, "\r ")
-	}
-	if found != 1 || path == "" {
-		return "", false
-	}
-	return path, true
-}
+// text of launchctl print. The rule lives in package launchd.
+func parsePrintPath(text string) (string, bool) { return launchd.ParsePrintPath(text) }
 
 // stopOrNot says whether the daemon of a checked plist is loaded from that
 // plist. It returns loaded false when the service is not loaded, and a problem

@@ -69,6 +69,13 @@ func TestDefaultLoadsAppTables(t *testing.T) {
 	if _, ok := c.ProtectedApp("com.apple.Safari"); ok {
 		t.Error("Safari is protected")
 	}
+	// Tailscale's installed app carries io.tailscale.ipn.macos; the older id
+	// stays listed.
+	for _, id := range []string{"io.tailscale.ipn.macos", "com.tailscale.ipn.macos", "io.tailscale.ipn.macsys", "IO.Tailscale.IPN.macOS"} {
+		if k, ok := c.ProtectedApp(id); !ok || k != "vpn" {
+			t.Errorf("%s: %q %v", id, k, ok)
+		}
+	}
 }
 
 func TestHoldsNeverAutoBuiltIn(t *testing.T) {
