@@ -511,6 +511,7 @@ func (b *builder) readFlags(app *App, contents *fsx.Dir) {
 func (b *builder) walkBundle(app *App, bd *fsx.Dir) {
 	w := &nestedWalk{b: b, app: app, seen: map[string]bool{strings.ToLower(app.BundleID): true}}
 	w.walk(bd, "", 0)
+	w.carried(bd)
 	app.Walked, app.Deepest = w.folders, w.deepest
 	if w.deep > 0 {
 		// One reason for the app, not one for each folder.
@@ -611,5 +612,160 @@ func (w *nestedWalk) walk(d *fsx.Dir, rel string, depth int) {
 		}
 		w.walk(sub, relN, depth+1)
 		sub.Close()
+	}
+}
+
+// maxCarriedID is the longest id taken from a helper or daemon entry.
+const maxCarriedID = 255
+
+// idShaped says whether s has the shape of an id: 1 to 255 ASCII letters,
+// digits, dots, hyphens and underscores.
+func idShaped(s string) bool {
+	if s == "" || len(s) > maxCarriedID {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case c == '.', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// take adds an id the bundle carries, if it has the shape of an id and is not
+// the app's own id or one already found.
+func (w *nestedWalk) take(id string) {
+	id = strings.TrimSpace(id)
+	if !idShaped(id) || w.seen[strings.ToLower(id)] {
+		return
+	}
+	w.seen[strings.ToLower(id)] = true
+	w.app.NestedIDs = append(w.app.NestedIDs, id)
+}
+
+// carried adds the ids of the privileged helpers and launchd jobs the app
+// carries: the keys of SMPrivilegedExecutables in its Info.plist, the Label and
+// the file name of each property list in Contents/Library/LaunchDaemons and
+// LaunchAgents, and the name of each entry in Contents/Library/LaunchServices.
+// Everything is read through handles, no link is followed, and a plist or a
+// folder that cannot be used makes the index incomplete.
+func (w *nestedWalk) carried(bd *fsx.Dir) {
+	w.privileged(bd)
+	for _, folder := range []string{"LaunchDaemons", "LaunchAgents"} {
+		w.jobs(bd, folder)
+	}
+	w.tools(bd)
+}
+
+// privileged reads SMPrivilegedExecutables from the app's Info.plist, in the
+// same places as ReadInfo for an app and in Wrapper/<name>.app for an iPhone or
+// iPad app.
+func (w *nestedWalk) privileged(bd *fsx.Dir) {
+	cands := [][]string{{"Contents", "Info.plist"}, {"Info.plist"}}
+	if w.app.Wrapper {
+		if wd, err := openChild(bd, "Wrapper"); err == nil && wd != nil {
+			names, err := wd.Names()
+			wd.Close()
+			if err != nil {
+				w.fail("Wrapper", "cannot be listed: "+err.Error())
+			}
+			sort.Strings(names)
+			for _, n := range names {
+				if isAppName(n) {
+					cands = append(cands, []string{"Wrapper", n, "Info.plist"})
+				}
+			}
+		}
+	}
+	for _, c := range cands {
+		where := strings.Join(c, "/")
+		data, found, err := readPlist(bd, c...)
+		if err != nil {
+			w.fail("", "SMPrivilegedExecutables cannot be read: "+err.Error())
+			continue
+		}
+		if !found {
+			continue
+		}
+		keys, err := parseDictKeys(data, "SMPrivilegedExecutables", where)
+		if err != nil {
+			w.fail("", "SMPrivilegedExecutables cannot be read: "+err.Error())
+			continue
+		}
+		for _, k := range keys {
+			w.take(k)
+		}
+		return
+	}
+}
+
+// jobs reads the property lists directly in Contents/Library/<folder>.
+func (w *nestedWalk) jobs(bd *fsx.Dir, folder string) {
+	where := "Contents/Library/" + folder
+	d, err := openPath(bd, "Contents", "Library", folder)
+	if err != nil {
+		w.fail(where, "cannot be read: "+err.Error())
+		return
+	}
+	if d == nil {
+		return
+	}
+	defer d.Close()
+	es, err := d.List()
+	if err != nil {
+		w.fail(where, "cannot be listed: "+err.Error())
+		return
+	}
+	for _, e := range es {
+		if !hasPlistSuffix(e.Name) {
+			continue
+		}
+		w.take(e.Name[:len(e.Name)-len(".plist")])
+		data, found, err := readPlist(d, e.Name)
+		if err != nil {
+			w.fail(where+"/"+e.Name, "cannot be used: "+err.Error())
+			continue
+		}
+		if !found {
+			continue
+		}
+		label, ok, err := parseOptionalString(data, "Label", where+"/"+e.Name)
+		if err != nil {
+			w.fail(where+"/"+e.Name, "cannot be used: "+err.Error())
+			continue
+		}
+		if ok {
+			w.take(label)
+		}
+	}
+}
+
+func hasPlistSuffix(name string) bool {
+	return len(name) > len(".plist") && strings.EqualFold(name[len(name)-len(".plist"):], ".plist")
+}
+
+// tools takes the name of every entry directly in Contents/Library/
+// LaunchServices.
+func (w *nestedWalk) tools(bd *fsx.Dir) {
+	where := "Contents/Library/LaunchServices"
+	d, err := openPath(bd, "Contents", "Library", "LaunchServices")
+	if err != nil {
+		w.fail(where, "cannot be read: "+err.Error())
+		return
+	}
+	if d == nil {
+		return
+	}
+	defer d.Close()
+	es, err := d.List()
+	if err != nil {
+		w.fail(where, "cannot be listed: "+err.Error())
+		return
+	}
+	for _, e := range es {
+		w.take(e.Name)
 	}
 }

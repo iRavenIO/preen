@@ -170,3 +170,26 @@ func TestScanApplicationsPrintsNoCommandForADaemonInUse(t *testing.T) {
 		t.Errorf("no note:\n%s", r.stdout)
 	}
 }
+
+// Mutation caught: a helper tool that an installed app names in
+// SMPrivilegedExecutables is listed as a leftover and gets a command that
+// removes it.
+func TestScanApplicationsHelperOfInstalledAppGetsNoCommand(t *testing.T) {
+	e := appsHome(t)
+	putText(t, filepath.Join(e.root, "Acme Foo.app", "Contents", "Info.plist"),
+		`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.acme.foo</string>`+
+			`<key>CFBundleName</key><string>Acme Foo</string><key>SMPrivilegedExecutables</key><dict>`+
+			`<key>org.vendor.helperd</key><string>anchor apple</string></dict></dict></plist>`)
+	putText(t, filepath.Join(e.sys, "Library/PrivilegedHelperTools", "org.vendor.helperd"), "helper")
+	r := runCmd(t, opts{}, "scan", "applications")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.err)
+	}
+	out := r.stdout
+	if !strings.Contains(out, "org.vendor.helperd") || !strings.Contains(out, "goes after the app is uninstalled") {
+		t.Errorf("the helper is not listed under its app:\n%s", out)
+	}
+	if strings.Contains(out, "remove-system-file org.vendor.helperd") || strings.Contains(out, "stop-daemon org.vendor.helperd") {
+		t.Errorf("a command for the helper of an installed app:\n%s", out)
+	}
+}

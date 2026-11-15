@@ -400,3 +400,31 @@ func TestSystemFileOfAnInstalledAppIsListedWhateverTheEvidence(t *testing.T) {
 		t.Error("the support folder of an installed app is not listed")
 	}
 }
+
+// Mutation caught: the ids named by SMPrivilegedExecutables are not counted as
+// carried by the app, so the helper tool of an installed app is listed as a
+// leftover of nobody.
+func TestSystemHelperNamedBySMPrivilegedExecutablesBelongsToItsApp(t *testing.T) {
+	f := newAppsFix(t)
+	p := f.app("", "Foo", "com.foo.bar")
+	putText(t, filepath.Join(p, "Contents", "Info.plist"),
+		`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.foo.bar</string>`+
+			`<key>CFBundleName</key><string>Foo</string><key>SMPrivilegedExecutables</key><dict>`+
+			`<key>org.vendor.helperd</key><string>anchor apple</string></dict></dict></plist>`)
+	h := f.sysFile("/Library/PrivilegedHelperTools/org.vendor.helperd", strings.Repeat("x", 4096))
+	s := f.scan()
+	sys := systemItems(s)
+	it, ok := sys[h]
+	if !ok {
+		t.Fatalf("not offered; items %v", sys)
+	}
+	wantSystemFields(t, it, "a privileged helper tool")
+	if it.RuleID != RulePart || it.Group != GroupInstalledApps || it.AppKey != bundles(s)["Foo.app"].AppKey || it.App != "com.foo.bar" {
+		t.Errorf("not under its app: rule %q group %q key %q app %q", it.RuleID, it.Group, it.AppKey, it.App)
+	}
+	for _, it := range s.Items() {
+		if it.Group == GroupLeftovers {
+			t.Errorf("a leftover: %+v", it)
+		}
+	}
+}
