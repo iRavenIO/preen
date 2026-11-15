@@ -38,6 +38,10 @@ const (
 	codeStartupFailed    = "startup-failed"
 	codeChangeFailed     = "startup-change-failed"
 	codeCancelled        = "cancelled"
+	// Codes of the choice to delete permanently.
+	codeRemovalMismatch = "removal-mismatch"
+	codeConfirmMismatch = "confirm-mismatch"
+	codePermanentAsRoot = "permanent-as-root"
 )
 
 // request is every request type in one struct. Fields that a type does not
@@ -65,6 +69,12 @@ type request struct {
 	// disable, enable or remove. The row is named by Snapshot and Row, as for
 	// a quit; no request names a path, a label or a domain.
 	Action string `json:"action"`
+	// Removal is "trash" (or absent) or "delete-permanently": the choice of a
+	// plan request, which an execute request states again. ConfirmedPermanent
+	// is the number of items the person was shown as deleted permanently, as the
+	// engine counted them in plan_ready.
+	Removal            string `json:"removal"`
+	ConfirmedPermanent *int   `json:"confirmed_permanent"`
 }
 
 // groupRef names a group of a module.
@@ -169,6 +179,9 @@ type itemBody struct {
 	Match      string   `json:"match,omitempty"`
 	Holds      string   `json:"holds,omitempty"`
 	AppDefault bool     `json:"app_default,omitempty"`
+	// CanDeletePermanently says the person may choose to delete the item for
+	// good. It is for display only: the plan decides again.
+	CanDeletePermanently bool `json:"can_delete_permanently,omitempty"`
 }
 
 type itemEvent struct {
@@ -231,12 +244,38 @@ type rejectedBody struct {
 	Detail string `json:"detail"`
 }
 
+// totalBody is the items and the size on disk of one action of a plan.
+type totalBody struct {
+	Action string `json:"action"`
+	Items  int    `json:"items"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// appTotalBody says for one app how much of it a plan deletes permanently and
+// how much goes to the Trash. The row with Shared set holds the parts that
+// several apps claim, which always go to the Trash.
+type appTotalBody struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Shared      bool   `json:"shared,omitempty"`
+	DeleteItems int    `json:"delete_items"`
+	DeleteBytes int64  `json:"delete_bytes"`
+	TrashItems  int    `json:"trash_items"`
+	TrashBytes  int64  `json:"trash_bytes"`
+}
+
+// planReadyEvent: Removal, Totals and Apps are set only for a plan made for
+// "delete-permanently", the numbers the confirmation shows. The accepted
+// items say in Action which of them go for good and which go to the Trash.
 type planReadyEvent struct {
 	Type      string         `json:"type"`
 	RequestID string         `json:"request_id"`
 	Plan      string         `json:"plan"`
 	Accepted  []acceptedBody `json:"accepted"`
 	Rejected  []rejectedBody `json:"rejected"`
+	Removal   string         `json:"removal,omitempty"`
+	Totals    []totalBody    `json:"totals,omitempty"`
+	Apps      []appTotalBody `json:"apps,omitempty"`
 }
 
 type resultEvent struct {
@@ -252,6 +291,9 @@ type resultEvent struct {
 	// Detail is a plain word on why a command item failed, when the executor
 	// set one.
 	Detail string `json:"detail,omitempty"`
+	// Action is "delete-permanently" for an item the plan deletes permanently,
+	// and left out for every other item.
+	Action string `json:"action,omitempty"`
 }
 
 type summaryBody struct {
@@ -262,6 +304,9 @@ type summaryBody struct {
 	FreedBytes   int64 `json:"freed_bytes"`
 	TrashedBytes int64 `json:"trashed_bytes"`
 	DryRun       bool  `json:"dry_run"`
+	// DeletedPermanently and its bytes are a part of Deleted and FreedBytes.
+	DeletedPermanently      int   `json:"deleted_permanently,omitempty"`
+	DeletedPermanentlyBytes int64 `json:"deleted_permanently_bytes,omitempty"`
 }
 
 // errorBody is the code and message of a failure that is reported inside

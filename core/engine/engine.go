@@ -28,6 +28,28 @@ import (
 // ErrBusy means another run or scan on the same module is going on.
 var ErrBusy = errors.New("engine: busy")
 
+// Errors of a run that was asked for with the wrong removal or without the
+// person's count. Both come after the plan was taken, so the plan is spent.
+var (
+	// ErrRemovalMismatch means the removal of the execute request is not the
+	// removal the plan was made for. A missing removal means the Trash.
+	ErrRemovalMismatch = errors.New("engine: the removal of the request is not the removal of the plan")
+	// ErrConfirmMismatch means a real run of a plan that deletes permanently
+	// came without the engine's own count of items to delete, or with another.
+	ErrConfirmMismatch = errors.New("engine: the confirmed count is not the number of items the plan deletes permanently")
+)
+
+// ExecuteOptions say what the caller believes about the plan it runs.
+type ExecuteOptions struct {
+	// Removal is the removal the caller showed the person: "trash",
+	// "delete-permanently" or empty, which means the Trash.
+	Removal plan.Removal
+	// ConfirmedPermanent is the number of items the person was shown as deleted
+	// permanently. It is needed for a real run of a plan that has any, and must
+	// equal the plan's own count. A dry run needs none.
+	ConfirmedPermanent *int
+}
+
 // Options configure an Engine.
 type Options struct {
 	// RecordsDir holds the ignore lists and the operations log. The default
@@ -56,6 +78,9 @@ type seams struct {
 	locate  func(context.Context, catalogue.Tool) ([]string, error)
 	env     func(catalogue.Tool) ([]string, error)
 	start   func(ctx context.Context, b owner.Binary, args, env []string, timeout time.Duration, limit int) (owner.Output, error)
+	// installedNow answers the executor's question about a leftover's ids. Nil
+	// means a fresh index of the apps of this run.
+	installedNow func(id string) (bool, error)
 }
 
 // Engine is safe for concurrent use.
@@ -332,6 +357,15 @@ type Outcome struct {
 // two it returns are the very values written to the log, so a front end that
 // shows them agrees with the log.
 func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool, emit func(executor.Result)) (Outcome, error) {
+	return e.ExecuteWith(ctx, planID, dryRun, ExecuteOptions{}, emit)
+}
+
+// ExecuteWith is ExecuteMeasured for a caller that states the removal it showed
+// the person and, for a real permanent run, the count it showed. Both are
+// checked after the plan is taken, so a refused plan is spent and cannot be
+// run by a stale screen later. With no options the request means the Trash, so
+// a plan that deletes permanently is refused.
+func (e *Engine) ExecuteWith(ctx context.Context, planID string, dryRun bool, opts ExecuteOptions, emit func(executor.Result)) (Outcome, error) {
 	e.mu.Lock()
 	if e.busy {
 		e.mu.Unlock()
@@ -346,6 +380,11 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 	}
 	p, err := e.planner.Take(planID)
 	if err != nil {
+		e.mu.Unlock()
+		return Outcome{}, err
+	}
+	// The plan is spent from here on, whatever the checks say.
+	if err := checkRemoval(p, dryRun, opts); err != nil {
 		e.mu.Unlock()
 		return Outcome{}, err
 	}
@@ -381,6 +420,7 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 		InspectBundle: apps.InspectBundle,
 		EngineExe:     engineExe,
 		IsRoot:        isRoot,
+		InstalledNow:  e.installedFunc(ctx),
 	})
 	if err != nil {
 		return Outcome{}, err
@@ -399,6 +439,9 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 		FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes,
 		FreeBefore: before, FreeAfter: e.measure(),
 	}
+	if p.Removal.Permanent() {
+		run.Removal = string(p.Removal)
+	}
 	if lerr := e.store.AppendRun(run); lerr != nil && err == nil {
 		err = fmt.Errorf("engine: log: %w", lerr)
 	}
@@ -412,4 +455,68 @@ func (e *Engine) measure() *int64 {
 		return nil
 	}
 	return &n
+}
+
+// checkRemoval compares what the caller says with the plan: the removal must be
+// the plan's (a missing one is the Trash), and a real run that deletes
+// permanently needs the plan's own count.
+func checkRemoval(p *plan.Plan, dryRun bool, o ExecuteOptions) error {
+	asked := o.Removal
+	if asked == "" {
+		asked = plan.RemovalTrash
+	}
+	made := p.Removal
+	if made == "" {
+		made = plan.RemovalTrash
+	}
+	if asked != made {
+		return fmt.Errorf("%w (request %q, plan %q)", ErrRemovalMismatch, asked, made)
+	}
+	if dryRun {
+		return nil
+	}
+	n := p.Totals()[plan.ActionDeletePermanently].Items
+	switch {
+	case n > 0 && (o.ConfirmedPermanent == nil || *o.ConfirmedPermanent != n):
+		return fmt.Errorf("%w (the plan deletes %d)", ErrConfirmMismatch, n)
+	case n == 0 && o.ConfirmedPermanent != nil && *o.ConfirmedPermanent != 0:
+		return fmt.Errorf("%w (the plan deletes none)", ErrConfirmMismatch)
+	}
+	return nil
+}
+
+// installedFunc is the executor's answer to "is this leftover id installed now":
+// the id, a leading part of it, or the id as a leading part of an installed id,
+// by one app index built the first time it is needed in this run. An index that
+// cannot be trusted is an error, which the executor treats as "may be installed".
+func (e *Engine) installedFunc(ctx context.Context) func(id string) (bool, error) {
+	if e.seams.installedNow != nil {
+		return e.seams.installedNow
+	}
+	var once sync.Once
+	var ix *apps.Index
+	var ixErr error
+	return func(id string) (bool, error) {
+		once.Do(func() { ix, ixErr = apps.Build(ctx) })
+		if ixErr != nil {
+			return false, ixErr
+		}
+		if !ix.Complete() {
+			return false, errors.New("the app index is incomplete")
+		}
+		if ix.Installed(id) {
+			return true, nil
+		}
+		if _, ok := ix.HasPrefixOwner(id); ok {
+			return true, nil
+		}
+		if ix.IsPrefixOfInstalled(id) {
+			return true, nil
+		}
+		// Launch Services may have failed during these lookups.
+		if !ix.Complete() {
+			return false, errors.New("the app index is incomplete")
+		}
+		return false, nil
+	}
 }

@@ -16,7 +16,7 @@ func TestHelloOffersMemory(t *testing.T) {
 	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
 	e := c.next()
 	caps, _ := e["capabilities"].([]any)
-	if e.str("type") != "hello" || len(caps) != 2 || caps[0] != "memory" || caps[1] != "startup" {
+	if e.str("type") != "hello" || len(caps) != 3 || caps[0] != "memory" || caps[1] != "startup" || caps[2] != "delete-permanently" {
 		t.Errorf("hello = %v", e)
 	}
 	if err := c.finish(); err != nil {

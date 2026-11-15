@@ -45,6 +45,7 @@ type fakeEngine struct {
 	freeBefore, freeAfter *int64
 	mu                    sync.Mutex
 	dry                   []bool
+	opts                  []engine.ExecuteOptions
 }
 
 func (f *fakeEngine) Scan(ctx context.Context, m []string, emit func(scanner.Item)) (*scanner.Session, error) {
@@ -52,11 +53,12 @@ func (f *fakeEngine) Scan(ctx context.Context, m []string, emit func(scanner.Ite
 }
 func (f *fakeEngine) Plan(r plan.Request) (*plan.Plan, error) { return f.plan(r) }
 
-// ExecuteMeasured stands in for the engine: it records the dry flag it was
-// given, and like the engine it measures free space only for a real run.
-func (f *fakeEngine) ExecuteMeasured(ctx context.Context, id string, dry bool, emit func(executor.Result)) (engine.Outcome, error) {
+// ExecuteWith stands in for the engine: it records the dry flag and the options
+// it was given, and like the engine it measures free space only for a real run.
+func (f *fakeEngine) ExecuteWith(ctx context.Context, id string, dry bool, opts engine.ExecuteOptions, emit func(executor.Result)) (engine.Outcome, error) {
 	f.mu.Lock()
 	f.dry = append(f.dry, dry)
+	f.opts = append(f.opts, opts)
 	f.mu.Unlock()
 	sum, err := f.execute(ctx, id, dry, emit)
 	o := engine.Outcome{Summary: sum}

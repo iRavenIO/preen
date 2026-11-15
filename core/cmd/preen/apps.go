@@ -290,6 +290,8 @@ type leftBehind struct {
 	Outcome string
 	Reason  string
 	InTrash int
+	// Deleted counts the parts that were (or would be) deleted permanently.
+	Deleted int
 }
 
 type leftPart struct {
@@ -354,9 +356,12 @@ func staysBehind(sess *scanner.Session, ids []string, p *plan.Plan) []leftBehind
 // part counts as staying unless its result is the Trash (or it was already
 // gone or ignored).
 func settle(lbs []leftBehind, results []jsonResult, dry bool) {
-	moved, notMoved := "moved", "not-uninstalled"
+	moved, notMoved, deleted := "moved", "not-uninstalled", "deleted"
 	if dry {
-		moved, notMoved = "would-move", "would-not-uninstall"
+		moved, notMoved, deleted = "would-move", "would-not-uninstall", "would-delete"
+	}
+	perm := func(r jsonResult) bool {
+		return r.Action == string(plan.ActionDeletePermanently) && r.State == string(executor.Deleted) && r.Reason == ""
 	}
 	by := map[string]jsonResult{}
 	for _, r := range results {
@@ -366,6 +371,8 @@ func settle(lbs []leftBehind, results []jsonResult, dry bool) {
 		lb := &lbs[i]
 		br, ok := by[lb.BundleID]
 		switch {
+		case ok && perm(br):
+			lb.Outcome = deleted
 		case ok && br.State == string(executor.Trashed) && br.Reason == "":
 			lb.Outcome = moved
 		case ok:
@@ -379,6 +386,8 @@ func settle(lbs []leftBehind, results []jsonResult, dry bool) {
 		for _, pt := range lb.Parts {
 			r, ok := by[pt.Item]
 			switch {
+			case ok && perm(r):
+				lb.Deleted++
 			case ok && r.State == string(executor.Trashed) && r.Reason == "":
 				lb.InTrash++
 			case ok && r.State == string(executor.Skipped) && (r.Reason == executor.ReasonGone || r.Reason == executor.ReasonIgnored):
