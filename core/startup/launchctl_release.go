@@ -26,9 +26,18 @@ var launchctlEnv = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C"}
 
 // launchctlRun runs launchctl with one of the read forms and nothing else.
 func launchctlRun(ctx context.Context, args []string) (runOutput, error) {
-	if err := vetArgs(args); err != nil {
-		return runOutput{}, err
-	}
+	return runRead(ctx, args, startLaunchctl)
+}
+
+// launchctlRunChange runs launchctl with one of the four forms that change a
+// login item of the person's own domain and nothing else.
+func launchctlRunChange(ctx context.Context, args []string) (runOutput, error) {
+	return runChange(ctx, args, startLaunchctl)
+}
+
+// startLaunchctl starts launchctl with an argument list that runRead or
+// runChange has accepted. It is called from nowhere else.
+func startLaunchctl(ctx context.Context, args []string) (runOutput, error) {
 	b, err := owner.Resolve(catalogue.Tool{ID: "launchctl", Binaries: []string{launchctlBinary}})
 	if err != nil {
 		return runOutput{}, err

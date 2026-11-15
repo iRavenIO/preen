@@ -467,15 +467,70 @@ type RootRecord struct {
 	Detail    string    `json:"detail"`
 }
 
+// kindStartup marks the line of one action on a startup item.
+const kindStartup = "startup"
+
+// StartupState is the outcome of one action on a startup item.
+type StartupState string
+
+const (
+	// StartupAsked is written before anything is run or moved, so that an
+	// engine that dies while it works still leaves a trace. The outcome
+	// follows as a second line.
+	StartupAsked   StartupState = "asked"
+	StartupDone    StartupState = "done"
+	StartupFailed  StartupState = "failed"
+	StartupRefused StartupState = "refused"
+)
+
+func (s StartupState) valid() bool {
+	switch s {
+	case StartupAsked, StartupDone, StartupFailed, StartupRefused:
+		return true
+	}
+	return false
+}
+
+// StartupRun is one form of launchctl that an action ran and the exit status
+// it ended with, -1 when it did not run to an end. Form is the argument list
+// written as one line: the verb, the domain with the label, or the plist.
+type StartupRun struct {
+	Form string `json:"form"`
+	Exit int    `json:"exit"`
+}
+
+// StartupRecord is the line written for one action on a startup item: which
+// action, on which item, and what came of it. Label, ItemKind, Scope, Plist
+// and App name the item as the list showed it; App and Plist are left out
+// when the item has none. Runs lists the forms of launchctl that were run, in
+// order. TrashedTo is the place in the person's Trash that a removed plist
+// went to. The arguments of the job itself are never written.
+type StartupRecord struct {
+	Time      time.Time    `json:"time"`
+	Kind      string       `json:"kind"`
+	Action    string       `json:"action"`
+	State     StartupState `json:"state"`
+	Label     string       `json:"label"`
+	ItemKind  string       `json:"item_kind,omitempty"`
+	Scope     string       `json:"scope,omitempty"`
+	Plist     string       `json:"plist,omitempty"`
+	App       string       `json:"app,omitempty"`
+	Runs      []StartupRun `json:"runs,omitempty"`
+	TrashedTo string       `json:"trashed_to,omitempty"`
+	Reason    string       `json:"reason"`
+	Detail    string       `json:"detail"`
+}
+
 // Entry is one line of the log: an item record, a run line when Run is set,
-// a quit line when Quit is set, a free line when Free is set, or a root line
-// when Root is set.
+// a quit line when Quit is set, a free line when Free is set, a root line
+// when Root is set, or a startup line when Startup is set.
 type Entry struct {
-	Record Record
-	Run    *Run
-	Quit   *QuitRecord
-	Free   *FreeRecord
-	Root   *RootRecord
+	Record  Record
+	Run     *Run
+	Quit    *QuitRecord
+	Free    *FreeRecord
+	Root    *RootRecord
+	Startup *StartupRecord
 }
 
 // MarshalJSON writes the line the way it is stored.
@@ -491,6 +546,9 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	}
 	if e.Root != nil {
 		return json.Marshal(e.Root)
+	}
+	if e.Startup != nil {
+		return json.Marshal(e.Startup)
 	}
 	return json.Marshal(e.Record)
 }
@@ -567,6 +625,26 @@ func (s *Store) AppendRoot(r RootRecord) error {
 	return s.appendLine(r)
 }
 
+// AppendStartup adds the line of one action on a startup item. A zero Time is
+// set to now. An unknown state, an empty action or an empty label is refused
+// and nothing is written.
+func (s *Store) AppendStartup(r StartupRecord) error {
+	if !r.State.valid() {
+		return fmt.Errorf("records: unknown startup state %q", r.State)
+	}
+	if r.Action == "" {
+		return errors.New("records: startup line without an action")
+	}
+	if r.Label == "" {
+		return errors.New("records: startup line without a label")
+	}
+	r.Kind = kindStartup
+	if r.Time.IsZero() {
+		r.Time = time.Now().UTC()
+	}
+	return s.appendLine(r)
+}
+
 func (s *Store) appendLine(v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
@@ -595,18 +673,19 @@ func (s *Store) appendLine(v any) error {
 }
 
 // ReadLog calls fn for each item record, oldest first, and passes over run,
-// quit, free and root lines. A line that cannot be read stops the walk with ErrDamaged and the
+// quit, free, root and startup lines. A line that cannot be read stops the walk with ErrDamaged and the
 // line number. An error from fn stops it and is returned as is.
 func (s *Store) ReadLog(fn func(Record) error) error {
 	return s.ReadEntries(func(e Entry) error {
-		if e.Run != nil || e.Quit != nil || e.Free != nil || e.Root != nil {
+		if e.Run != nil || e.Quit != nil || e.Free != nil || e.Root != nil || e.Startup != nil {
 			return nil
 		}
 		return fn(e.Record)
 	})
 }
 
-// ReadEntries is ReadLog with the run, quit, free and root lines included.
+// ReadEntries is ReadLog with the run, quit, free, root and startup lines
+// included.
 func (s *Store) ReadEntries(fn func(Entry) error) error {
 	f, err := os.Open(filepath.Join(s.dir, logName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -670,6 +749,17 @@ func (s *Store) ReadEntries(fn func(Entry) error) error {
 				}
 				if e.Root.Action == "" {
 					return s.damaged(logName, "line %d: root line without an action", n)
+				}
+			case kindStartup:
+				e.Startup = new(StartupRecord)
+				if jerr := json.Unmarshal(line, e.Startup); jerr != nil {
+					return s.damaged(logName, "line %d: %v", n, jerr)
+				}
+				if !e.Startup.State.valid() {
+					return s.damaged(logName, "line %d: unknown startup state %q", n, e.Startup.State)
+				}
+				if e.Startup.Action == "" || e.Startup.Label == "" {
+					return s.damaged(logName, "line %d: startup line without an action or a label", n)
 				}
 			default:
 				return s.damaged(logName, "line %d: unknown kind %q", n, probe.Kind)

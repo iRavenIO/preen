@@ -3,6 +3,7 @@
 package startup
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/relguard"
 )
 
@@ -23,6 +25,20 @@ import (
 // runnerFile is the one release file that may name package owner, and so the
 // one place a program is started.
 const runnerFile = "launchctl_release.go"
+
+// changeFile is the one file that may name the four forms of launchctl that
+// change state, and moveFile the one that may name the Trash mover and the
+// words of a removal. No other file may.
+const (
+	changeFile = "launchctl_change.go"
+	moveFile   = "remove.go"
+)
+
+// changeVerbs are the four forms the change file may name.
+var changeVerbs = map[string]bool{"enable": true, "disable": true, "bootout": true, "bootstrap": true}
+
+// moveWords are the banned words that the file which moves a plist may use.
+var moveWords = map[string]bool{"remove": true, "trash": true}
 
 // writeFlags and the rest of the calls that change a file are banned by
 // package relguard, which every package that reads files for the root engine
@@ -40,8 +56,13 @@ var rules = relguard.Rules{
 		"gitlab.com/koushamad/preen/core/owner":     true,
 		"gitlab.com/koushamad/preen/core/paths":     true,
 		"gitlab.com/koushamad/preen/core/progpath":  true,
+		"gitlab.com/koushamad/preen/core/records":   true,
+		"gitlab.com/koushamad/preen/core/trash":     true,
 	},
-	OnlyImport:     map[string]string{"gitlab.com/koushamad/preen/core/owner": runnerFile},
+	OnlyImport: map[string]string{
+		"gitlab.com/koushamad/preen/core/owner": runnerFile,
+		"gitlab.com/koushamad/preen/core/trash": moveFile,
+	},
 	AllowSelectors: map[string]bool{"syscall.Stat_t": true},
 }
 
@@ -80,7 +101,13 @@ func problems(name string, src []byte) []string {
 		switch x := n.(type) {
 		case *ast.Ident:
 			low := strings.ToLower(x.Name)
+			if name == changeFile && low == "domainsystem" {
+				out = append(out, "names the system domain next to the forms that change state")
+			}
 			for _, w := range bannedWords {
+				if name == moveFile && moveWords[w] {
+					continue
+				}
 				if strings.Contains(low, w) {
 					out = append(out, "has the name "+x.Name)
 				}
@@ -88,7 +115,14 @@ func problems(name string, src []byte) []string {
 		case *ast.BasicLit:
 			if x.Kind == token.STRING {
 				v, _ := strconv.Unquote(x.Value)
-				if launchctlVerbs[strings.ToLower(v)] {
+				low := strings.ToLower(v)
+				if name == changeFile && strings.Contains(low, "system") {
+					out = append(out, "the string "+x.Value+" names the system domain next to the forms that change state")
+				}
+				switch {
+				case name == changeFile && changeVerbs[low]:
+				case name == moveFile && low == "remove":
+				case launchctlVerbs[low]:
 					out = append(out, "the string "+x.Value+" is a verb of launchctl that is not one of the read forms")
 				}
 			}
@@ -160,8 +194,27 @@ func TestOneProgramInOneFile(t *testing.T) {
 	if !strings.Contains(string(runner), "owner.Run(") || !strings.Contains(string(runner), "owner.Resolve(") {
 		t.Error("the runner does not go through owner.Resolve and owner.Run")
 	}
-	if !strings.Contains(string(runner), "vetArgs(args)") {
-		t.Error("the runner does not check the argument list")
+	for _, want := range []string{"return runRead(ctx, args, startLaunchctl)", "return runChange(ctx, args, startLaunchctl)"} {
+		if !strings.Contains(string(runner), want) {
+			t.Errorf("the runner does not go through the check: %q is missing", want)
+		}
+	}
+	// The check stands before the step that starts the program, in both.
+	checks, ok := files["runner.go"]
+	if !ok {
+		t.Fatal("runner.go is missing")
+	}
+	for _, c := range []struct{ vet, fn string }{{"vetArgs(args)", "runRead"}, {"vetChangeArgs(args)", "runChange"}} {
+		body := string(checks)
+		i := strings.Index(body, "func "+c.fn+"(")
+		if i < 0 {
+			t.Fatalf("%s is missing", c.fn)
+		}
+		body = body[i:]
+		v, st := strings.Index(body, c.vet), strings.Index(body, "start(ctx")
+		if v < 0 || st < 0 || v > st {
+			t.Errorf("%s does not check with %s before it starts the program", c.fn, c.vet)
+		}
 	}
 	n := 0
 	for name, src := range files {
@@ -197,6 +250,9 @@ var realNames = map[string]bool{
 	"selfIdentity": true, "ownUID": true, "readSmallFile": true, "openBelow": true, "launchFolders": true,
 	"readPlists": true, "parentOf": true, "logicalPath": true, "ask": true, "programResolve": true,
 	"beforeOpen": true,
+	// The actions and what they read and run.
+	"Disable": true, "Enable": true, "Remove": true, "runAction": true, "freshen": true, "readRow": true,
+	"readLaunchd": true, "launchctlRunChange": true, "moveToTrash": true, "beforeMoving": true, "moveOverride": true, "startLaunchctl": true, "startStub": true, "startChangeStub": true,
 }
 
 // realUses lists the uses of realNames in a source file: a call, a method call
@@ -330,4 +386,199 @@ func TestGuardSeesEachBannedThing(t *testing.T) {
 	if p := problems("x.go", []byte(`package p; var v = []string{"list", "print", "print-disabled", "system"}`)); len(p) != 0 {
 		t.Errorf("the read forms are reported: %v", p)
 	}
+}
+
+// The four forms that change state, and the words of a removal, are allowed in
+// one file each and nowhere else; the system domain may not stand beside the
+// forms at all; every other verb stays banned in those files too.
+func TestTheExceptionsOfTheGuardAreNarrow(t *testing.T) {
+	for v := range changeVerbs {
+		src := []byte(`package p; var v = "` + v + `"`)
+		if p := problems(changeFile, src); len(p) != 0 {
+			t.Errorf("%s in %s: %v", v, changeFile, p)
+		}
+		for _, other := range []string{"x.go", moveFile, runnerFile, "forms.go"} {
+			if len(problems(other, src)) == 0 {
+				t.Errorf("%s is not seen in %s", v, other)
+			}
+		}
+	}
+	for _, v := range []string{"load", "unload", "kickstart", "kill", "remove", "start", "stop", "submit", "print-cache"} {
+		if len(problems(changeFile, []byte(`package p; var v = "`+v+`"`))) == 0 {
+			t.Errorf("%q is not seen in %s", v, changeFile)
+		}
+	}
+	for name, src := range map[string]string{
+		"the system domain as a string": `package p; var v = "system/com.x.y"`,
+		"the system domain, bare":       `package p; var v = "System"`,
+		"the system domain as a name":   `package p; var v = domainSystem`,
+	} {
+		if len(problems(changeFile, []byte(src))) == 0 {
+			t.Errorf("%s is not seen in %s", name, changeFile)
+		}
+	}
+	if p := problems("forms.go", []byte(`package p; const domainSystem = "system"`)); len(p) != 0 {
+		t.Errorf("the read forms may name the system domain: %v", p)
+	}
+	// The removal.
+	for name, src := range map[string]string{
+		"a name with remove": `package p; func Remove() {}`,
+		"a name with trash":  `package p; var trashed int`,
+	} {
+		if p := problems(moveFile, []byte(src)); len(p) != 0 {
+			t.Errorf("%s in %s: %v", name, moveFile, p)
+		}
+		if len(problems("action.go", []byte(src))) == 0 {
+			t.Errorf("%s is not seen outside %s", name, moveFile)
+		}
+	}
+	for name, src := range map[string]string{
+		"delete":        `package p; func deleteIt() {}`,
+		"rename":        `package p; func renameIt() {}`,
+		"unlink":        `package p; var unlinked int`,
+		"os.Remove":     `package p; import "os"; func f() { os.Remove("x") }`,
+		"unix.Renameat": `package p; import "golang.org/x/sys/unix"; func f() { unix.Renameat(0, "a", 0, "b") }`,
+	} {
+		if len(problems(moveFile, []byte(src))) == 0 {
+			t.Errorf("%s is not seen in %s", name, moveFile)
+		}
+	}
+	if p := problems(moveFile, []byte(`package p; import "gitlab.com/koushamad/preen/core/trash"; var _ = trash.Default`)); len(p) != 0 {
+		t.Errorf("the mover in %s: %v", moveFile, p)
+	}
+	if len(problems("action.go", []byte(`package p; import "gitlab.com/koushamad/preen/core/trash"; var _ = trash.Default`))) == 0 {
+		t.Error("the Trash mover is not seen outside " + moveFile)
+	}
+	// Only the owner import of the runner, the mover import of the removal.
+	if len(problems(moveFile, []byte(`package p; import "gitlab.com/koushamad/preen/core/owner"; var _ = owner.Run`))) == 0 {
+		t.Errorf("owner is not seen in %s", moveFile)
+	}
+}
+
+// No file other than the change file builds an argument list for a form that
+// changes state, and the change file names the domain of the person only.
+func TestOnlyTheChangeFileBuildsChangeForms(t *testing.T) {
+	for name, src := range sourceFiles(t) {
+		if name == changeFile || isTagged(src) {
+			continue
+		}
+		for _, w := range []string{"verbDisable", "verbEnable", "verbBootout", "verbBootstrap", "ActionDisable", "ActionEnable"} {
+			if strings.Contains(string(src), w) {
+				t.Errorf("%s names %s", name, w)
+			}
+		}
+	}
+}
+
+// recorder is a stand-in for the step that starts launchctl. It records the
+// lists it is given and starts nothing.
+type recorder struct{ got [][]string }
+
+func (r *recorder) start(_ context.Context, args []string) (runOutput, error) {
+	r.got = append(r.got, append([]string(nil), args...))
+	return runOutput{Stdout: "ran"}, nil
+}
+
+func uidText() string { return strconv.Itoa(os.Getuid()) }
+
+func agentFolderOfTheHome(t *testing.T) string {
+	t.Helper()
+	p, err := paths.Expand("~/Library/LaunchAgents")
+	if err != nil {
+		t.Skip("no home folder:", err)
+	}
+	return p
+}
+
+// The runner of the read forms hands the program step a list that passed the
+// check, once, and a list that did not pass never reaches it. Nothing here
+// starts launchctl: the step is a recorder.
+// Mutation caught: the check made inert, or moved after the step.
+func TestTheReadRunnerChecksBeforeItStarts(t *testing.T) {
+	u := uidText()
+	good := [][]string{{"list"}, {"print", "system"}, {"print", "gui/" + u}, {"print", "gui/" + u + "/com.x.y"},
+		{"print", "system/com.x.y"}, {"print-disabled", "gui/" + u}, {"print-disabled", "system"}}
+	for _, a := range good {
+		r := &recorder{}
+		if _, err := runRead(context.Background(), a, r.start); err != nil || len(r.got) != 1 || strings.Join(r.got[0], " ") != strings.Join(a, " ") {
+			t.Errorf("%v: %v %v", a, r.got, err)
+		}
+	}
+	bad := [][]string{nil, {"help"}, {"disable", "gui/" + u + "/com.x.y"}, {"bootout", "gui/" + u + "/com.x.y"}, {"kickstart", "system/com.x.y"},
+		{"print", "gui/0"}, {"print", "gui/" + u + "0"}, {"print", "pid/1"}, {"list", "extra"}, {"print-disabled", "gui/" + u + "/com.x.y"},
+		{"print", "gui/" + u + "/a b"}, {"print"}, {"load", "x"}}
+	for _, a := range bad {
+		r := &recorder{}
+		if _, err := runRead(context.Background(), a, r.start); err == nil || len(r.got) != 0 {
+			t.Errorf("%q: err %v, the step was called with %v", a, err, r.got)
+		}
+	}
+}
+
+// The same for the four forms that change state.
+// Mutation caught: the check made inert (for example "err != nil && args == nil").
+func TestTheChangeRunnerChecksBeforeItStarts(t *testing.T) {
+	u := uidText()
+	user := agentFolderOfTheHome(t)
+	good := [][]string{{"disable", "gui/" + u + "/com.x.y"}, {"enable", "gui/" + u + "/com.x.y"}, {"bootout", "gui/" + u + "/com.x.y"},
+		{"bootstrap", "gui/" + u, user + "/com.x.y.plist"}}
+	for _, a := range good {
+		r := &recorder{}
+		if _, err := runChange(context.Background(), a, r.start); err != nil || len(r.got) != 1 || strings.Join(r.got[0], " ") != strings.Join(a, " ") {
+			t.Errorf("%v: %v %v", a, r.got, err)
+		}
+	}
+	bad := [][]string{nil, {"help"}, {"list"}, {"print", "gui/" + u}, {"disable", "system/com.x.y"}, {"enable", "system/com.x.y"}, {"bootout", "system/com.x.y"},
+		{"bootstrap", "system", user + "/com.x.y.plist"}, {"disable", "gui/0/com.x.y"}, {"kickstart", "gui/" + u + "/com.x.y"},
+		{"kill", "9", "gui/" + u + "/com.x.y"}, {"load", user + "/com.x.y.plist"}, {"remove", "com.x.y"}, {"disable", "gui/" + u + "/a b"},
+		{"bootstrap", "gui/" + u, "/tmp/com.x.y.plist"}, {"bootstrap", "gui/" + u, "/Library/LaunchDaemons/com.x.y.plist"}, {"disable", "gui/" + u + "/com.x.y", "extra"}}
+	for _, a := range bad {
+		r := &recorder{}
+		if _, err := runChange(context.Background(), a, r.start); err == nil || len(r.got) != 0 {
+			t.Errorf("%q: err %v, the step was called with %v", a, err, r.got)
+		}
+	}
+	// A read form is not a change form and the other way round.
+	r := &recorder{}
+	if _, err := runChange(context.Background(), []string{"list"}, r.start); err == nil || len(r.got) != 0 {
+		t.Error("the change runner took a read form")
+	}
+	if _, err := runRead(context.Background(), []string{"disable", "gui/" + u + "/com.x.y"}, r.start); err == nil || len(r.got) != 0 {
+		t.Error("the read runner took a change form")
+	}
+}
+
+// Only the files that write records may import the records package.
+func TestOnlyTheFilesThatWriteRecordsImportThem(t *testing.T) {
+	for name, src := range sourceFiles(t) {
+		if isTagged(src) {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			if p, _ := strconv.Unquote(imp.Path.Value); p == "gitlab.com/koushamad/preen/core/records" && name != "action.go" && name != moveFile {
+				t.Errorf("%s imports records", name)
+			}
+		}
+	}
+	if len(importsOutside("x.go", `package p; import "gitlab.com/koushamad/preen/core/records"; var _ = records.Run{}`)) == 0 {
+		t.Error("the check does not see an import of records")
+	}
+}
+
+func importsOutside(name, src string) []string {
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, imp := range f.Imports {
+		if p, _ := strconv.Unquote(imp.Path.Value); p == "gitlab.com/koushamad/preen/core/records" && name != "action.go" && name != moveFile {
+			out = append(out, name)
+		}
+	}
+	return out
 }

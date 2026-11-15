@@ -245,7 +245,7 @@ static int preen_parse_dict_keys(const UInt8 *bytes, long n, const char *key, ch
 // in the function are ever copied; nothing else of the property list leaves
 // it.
 typedef struct {
-	char *label, *program, *arg0, *script, *bundle;
+	char *label, *program, *arg0, *script, *spaced, *bundle;
 	int disabled;     // -1 key missing, 0 false, 1 true, 2 present and not a boolean
 	int run_at_load;  // 1 only for a boolean true
 	int keep_alive;   // 1 for a boolean true or a dictionary with entries
@@ -262,6 +262,7 @@ static void preen_free_launch(preen_launch *l) {
 	free(l->program);
 	free(l->arg0);
 	free(l->script);
+	free(l->spaced);
 	free(l->bundle);
 	for (long i = 0; i < l->nassoc; i++) {
 		free(l->assoc[i]);
@@ -278,18 +279,22 @@ static int preen_bool_value(CFTypeRef v, int *out) {
 	return 1;
 }
 
-// preen_script_ok says whether an argument can be shown as the script of an
+// preen_path_ok says whether an argument can be shown as the script of an
 // interpreter: an absolute path of at most 1024 bytes with no white space,
 // no control character and none of ? = @ : after the first character. Text
 // that holds a space is a command line, and one that holds those marks may
-// hold a secret.
-static int preen_script_ok(const char *s) {
+// hold a secret. With allow_space a plain space (0x20) is let through as well;
+// every other white space and control character still is not.
+static int preen_path_ok(const char *s, int allow_space) {
 	size_t n = strlen(s);
 	if (n == 0 || n > 1024 || s[0] != '/') {
 		return 0;
 	}
 	for (size_t i = 0; i < n; i++) {
 		unsigned char c = (unsigned char)s[i];
+		if (c == 0x20 && allow_space) {
+			continue;
+		}
 		if (c <= 0x20 || c == 0x7f) {
 			return 0;
 		}
@@ -300,10 +305,13 @@ static int preen_script_ok(const char *s) {
 	return 1;
 }
 
+static int preen_script_ok(const char *s) { return preen_path_ok(s, 0); }
+
 // preen_parse_launch_keys parses the bytes of a launchd property list in
 // memory and copies these top-level keys and no others: Label, Program,
 // BundleProgram, the first entry of ProgramArguments (arg0), the first later
-// entry of ProgramArguments that preen_script_ok accepts (script), Disabled,
+// entry of ProgramArguments that preen_script_ok accepts (script) and the
+// first one before it that only a plain space keeps from passing (spaced), Disabled,
 // RunAtLoad, KeepAlive (only whether it is on), StartInterval,
 // StartCalendarInterval and WatchPaths (only whether they are set) and
 // AssociatedBundleIdentifiers. A value of the wrong type is left out. It
@@ -349,6 +357,10 @@ static int preen_parse_launch_keys(const UInt8 *bytes, long n, preen_launch *out
 			if (preen_copy_string(CFArrayGetValueAtIndex((CFArrayRef)args, i), &s) == 0) {
 				if (preen_script_ok(s)) {
 					out->script = s;
+				} else if (out->spaced == NULL && preen_path_ok(s, 1)) {
+					// Kept only as a candidate that is told from a command
+					// line by looking for the file; see ParseLaunchKeysFound.
+					out->spaced = s;
 				} else {
 					free(s);
 				}
@@ -988,6 +1000,15 @@ type LaunchKeys struct {
 // read from disk. Bytes that are not a dictionary are an error. A key of the
 // wrong type is left out, never an error.
 func ParseLaunchKeys(data []byte, where string, interp func(program string) bool) (LaunchKeys, error) {
+	return ParseLaunchKeysFound(data, where, interp, nil)
+}
+
+// ParseLaunchKeysFound is ParseLaunchKeys with one more rule: a program or a
+// script that holds plain spaces, and passes the rule of ShownPath in every
+// other way, is kept when found says that a file exists at exactly that path.
+// A path with spaces that found does not confirm, or any path when found is
+// nil, is dropped as before. found is asked only about such paths.
+func ParseLaunchKeysFound(data []byte, where string, interp func(program string) bool, found func(path string) bool) (LaunchKeys, error) {
 	if len(data) == 0 {
 		return LaunchKeys{}, fmt.Errorf("%s is empty", where)
 	}
@@ -1017,7 +1038,7 @@ func ParseLaunchKeys(data []byte, where string, interp func(program string) bool
 	if out.Program == "" {
 		out.Program = str(l.arg0)
 	}
-	if out.Program != "" && !ShownPath(out.Program) {
+	if out.Program != "" && !ShownPath(out.Program) && !(found != nil && spacedPath(out.Program) && found(out.Program)) {
 		out.Program, out.ProgramHidden = "", true
 	}
 	switch l.disabled {
@@ -1030,8 +1051,14 @@ func ParseLaunchKeys(data []byte, where string, interp func(program string) bool
 	case 2:
 		out.DisabledBad = true
 	}
-	if out.Program != "" && interp != nil && interp(out.Program) && ShownPath(str(l.script)) {
-		out.Script = str(l.script)
+	if out.Program != "" && interp != nil && interp(out.Program) {
+		// The candidate with spaces stands before the plain script, so it is
+		// the first later argument that is a path when its file is there.
+		if sp := str(l.spaced); found != nil && spacedPath(sp) && found(sp) {
+			out.Script = sp
+		} else if ShownPath(str(l.script)) {
+			out.Script = str(l.script)
+		}
 	}
 	if l.assoc != nil {
 		for _, p := range unsafe.Slice(l.assoc, int(l.nassoc)) {
@@ -1078,6 +1105,17 @@ func ParseStringMap(data []byte, where string) (entries map[string]string, skipp
 
 // maxShownPath is the longest program or script that is kept.
 const maxShownPath = 1024
+
+// spacedPath says whether p is a path that ShownPath refuses only because it
+// holds a plain space: absolute, at most 1024 bytes, at least one space, no
+// other white space or control character, and none of ? = @ : after the
+// first character.
+func spacedPath(p string) bool {
+	if !strings.Contains(p, " ") || len(p) > maxShownPath || p[0] != '/' {
+		return false
+	}
+	return ShownPath(strings.ReplaceAll(p, " ", "_"))
+}
 
 // ShownPath says whether a program or a script may be stored and shown: an
 // absolute path of at most 1024 bytes with no white space, no control

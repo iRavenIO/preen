@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
@@ -61,6 +60,10 @@ func programStateOf(p string) string {
 	}
 	return Unknown
 }
+
+// programFound says whether the look-up by handle finds something at exactly
+// this path. A program or script whose path holds spaces is shown only then.
+func programFound(p string) bool { return programStateOf(p) == ProgramPresent }
 
 // programResolve gives the path a program leads to when every link on the way
 // is read and followed by handle, at most a bounded number of times. ok is
@@ -146,7 +149,7 @@ func takeWith(ctx context.Context, uid uint32, self selfInfo, ix appView, protec
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, err
 	}
-	snap := &Snapshot{ID: hex.EncodeToString(b[:]), Taken: time.Now(), Rows: rows, Notes: notes}
+	snap := &Snapshot{ID: hex.EncodeToString(b[:]), Taken: keepClock(), Rows: rows, Notes: notes, seq: nextSeq()}
 	keep(snap)
 	return snap, nil
 }

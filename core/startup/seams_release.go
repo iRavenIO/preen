@@ -43,6 +43,14 @@ func parentOf(pid int) (int, error) {
 // does nothing there.
 func beforeOpen(string) {}
 
+// beforeMoving runs right before the plist is moved to the Trash. A release
+// build does nothing there.
+func beforeMoving(string) {}
+
+// moveOverride is the mover a test sets in its place. A release build has
+// none: the move is the system's.
+func moveOverride() func(path string) (string, error) { return nil }
+
 // logicalPath is the path as the system names it. In a release build the path
 // is already that.
 func logicalPath(p string) string { return p }

@@ -185,6 +185,8 @@ type Snapshot struct {
 	Taken time.Time `json:"taken"`
 	Rows  []Row     `json:"rows"`
 	Notes Notes     `json:"notes"`
+	// seq orders the snapshots of this engine: a later one has a higher number.
+	seq uint64
 }
 
 const openAtLoginNote = "Open at Login entries are kept by macOS where only an administrator can read them, so they are not listed here. Open System Settings, General, Login Items to see and change them."
