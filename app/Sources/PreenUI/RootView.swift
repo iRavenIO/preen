@@ -56,6 +56,8 @@ struct Sidebar: View {
     /// Startup when the engine offers them.
     private var available: [String] {
         var ids = app.modules.map(\.id)
+        // The Overview is the first row: only when the engine offers it.
+        if app.hasOverview { ids.append(AppModel.overviewID) }
         if app.hasMemory { ids.append(AppModel.memoryID) }
         if app.hasStartup { ids.append(AppModel.startupID) }
         return ids
@@ -63,6 +65,7 @@ struct Sidebar: View {
 
     private func isChosen(_ id: String) -> Bool {
         switch id {
+        case AppModel.overviewID where app.hasOverview: app.overviewSelected
         case AppModel.memoryID where app.hasMemory: app.memorySelected
         case AppModel.startupID where app.hasStartup: app.startupSelected
         default: id == app.selectedModuleID && !app.memorySelected && !app.startupSelected
@@ -213,12 +216,14 @@ struct ModuleHost: View {
     }
 
     @ViewBuilder private var content: some View {
-        if app.memorySelected, let memory = app.memory {
+        if app.overviewSelected, let overview = app.overview {
+            OverviewView(app: app, model: overview)
+        } else if app.memorySelected, let memory = app.memory {
             MemoryView(model: memory)
         } else if app.startupSelected, let startup = app.startup {
-            StartupView(model: startup)
+            StartupView(model: startup, backToOverview: app.hasOverview ? { app.backToOverview() } : nil)
         } else if let m = app.selectedModule {
-            ModuleView(model: m).id(m.id)
+            ModuleView(model: m, backToOverview: app.hasOverview ? { app.backToOverview() } : nil).id(m.id)
         } else {
             Text("Choose a module.").foregroundStyle(Palette.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

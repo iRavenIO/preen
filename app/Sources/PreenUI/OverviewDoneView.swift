@@ -1,0 +1,167 @@
+import SwiftUI
+import PreenKit
+
+/// The end of an Overview run: what was freed, what happened to each startup
+/// item, and what was left and why. The words come from `OverviewText`.
+struct OverviewDoneView: View {
+    let model: OverviewModel
+    let report: OverviewReport
+
+    private var storage: DoneReport { report.storage }
+
+    /// The lines of `doneLines`, without the warning that is shown as a banner.
+    private var lines: [String] {
+        var l = OverviewText.doneLines(report)
+        if report.warning != nil, !l.isEmpty { l.removeFirst() }
+        return l
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Scroller {
+                VStack(alignment: .leading, spacing: Gap.l) {
+                    hero
+                    if let w = report.warning { Banner(kind: .warning, text: w) }
+                    counts
+                    if !report.startup.isEmpty { startupSection }
+                    if hasLeftAlone { leftAlone }
+                }
+                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
+            }
+            Divider().overlay(Palette.hairline)
+            HStack {
+                Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
+                Spacer()
+                Button(OverviewText.scanAgainButton) { Task { model.startOver(); await model.scan() } }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .recordFrame("overview-scan-again")
+                Button(OverviewText.backToSummaryButton) { model.backToSummary() }
+                    .buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
+                    .recordFrame("overview-back-to-summary")
+            }
+            .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
+            .background(Color.black.opacity(0.12))
+        }
+    }
+
+    /// What the run freed comes first: the title, the figure, then the facts.
+    private var hero: some View {
+        HStack(alignment: .center, spacing: Gap.l) {
+            DoneMark(dryRun: report.dryRun)
+            VStack(alignment: .leading, spacing: Gap.xs) {
+                Text(OverviewText.doneTitle(report)).font(Typo.title).foregroundStyle(Palette.text)
+                Text(report.dryRun ? "Space that would be freed" : "Space freed")
+                    .font(Typo.heading).foregroundStyle(Palette.secondary).padding(.top, Gap.xs)
+                HeroSize(bytes: storage.freedBytes)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                    Text(l).font(Typo.body).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Gap.l).frame(maxWidth: .infinity, alignment: .leading).tile()
+        .accessibilityElement(children: .contain)
+    }
+
+    private var counts: some View {
+        let dry = report.dryRun
+        let t = report.startupTotals
+        return HStack(spacing: Gap.m) {
+            Counter(label: dry ? "Would delete" : "Deleted", value: storage.deleted, tint: Palette.good, symbol: "trash")
+            Counter(label: dry ? "Would move to Trash" : "Moved to Trash", value: storage.trashed, tint: Palette.good,
+                    symbol: "arrow.uturn.backward")
+            Counter(label: dry ? "Startup to remove" : "Startup removed",
+                    value: dry ? (t?.wouldRemove ?? 0) : (t?.removed ?? 0), tint: Palette.good, symbol: "power")
+            Counter(label: "Skipped", value: storage.skipped + (t?.refused ?? 0) + (t?.notRun ?? 0), tint: Palette.warn,
+                    symbol: "forward.end")
+            Counter(label: "Failed", value: storage.failed + (t?.failed ?? 0), tint: Palette.bad, symbol: "xmark.circle")
+        }
+    }
+
+    // MARK: Startup items
+
+    private func mark(_ state: String) -> (symbol: String, tint: Color) {
+        switch state {
+        case "done": ("checkmark.circle.fill", Palette.good)
+        case "would": ("doc.text.magnifyingglass", Palette.info)
+        case "refused", "not-run": ("exclamationmark.triangle.fill", Palette.warn)
+        default: ("xmark.octagon.fill", Palette.bad)
+        }
+    }
+
+    private var startupSection: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack(spacing: Gap.s) {
+                CategoryTile(CategorySymbol.module("startup"), size: TileSide.list)
+                Text("Startup items (\(report.startup.count))").font(Typo.heading).foregroundStyle(Palette.text)
+            }
+            ForEach(report.startup) { o in
+                let m = mark(o.state)
+                HStack(alignment: .top, spacing: Gap.s) {
+                    Image(systemName: m.symbol).font(Typo.icon(.xl, .regular)).foregroundStyle(m.tint)
+                        .padding(.top, 1).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Gap.xxs) {
+                        Text(o.text).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !o.program.isEmpty {
+                            Text(o.program).font(Typo.path).foregroundStyle(Palette.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        if !o.trashedTo.isEmpty {
+                            Text("In your Trash: \(StartupText.visible(o.trashedTo))").font(Typo.path)
+                                .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+    }
+
+    // MARK: What was left, and why
+
+    private var skippedAndFailed: [ItemOutcome] { storage.results.filter { $0.state == "skipped" || $0.state == "failed" } }
+
+    private var hasLeftAlone: Bool {
+        !skippedAndFailed.isEmpty || !storage.rejections.isEmpty || !report.startupRejections.isEmpty
+    }
+
+    private var leftAlone: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack(spacing: Gap.s) {
+                CategoryTile(CategorySymbol.outcome("rejected"), size: TileSide.list)
+                Text("Left alone (\(skippedAndFailed.count + storage.rejections.count + report.startupRejections.count))")
+                    .font(Typo.heading).foregroundStyle(Palette.text)
+            }
+            ForEach(Array(skippedAndFailed.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    HStack {
+                        Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                        Spacer()
+                        if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
+                    }
+                    Text(o.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                    if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: o.state == "failed" ? .failed : .caution) }
+                }
+            }
+            ForEach(Array(storage.rejections.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, r in
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    Text(r.title.isEmpty ? Format.name(r.path) : r.title).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    if !r.path.isEmpty {
+                        Text(r.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    ReasonLine(text: OverviewText.rejectionText(reason: r.reason, detail: r.detail), tier: .caution)
+                }
+            }
+            ForEach(report.startupRejections) { r in
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    Text(r.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    ReasonLine(text: r.text, tier: .caution)
+                }
+            }
+        }
+        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+    }
+}

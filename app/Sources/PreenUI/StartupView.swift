@@ -7,12 +7,19 @@ import PreenKit
 struct StartupView: View {
     @Environment(\.staticRender) private var staticRender
     let model: StartupModel
+    /// Set by the window when the Overview exists: a list the Overview handed over leads back to it.
+    var backToOverview: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
-            screen.disabled(model.pending != nil)
+            screen
+                .fromOverviewLine(model.fromOverviewAt.map(OverviewText.fromOverview(at:)), back: backToOverview)
+                .disabled(model.pending != nil || model.batchPending != nil)
             if let p = model.pending {
                 StartupDialog(model: model, pending: p).id("\(p.row.id) \(p.action.rawValue)")
+            }
+            if let b = model.batchPending {
+                StartupBatchDialog(model: model, batch: b)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -30,6 +37,7 @@ struct StartupView: View {
                 if let s = model.snapshot {
                     StartupNotesView(notes: s.notes)
                     StartupControlsBar(model: model)
+                    StartupBatchBar(model: model)
                     StartupList(model: model)
                 } else if model.readFailure == nil && model.engineGone == nil {
                     HStack(spacing: Gap.m) {
@@ -60,6 +68,23 @@ struct StartupView: View {
         if let gone = model.engineGone { Banner(kind: .bad, text: gone) }
         if let f = model.readFailure { Banner(kind: .warning, text: f) }
         if let n = model.notice { Banner(kind: .warning, text: n) }
+        if case .removingBroken(let done, let total, let name) = model.activity {
+            HStack(spacing: Gap.m) {
+                Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    Text("Removing \(done + 1) of \(total)").font(Typo.statValue).foregroundStyle(Palette.text).monospacedDigit()
+                    Text(name).font(Typo.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button("Stop") { model.stopBatch() }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .accessibilityLabel("Stop removing broken items after this one")
+                    .recordFrame("startup-batch-stop")
+            }
+            .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+            .accessibilityElement(children: .contain)
+        }
+        if !model.batchOutcomes.isEmpty { StartupBatchOutcomes(model: model) }
         if case .changing(let name, let action) = model.activity {
             HStack(spacing: Gap.m) {
                 Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
@@ -431,6 +456,136 @@ struct StartupDialog: View {
                 }
             }
                     }
+        .task {
+            try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
+            model.refreshArming()
+        }
+    }
+}
+
+
+// MARK: The batch of broken items
+
+/// Under the Broken filter: one button that removes every broken item the
+/// person can remove alone, after one confirmation.
+struct StartupBatchBar: View {
+    let model: StartupModel
+
+    var body: some View {
+        if let title = model.batchButtonTitle {
+            HStack(spacing: Gap.m) {
+                Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.l, .regular)).foregroundStyle(Palette.warn)
+                    .accessibilityHidden(true)
+                Text("These items are broken and you can remove them yourself. Each is moved to your Trash after you say yes.")
+                    .font(Typo.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Gap.s)
+                Button { model.askRemoveBroken() } label: { Text(title) }
+                    .buttonStyle(PillButtonStyle())
+                    .disabled(!model.canAsk)
+                    .accessibilityLabel(title)
+                    .recordFrame("startup-batch")
+            }
+            .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
+/// What each row of the last batch came to, in the order they were sent.
+struct StartupBatchOutcomes: View {
+    let model: StartupModel
+
+    private func mark(_ state: String) -> (symbol: String, tint: Color) {
+        switch state {
+        case "done": ("checkmark.circle.fill", Palette.good)
+        case "refused", "not-run": ("exclamationmark.triangle.fill", Palette.warn)
+        default: ("xmark.octagon.fill", Palette.bad)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack {
+                Text("Broken items").font(Typo.heading).foregroundStyle(Palette.text)
+                Spacer()
+                if model.activity == .idle {
+                    Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
+                        .recordFrame("startup-batch-dismiss")
+                }
+            }
+            ForEach(model.batchOutcomes) { o in
+                let m = mark(o.state)
+                HStack(alignment: .top, spacing: Gap.s) {
+                    Image(systemName: m.symbol).font(Typo.icon(.xl, .regular)).foregroundStyle(m.tint)
+                        .padding(.top, 1).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Gap.xxs) {
+                        Text(o.text).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !o.detail.isEmpty {
+                            Text(o.detail).font(Typo.caption).foregroundStyle(Palette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !o.trashedTo.isEmpty {
+                            Text("In your Trash: \(StartupText.visible(o.trashedTo))").font(Typo.path)
+                                .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+    }
+}
+
+/// The one confirmation of the batch. Cancel is the default and the Escape
+/// action; the button that removes works a moment after the dialog shows.
+struct StartupBatchDialog: View {
+    let model: StartupModel
+    let batch: StartupBatch
+
+    var body: some View {
+        let lines = batch.lines
+        // The first line leads in, the last says how it can be undone; the rows are between.
+        let lead = lines.first ?? ""
+        let rows = lines.count > 2 ? Array(lines[1..<(lines.count - 1)]) : []
+        let last = lines.count > 1 ? lines.last : nil
+        let cancel = { model.cancelBatch() }
+        DialogOverlay(width: 560) {
+            VStack(alignment: .leading, spacing: Gap.m) {
+                Text(batch.title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(lead).font(Typo.body).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                let list = VStack(alignment: .leading, spacing: Gap.xs) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+                            Image(systemName: "power").font(Typo.icon(.s, .semibold)).foregroundStyle(Palette.lilac)
+                                .accessibilityHidden(true)
+                            Text(r).font(Typo.path).foregroundStyle(Palette.text).textSelection(.enabled)
+                                .lineLimit(2).truncationMode(.middle)
+                        }
+                    }
+                }
+                .padding(Gap.sm).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+                if rows.count > 6 { Scroller { list }.frame(height: 150) } else { list }
+                if let last {
+                    Text(last).font(Typo.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: Gap.s) {
+                    Button("Cancel", action: cancel)
+                        .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .recordFrame("startup-batch-cancel")
+                    Spacer()
+                    Button { Task { await model.confirmRemoveBroken() } } label: { Text(batch.button) }
+                        .buttonStyle(PillButtonStyle())
+                        .disabled(!model.canConfirmBatch)
+                        .accessibilityLabel(batch.button)
+                        .recordFrame("startup-batch-confirm")
+                }
+                .returnKeyDoes(cancel)
+            }
+        }
         .task {
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
             model.refreshArming()
