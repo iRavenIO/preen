@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -252,4 +253,33 @@ func hookSeams(s *seams) {
 	if s.execOwners == nil {
 		s.execOwners = func(o []string) (bool, string, error) { return hookCheck().Running(o) }
 	}
+}
+
+var hookLimits *[3]time.Duration // declared limits of the Overview's steps
+
+// SetOverviewLimitsForTest shortens the time limits of the Overview's steps
+// (each storage step, memory, startup) for every Overview run from now on. It
+// exists only in test builds; a release build has the constants. The returned
+// function puts the previous setting back.
+func SetOverviewLimitsForTest(storage, mem, start time.Duration) (restore func()) {
+	hookMu.Lock()
+	prev := hookLimits
+	hookLimits = &[3]time.Duration{storage, mem, start}
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookLimits = prev
+		hookMu.Unlock()
+	}
+}
+
+// overviewLimits are the declared limits, or the constants.
+func overviewLimits() (storage, mem, start time.Duration) {
+	hookMu.Lock()
+	l := hookLimits
+	hookMu.Unlock()
+	if l != nil {
+		return l[0], l[1], l[2]
+	}
+	return OverviewStorageLimit, OverviewMemoryLimit, OverviewStartupLimit
 }

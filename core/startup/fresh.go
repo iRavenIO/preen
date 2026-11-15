@@ -202,6 +202,12 @@ func differs(old, now Row) string {
 		return "the app it belongs to"
 	case old.Program != now.Program || old.Script != now.Script || old.ProgramHidden != now.ProgramHidden:
 		return "the program it runs"
+	case old.ProgramState != now.ProgramState || old.GoneApp != now.GoneApp:
+		// A program that was missing and is there again, or the other way round,
+		// is not what the list saw: a disk that was unplugged may be back.
+		return "whether its program is there"
+	case old.Broken != now.Broken:
+		return "whether it is broken"
 	case old.Enabled != now.Enabled:
 		return "whether it is switched on"
 	case old.Loaded != now.Loaded || old.LoadedFrom != now.LoadedFrom:

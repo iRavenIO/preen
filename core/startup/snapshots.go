@@ -93,3 +93,10 @@ func Find(id string) (*Snapshot, bool) {
 	}
 	return nil, false
 }
+
+// KeepFor is how long the engine keeps a snapshot it took.
+func KeepFor() time.Duration {
+	keepMu.Lock()
+	defer keepMu.Unlock()
+	return keepFor
+}

@@ -16,12 +16,14 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/procs"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/startup"
 	"gitlab.com/koushamad/preen/core/trash"
 )
 
@@ -81,6 +83,10 @@ type seams struct {
 	// installedNow answers the executor's question about a leftover's ids. Nil
 	// means a fresh index of the apps of this run.
 	installedNow func(id string) (bool, error)
+	// memTake and startTake read the memory and the startup list for the
+	// Overview's two last steps. Nil means the real ones.
+	memTake   func(ctx context.Context) (*memory.Snapshot, error)
+	startTake func(ctx context.Context) (*startup.Snapshot, error)
 }
 
 // Engine is safe for concurrent use.
@@ -109,6 +115,8 @@ type Engine struct {
 	scanning map[string]int  // module -> scans in progress
 	running  map[string]bool // modules of the plan being executed, nil when idle
 	busy     bool            // an Execute is running
+
+	ov overviewState // the Overviews this engine ran and their plans
 }
 
 // New loads the built-in catalogue and the records, and wires the real
@@ -366,27 +374,41 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 // run by a stale screen later. With no options the request means the Trash, so
 // a plan that deletes permanently is refused.
 func (e *Engine) ExecuteWith(ctx context.Context, planID string, dryRun bool, opts ExecuteOptions, emit func(executor.Result)) (Outcome, error) {
+	p, release, err := e.reserve(planID, dryRun, opts)
+	if err != nil {
+		return Outcome{}, err
+	}
+	defer release()
+	return e.runPlan(ctx, p, dryRun, "", emit)
+}
+
+// reserve takes a plan and marks the engine busy for its modules. It is the
+// first half of ExecuteWith: the plan is taken once, and a busy engine or a
+// scan of a module the plan touches gives ErrBusy without using the plan up.
+// The caller must call release when the run is over, and must call runPlan with
+// the plan it got.
+func (e *Engine) reserve(planID string, dryRun bool, opts ExecuteOptions) (*plan.Plan, func(), error) {
 	e.mu.Lock()
 	if e.busy {
 		e.mu.Unlock()
-		return Outcome{}, ErrBusy
+		return nil, nil, ErrBusy
 	}
 	mods, _ := e.planner.Modules(planID)
 	for _, m := range mods {
 		if e.scanning[m] > 0 {
 			e.mu.Unlock()
-			return Outcome{}, ErrBusy
+			return nil, nil, ErrBusy
 		}
 	}
 	p, err := e.planner.Take(planID)
 	if err != nil {
 		e.mu.Unlock()
-		return Outcome{}, err
+		return nil, nil, err
 	}
 	// The plan is spent from here on, whatever the checks say.
 	if err := checkRemoval(p, dryRun, opts); err != nil {
 		e.mu.Unlock()
-		return Outcome{}, err
+		return nil, nil, err
 	}
 	e.busy = true
 	e.running = map[string]bool{}
@@ -394,12 +416,16 @@ func (e *Engine) ExecuteWith(ctx context.Context, planID string, dryRun bool, op
 		e.running[m] = true
 	}
 	e.mu.Unlock()
-	defer func() {
+	return p, func() {
 		e.mu.Lock()
 		e.busy, e.running = false, nil
 		e.mu.Unlock()
-	}()
+	}, nil
+}
 
+// runPlan is the second half of ExecuteWith. logPlan, when not empty, is the
+// plan id the operations log line names instead of the plan's own.
+func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan string, emit func(executor.Result)) (Outcome, error) {
 	x, err := executor.New(executor.Deps{
 		Trash:      e.trash,
 		Recycler:   e.recycler,
@@ -433,8 +459,12 @@ func (e *Engine) ExecuteWith(ctx context.Context, planID string, dryRun bool, op
 	// or was cancelled. A value that cannot be measured is left out.
 	before := e.measure()
 	sum, err := x.Run(ctx, p, dryRun, emit)
+	runLogPlan := p.ID
+	if logPlan != "" {
+		runLogPlan = logPlan
+	}
 	run := records.Run{
-		Time: e.now(), Session: p.Session, Plan: p.ID,
+		Time: e.now(), Session: p.Session, Plan: runLogPlan,
 		Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
 		FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes,
 		FreeBefore: before, FreeAfter: e.measure(),

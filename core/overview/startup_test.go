@@ -75,6 +75,24 @@ func TestStartupNeedsAdmin(t *testing.T) {
 	}
 }
 
+// An agent of the person that goes with an installed app is not for the batch:
+// it is left to the Startup screen, one at a time.
+func TestStartupAgentOfAnInstalledAppIsNotForTheBatch(t *testing.T) {
+	for name, mod := range map[string]func(*startup.Row){
+		"one app":      func(r *startup.Row) { r.App, r.AppName = "com.installed", "Installed" },
+		"several apps": func(r *startup.Row) { r.Apps = []string{"com.a", "com.b"} },
+	} {
+		b := outcomeOf(t, srow("r1", mod))
+		if b.Outcome != CannotRemove || b.CannotWhy != "it goes with its app, which is installed" || b.Ticked || b.Snapshot != "" {
+			t.Errorf("%s: %+v", name, b)
+		}
+	}
+	// Once the app is gone it is removable again.
+	if b := outcomeOf(t, srow("r2", func(r *startup.Row) { r.GoneApp = "com.gone" })); b.Outcome != Removable {
+		t.Errorf("gone app: %+v", b)
+	}
+}
+
 func TestStartupCannotRemove(t *testing.T) {
 	cases := map[string]func(*startup.Row){
 		"login helper of a gone app": func(r *startup.Row) { r.Kind, r.Change, r.Plist = startup.KindLoginHelper, startup.ChangeNobody, "" },
