@@ -75,6 +75,19 @@ type request struct {
 	// engine counted them in plan_ready.
 	Removal            string `json:"removal"`
 	ConfirmedPermanent *int   `json:"confirmed_permanent"`
+	// Overview asks a scan to run the Overview: the engine picks the steps, so
+	// Modules must be empty. Skip names steps to skip before they start. A
+	// cancel with Step skips that step of the running Overview named by Target.
+	Overview bool     `json:"overview"`
+	Skip     []string `json:"skip"`
+	Step     string   `json:"step"`
+	// Scope limits a plan: "overview" means the four storage modules and the
+	// startup rows of the Overview's plan. Startup names those rows. An execute
+	// of such a plan states in StartupCount the number of rows the person was
+	// shown as accepted.
+	Scope        string           `json:"scope"`
+	Startup      *startupPlanBody `json:"startup"`
+	StartupCount *int             `json:"startup_count"`
 }
 
 // groupRef names a group of a module.
@@ -128,6 +141,11 @@ type progressEvent struct {
 	// Stage names the stage a module's scan has reached (app-index, matching
 	// or measuring). It is left out of the progress events that only count.
 	Stage string `json:"stage,omitempty"`
+	// Step, StepItems and StepBytes are the running step's own counts during an
+	// Overview, and left out of every other progress event.
+	Step      string `json:"step,omitempty"`
+	StepItems *int   `json:"step_items,omitempty"`
+	StepBytes *int64 `json:"step_bytes,omitempty"`
 }
 
 type itemBody struct {
@@ -182,6 +200,8 @@ type itemBody struct {
 	// CanDeletePermanently says the person may choose to delete the item for
 	// good. It is for display only: the plan decides again.
 	CanDeletePermanently bool `json:"can_delete_permanently,omitempty"`
+	// Unused is set on an app bundle not opened for six months (design 5.1).
+	Unused bool `json:"unused,omitempty"`
 }
 
 type itemEvent struct {
@@ -231,6 +251,9 @@ type scanDoneEvent struct {
 	Notes     []noteBody  `json:"notes"`
 	Groups    []groupBody `json:"groups"`
 	Free      freeBody    `json:"free"`
+	// Overview is set for a finished Overview: the final steps, the summary and
+	// the startup list it took.
+	Overview *overviewDoneBody `json:"overview,omitempty"`
 }
 
 type acceptedBody struct {
@@ -276,6 +299,13 @@ type planReadyEvent struct {
 	Removal   string         `json:"removal,omitempty"`
 	Totals    []totalBody    `json:"totals,omitempty"`
 	Apps      []appTotalBody `json:"apps,omitempty"`
+	// Startup is set for an Overview plan: the startup rows it holds and the
+	// ones it left out.
+	Startup *planStartupBody `json:"startup,omitempty"`
+	// ExpiresIn is set for an Overview plan: the seconds left in which it can be
+	// run. It is the scan limit, or less when the startup list its rows name is
+	// kept for a shorter time.
+	ExpiresIn *int `json:"expires_in_seconds,omitempty"`
 }
 
 type resultEvent struct {
@@ -326,6 +356,8 @@ type runDoneEvent struct {
 	Error      *errorBody   `json:"error,omitempty"`
 	FreeBefore *runFreeBody `json:"free_before,omitempty"`
 	FreeAfter  *runFreeBody `json:"free_after,omitempty"`
+	// Startup counts the startup rows of an Overview plan by what became of them.
+	Startup *startupTotalsBody `json:"startup,omitempty"`
 }
 
 type ignoreEvent struct {

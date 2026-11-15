@@ -1,0 +1,6 @@
+# A row that was acted on after the list was taken is skipped, and the next row still runs.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","overview":true}
+{"type":"plan","request_id":"3","session":"$SESSION","scope":"overview","startup":{"snapshot":"$SNAP","rows":["r4","r5"],"count":2}}
+{"type":"startup_change","request_id":"4","snapshot":"$SNAP","row":"r4","action":"remove","dry_run":false}
+{"type":"execute","request_id":"5","plan":"$PLAN","dry_run":false,"startup_count":2}

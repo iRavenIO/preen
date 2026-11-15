@@ -1,0 +1,17 @@
+# The count the person confirmed must be the plan's own.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","overview":true}
+# the rows named are not the number confirmed
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[1]"],"scope":"overview","startup":{"snapshot":"$SNAP","rows":["r4","r5"],"count":3}}
+# a list that is not the Overview's
+{"type":"plan","request_id":"4","session":"$SESSION","scope":"overview","startup":{"snapshot":"zzz","rows":["r4"],"count":1}}
+{"type":"plan","request_id":"5","session":"$SESSION","items":["$ITEM[1]"],"scope":"overview","startup":{"snapshot":"$SNAP","rows":["r4","r5"],"count":2}}
+# a real run with another count runs nothing and spends the plan
+{"type":"execute","request_id":"6","plan":"$PLAN","dry_run":false,"startup_count":1}
+{"type":"execute","request_id":"7","plan":"$PLAN","dry_run":false,"startup_count":2}
+# a real run with no count at all
+{"type":"plan","request_id":"8","session":"$SESSION","scope":"overview","startup":{"snapshot":"$SNAP","rows":["r4"],"count":1}}
+{"type":"execute","request_id":"9","plan":"$PLAN","dry_run":false}
+# a count when the plan holds no row
+{"type":"plan","request_id":"10","session":"$SESSION","items":["$ITEM[1]"],"scope":"overview"}
+{"type":"execute","request_id":"11","plan":"$PLAN","dry_run":false,"startup_count":1}
