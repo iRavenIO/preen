@@ -196,6 +196,17 @@ func (h *harness) executor() *Executor {
 	return e
 }
 
+// outcomes is the log without the asked lines that come before a delete.
+func (h *harness) outcomes() []records.Record {
+	var out []records.Record
+	for _, r := range h.logged {
+		if r.State != records.Asked {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func (h *harness) run(p *plan.Plan, dry bool) ([]Result, Summary, error) {
 	return h.runCtx(context.Background(), p, dry, nil)
 }
@@ -314,11 +325,12 @@ func TestDeletesSafeAndTrashesReviewAndNeverAuto(t *testing.T) {
 		t.Errorf("TrashedBytes = %d", sum.TrashedBytes)
 	}
 	// Every result is in the log, in order, with the plan and session.
-	if len(h.logged) != len(res) {
-		t.Fatalf("logged %d, results %d", len(h.logged), len(res))
+	logged := h.outcomes()
+	if len(logged) != len(res) {
+		t.Fatalf("logged %d, results %d", len(logged), len(res))
 	}
 	for i, r := range res {
-		l := h.logged[i]
+		l := logged[i]
 		if l.Item != r.ItemID || l.Path != r.Path || l.Rule != r.RuleID || string(l.State) != string(r.State) ||
 			l.Reason != r.Reason || l.Bytes != r.Bytes || l.DryRun != r.DryRun || l.TrashedTo != r.TrashedTo ||
 			l.Plan != "plan-1" || l.Session == "" || !l.Time.Equal(h.now) {
@@ -839,7 +851,7 @@ func TestCancelAfterItemSkipsTheRest(t *testing.T) {
 			t.Errorf("%s removed after cancel", n)
 		}
 	}
-	if len(h.logged) != 4 || h.logged[3].Reason != ReasonCancelled || h.logged[3].State != records.Skipped {
+	if got := h.outcomes(); len(got) != 4 || got[3].Reason != ReasonCancelled || got[3].State != records.Skipped {
 		t.Errorf("log = %+v", h.logged)
 	}
 }
@@ -865,7 +877,8 @@ func TestLogFailureStopsTheRun(t *testing.T) {
 	items := scanAll(t, home)
 	h := newHarness(t)
 	h.logErr = func(n int) error {
-		if n == 2 {
+		// Calls: asked a1, outcome a1, asked b2, outcome b2.
+		if n == 4 {
 			return errors.New("disk full")
 		}
 		return nil
@@ -887,8 +900,8 @@ func TestLogFailureStopsTheRun(t *testing.T) {
 			t.Errorf("%s removed after the log failed", n)
 		}
 	}
-	if len(h.logged) != 1 {
-		t.Errorf("logged %d records, want 1", len(h.logged))
+	if got := h.outcomes(); len(got) != 1 {
+		t.Errorf("logged %d outcomes, want 1", len(got))
 	}
 }
 

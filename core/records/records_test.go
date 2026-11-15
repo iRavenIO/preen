@@ -871,3 +871,79 @@ func TestFreeLineFiguresAreAdditive(t *testing.T) {
 		t.Errorf("entries = %+v", entries)
 	}
 }
+
+func TestAskedLineRoundTripsWithAction(t *testing.T) {
+	s, dir := open(t)
+	asked := rec(Asked, "/p/asked")
+	asked.Action = "delete"
+	asked.Bytes = 4096
+	if err := s.Append(asked); err != nil {
+		t.Fatal(err)
+	}
+	done := rec(Deleted, "/p/asked")
+	if err := s.Append(done); err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, s)
+	if len(got) != 2 {
+		t.Fatalf("got %d records", len(got))
+	}
+	if got[0].State != Asked || got[0].Action != "delete" || got[0].Bytes != 4096 || got[0].Path != "/p/asked" {
+		t.Errorf("asked line = %+v", got[0])
+	}
+	if got[1].State != Deleted || got[1].Action != "" {
+		t.Errorf("outcome line = %+v", got[1])
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if !strings.Contains(lines[0], `"action":"delete"`) || !strings.Contains(lines[0], `"state":"asked"`) {
+		t.Errorf("asked line on disk: %s", lines[0])
+	}
+	if strings.Contains(lines[1], `"action"`) {
+		t.Errorf("an empty action was written: %s", lines[1])
+	}
+}
+
+func TestRunLineCarriesRemovalAndOldRunLinesStillRead(t *testing.T) {
+	s, dir := open(t)
+	if err := s.AppendRun(Run{Plan: "p1", Removal: "delete-permanently", Deleted: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendRun(Run{Plan: "p2"}); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"time":"2026-11-13T10:00:00Z","session":"s","plan":"p0","kind":"run","deleted":2,"trashed":0,"skipped":0,"failed":0,"freed_bytes":5,"trashed_bytes":0}` + "\n"
+	f, err := os.OpenFile(filepath.Join(dir, "operations.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(old)
+	f.Close()
+	var runs []*Run
+	if err := s.ReadEntries(func(e Entry) error { runs = append(runs, e.Run); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 3 || runs[0].Removal != "delete-permanently" || runs[1].Removal != "" || runs[2].Removal != "" || runs[2].Deleted != 2 {
+		t.Fatalf("runs = %+v", runs)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "operations.jsonl"))
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if strings.Contains(lines[1], "removal") {
+		t.Errorf("an empty removal was written: %s", lines[1])
+	}
+}
+
+func TestLogLinesWithoutAskedOrActionStillRead(t *testing.T) {
+	s, dir := open(t)
+	old := `{"time":"2026-11-13T10:00:00Z","session":"s","plan":"p","item":"i","rule":"r","path":"/p","state":"trashed","reason":"","bytes":1,"dry_run":false,"trashed_to":"/t"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "operations.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, s)
+	if len(got) != 1 || got[0].State != Trashed || got[0].Action != "" {
+		t.Errorf("got %+v", got)
+	}
+}

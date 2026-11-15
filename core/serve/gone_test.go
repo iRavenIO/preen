@@ -148,7 +148,7 @@ func TestStdoutGoneMidRunLogsTheRestAsSkipped(t *testing.T) {
 	if err := eng.Records().ReadEntries(func(e records.Entry) error {
 		if e.Run != nil {
 			run = e.Run
-		} else {
+		} else if e.Record.State != records.Asked { // the asked line is not an outcome
 			states = append(states, string(e.Record.State))
 		}
 		return nil

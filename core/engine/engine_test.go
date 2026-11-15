@@ -233,8 +233,19 @@ func TestScanPlanExecuteRoundTripMatchesLog(t *testing.T) {
 	}
 
 	var lines []records.Record
-	if err := e.Records().ReadLog(func(r records.Record) error { lines = append(lines, r); return nil }); err != nil {
+	asked := 0
+	if err := e.Records().ReadLog(func(r records.Record) error {
+		if r.State == records.Asked { // written before each real delete
+			asked++
+			return nil
+		}
+		lines = append(lines, r)
+		return nil
+	}); err != nil {
 		t.Fatal(err)
+	}
+	if asked != 3 {
+		t.Errorf("asked lines = %d, want 3 (one per real delete)", asked)
 	}
 	all := append(append([]executor.Result{}, dry...), real...)
 	if len(lines) != len(all) || len(all) != 6 {
