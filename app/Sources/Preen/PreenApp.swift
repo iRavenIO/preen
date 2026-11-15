@@ -6,7 +6,8 @@ import SwiftUI
 /// The one model, built with the real engine at its place in the bundle.
 @MainActor
 enum Shared {
-    static let model = AppModel(client: EngineClient(executable: PreenKit.engineURL(in: .main)))
+    static let model = AppModel(client: EngineClient(executable: PreenKit.engineURL(in: .main)),
+                                    preferences: Preferences.standard)
 }
 
 /// Stops the engine before the app quits, then lets the quit go on.
@@ -54,5 +55,9 @@ struct PreenApp: App {
         // No title bar: the traffic lights sit over the sidebar.
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
+        // The standard Settings window, opened with Command-comma.
+        Settings {
+            SettingsView(preferences: Shared.model.preferences)
+        }
     }
 }

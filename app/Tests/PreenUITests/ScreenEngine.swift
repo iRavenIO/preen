@@ -21,6 +21,9 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
                     summary: "Clear out caches, logs and leftovers that are safe to remove.")
     ])
     var log: [String] = []
+    private var sent: [String] = []
+    /// The kind of every request that reached the engine, in order.
+    var requestTypes: [String] { lock.withLock { sent } }
 
     init() { (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self) }
 
@@ -28,7 +31,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func finishHeld() { lock.withLock { held }?.finish() }
 
     private func open(_ type: String) -> EngineCall {
-        let steps = lock.withLock { counter += 1; return scripts[type] ?? [] }
+        let steps = lock.withLock { counter += 1; sent.append(type); return scripts[type] ?? [] }
         let (stream, cont) = AsyncThrowingStream<EngineEvent, Error>.makeStream()
         var hold = false
         for s in steps {
@@ -56,4 +59,11 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func cancel(_ requestID: String) async throws {}
     func recentLog() async -> [String] { log }
     func stop() async {}
+}
+
+/// Developer mode on, kept in memory: the pictures and clicks that expect Dry run to start on use it.
+/// Nothing here reads the real user defaults.
+@MainActor
+func uiDevPrefs() -> Preferences {
+    Preferences(store: MemoryPreferenceStore([Preferences.developerModeKey: true]))
 }

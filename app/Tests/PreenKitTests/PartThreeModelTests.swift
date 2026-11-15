@@ -6,7 +6,7 @@ private let buildGroup = HelloModuleGroup(id: "project-build-folders", title: "P
 
 @MainActor
 private func developer(_ e: ScriptedEngine, groups: [HelloModuleGroup] = [buildGroup]) -> ModuleModel {
-    ModuleModel(id: "developer", title: "Developer", summary: "s", groups: groups, client: e)
+    ModuleModel(id: "developer", title: "Developer", summary: "s", groups: groups, client: e, preferences: kitDevPrefs())
 }
 
 private func rootsAnswer(_ paths: [String]) -> [Step] {
@@ -217,7 +217,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
                                        dryRun: false, detail: "exit status 1; the item is still there"))),
             runDone(SummaryBody(failed: 1)),
         ])
-        await m.clean()
+        await cleanRealWaiting(m)
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         let o = r.results[0]
         #expect(o.detail == "exit status 1; the item is still there" && o.label == "iPhone 15 Pro")
@@ -233,7 +233,7 @@ private func cmdItem(_ id: String, label: String, rule: String, command: [String
                                                           accepted: [AcceptedBody(item: "s1", action: "command")])))])
         e.script("execute", [.event(.result(ResultEvent(requestID: "x", item: "s1", path: sim.path, state: "failed",
                                                         reason: "command-failed", dryRun: false, detail: "exit status 1; the item is still there")))])
-        await m.clean()
+        await cleanRealWaiting(m)
         guard case .interrupted(_, _, let outcomes, _) = m.state else { Issue.record("not interrupted: \(m.state)"); return }
         #expect(outcomes.first?.reasonText == "The tool's command failed (exit status 1; the item is still there)")
     }

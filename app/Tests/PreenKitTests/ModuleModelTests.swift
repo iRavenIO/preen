@@ -10,8 +10,27 @@ final class Clock: @unchecked Sendable {
 }
 
 @MainActor
-func makeModel(_ e: ScriptedEngine, clock: Clock = Clock(), groups: [HelloModuleGroup] = []) -> ModuleModel {
-    ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: groups, client: e, now: { clock.date })
+func makeModel(_ e: ScriptedEngine, clock: Clock = Clock(), groups: [HelloModuleGroup] = [],
+               developerMode: Bool = true) -> ModuleModel {
+    ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: groups, client: e, now: { clock.date },
+                preferences: developerMode ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+}
+
+/// Presses Clean for a real run and answers the question that comes first
+/// with its main button, once it is armed.
+@MainActor
+func cleanReal(_ m: ModuleModel, _ clock: Clock) async {
+    await m.clean()
+    clock.advance(1)
+    await m.confirmClean()
+}
+
+/// The same for a model on the real clock: it waits until the button is armed.
+@MainActor
+func cleanRealWaiting(_ m: ModuleModel) async {
+    await m.clean()
+    try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 100))
+    await m.confirmClean()
 }
 
 /// A scan of a mixed set: safe preselected, review, never-auto, partial, blocked.
@@ -170,11 +189,11 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     }
 
     @Test func dryRunOffIsPassedThrough() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         m.dryRun = false
         e.script("plan", [planReady(accepted: ["a"])])
         e.script("execute", [result("a", "deleted", bytes: 100, dry: false), runDone(SummaryBody(deleted: 1, freedBytes: 100))])
-        await m.clean()
+        await cleanReal(m, clock)
         #expect(e.requests.contains(.execute(plan: "p1", dryRun: false)))
         guard case .done(let r) = m.state else { Issue.record("not done"); return }
         #expect(!r.dryRun)
@@ -472,7 +491,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
         e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "1.2",
             modules: [HelloModule(id: "cleanup", title: "Cleanup", summary: "x", groups: [HelloModuleGroup(id: "g", title: "G")])]))
         e.script("status", [.event(.status(StatusEvent(requestID: "x", fullDiskAccess: "denied")))])
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.state == .ready)
         #expect(app.engineVersion == "1.2")
@@ -490,7 +509,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     @Test func oldEngineWithoutModulesOrStatusStillWorks() async {
         let e = ScriptedEngine()
         e.script("status", [errorStep("unknown request")])
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         #expect(app.state == .ready)
         #expect(app.modules.map(\.id) == ["cleanup"])
@@ -501,7 +520,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     @Test func helloMismatchFails() async {
         let e = ScriptedEngine()
         e.helloResult = .failure(.protocolMismatch(app: 1, engine: 2))
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         guard case .failed(let msg) = app.state else { Issue.record("\(app.state)"); return }
         #expect(msg.contains("do not match"))
@@ -511,7 +530,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     @Test func helloLaunchFailureFails() async {
         let e = ScriptedEngine()
         e.helloResult = .failure(.launchFailed("no such file"))
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         guard case .failed(let msg) = app.state else { Issue.record("\(app.state)"); return }
         #expect(msg.contains("no such file"))
@@ -519,7 +538,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
 
     @Test func engineExitReachesModules() async {
         let e = ScriptedEngine()
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: kitDevPrefs())
         await app.start()
         e.exitEngine(EngineExit(status: 7))
         await waitUntil { if case .failed = app.modules[0].state { true } else { false } }
@@ -564,7 +583,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     }
 
     @Test func runDoneWithErrorIsDoneWithWarning() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         m.dryRun = false
         e.script("plan", [planReady(accepted: ["a", "b"])])
         e.script("execute", [
@@ -572,7 +591,7 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
             runDone(SummaryBody(deleted: 1, freedBytes: 100), before: FreeBody(raw: 5), after: FreeBody(raw: 105),
                     error: ErrorBody(code: "io", message: "The disk went away.")),
         ])
-        await m.clean()
+        await cleanReal(m, clock)
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         #expect(r.deleted == 1 && r.results.count == 1)
         #expect(r.error == ErrorBody(code: "io", message: "The disk went away."))
@@ -761,11 +780,11 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     }
 
     @Test func summaryWithOtherDryRunIsInterrupted() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         m.dryRun = false
         e.script("plan", [planReady(accepted: ["a"])])
         e.script("execute", [result("a", "deleted", dry: false), runDone(SummaryBody(deleted: 1, dryRun: true))])
-        await m.clean()
+        await cleanReal(m, clock)
         // The real result that came first stays visible.
         expectInterrupted(m, e, cancel: true, outcomes: ["a"])
         guard case .interrupted(let msg, _, _, _) = m.state else { return }
@@ -773,11 +792,11 @@ func scanned(_ e: ScriptedEngine = ScriptedEngine(), clock: Clock = Clock()) asy
     }
 
     @Test func engineExitAfterDoneKeepsTheReport() async {
-        let (m, e, _) = await scanned()
+        let (m, e, clock) = await scanned()
         m.dryRun = false
         e.script("plan", [planReady(accepted: ["a"])])
         e.script("execute", [result("a", "deleted", bytes: 100, dry: false), runDone(SummaryBody(deleted: 1, freedBytes: 100))])
-        await m.clean()
+        await cleanReal(m, clock)
         guard case .done(let report) = m.state else { Issue.record("not done: \(m.state)"); return }
         e.exitEngine(EngineExit(status: 2))
         await m.engineDidExit(EngineExit(status: 2))

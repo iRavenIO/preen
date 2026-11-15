@@ -10,9 +10,12 @@ struct ModuleView: View {
     var body: some View {
         ZStack {
             screen
-                .disabled(model.currentConfirmation != nil)
+                .disabled(model.currentConfirmation != nil || model.cleanPrompt != nil)
             if let c = model.currentConfirmation {
                 ConfirmationOverlay(model: model, confirmation: c).id(c.itemID)
+            }
+            if let p = model.cleanPrompt {
+                CleanPromptView(model: model, prompt: p)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

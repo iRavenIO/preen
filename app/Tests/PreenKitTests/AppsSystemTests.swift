@@ -67,7 +67,7 @@ private func bundleItem(_ key: String, _ name: String, _ id: String) -> ItemBody
                                            free: FreeBody(raw: 1, withPurgeable: 1)))),
         ])
         let m = await MainActor.run {
-            ModuleModel(id: "applications", title: "Applications", summary: "s", groups: [], client: e, now: { Date() })
+            ModuleModel(id: "applications", title: "Applications", summary: "s", groups: [], client: e, now: { Date() }, preferences: kitDevPrefs())
         }
         await m.scan()
         await MainActor.run {

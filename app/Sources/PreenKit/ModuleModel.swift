@@ -37,12 +37,23 @@ public final class ModuleModel {
     public var isApplications: Bool { id == "applications" }
 
     public private(set) var state: State = .start
-    /// On by default in the first release. It changes only on the start,
-    /// results and review screens; anywhere else a new value is ignored.
+    /// True only in developer mode, where it starts on. With developer mode
+    /// off it is false and cannot be changed: a clean is real. It changes only
+    /// on the start, results and review screens; anywhere else a new value is
+    /// ignored.
     public var dryRun: Bool {
-        get { dryRunSetting }
+        get { preferences.developerMode && dryRunSetting }
         set { setDryRun(newValue) }
     }
+    /// True when the Dry run switch is shown: in developer mode only.
+    public var showsDryRunSwitch: Bool { preferences.developerMode }
+    /// The window's settings. Developer mode lives here.
+    public let preferences: Preferences
+    /// The question before a real clean of a module that lists paths. Nil when
+    /// none is asked. Nothing is sent to the engine while it is open.
+    public private(set) var cleanPrompt: CleanPrompt?
+    /// When the question came on screen. Clean works a moment later.
+    public private(set) var cleanPromptShownAt: Date?
     /// Set when the engine stopped while the Done screen was shown.
     public private(set) var notice: String?
 
@@ -103,6 +114,10 @@ public final class ModuleModel {
     /// or runs.
     @ObservationIgnored private var pending: PendingPlan?
     private var dryRunSetting = true
+    /// Whether the clean that was started is a dry run. Set when the person
+    /// presses the main button, so a change of setting later cannot turn a
+    /// dry run into a real one.
+    @ObservationIgnored private var runDry = true
 
     private struct PendingPlan {
         var plan: PlanReadyEvent
@@ -120,18 +135,29 @@ public final class ModuleModel {
     }
 
     public init(id: String, title: String, summary: String = "", groups: [HelloModuleGroup] = [],
-                client: any EngineService, now: @escaping @Sendable () -> Date = { Date() }) {
+                client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
+                preferences: Preferences = Preferences()) {
         self.id = id; self.title = title; self.summary = summary; self.helloGroups = groups
-        self.client = client; self.now = now
+        self.client = client; self.now = now; self.preferences = preferences
+        // A change of developer mode closes what was asked under the old setting. Nothing is sent.
+        preferences.addObserver { [weak self] in self?.developerModeChanged() }
     }
 
     // MARK: Dry run
 
+    /// Developer mode changed: the question of a real clean, and a plan sheet
+    /// that waits for its word, were asked under the old setting and are closed.
+    private func developerModeChanged() {
+        cancelCleanPrompt()
+        if case .confirmPlan = state { backFromPlan() }
+    }
+
     public var canChangeDryRun: Bool {
+        guard preferences.developerMode else { return false }
         switch state {
-        case .start: true
-        case .results, .review: pendingConfirmations.isEmpty
-        default: false
+        case .start: return true
+        case .results, .review: return pendingConfirmations.isEmpty && cleanPrompt == nil
+        default: return false
         }
     }
 
@@ -211,7 +237,7 @@ public final class ModuleModel {
 
     var selectionOpen: Bool {
         switch state {
-        case .results, .review: pendingConfirmations.isEmpty
+        case .results, .review: pendingConfirmations.isEmpty && cleanPrompt == nil
         default: false
         }
     }
@@ -263,7 +289,7 @@ public final class ModuleModel {
     public func openReview(group: String) {
         switch state {
         case .results, .review:
-            guard pendingConfirmations.isEmpty else { return }
+            guard pendingConfirmations.isEmpty, cleanPrompt == nil else { return }
             if isApplications { appFilter = group == "leftovers" ? .leftovers : .all }
             state = .review(group: group)
         default: break
@@ -271,7 +297,7 @@ public final class ModuleModel {
     }
 
     public func closeReview() {
-        if case .review = state, pendingConfirmations.isEmpty { state = .results }
+        if case .review = state, pendingConfirmations.isEmpty, cleanPrompt == nil { state = .results }
     }
 
     /// Back to the start screen, dropping everything from the last scan.
@@ -280,6 +306,7 @@ public final class ModuleModel {
         case .scanning, .running: return
         default: break
         }
+        guard cleanPrompt == nil else { return }
         generation += 1
         reset()
         state = .start
@@ -288,6 +315,7 @@ public final class ModuleModel {
     private func reset() {
         items = []; selected = []; notes = []; free = FreeBody(); scanFinishedAt = nil
         pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
+        cleanPrompt = nil; cleanPromptShownAt = nil
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
         pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
@@ -400,7 +428,7 @@ public final class ModuleModel {
 
     /// True while a scan or a run is going, or a question is waiting.
     public var isBusy: Bool {
-        if !pendingConfirmations.isEmpty { return true }
+        if !pendingConfirmations.isEmpty || cleanPrompt != nil { return true }
         switch state {
         case .scanning, .running, .confirmPlan: return true
         default: return false
@@ -422,15 +450,56 @@ public final class ModuleModel {
         return now().timeIntervalSince(t) > enginePlanLimit
     }
 
-    /// Starts the clean. Never-auto items, and app bundles that only the Finder
-    /// can move, are asked about first, one by one.
+    /// Starts the clean. A real clean of a module that lists paths first asks
+    /// once, with the count, the size and where the items go; nothing is sent
+    /// until `confirmClean()`. The applications module has its own question
+    /// after the plan. A dry run asks nothing here. Never-auto items, and app
+    /// bundles that only the Finder can move, are asked about one by one.
     public func clean() async {
         switch state {
         case .results, .review: break
         default: return
         }
-        guard pendingConfirmations.isEmpty, !selected.isEmpty else { return }
+        guard pendingConfirmations.isEmpty, cleanPrompt == nil, !selected.isEmpty else { return }
         if isScanExpired { state = .needsNewScan; return }
+        runDry = dryRun
+        if !runDry && !isApplications && !selectedItems.contains(where: { $0.isAppItem }) {
+            cleanPrompt = CleanPrompt(items: selectedItems)
+            cleanPromptShownAt = now()
+            return
+        }
+        await startClean()
+    }
+
+    /// True once the question has been on screen for `armAfter`, so a double
+    /// click on the main button cannot land on its button.
+    public var canConfirmClean: Bool {
+        _ = armingTick
+        guard cleanPrompt != nil, let t = cleanPromptShownAt else { return false }
+        return now().timeIntervalSince(t) >= Self.armAfter
+    }
+
+    /// The person's yes to the question of `clean()`. Only its own button calls it.
+    public func confirmClean() async {
+        guard cleanPrompt != nil, canConfirmClean else { return }
+        // The question was for a real clean; if the setting says otherwise now, it is dropped.
+        guard !dryRun else { cancelCleanPrompt(); return }
+        switch state {
+        case .results, .review: break
+        default: return
+        }
+        cleanPrompt = nil; cleanPromptShownAt = nil
+        if selected.isEmpty { return }
+        if isScanExpired { state = .needsNewScan; return }
+        await startClean()
+    }
+
+    /// The person's no. Nothing was sent, nothing changes.
+    public func cancelCleanPrompt() {
+        cleanPrompt = nil; cleanPromptShownAt = nil
+    }
+
+    private func startClean() async {
         confirmed = [:]
         planReturnState = state
         planNotice = nil
@@ -480,7 +549,7 @@ public final class ModuleModel {
         let ids = selectedItems.map(\.id)
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let yes = confirmed.filter { ids.contains($0.key) }
-        let dry = dryRunSetting
+        let dry = runDry
         let freeBefore = free
         state = .running(done: 0, total: ids.count, current: "", dryRun: dry)
         cancelRequested = false
@@ -767,7 +836,7 @@ public final class ModuleModel {
         case .results, .review: break
         default: return
         }
-        guard pendingConfirmations.isEmpty else { return }
+        guard pendingConfirmations.isEmpty, cleanPrompt == nil else { return }
         let g = generation
         do {
             let call = try await client.ignore(.add, module: id, path: item.path)
@@ -849,6 +918,7 @@ public final class ModuleModel {
         guard g == generation else { return }
         generation += 1
         pendingConfirmations = []
+        cleanPrompt = nil; cleanPromptShownAt = nil
         state = .failed(message: message, logTail: tail)
     }
 
@@ -859,6 +929,7 @@ public final class ModuleModel {
         generation += 1
         let mine = generation
         pendingConfirmations = []
+        cleanPrompt = nil; cleanPromptShownAt = nil
         let text = dryRun
             ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. The operations log shows what happened."
             : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."

@@ -14,7 +14,7 @@ struct SidebarClickTests {
     private func ready() async -> AppModel {
         let e = ScreenEngine()
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
-        let app = AppModel(client: e)
+        let app = AppModel(client: e, preferences: uiDevPrefs())
         await app.start()
         return app
     }

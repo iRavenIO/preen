@@ -70,20 +70,22 @@ private func confirm(_ m: ModuleModel) async {
 }
 
 @MainActor
-private func appsModel(_ e: ScriptedEngine, clock: Clock = Clock()) -> ModuleModel {
+private func appsModel(_ e: ScriptedEngine, clock: Clock = Clock(), developerMode: Bool = true) -> ModuleModel {
     ModuleModel(id: "applications", title: "Applications", summary: "s",
                 groups: [HelloModuleGroup(id: "installed-apps", title: "Installed apps"),
                          HelloModuleGroup(id: "leftovers", title: "Leftovers of removed apps")],
-                client: e, now: { clock.date })
+                client: e, now: { clock.date },
+                preferences: developerMode ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()))
 }
 
 /// The recorded scan, changed by `edit`, in a model that has finished it.
 @MainActor
-private func scannedApps(clock: Clock = appsClock, edit: (inout [ItemBody]) -> Void = { _ in }) async throws -> (ModuleModel, ScriptedEngine) {
+private func scannedApps(clock: Clock = appsClock, developerMode: Bool = true,
+                         edit: (inout [ItemBody]) -> Void = { _ in }) async throws -> (ModuleModel, ScriptedEngine) {
     var (items, done) = try recordedApps()
     edit(&items)
     let e = appsEngine(items, done)
-    let m = appsModel(e, clock: clock)
+    let m = appsModel(e, clock: clock, developerMode: developerMode)
     await m.scan()
     // The list of apps opens at once.
     #expect(m.state == .review(group: "installed-apps"))
@@ -1135,5 +1137,52 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         #expect(item.viaFinder && item.note == "moving it asks for an administrator password")
         let plain = try JSONDecoder().decode(ItemBody.self, from: Data(#"{"id":"b"}"#.utf8))
         #expect(!plain.viaFinder && plain.note.isEmpty)
+    }
+}
+
+/// Applications with developer mode off: a real run, behind the plan sheet.
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct AppsDeveloperModeOffTests {
+    private func sent(_ e: ScriptedEngine, _ type: String) -> Bool { e.requests.contains { $0.type == type } }
+
+    @Test func uninstallLeadsToARealPlanSheetAndSendsNothingBeforeTheAnswer() async throws {
+        let (m, e) = try await scannedApps(developerMode: false)
+        #expect(!m.dryRun && !m.showsDryRunSwitch)
+        m.toggleUninstall(try #require(m.appRows.first))
+        e.script("plan", [planReady(accepted: m.selectedItems.map(\.id))])
+        await m.clean()
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(!p.dryRun && m.cleanPrompt == nil)
+        #expect(!sent(e, "execute"))
+        // Pressed at once, the button is not armed and nothing runs.
+        await m.confirmPlan()
+        #expect(!sent(e, "execute"))
+        e.script("execute", [runDone(SummaryBody(trashed: 1, dryRun: false))])
+        await confirm(m)
+        #expect(e.requests.contains { if case .execute(_, let dry) = $0 { !dry } else { false } })
+    }
+
+    @Test func resetLeadsToARealPlanSheetAndSendsNothingBeforeTheAnswer() async throws {
+        let (m, e) = try await scannedApps(developerMode: false)
+        let row = try #require(m.appRows.first { m.canReset($0) })
+        m.toggleReset(row)
+        e.script("plan", [planReady(accepted: m.selectedItems.map(\.id))])
+        await m.clean()
+        guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
+        #expect(!p.dryRun && m.cleanPrompt == nil)
+        #expect(!sent(e, "execute"))
+    }
+
+    @Test func turningDeveloperModeOnClosesThePlanSheetAndSendsNothing() async throws {
+        let (m, e) = try await scannedApps(developerMode: false)
+        m.toggleUninstall(try #require(m.appRows.first))
+        e.script("plan", [planReady(accepted: m.selectedItems.map(\.id))])
+        await m.clean()
+        #expect({ if case .confirmPlan = m.state { true } else { false } }())
+        m.preferences.developerMode = true
+        #expect(m.state == .review(group: "installed-apps"))
+        #expect(!sent(e, "execute"))
+        await m.confirmPlan()
+        #expect(!sent(e, "execute"))
     }
 }
