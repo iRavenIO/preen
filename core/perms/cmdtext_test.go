@@ -32,6 +32,34 @@ func TestParseSystemExtensions(t *testing.T) {
 	}
 }
 
+// Today's macOS ends a category line with a hint in brackets.
+func TestParseSystemExtensionsCategoryWithAHint(t *testing.T) {
+	text := "2 extension(s)\n" +
+		"--- com.apple.system_extension.network_extension (Go to 'System Settings > General > Login Items & Extensions > Network Extensions' to modify these system extension(s))\n" +
+		"enabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n" +
+		"*\t*\tTEAM000001\tcom.example.vpn.ext (1.2/34)\tExample VPN\t[activated enabled]\n" +
+		"--- com.apple.system_extension.endpoint_security (Go to 'System Settings > Privacy & Security > Endpoint Security Extensions' to modify these system extension(s))\n" +
+		"enabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n" +
+		"\t*\tTEAM000002\tcom.example.guard (2.0/5)\tExample Guard\t[activated waiting for user]\n"
+	got, ok := parseSystemExtensions(text)
+	want := []SysExt{{"com.example.vpn.ext", "network_extension"}, {"com.example.guard", "endpoint_security"}}
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v %v", got, ok)
+	}
+	for name, line := range map[string]string{
+		"open bracket":   "--- com.apple.system_extension.x (no end",
+		"tab in hint":    "--- com.apple.system_extension.x (a\tb)",
+		"text after":     "--- com.apple.system_extension.x (hint) more",
+		"no space":       "--- com.apple.system_extension.x(hint)",
+		"bad characters": "--- bad category! (hint)",
+	} {
+		bad := "1 extension(s)\n" + line + "\nenabled\tactive\tteamID\tbundleID (version)\tname\t[state]\n*\t*\tT\tcom.example.a (1)\tn\t[s]\n"
+		if got, ok := parseSystemExtensions(bad); ok || got != nil {
+			t.Errorf("%s: %v %v", name, got, ok)
+		}
+	}
+}
+
 func TestParseSystemExtensionsBrokenForms(t *testing.T) {
 	cases := map[string]string{
 		"empty":                "",
@@ -188,6 +216,33 @@ func TestParseEntriesLocation(t *testing.T) {
 	want := []listEntry{{"com.example.alpha", 0}, {"com.example.beta", -1}, {"com.example.gamma", -1}, {"com.example.zeta", 1}}
 	if fail != 0 || skipped != 3 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v %d %d", got, skipped, fail)
+	}
+}
+
+// The list of Location Services on a real Mac holds a number among its
+// dictionaries, some entries with a string BundleId, some with a boolean
+// Authorized, many with neither. The number is no entry and is counted.
+func TestParseEntriesLocationWithANumberAmongTheEntries(t *testing.T) {
+	xml := plistHead + `<dict>
+<key>k1</key><dict><key>BundleId</key><string>com.example.zeta</string><key>Authorized</key><true/></dict>
+<key>k2</key><dict><key>Executable</key><string>/opt/tool</string><key>Authorized</key><false/></dict>
+<key>k3</key><dict><key>Other</key><integer>3</integer></dict>
+<key>Version</key><real>7.5</real>
+</dict>` + plistTail
+	got, skipped, fail := parseEntries([]byte(xml), listLocation)
+	want := []listEntry{{"com.example.zeta", 1}}
+	if fail != 0 || skipped != 3 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v %d %d", got, skipped, fail)
+	}
+	// A list in which nothing is a dictionary is not this list.
+	only := plistHead + `<dict><key>a</key><real>1.5</real><key>b</key><string>x</string></dict>` + plistTail
+	if got, _, fail := parseEntries([]byte(only), listLocation); fail != parseShape || got != nil {
+		t.Errorf("no entry at all: %v %d", got, fail)
+	}
+	// The notification list stays strict: an app that is not a dictionary is a failure.
+	nc := plistHead + `<dict><key>apps</key><array><dict><key>bundle-id</key><string>com.example.a</string></dict><real>1.5</real></array></dict>` + plistTail
+	if got, _, fail := parseEntries([]byte(nc), listNotifications); fail != parseShape || got != nil {
+		t.Errorf("notifications: %v %d", got, fail)
 	}
 }
 
