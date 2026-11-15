@@ -35,13 +35,13 @@ struct MessageView: View {
                 HStack(spacing: Gap.m) {
                     switch kind {
                     case .needsNewScan:
-                        Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
+                        Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
                         Button("Scan again") { again() }.buttonStyle(PillButtonStyle())
                     case .failed:
-                        Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
+                        Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
                         Button("Try Again") { again() }.buttonStyle(PillButtonStyle())
                     case .interrupted:
-                        Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
+                        Button("Show Log in Finder") { LogReveal.show(path: model.logPath) }.buttonStyle(PillButtonStyle(prominent: false))
                         Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle())
                     }
                 }
@@ -87,7 +87,7 @@ struct MessageView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(o.label.isEmpty ? Format.name(o.path) : o.label)
                             .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                        Text(o.reasonText).font(.system(size: 12)).foregroundStyle(Palette.warn)
+                        ReasonLine(text: o.reasonText)
                     }
                 }
             }

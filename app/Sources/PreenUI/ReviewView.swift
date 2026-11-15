@@ -47,7 +47,7 @@ struct ReviewView: View {
         let shown = ReviewList.arrange(model.items(inGroup: groupID), query: query, sort: sort)
         HStack(spacing: 0) {
             groupList(rows)
-            Divider().overlay(Palette.tileStroke)
+            Divider().overlay(Palette.hairline)
             VStack(spacing: 0) {
                 header(current)
                 if shown.isEmpty {
@@ -61,16 +61,17 @@ struct ReviewView: View {
                         .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
                     }
                 }
-                Divider().overlay(Palette.tileStroke)
+                Divider().overlay(Palette.hairline)
                 HStack {
                     Text(model.selectedCount == 0 ? "Nothing selected"
                          : "\(Format.count(model.selectedCount, "item", "items")) selected, \(Format.size(model.selectedSize))")
-                        .font(.system(size: 13, design: .rounded)).foregroundStyle(Palette.secondary)
+                        .font(Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
                     Spacer()
                     Button("Back") { model.closeReview() }.buttonStyle(PillButtonStyle())
                         .keyboardShortcut(.cancelAction)
                 }
                 .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
+                .background(Color.black.opacity(0.12))
             }
         }
     }
@@ -78,77 +79,74 @@ struct ReviewView: View {
     private func groupList(_ rows: [GroupRow]) -> some View {
         Scroller {
             VStack(alignment: .leading, spacing: Gap.xs) {
-                Text("Groups").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
-                    .padding(.bottom, Gap.xs)
-                ForEach(rows) { r in
-                    HStack(spacing: Gap.s) {
-                        if r.state == .ok {
-                            Button { model.toggleGroup(r.id) } label: { TickBox(state: r.tick) }.buttonStyle(.plain)
-                                .accessibilityLabel("Select \(r.title)")
-                        } else {
-                            TickBox(state: .off, enabled: false)
-                        }
-                        Button { model.openReview(group: r.id) } label: {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(r.title).font(.system(size: 14, weight: .medium, design: .rounded))
-                                    .foregroundStyle(Palette.text).lineLimit(2)
-                                Text(r.stateText ?? Format.size(r.size)).font(.system(size: 12))
-                                    .foregroundStyle(Palette.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(Gap.s)
-                    .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-                        .fill(r.id == groupID ? Palette.chip : Color.clear))
-                }
+                SectionTitle(title: "Groups").padding(.bottom, Gap.xs).padding(.horizontal, Gap.s)
+                ForEach(rows) { r in GroupListRow(model: model, row: r, chosen: r.id == groupID) }
             }
             .padding(Gap.m)
         }
-        .frame(width: 240)
+        .frame(width: 250)
+        .background(Color.black.opacity(0.1))
     }
 
     private func header(_ current: GroupRow?) -> some View {
-        VStack(alignment: .leading, spacing: Gap.s) {
-            Text(current?.title ?? groupID).font(.system(size: 24, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.text)
-            HStack(spacing: Gap.s) {
-                HStack(spacing: Gap.s) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                    if staticRender {
-                        Text(query.isEmpty ? "Search by path" : query).font(.system(size: 13))
-                            .foregroundStyle(Palette.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        TextField("Search by path", text: $query).textFieldStyle(.plain)
-                            .font(.system(size: 13)).foregroundStyle(Palette.text)
-                    }
+        VStack(alignment: .leading, spacing: Gap.s + 2) {
+            HStack(alignment: .firstTextBaseline, spacing: Gap.m) {
+                Text(current?.title ?? groupID).font(Typo.title).foregroundStyle(Palette.text).lineLimit(1)
+                if let c = current {
+                    Text(Format.size(c.size)).font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(Palette.secondary).monospacedDigit()
                 }
-                .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
-                .background(Capsule().fill(Palette.chip))
-                HStack(spacing: Gap.xs) {
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: Gap.m) {
+                SearchField(prompt: "Search by path", text: $query)
+                SegmentedGroup {
                     ForEach(ReviewSort.allCases) { s in
-                        // The padding and the pill are part of the label, so the
-                        // whole pill takes the click.
-                        Button {
-                            sort = s
-                        } label: {
-                            Text(s.rawValue)
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(Palette.text)
-                                .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
-                                .background(Capsule().fill(sort == s ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                            .accessibilityAddTraits(sort == s ? .isSelected : [])
+                        ChipChoice(title: s.rawValue, chosen: sort == s) { sort = s }
                     }
                 }
             }
         }
-        .padding(.horizontal, Gap.l).padding(.top, Gap.l).padding(.bottom, Gap.s)
+        .padding(.horizontal, Gap.l).padding(.top, Gap.s).padding(.bottom, Gap.m)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One group in the list at the left of the review.
+struct GroupListRow: View {
+    let model: ModuleModel
+    let row: GroupRow
+    let chosen: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.small - 2, style: .continuous)
+        HStack(spacing: Gap.s) {
+            if row.state == .ok {
+                Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }.buttonStyle(.plain)
+                    .accessibilityLabel("Select \(row.title)")
+            } else {
+                TickBox(state: .off, enabled: false)
+            }
+            Button { model.openReview(group: row.id) } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).font(.system(size: 14, weight: chosen ? .semibold : .medium))
+                        .foregroundStyle(Palette.text).lineLimit(2)
+                    Text(row.stateText ?? Format.size(row.size)).font(Typo.caption)
+                        .foregroundStyle(Palette.secondary).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(Gap.s)
+        .background(shape.fill(chosen ? Color.white.opacity(0.13) : (hover ? Palette.row : Color.clear)))
+        .overlay(shape.strokeBorder(chosen ? Color.white.opacity(0.16) : Color.clear, lineWidth: 1))
+        .onHover { hover = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -189,24 +187,24 @@ struct ItemRow: View {
             .buttonStyle(.plain).disabled(!can)
             .accessibilityLabel(item.displayName)
             .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.displayName).font(.system(size: 14, weight: .medium, design: .rounded))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.displayName).font(Typo.rowTitle)
                     .foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
-                Text(item.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                Text(item.path).font(Typo.small).foregroundStyle(Palette.tertiary)
+                    .lineLimit(1).truncationMode(.middle).help(item.path)
                 if let c = ItemText.commandNote(item) {
                     // Written out in full, wrapped if need be: the person reads the exact command.
-                    Text(c).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+                    Text(c).font(Typo.path).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
                 if let p = ItemText.partialNote(item) {
-                    Text(p).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                    ReasonLine(text: p, symbol: "info.circle", tint: Palette.secondary)
                 }
                 if let n = ItemText.sizeNote(item) {
-                    Text(n).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                    Text(n).font(Typo.caption).foregroundStyle(Palette.secondary)
                 }
                 if let reason {
-                    Text(reason).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.warn)
+                    ReasonLine(text: reason)
                 }
             }
             Spacer(minLength: Gap.s)
@@ -214,9 +212,9 @@ struct ItemRow: View {
                 Text(Format.size(item.sizeOnDisk)).font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.text).monospacedDigit()
                 if item.sizeFromTool {
-                    Text(ItemText.fromTool).font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                    Text(ItemText.fromTool).font(Typo.small).foregroundStyle(Palette.secondary)
                 }
-                Text(Format.relative(item.lastUsed, now: renderNow ?? Date())).font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                Text(Format.relative(item.lastUsed, now: renderNow ?? Date())).font(Typo.small).foregroundStyle(Palette.secondary)
             }
             if staticRender {
                 Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
@@ -225,13 +223,14 @@ struct ItemRow: View {
                     Button("Add to ignore list") { Task { await model.addToIgnore(item) } }
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(Palette.secondary).frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("More actions for \(item.displayName)")
             }
         }
-        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
+        .rowCard()
         .contextMenu { Button("Add to ignore list") { Task { await model.addToIgnore(item) } } }
     }
 }

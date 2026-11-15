@@ -7,24 +7,39 @@ struct ResultsView: View {
     @State private var showInfo = false
 
     var body: some View {
+        let rows = model.groupRows
+        let ok = rows.filter { $0.state == .ok }
+        let total = ok.reduce(Int64(0)) { $0 + $1.size }
+        let items = ok.reduce(0) { $0 + $1.itemCount }
+        let largest = max(1, ok.map(\.size).max() ?? 1)
         VStack(spacing: 0) {
             Scroller {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text("Scan complete").font(.system(size: 30, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Palette.text)
-                        Text("Choose what to clean. Nothing is removed until you press the button below.")
-                            .font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
+                        HStack(spacing: Gap.xs + 2) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.good)
+                                .accessibilityHidden(true)
+                            Text("Scan complete").foregroundStyle(Palette.secondary)
+                        }
+                        .font(Typo.heading)
+                        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+                            Text(Format.size(total)).font(Typo.display).foregroundStyle(Palette.text).monospacedDigit()
+                            Text("found").font(.system(size: 20, weight: .medium, design: .rounded))
+                                .foregroundStyle(Palette.secondary)
+                        }
+                        Text("\(Format.count(items, "item", "items")) in \(Format.count(ok.count, "group", "groups")). Choose what to clean. Nothing is removed until you press the button below.")
+                            .font(.system(size: 14)).foregroundStyle(Palette.secondary)
                     }
+                    .accessibilityElement(children: .combine)
                     if !model.unreadNotes.isEmpty { notes }
                     if !model.infoNotes.isEmpty { infoNotes }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: Gap.m)], spacing: Gap.m) {
-                        ForEach(model.groupRows) { row in GroupTile(model: model, row: row) }
+                        ForEach(rows) { row in GroupTile(model: model, row: row, share: Double(row.size) / Double(largest)) }
                     }
                 }
-                .padding(Gap.xl)
+                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
-            Divider().overlay(Palette.tileStroke)
+            Divider().overlay(Palette.hairline)
             ActionBar(model: model)
         }
     }
@@ -36,7 +51,7 @@ struct ResultsView: View {
                     Image(systemName: showInfo ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
                     Text(Format.count(model.infoNotes.count, "note", "notes"))
                 }
-                .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Palette.secondary)
+                .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -54,10 +69,11 @@ struct ResultsView: View {
         VStack(alignment: .leading, spacing: Gap.s) {
             Button { showNotes.toggle() } label: {
                 HStack(spacing: Gap.xs) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).accessibilityHidden(true)
                     Image(systemName: showNotes ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
                     Text(Format.count(model.unreadNotes.count, "place could not be fully read", "places could not be fully read"))
                 }
-                .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(Palette.warn)
+                .font(Typo.buttonSmall).foregroundStyle(Palette.warn)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -75,11 +91,15 @@ struct ResultsView: View {
 struct GroupTile: View {
     let model: ModuleModel
     let row: GroupRow
+    /// This group's size as a fraction of the largest group's, for the bar.
+    var share: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hover = false
     var body: some View {
         let usable = row.state == .ok
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack(alignment: .top) {
-                Text(row.title).font(.system(size: 16, weight: .semibold, design: .rounded))
+                Text(row.title).font(Typo.heading)
                     .foregroundStyle(Palette.text).lineLimit(2)
                 Spacer(minLength: Gap.s)
                 if usable && row.tickable {
@@ -92,17 +112,28 @@ struct GroupTile: View {
             }
             Text(Format.size(row.size)).font(.system(size: 30, weight: .bold, design: .rounded))
                 .foregroundStyle(Palette.text).monospacedDigit()
+            if usable {
+                Capsule().fill(Palette.chip).frame(height: 4)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { g in
+                            Capsule().fill(Palette.accent).frame(width: max(4, g.size.width * min(1, max(0, share))))
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
             if let t = row.stateText {
-                Text(t).font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(row.state == .noAccess ? Palette.warn : Palette.secondary)
+                if row.state == .noAccess {
+                    StatusChip(text: t, symbol: "lock.fill", tint: Palette.warn)
+                } else {
+                    Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
+                }
             } else {
                 Text(Format.count(row.itemCount, "item", "items") + (row.selectedCount > 0
                      ? ", \(row.selectedCount) selected (\(Format.size(row.selectedSize)))" : ""))
-                    .font(.system(size: 13, design: .rounded)).foregroundStyle(Palette.secondary).lineLimit(2)
+                    .font(Typo.body).foregroundStyle(Palette.secondary).lineLimit(2)
             }
             ForEach(row.notes, id: \.self) { n in
-                Text(n).font(.system(size: 12, design: .rounded)).foregroundStyle(Palette.warn)
-                    .fixedSize(horizontal: false, vertical: true)
+                ReasonLine(text: n)
             }
             Spacer(minLength: Gap.xs)
             Button("Review") { model.openReview(group: row.id) }
@@ -115,6 +146,10 @@ struct GroupTile: View {
         .contentShape(Rectangle())
         .onTapGesture { if usable { model.openReview(group: row.id) } }
         .tile()
+        .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
+            .fill(Color.white.opacity(hover && usable ? 0.05 : 0)).allowsHitTesting(false))
+        .onHover { hover = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hover)
         .opacity(usable ? 1 : 0.8)
         .accessibilityElement(children: .contain)
     }
@@ -127,7 +162,7 @@ struct ActionBar: View {
         HStack(spacing: Gap.m) {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 DryRunSwitch(model: model)
-                Text(freeText).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                Text(freeText).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
             Spacer()
             Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
@@ -137,6 +172,7 @@ struct ActionBar: View {
                 .accessibilityLabel(label)
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
+        .background(Color.black.opacity(0.12))
     }
 
     private var label: String {

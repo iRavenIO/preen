@@ -286,8 +286,11 @@ person knows something stays behind.
 - Window: the module's review screen lists apps, not paths. One row per app with name, last
   opened, total size and a disclosure for its parts; sort by size, name or last opened; filters
   All, Unused, App Store, Leftovers. The confirmation names each app once with the count and size
-  of what goes to the Trash and what stays behind. The window shows no app icons: the app may not
-  load other bundles' resources by the source check, and that rule stays.
+  of what goes to the Trash and what stays behind. The window shows each app's icon
+  (owner's decision, 2026-11-15, as CleanMyMac does): one read-only call, `NSWorkspace.shared.icon(forFile:)`,
+  in one file, which the source check allows there and nowhere else. This replaces the earlier
+  "no app icons" rule here and in the Startup, Overview, Files and menu bar designs. Picture tests
+  show a lettered tile and read no real bundle.
 
 ## 8. Decisions taken from CleanMyMac's behaviour
 

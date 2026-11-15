@@ -13,7 +13,7 @@ struct AppPlanView: View {
             VStack(alignment: .leading, spacing: Gap.m) {
                 Text(preview.canRun ? "Move these to the Trash?" : "Some apps would stay installed")
                     .font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-                Text(intro).font(.system(size: 13)).foregroundStyle(Palette.secondary)
+                Text(intro).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Scroller {
                     VStack(alignment: .leading, spacing: Gap.s) {
@@ -21,7 +21,7 @@ struct AppPlanView: View {
                         ForEach(preview.shared) { SharedPartLine(part: $0) }
                         if preview.leftoverCount > 0 {
                             Text("Leftovers and other items: \(Format.count(preview.leftoverCount, "item", "items")), \(Format.size(preview.leftoverBytes)), to the Trash")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                                .font(Typo.rowTitle).foregroundStyle(Palette.text)
                                 .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
                         }
                         if !preview.otherRefused.isEmpty {
@@ -39,7 +39,7 @@ struct AppPlanView: View {
                     Banner(kind: .warning, text: "Nothing runs while an app would stay installed. Choose Reset for it, or go back. Its data is never moved as if the app were uninstalled.")
                 }
                 HStack(spacing: Gap.s) {
-                    Button("Back") { model.backFromPlan() }.buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)
+                    Button("Back") { model.backFromPlan() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
                     Spacer()
                     Button { Task { await model.confirmPlan() } } label: { Text(actionLabel) }
                         .buttonStyle(PillButtonStyle())
@@ -47,13 +47,7 @@ struct AppPlanView: View {
                         .accessibilityLabel(actionLabel)
                 }
             }
-            .padding(Gap.l)
-            .frame(width: 680)
-            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.sidebarFallback))
-            .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                .strokeBorder(Palette.tileStroke, lineWidth: 1))
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
+            .dialogCard(width: 680)
         }
         .task {
             // Run works once the confirmation has been on screen for a moment.
@@ -81,24 +75,29 @@ struct AppPlanCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            Text(app.headline).font(.system(size: 15, weight: .semibold, design: .rounded))
-                .foregroundStyle(app.mode == .staysInstalled ? Palette.warn : Palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if app.showsIdentity { Identity(appID: app.appID, path: app.path) }
+            HStack(alignment: .center, spacing: Gap.m) {
+                AppIcon(path: app.path, name: app.name, size: Metrics.appIcon)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.headline).font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(app.mode == .staysInstalled ? Palette.warn : Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if app.showsIdentity { Identity(appID: app.appID, path: app.path) }
+                }
+                Spacer(minLength: 0)
+            }
             if app.mode == .staysInstalled {
                 if let r = app.bundleRefusal {
-                    Text(r.text).font(.system(size: 12)).foregroundStyle(Palette.warn)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ReasonLine(text: r.text)
                 }
                 if app.resetPossible {
                     Text("Nothing of it runs as an uninstall. You can go back, or reset it: only its data goes to the Trash and the app stays.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Reset \(app.name) instead") { Task { await model.chooseResetAfterPlan(appKey: app.id) } }
                         .buttonStyle(ChipButtonStyle()).padding(.top, Gap.xs)
                         .accessibilityLabel("Reset \(app.name) instead")
                 } else {
                     Text("Nothing of it runs as an uninstall, and no part of it would be accepted for a reset. Go back.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 stays
@@ -110,9 +109,7 @@ struct AppPlanCard: View {
 
     @ViewBuilder private var stays: some View {
         if app.bundleDeclined {
-            Text("You said no to moving the app itself, so it stays installed. Only the parts you ticked go to the Trash, which is a reset.")
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.warn)
-                .fixedSize(horizontal: false, vertical: true)
+            ReasonLine(text: "You said no to moving the app itself, so it stays installed. Only the parts you ticked go to the Trash, which is a reset.")
         } else if app.mode == .reset {
             Text("The app itself stays installed.").font(.system(size: 12)).foregroundStyle(Palette.secondary)
         }
@@ -156,7 +153,7 @@ struct SharedPartLine: View {
             Text(part.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
             if let r = part.refusal {
-                Text(r.text).font(.system(size: 12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
+                ReasonLine(text: r.text)
             } else if part.accepted {
                 Text("Goes to the Trash.").font(.system(size: 12)).foregroundStyle(Palette.secondary)
             }
@@ -173,7 +170,7 @@ struct StayLine: View {
             Text(part.part).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text)
             Text(part.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
-            Text(part.text).font(.system(size: 12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
+            ReasonLine(text: part.text)
         }
     }
 }
@@ -184,16 +181,26 @@ struct AppOutcomesView: View {
     let apps: [AppOutcome]
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Text("Apps").font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+            SectionTitle(title: "Apps", count: apps.count)
             ForEach(apps) { a in
                 VStack(alignment: .leading, spacing: Gap.xs) {
-                    Text(a.headline).font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(a.done ? Palette.good : Palette.warn)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if a.showsIdentity { Identity(appID: a.appID, path: a.path) }
+                    HStack(alignment: .center, spacing: Gap.m) {
+                        AppIcon(path: a.path, name: a.name, size: Metrics.appIconSmall)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: Gap.xs + 2) {
+                                Image(systemName: a.done ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .font(.system(size: 13)).foregroundStyle(a.done ? Palette.good : Palette.warn)
+                                    .accessibilityHidden(true)
+                                Text(a.headline).font(Typo.rowTitle)
+                                    .foregroundStyle(a.done ? Palette.good : Palette.warn)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if a.showsIdentity { Identity(appID: a.appID, path: a.path) }
+                        }
+                        Spacer(minLength: 0)
+                    }
                     if !a.done && !a.reasonText.isEmpty {
-                        Text(a.reasonText).font(.system(size: 12)).foregroundStyle(Palette.warn)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ReasonLine(text: a.reasonText)
                     }
                     if !a.stays.isEmpty || a.notSelectedCount > 0 {
                         Text("Stays behind").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)

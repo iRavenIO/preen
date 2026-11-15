@@ -162,6 +162,51 @@ plant_in_settings 'SMAppService.openSystemSettingsLoginItems()'
 plant_in_settings 'func w4() { SMAppService.openSystemSettingsLoginItems(); SMAppService.mainApp.unregister { _ in } }'
 plant_in_settings 'func w5() { let x = SMAppService.openSystemSettingsLoginItems() }'
 
+# The icon call of an app bundle is allowed in AppIcon.swift only, once, with
+# that exact form. Everywhere else it is refused, and every other NSWorkspace
+# call is still refused in AppIcon.swift too.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+if ! "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: the icon call in its own file was refused" >&2
+	bad=1
+fi
+if [ ! -f "$tmp/s/PreenUI/AppIcon.swift" ]; then
+	echo "check-sources-test: no PreenUI/AppIcon.swift to test" >&2
+	bad=1
+fi
+plant 'func ic1() { _ = NSWorkspace.shared.icon(forFile: path) }'
+plant 'func ic2() { let image = NSWorkspace.shared.icon(forFile: path) }'
+plant 'func ic3() { _ = NSWorkspace.shared.icon(for: .folder) }'
+
+plant_in_icon() {
+	rm -rf "$tmp/s"
+	cp -R "$src" "$tmp/s"
+	printf '%s\n' "$1" >> "$tmp/s/PreenUI/AppIcon.swift"
+	if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+		echo "check-sources-test: not refused in AppIcon.swift: $1" >&2
+		bad=1
+	fi
+}
+plant_in_icon 'func ia() { NSWorkspace.shared.open(fileURL) }'
+plant_in_icon 'func ib() { NSWorkspace.shared.recycle([u]) }'
+plant_in_icon 'func ic() { NSWorkspace.shared.openApplication(at: u, configuration: c) }'
+plant_in_icon 'func id() { NSWorkspace.shared.activateFileViewerSelecting([u]) }'
+plant_in_icon 'func ie() { _ = NSWorkspace.shared.icon(for: .folder) }'
+plant_in_icon 'func i2() { let image = NSWorkspace.shared.icon(forFile: other) }'
+plant_in_icon 'func i3() { let image = NSWorkspace.shared.icon(forFile: path) }'
+plant_in_icon 'func i4() { _ = NSWorkspace.shared.icon(forFile: path) }'
+plant_in_icon 'func i5() { _ = NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") }'
+
+# An AppIcon.swift that has lost its icon call is noticed.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+sed -i '' 's/NSWorkspace.shared.icon(forFile: path)/NSImage()/' "$tmp/s/PreenUI/AppIcon.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: an icon file without its call was not noticed" >&2
+	bad=1
+fi
+
 # An import split over two lines is refused in another file.
 rm -rf "$tmp/s"
 cp -R "$src" "$tmp/s"

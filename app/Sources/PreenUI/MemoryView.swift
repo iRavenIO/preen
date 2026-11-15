@@ -34,16 +34,16 @@ struct MemoryView: View {
                     .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
-            .padding(Gap.xl)
+            .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
         }
     }
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: Gap.xs) {
-                Text("Memory").font(.system(size: 30, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                Text("Memory").font(Typo.title).foregroundStyle(Palette.text)
                 Text(model.snapshot.map { "\(MemoryText.size($0.stats.installed)) installed" } ?? "Reading the figures")
-                    .font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
+                    .font(.system(size: 14)).foregroundStyle(Palette.secondary)
             }
             Spacer()
             Button { Task { await model.freeUp() } } label: { Text("Free up") }
@@ -122,14 +122,14 @@ struct MemoryFigures: View {
                     HStack(spacing: Gap.s) {
                         Circle().fill(p.colour).frame(width: 10, height: 10)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(p.label).font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                            Text(MemoryText.size(p.bytes)).font(.system(size: 15, weight: .semibold, design: .rounded))
+                            Text(p.label).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            Text(MemoryText.size(p.bytes)).font(Typo.figure)
                                 .foregroundStyle(Palette.text)
                         }
                     }
                 }
             }
-            Divider().overlay(Palette.tileStroke)
+            Divider().overlay(Palette.hairline)
             HStack(alignment: .top, spacing: Gap.xl) {
                 figure("Used", MemoryText.size(stats.used))
                 VStack(alignment: .leading, spacing: 0) {
@@ -195,20 +195,20 @@ struct MemoryList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Text("Biggest consumers").font(.system(size: 18, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.text)
+            SectionTitle(title: "Biggest consumers", count: snapshot.rows.isEmpty ? nil : snapshot.rows.count)
+                .padding(.horizontal, Gap.xs)
             if snapshot.rows.isEmpty {
-                Text("No consumers were found.").font(.system(size: 14)).foregroundStyle(Palette.secondary)
+                Text("No consumers were found.").font(Typo.body).foregroundStyle(Palette.secondary)
             }
-            VStack(spacing: Gap.xs + 2) {
+            VStack(spacing: Gap.xs + 1) {
                 ForEach(snapshot.rows) { MemoryRowView(model: model, row: $0) }
             }
             .onHover { model.setPointerOverList($0) }
             if model.listPausedLong {
-                Text("List paused while the pointer is over it").font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                ReasonLine(text: "List paused while the pointer is over it", symbol: "pause.circle", tint: Palette.secondary)
             }
             if snapshot.unread > 0 {
-                Text(MemoryText.unread(snapshot.unread)).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                Text(MemoryText.unread(snapshot.unread)).font(Typo.caption).foregroundStyle(Palette.secondary)
                     .padding(.top, Gap.xs)
             }
         }
@@ -222,35 +222,35 @@ struct MemoryRowView: View {
     var body: some View {
         let heavy = MemoryText.isHeavy(row)
         HStack(alignment: .center, spacing: Gap.m) {
-            VStack(alignment: .leading, spacing: 1) {
+            // The row's id is the bundle's path for an app; for another process
+            // it is not a bundle, and a neutral tile with a letter stands in.
+            AppIcon(path: row.id, name: row.name, size: Metrics.appIcon)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Gap.s) {
-                    Text(row.name).font(.system(size: 15, weight: .semibold, design: .rounded))
+                    Text(row.name).font(Typo.rowTitle)
                         .foregroundStyle(Palette.text).lineLimit(1)
                     if heavy {
-                        Text("Heavy").font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Palette.warn)
-                            .padding(.horizontal, Gap.s).padding(.vertical, 2)
-                            .background(Capsule().fill(Palette.warn.opacity(0.18)))
+                        StatusChip(text: "Heavy", symbol: "exclamationmark.triangle.fill", tint: Palette.warn)
                             .accessibilityLabel("Uses more than a fifth of installed memory")
                     }
                 }
                 if !row.bundleID.isEmpty {
-                    Text(row.bundleID).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+                    Text(row.bundleID).font(Typo.caption).foregroundStyle(Palette.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 1) {
                 Text(MemoryText.size(row.footprint)).font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Palette.text)
-                Text(MemoryText.share(row.share)).font(.system(size: 12)).foregroundStyle(heavy ? Palette.warn : Palette.secondary)
+                    .foregroundStyle(Palette.text).monospacedDigit()
+                Text(MemoryText.share(row.share)).font(Typo.caption).monospacedDigit()
+                    .foregroundStyle(heavy ? Palette.warn : Palette.secondary)
             }
             .frame(width: 90, alignment: .trailing)
             trailing.frame(width: 190, alignment: .trailing)
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
-            .fill(heavy ? Palette.warn.opacity(0.1) : Palette.row))
+        .rowCard(tint: heavy ? Palette.warn.opacity(0.08) : nil)
         .accessibilityElement(children: .contain)
     }
 
@@ -261,8 +261,12 @@ struct MemoryRowView: View {
                 .disabled(!model.canQuit(row))
                 .accessibilityLabel("Quit \(row.name)")
         } else {
-            Text(MemoryText.whyNot(row.whyNot)).font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: Gap.xs + 2) {
+                Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(Palette.tertiary)
+                    .accessibilityHidden(true)
+                Text(MemoryText.whyNot(row.whyNot)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -301,10 +305,21 @@ struct QuitOutcomeCard: View {
         }
     }
 
+    private var symbol: String {
+        switch outcome.state {
+        case "quit": "checkmark.circle.fill"
+        case "gone": "info.circle.fill"
+        case "failed": "xmark.octagon.fill"
+        default: "exclamationmark.triangle.fill"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            HStack(alignment: .top) {
-                Text(outcome.text).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(colour)
+            HStack(alignment: .top, spacing: Gap.s) {
+                Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(colour).padding(.top, 1)
+                    .accessibilityHidden(true)
+                Text(outcome.text).font(Typo.rowTitle).foregroundStyle(colour)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
@@ -313,11 +328,11 @@ struct QuitOutcomeCard: View {
                 MemoryChange(rows: [("Free", \.free), ("Used", \.used), ("Cached files", \.cached)], before: b, after: a)
             }
             if let offer = model.availableForce, offer.rowID == outcome.rowID {
-                Divider().overlay(Palette.tileStroke)
+                Divider().overlay(Palette.hairline)
                 Text("It did not quit. You can force it to end, which loses any unsaved work in it. This is offered for two minutes.")
                     .font(.system(size: 12)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Force Quit") { model.askToForce() }
-                    .buttonStyle(ChipButtonStyle())
+                    .buttonStyle(DestructiveButtonStyle())
                     .accessibilityLabel("Force Quit \(offer.name)")
             }
         }
@@ -373,13 +388,19 @@ struct MemoryDialog: View {
             VStack(alignment: .leading, spacing: Gap.m) {
                 Text(isForce ? MemoryText.forceTitle(row.name) : MemoryText.quitTitle(row.name))
                     .font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-                VStack(alignment: .leading, spacing: Gap.xs) {
-                    Text(row.name).font(.system(size: 16, weight: .medium, design: .rounded)).foregroundStyle(Palette.text)
-                    if !row.bundleID.isEmpty {
-                        Text(row.bundleID).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.secondary)
+                HStack(alignment: .center, spacing: Gap.m) {
+                    AppIcon(path: row.id, name: row.name, size: Metrics.appIcon)
+                    VStack(alignment: .leading, spacing: Gap.xs) {
+                        Text(row.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
+                        if !row.bundleID.isEmpty {
+                            Text(row.bundleID).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        }
+                        Text(MemoryText.size(row.footprint)).font(Typo.figure).foregroundStyle(Palette.text)
                     }
-                    Text(MemoryText.size(row.footprint)).font(.system(size: 14, design: .rounded)).foregroundStyle(Palette.text)
+                    Spacer(minLength: 0)
                 }
+                .padding(Gap.m)
+                .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
                 Text(isForce ? MemoryText.forceDetail : MemoryText.quitDetail)
                     .font(.system(size: 13)).foregroundStyle(isForce ? Palette.warn : Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -393,13 +414,7 @@ struct MemoryDialog: View {
                         .accessibilityLabel(isForce ? "Force Quit \(row.name)" : "Quit \(row.name)")
                 }
             }
-            .padding(Gap.l)
-            .frame(width: 520)
-            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.sidebarFallback))
-            .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                .strokeBorder(Palette.tileStroke, lineWidth: 1))
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
+            .dialogCard(width: 520)
         }
         .task {
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))

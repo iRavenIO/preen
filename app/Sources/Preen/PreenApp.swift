@@ -51,6 +51,8 @@ struct PreenApp: App {
         Window("Preen", id: "main") {
             RootView(app: Shared.model)
         }
+        // No title bar: the traffic lights sit over the sidebar.
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
     }
 }
