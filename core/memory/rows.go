@@ -86,8 +86,11 @@ func onNeverList(id string) bool {
 			return true
 		}
 	}
-	return false
+	// Preen's own id, and everything under it at a dot, as in the startup list.
+	return strings.HasPrefix(strings.ToLower(id), preenIDLower+".")
 }
+
+const preenIDLower = "dev.koushamad.preen"
 
 // Ancestor is one process on the engine's parent chain.
 type Ancestor struct {

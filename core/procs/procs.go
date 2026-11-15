@@ -32,6 +32,40 @@ static int preen_uid(int pid, unsigned int *uid, int *zombie) {
 	return 0;
 }
 
+// preen_kinfo reads, from the kernel's process table (sysctl kern.proc.pid),
+// the owner, the parent, whether the process is a zombie and its name (the
+// kernel keeps at most 16 bytes of it). The table answers for every process of
+// every user, where proc_pidinfo refuses root's and the system's. It returns
+// 0 on success, else errno.
+static int preen_kinfo(int pid, unsigned int *uid, int *ppid, int *zombie, char *comm, int size) {
+	int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+	struct kinfo_proc kp;
+	size_t len = sizeof kp;
+	memset(&kp, 0, sizeof kp);
+	errno = 0;
+	if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) {
+		return errno != 0 ? errno : EINVAL;
+	}
+	if (len < sizeof kp || kp.kp_proc.p_pid != pid) {
+		return ESRCH;
+	}
+	// The real user, as proc_pidinfo gives it, not the effective one.
+	*uid = kp.kp_eproc.e_pcred.p_ruid;
+	*ppid = (int)kp.kp_eproc.e_ppid;
+	*zombie = kp.kp_proc.p_stat == SZOMB;
+	if (size > 0) {
+		size_t room = (size_t)size - 1;
+		size_t have = sizeof kp.kp_proc.p_comm;
+		size_t n = 0;
+		while (n < room && n < have && kp.kp_proc.p_comm[n] != 0) {
+			comm[n] = kp.kp_proc.p_comm[n];
+			n++;
+		}
+		comm[n] = 0;
+	}
+	return 0;
+}
+
 // preen_path copies the executable path of pid into buf. It returns the
 // length, or 0 on failure with errno in *err.
 static int preen_path(int pid, char *buf, int size, int *err) {
@@ -106,6 +140,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -121,6 +156,24 @@ type Snap struct {
 	// Unreadable counts same-user processes whose executable path could not
 	// be read for a reason other than having exited.
 	Unreadable int
+	// Unseen has one entry for each process counted in Unreadable, with what
+	// the process table says about it.
+	Unseen []Unseen
+}
+
+// Unseen is a process that is in the list of processes and whose program could
+// not be read. What the kernel's process table says about it is kept, so that a
+// caller can tell whether it could be a program it looks for.
+type Unseen struct {
+	PID int
+	// OwnerKnown is false when not even the process table answered; then UID,
+	// PPID and Name mean nothing.
+	OwnerKnown bool
+	UID        uint32
+	PPID       int
+	// Name is the kernel's name for the process: at most 16 bytes of the
+	// program's file name.
+	Name string
 }
 
 // Process is one running process of the current user.
@@ -190,10 +243,61 @@ var readUID = func(pid int) (uid uint, zombie bool, errno syscall.Errno) {
 	return uint(u), z != 0, 0
 }
 
+// note records a process whose program could not be read, and says whether it
+// is to be counted. Only the system-wide list asks the process table, so
+// Snapshot and SnapshotFor count as they always did; there a process that the
+// table says has exited is not counted.
+func (s *Snap) note(system bool, pid int) bool {
+	if !system {
+		return true
+	}
+	u, ok := unseen(pid)
+	if ok {
+		s.Unseen = append(s.Unseen, u)
+	}
+	return ok
+}
+
+// kinfo is what the kernel's process table says about one process.
+type kinfo struct {
+	UID    uint32
+	PPID   int
+	Zombie bool
+	Name   string
+}
+
+// readKinfo reads the process table for pid. errno is 0 when it was read. A
+// variable so that a test can make it fail or answer.
+var readKinfo = func(pid int) (kinfo, syscall.Errno) {
+	var uid C.uint
+	var ppid, zombie C.int
+	buf := make([]byte, 32)
+	if e := C.preen_kinfo(C.int(pid), &uid, &ppid, &zombie, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))); e != 0 {
+		return kinfo{}, syscall.Errno(e)
+	}
+	return kinfo{UID: uint32(uid), PPID: int(ppid), Zombie: zombie != 0, Name: C.GoString((*C.char)(unsafe.Pointer(&buf[0])))}, 0
+}
+
+// unseen describes a process whose program could not be read, from the process
+// table, as far as the table answers. ok is false when the table says there is
+// no such process: it has exited, and is not counted.
+func unseen(pid int) (u Unseen, ok bool) {
+	k, e := readKinfo(pid)
+	switch {
+	case e == syscall.ESRCH:
+		return Unseen{}, false
+	case e != 0:
+		return Unseen{PID: pid}, true
+	}
+	return Unseen{PID: pid, OwnerKnown: true, UID: k.UID, PPID: k.PPID, Name: k.Name}, true
+}
+
 // snapshotWith lists the processes whose user wanted accepts, or of every
 // user when wanted is nil. With countUID set, a process whose user cannot be
 // read for a reason other than having exited is counted in Unreadable;
-// without it, such a process is passed over.
+// without it, such a process is passed over. With it, the owner of a process
+// that proc_pidinfo refuses is read from the kernel's process table, which
+// answers for the processes of root and of the system.
 func snapshotWith(wanted func(uint) bool, countUID bool) (Snap, error) {
 	pids, got, err := listPIDs()
 	if err != nil {
@@ -207,9 +311,27 @@ func snapshotWith(wanted func(uint) bool, countUID bool) (Snap, error) {
 			continue
 		}
 		u, isZombie, uerr := readUID(pid)
+		unknownOwner := false
+		if uerr != 0 && countUID && uerr != syscall.ESRCH {
+			// proc_pidinfo is refused for root's and the system's processes.
+			// The kernel's process table is not, and has the owner of every one.
+			k, kerr := readKinfo(pid)
+			switch {
+			case kerr == 0:
+				u, isZombie, uerr = uint(k.UID), k.Zombie, 0
+			case kerr == syscall.ESRCH:
+				// It exited between the two reads: nothing to count.
+				continue
+			default:
+				unknownOwner = true
+			}
+		}
 		if uerr != 0 {
 			if countUID && uerr != syscall.ESRCH {
 				out.Unreadable++
+				if unknownOwner {
+					out.Unseen = append(out.Unseen, Unseen{PID: pid})
+				}
 			}
 			continue
 		}
@@ -233,13 +355,15 @@ func snapshotWith(wanted func(uint) bool, countUID bool) (Snap, error) {
 			// runs. Fall back to the path it was started from.
 			l = int(C.preen_args_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)), &e))
 			if l <= 0 {
-				if syscall.Errno(e) != syscall.ESRCH {
+				if syscall.Errno(e) != syscall.ESRCH && out.note(countUID, pid) {
 					out.Unreadable++
 				}
 				continue
 			}
 			if buf[0] != '/' {
-				out.Unreadable++
+				if out.note(countUID, pid) {
+					out.Unreadable++
+				}
 				continue
 			}
 			fromArgs = filepath.Clean(string(buf[:l]))
@@ -544,4 +668,169 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// Member is one process of a running set: a process that runs from inside one
+// of the folders asked about, or whose bundle carries one of the ids.
+type Member struct {
+	PID int
+	Exe string
+	// Name is for people: the app the program belongs to, else its own name.
+	Name string
+	// Matched is the folder, as it was given, or the id that put the process
+	// in the set.
+	Matched string
+}
+
+// Members lists, in pid order, the processes of the snapshot that run from an
+// executable inside one of dirs (each an absolute clean path; the link-resolved
+// form is tried too, and a match on it is reported under the folder as given) or whose enclosing bundles carry one of the owners (bundle
+// ids, compared without regard to case). It reads nothing from the machine: it
+// is the same matching as RunningInside and Running, applied to a snapshot, for
+// a caller that needs the processes and their names and not only a yes.
+//
+// An invalid dir or owner is an error. If nothing matched but some processes
+// could not be inspected, the answer is ErrIncomplete.
+func (s Snap) Members(dirs, owners []string) ([]Member, error) {
+	type base struct{ low, given string }
+	var bases []base
+	for _, d := range dirs {
+		if !filepath.IsAbs(d) || filepath.Clean(d) != d {
+			return nil, fmt.Errorf("procs: %q is not an absolute clean path", d)
+		}
+		bases = append(bases, base{strings.ToLower(d), d})
+		if r, err := filepath.EvalSymlinks(d); err == nil && !strings.EqualFold(r, d) {
+			bases = append(bases, base{strings.ToLower(r), d})
+		}
+	}
+	ids := map[string]string{}
+	for _, o := range owners {
+		if err := validOwner(o); err != nil || strings.HasPrefix(o, "/") {
+			return nil, fmt.Errorf("procs: owner %q is not a bundle id", o)
+		}
+		ids[strings.ToLower(o)] = o
+	}
+	var out []Member
+	for _, p := range s.Procs {
+		matched := ""
+		for _, exe := range []string{p.Exe, p.StartExe} {
+			if exe == "" || matched != "" {
+				continue
+			}
+			low := strings.ToLower(filepath.Clean(exe))
+			for _, b := range bases {
+				if insideOrEqual(low, b.low) {
+					matched = b.given
+					break
+				}
+			}
+		}
+		if matched == "" {
+			for _, id := range p.BundleIDs {
+				if o, ok := ids[strings.ToLower(id)]; ok {
+					matched = o
+					break
+				}
+			}
+		}
+		if matched != "" {
+			out = append(out, Member{PID: p.PID, Exe: p.Exe, Name: displayName(p.Exe), Matched: matched})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	if len(out) == 0 && s.Unreadable > 0 && (len(dirs) > 0 || len(owners) > 0) {
+		return nil, ErrIncomplete
+	}
+	return out, nil
+}
+
+// Seen is Members without the rule about processes that could not be read: it
+// lists what was seen and says nothing about what was not. The caller decides
+// what an unseen process means (see CouldBelong).
+func (s Snap) Seen(dirs, owners []string) ([]Member, error) {
+	t := s
+	t.Unreadable = 0
+	return t.Members(dirs, owners)
+}
+
+// CouldBelong lists the processes of the snapshot whose program could not be
+// read and that could still be a program the caller looks for. It is the
+// bound that replaces "anything unreadable". A process counts when
+//
+//   - the process table does not answer for it, so nothing bounds it;
+//   - it belongs to a person other than me (an id of 500 or more), whatever its
+//     name: another person's copy of an app is the case that must not be
+//     missed, and such a process is rare enough to count every time;
+//   - it is mine and the caller knows no program names (anyOfMine), so nothing
+//     bounds it;
+//   - its name, the kernel's 16 bytes of the program's file name, is the name
+//     of one of names, both cut at 16 bytes as the kernel cuts, then compared
+//     without regard to case; or
+//   - its parent is in the set, a process of seen or one counted before it: a
+//     child of the program is the program's own.
+//
+// A process of root or of the system with another name and a parent outside the
+// set cannot be the program: a daemon that was started from inside the bundle
+// has a readable path and is in seen, and a daemon whose path cannot be read
+// carries the name of its file or is the child of a program of the set. An
+// Unreadable count with no Unseen entry for it is not bounded and counts.
+func (s Snap) CouldBelong(me uint32, seen []int, names []string, anyOfMine bool) []Unseen {
+	in := map[int]bool{}
+	for _, p := range seen {
+		in[p] = true
+	}
+	cut := make([]string, 0, len(names))
+	for _, n := range names {
+		if n != "" {
+			cut = append(cut, cutName(n))
+		}
+	}
+	named := func(comm string) bool {
+		comm = cutName(comm)
+		for _, n := range cut {
+			if strings.EqualFold(n, comm) {
+				return true
+			}
+		}
+		return false
+	}
+	var out []Unseen
+	taken := map[int]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, u := range s.Unseen {
+			if taken[u.PID] {
+				continue
+			}
+			could := !u.OwnerKnown ||
+				(u.UID >= 500 && u.UID != me) ||
+				(anyOfMine && u.UID == me) ||
+				named(u.Name) ||
+				in[u.PPID]
+			if could {
+				taken[u.PID], in[u.PID] = true, true
+				out = append(out, u)
+				changed = true
+			}
+		}
+	}
+	if extra := s.Unreadable - len(s.Unseen); extra > 0 {
+		for i := 0; i < extra; i++ {
+			out = append(out, Unseen{})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
+}
+
+// maxName is the most bytes of a program's name that the kernel keeps.
+const maxName = 16
+
+// cutName cuts a name at 16 bytes, as the kernel does when it stores it. The
+// cut may fall inside a character, as the kernel's does.
+func cutName(s string) string {
+	if len(s) > maxName {
+		return s[:maxName]
+	}
+	return s
 }
