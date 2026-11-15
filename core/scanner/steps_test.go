@@ -846,3 +846,21 @@ func TestStepScanFallsBackToTheScannersStageHook(t *testing.T) {
 		t.Errorf("the hook of the call must win: %v %v", stages, own)
 	}
 }
+
+func TestStepScanHandsOutItsSessionFirst(t *testing.T) {
+	f := fiveFix(t)
+	var got *Session
+	var firstEvent bool
+	hooks := StepHooks{
+		Session: func(s *Session) { got = s },
+		Step: func(StepRecord) {
+			if got != nil {
+				firstEvent = true
+			}
+		},
+	}
+	s := runSteps(t, f.five(), stepsOf("cleanup"), hooks)
+	if got != s || !firstEvent {
+		t.Errorf("session handed out: %v, before the first step event: %v", got == s, firstEvent)
+	}
+}

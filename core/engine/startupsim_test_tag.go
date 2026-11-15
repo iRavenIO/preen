@@ -158,6 +158,21 @@ func (s *StartupSim) AgentRunning(label, program string, loaded bool, pid int, d
 	return plist
 }
 
+// AgentWithSecrets is AgentRunning for an agent whose arguments and
+// environment hold the simulator's token, which no list, event or log may show.
+func (s *StartupSim) AgentWithSecrets(label, program string) string {
+	s.t.Helper()
+	plist := filepath.Join(s.AgentDir(), label+".plist")
+	s.Put(plist, simLaunchPlist(`<key>Label</key><string>`+label+`</string><key>ProgramArguments</key><array><string>`+program+
+		`</string><string>--token</string><string>`+SimSecret+`-arg</string></array><key>EnvironmentVariables</key><dict><key>API_KEY</key><string>`+
+		SimSecret+`-env</string></dict><key>RunAtLoad</key><true/>`))
+	s.mu.Lock()
+	s.byPlist[plist] = label
+	s.mu.Unlock()
+	s.sync()
+	return plist
+}
+
 // AllUsersAgent writes the plist of one launch agent in the system's
 // LaunchAgents folder, which runs for every user, and says whether launchd has
 // it loaded.

@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"time"
+
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/procs"
@@ -33,3 +35,10 @@ func isRoot() bool { return plan.RunsAsRoot() }
 // engineExe says which executable runs the engine. A release build asks the
 // system and nothing can change the answer.
 func engineExe() (string, error) { return realExe() }
+
+// overviewLimits are the time limits of the Overview's steps: each storage
+// step, the memory step and the startup step. A release build has the
+// constants and nothing can change them.
+func overviewLimits() (storage, mem, start time.Duration) {
+	return OverviewStorageLimit, OverviewMemoryLimit, OverviewStartupLimit
+}

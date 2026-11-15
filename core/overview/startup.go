@@ -106,6 +106,11 @@ func classify(snapshotID string, r startup.Row) BrokenRow {
 	case r.State != startup.StateOK:
 		return cannot(b, "its file could not be read")
 	case r.Kind == startup.KindAgent && r.Scope == startup.ScopeUser && r.Change == startup.ChangeYou &&
+		(r.App != "" || len(r.Apps) > 0):
+		// It goes with an app that is installed: not for the batch. The person
+		// can still remove it one at a time on the Startup screen.
+		return cannot(b, "it goes with its app, which is installed")
+	case r.Kind == startup.KindAgent && r.Scope == startup.ScopeUser && r.Change == startup.ChangeYou &&
 		r.Plist != "" && snapshotID != "" && r.ID != "":
 		b.Outcome, b.Snapshot, b.Ticked = Removable, snapshotID, true
 		return b

@@ -79,6 +79,9 @@ type StepHooks struct {
 	// Begin is called when a step starts. The function it receives ends that
 	// step as skipped; after the step has ended it does nothing.
 	Begin func(id string, skip func())
+	// Session is called once with the session, before the first step event, so
+	// that a caller can read what the scan has found so far while it runs.
+	Session func(*Session)
 	// Step is called with the record of a step each time its state changes:
 	// first waiting for every step in order, then running and the end state of
 	// each step as it comes. A busy step is published once, as busy, and never
@@ -168,6 +171,9 @@ func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item),
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},
 		modelDigests: map[string][]string{}}
 
+	if hooks.Session != nil {
+		hooks.Session(sess)
+	}
 	publish := func(rec StepRecord) {
 		if hooks.Step != nil {
 			hooks.Step(rec)
