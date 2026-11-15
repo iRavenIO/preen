@@ -1,5 +1,9 @@
+DATE  asked    -                    4.1 kB  $HOME/Library/Caches/com.example.tool
 DATE  deleted  -                    4.1 kB  $HOME/Library/Caches/com.example.tool
+DATE  asked    -                   20.5 kB  $HOME/Library/Caches/plaincache
 DATE  deleted  -                   20.5 kB  $HOME/Library/Caches/plaincache
+DATE  asked    -                       0 B  $HOME/Library/Logs/DiagnosticReports
 DATE  deleted  -                       0 B  $HOME/Library/Logs/DiagnosticReports
+DATE  asked    -                    4.1 kB  $HOME/Library/Logs/app.log
 DATE  deleted  -                    4.1 kB  $HOME/Library/Logs/app.log
 DATE  run  4 deleted, 0 trashed, 0 skipped, 0 failed  28.7 kB freed  free space 25.6 GB -> 36.5 GB

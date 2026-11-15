@@ -189,6 +189,11 @@ type run struct {
 	// incomplete holds the app keys of apps with a part that did not go, so
 	// that their bundle is left in place.
 	incomplete map[string]bool
+	// planID names the plan in the lines the run writes itself.
+	planID string
+	// logErr is set when an asked line could not be written. The run stops at
+	// once, as for a failed outcome line.
+	logErr error
 }
 
 // Run executes the accepted items of p in order. A cancelled ctx stops the
@@ -221,7 +226,7 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	if err != nil {
 		return sum, fmt.Errorf("executor: ignore lists: %w", err)
 	}
-	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun}
+	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun, planID: p.ID}
 
 	var logErr error
 	for _, a := range plan.RunOrder(p.Accepted) {
@@ -235,6 +240,9 @@ func (e *Executor) Run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 			res = r.skip(a.Item, ReasonCancelled)
 		default:
 			res, panicked, pv = r.guarded(ctx, a)
+			if r.logErr != nil {
+				logErr = r.logErr
+			}
 		}
 		sum.add(res)
 		r.noteApp(a.Item, res)
@@ -284,6 +292,17 @@ func (s *Summary) add(r Result) {
 	default:
 		s.Failed++
 	}
+}
+
+// asked writes the line that comes before a delete. It is written after every
+// check has passed and right before the first entry is removed.
+func (r *run) asked(a plan.Accepted) error {
+	it := a.Item
+	return r.e.d.Log(records.Record{
+		Time: r.e.d.Now(), Session: it.Session, Plan: r.planID, Item: it.ID,
+		Rule: it.RuleID, Path: it.Path, State: records.Asked,
+		Bytes: it.SizeOnDisk, Action: string(a.Action),
+	})
 }
 
 func (r *run) result(it scanner.Item, st State, reason string) Result {
@@ -483,8 +502,11 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	}
 
 	// Parts of apps and leftovers: asked again, and fresh, right before the
-	// move. Nothing slow comes after this but the Trash move, which opens the
-	// parent and checks the identity once more.
+	// removal. The answers can be up to one log write old when the item is
+	// removed: for a delete, the synced write of the asked line is the one
+	// slow thing between this check and RemoveItem, which checks identity,
+	// device and protected names again itself. A Trash move opens the parent
+	// and checks the identity once more.
 	if plan.IsAppItem(it) {
 		if reason := r.appRecheck(it, resolved); reason != "" {
 			return r.skip(it, reason)
@@ -523,6 +545,12 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		beforeRemove(it.Path)
 	}
 	if a.Action == plan.ActionDelete {
+		// The line goes down before the delete, so that an engine that stops
+		// during it leaves a trace. If it cannot be written nothing is deleted.
+		if err := r.asked(a); err != nil {
+			r.logErr = fmt.Errorf("executor: log: %w", err)
+			return r.skip(it, ReasonLogFailed)
+		}
 		return r.remove(ctx, dir, name, it)
 	}
 	if a.Action == plan.ActionRecycle {

@@ -32,7 +32,18 @@ func newLogCmd(a *app) *cobra.Command {
 			}
 			// Keep only the last n records while reading.
 			ring := make([]records.Entry, 0, n)
+			// An asked line whose item has no outcome line after it means
+			// the engine stopped during the delete. The whole log is read to
+			// find them, not only the lines shown.
+			open := map[string]bool{}
 			err = e.Records().ReadEntries(func(r records.Entry) error {
+				if r.Run == nil && r.Quit == nil && r.Free == nil && r.Root == nil && r.Startup == nil {
+					if r.Record.State == records.Asked {
+						open[askedKey(r.Record)] = true
+					} else {
+						delete(open, askedKey(r.Record))
+					}
+				}
 				if len(ring) == n {
 					copy(ring, ring[1:])
 					ring = ring[:n-1]
@@ -76,6 +87,9 @@ func newLogCmd(a *app) *cobra.Command {
 				if reason == "" {
 					reason = "-"
 				}
+				if r.State == records.Asked && open[askedKey(r)] {
+					reason = noOutcomeWords
+				}
 				fmt.Fprintf(a.stdout, "%s  %-8s %-16s %10s  %s%s\n",
 					r.Time.Local().Format("2006-01-02 15:04:05"), r.State, reason,
 					formatSize(r.Bytes), r.Path, dry)
@@ -87,6 +101,13 @@ func newLogCmd(a *app) *cobra.Command {
 	cmd.Flags().IntVarP(&n, "lines", "n", 50, "how many of the last lines to show")
 	return cmd
 }
+
+// noOutcomeWords is what the log says of an asked line that has no outcome
+// line after it.
+const noOutcomeWords = "started, no outcome: may be partly deleted"
+
+// askedKey names the item an asked line and its outcome line share.
+func askedKey(r records.Record) string { return r.Plan + "\x00" + r.Item }
 
 // printRun shows the line that closes a run.
 func printRun(w io.Writer, r records.Run) {

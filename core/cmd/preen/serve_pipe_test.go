@@ -153,19 +153,28 @@ func TestServeSurvivesClosedStdout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An asked line comes before a delete; it is not an item's outcome, but
+	// every one of them must have its outcome line after it.
 	items, runs := 0, 0
+	open := map[string]bool{}
 	if err := st.ReadEntries(func(e records.Entry) error {
 		if e.Run != nil {
 			runs++
 			if e.Run.Deleted+e.Run.Skipped+e.Run.Failed+e.Run.Trashed != n {
 				t.Errorf("run line counts %+v do not add up to %d items", *e.Run, n)
 			}
+		} else if e.Record.State == records.Asked {
+			open[e.Record.Item] = true
 		} else {
 			items++
+			delete(open, e.Record.Item)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if len(open) != 0 {
+		t.Errorf("%d asked lines have no outcome line", len(open))
 	}
 	if items != n || runs != 1 {
 		t.Errorf("log has %d item lines and %d run lines, want %d and 1", items, runs, n)

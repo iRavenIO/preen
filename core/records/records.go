@@ -38,11 +38,16 @@ const (
 	Trashed State = "trashed"
 	Skipped State = "skipped"
 	Failed  State = "failed"
+	// Asked is written right before an item is deleted, so that an engine
+	// that stops during the delete still leaves a trace. The outcome follows
+	// as a second line. An asked line with no outcome after it means the item
+	// may be partly deleted.
+	Asked State = "asked"
 )
 
 func (s State) valid() bool {
 	switch s {
-	case Deleted, Trashed, Skipped, Failed:
+	case Deleted, Trashed, Skipped, Failed, Asked:
 		return true
 	}
 	return false
@@ -61,6 +66,9 @@ type Record struct {
 	Bytes     int64     `json:"bytes"`
 	DryRun    bool      `json:"dry_run"`
 	TrashedTo string    `json:"trashed_to,omitempty"`
+	// Action is the plan's action for the item, such as "delete". It is
+	// written on asked lines and left out when empty.
+	Action string `json:"action,omitempty"`
 
 	// Fields of items removed by an owner's command; omitted for the others.
 	// Binary is the resolved path of the tool, Args its argument list, Exit
@@ -337,8 +345,11 @@ type Run struct {
 	Failed       int       `json:"failed"`
 	FreedBytes   int64     `json:"freed_bytes"`
 	TrashedBytes int64     `json:"trashed_bytes"`
-	FreeBefore   *int64    `json:"free_space_before,omitempty"`
-	FreeAfter    *int64    `json:"free_space_after,omitempty"`
+	// Removal is the removal the plan was made for, "trash" or
+	// "delete-permanently". It is left out when empty.
+	Removal    string `json:"removal,omitempty"`
+	FreeBefore *int64 `json:"free_space_before,omitempty"`
+	FreeAfter  *int64 `json:"free_space_after,omitempty"`
 }
 
 // kindQuit marks the line of one quit of an app.
