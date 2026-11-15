@@ -20,6 +20,7 @@
   paths: ["~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex"]
   risk: review
   remove: trash
+  can_delete_permanently: true
 
 - id: developer.xcode.archives
   module: developer
@@ -50,6 +51,7 @@
   paths: ["~/Library/Developer/Xcode/DocumentationCache"]
   risk: review
   remove: trash
+  can_delete_permanently: true
 
 - id: developer.xcode.device-logs
   module: developer
@@ -172,6 +174,7 @@
   paths: ["~/.m2/repository"]
   risk: review
   remove: trash
+  can_delete_permanently: true
 
 - id: developer.packages.bun
   module: developer
@@ -196,6 +199,7 @@
   paths: ["~/Library/pnpm/store"]
   risk: review
   remove: trash
+  can_delete_permanently: true
 
 - id: developer.packages.cocoapods
   module: developer
@@ -204,6 +208,7 @@
   paths: ["~/.cocoapods/repos"]
   risk: review
   remove: trash
+  can_delete_permanently: true
 
 # Editor caches
 
@@ -227,6 +232,7 @@
   paths: ["~/Library/Caches/ms-playwright/*"]
   risk: review
   remove: trash
+  can_delete_permanently: true
 
 # Project build folders. Found by searching the folders the person named
 # (preen roots add), never by a fixed path. A folder is an item only with its

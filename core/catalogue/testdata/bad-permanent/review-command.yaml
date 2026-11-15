@@ -1,0 +1,15 @@
+- id: x.perm
+  module: dev
+  group: g
+  title: T
+  risk: review
+  remove: command
+  tool: t
+  args: ["rm", "{value}"]
+  value_from: id
+  value_pattern: "^[a-z]+$"
+  can_delete_permanently: true
+  list:
+    tool: t
+    name: things
+    filter: {state: "false"}

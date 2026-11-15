@@ -115,6 +115,13 @@ type Entry struct {
 	// Found says the items are folders found by searching the folders the
 	// person named. Such an entry has no Paths and no List.
 	Found *FoundRef
+
+	// CanDeletePermanently says the person may choose to delete this entry's
+	// items directly, instead of moving them to the Trash, for one run. It is
+	// set by `can_delete_permanently: true`, only on entries that are review
+	// and remove: trash, and never in the files or applications module. It
+	// only allows the choice; the plan decides again.
+	CanDeletePermanently bool
 }
 
 // FoundRef says which folders an entry looks for in the search folders, and
@@ -266,6 +273,8 @@ type rawEntry struct {
 	KeepNewest bool   `yaml:"keep_newest"`
 	Marker     string `yaml:"marker"`
 	Preselect  *bool  `yaml:"preselect"`
+
+	CanDeletePermanently bool `yaml:"can_delete_permanently"`
 
 	OutsideRoot string `yaml:"outside_root"`
 
@@ -492,6 +501,21 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 		case e.Risk == RiskSafe:
 			return Entry{}, fmt.Errorf("%w: %s: entry %q: files entries may not be safe", ErrRemovePolicy, file, e.ID)
 		}
+	}
+
+	// Deleting for good is only ever the person's choice for one run, and only
+	// for a kind the design names: a review entry that goes to the Trash. The
+	// person's documents and the applications module never carry it.
+	if r.CanDeletePermanently {
+		switch {
+		case e.Module == filesModule || e.Module == appsModule:
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: can_delete_permanently is not allowed in the %s module", ErrRemovePolicy, file, e.ID, e.Module)
+		case e.Risk != RiskReview:
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: can_delete_permanently is only for review entries", ErrRemovePolicy, file, e.ID)
+		case e.Remove != RemoveTrash:
+			return Entry{}, fmt.Errorf("%w: %s: entry %q: can_delete_permanently is only for remove: trash entries", ErrRemovePolicy, file, e.ID)
+		}
+		e.CanDeletePermanently = true
 	}
 
 	if e.Group == GroupBrowserCaches && len(e.Owners) == 0 {
