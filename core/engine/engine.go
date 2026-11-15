@@ -38,6 +38,7 @@ type Options struct {
 // seams are the parts a test replaces. Zero values mean the real ones.
 type seams struct {
 	trash      trash.Mover
+	recycler   trash.Recycler
 	now        func() time.Time
 	scanOwners func() (scanner.OwnerCheck, error)
 	planOwners func() (scanner.OwnerCheck, error)
@@ -65,6 +66,7 @@ type Engine struct {
 	sessions *scanner.Registry
 	planner  *plan.Planner
 	trash    trash.Mover
+	recycler trash.Recycler
 	now      func() time.Time
 	free     func() (int64, error)
 
@@ -127,12 +129,15 @@ func build(o Options, s seams) (*Engine, error) {
 	}
 	e := &Engine{
 		cat: cat, store: store, sessions: &scanner.Registry{},
-		trash: s.trash, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners, free: s.free,
+		trash: s.trash, recycler: s.recycler, now: s.now, planOwners: s.planOwners, execOwners: s.execOwners, free: s.free,
 		scanning: map[string]int{}, seams: s,
 	}
 	scanOwners := s.scanOwners
 	if e.trash == nil {
 		e.trash = trash.Default()
+	}
+	if e.recycler == nil {
+		e.recycler = trash.DefaultRecycler()
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -168,6 +173,7 @@ func build(o Options, s seams) (*Engine, error) {
 		AppKnown:      appKnown,
 		InspectBundle: apps.InspectBundle,
 		EngineExe:     engineExe,
+		IsRoot:        isRoot,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
@@ -357,6 +363,7 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 
 	x, err := executor.New(executor.Deps{
 		Trash:      e.trash,
+		Recycler:   e.recycler,
 		Log:        e.store.Append,
 		Owners:     e.execOwners,
 		Ignored:    e.store.AllIgnored,
@@ -373,6 +380,7 @@ func (e *Engine) ExecuteMeasured(ctx context.Context, planID string, dryRun bool
 		AppKnown:      appKnown,
 		InspectBundle: apps.InspectBundle,
 		EngineExe:     engineExe,
+		IsRoot:        isRoot,
 	})
 	if err != nil {
 		return Outcome{}, err

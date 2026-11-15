@@ -419,7 +419,8 @@ public final class ModuleModel {
         return now().timeIntervalSince(t) > enginePlanLimit
     }
 
-    /// Starts the clean. Never-auto items are asked about first, one by one.
+    /// Starts the clean. Never-auto items, and app bundles that only the Finder
+    /// can move, are asked about first, one by one.
     public func clean() async {
         switch state {
         case .results, .review: break
@@ -431,9 +432,10 @@ public final class ModuleModel {
         planReturnState = state
         planNotice = nil
         declinedApps = []
-        pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" }.map {
+        pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" || $0.viaFinder }.map {
             Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
-                         label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool)
+                         label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool,
+                         viaFinder: $0.viaFinder)
         }
         confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
         if pendingConfirmations.isEmpty { await runPlan() }

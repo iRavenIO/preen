@@ -76,7 +76,17 @@ type Item struct {
 	Holds string
 	// AppDefault is true for a part that is ticked together with its app.
 	AppDefault bool
+	// ViaFinder is set on a bundle that the person cannot move alone (it is
+	// owned by another user, or its folder cannot be written) and that has
+	// nothing else against it. The plan asks the system to move it, which asks
+	// for an administrator password, and it needs its own yes. It is never
+	// ticked with its app. Note is the short sentence that says so.
+	ViaFinder bool
+	Note      string
 }
+
+// NoteViaFinder is the Note of a bundle that goes through the Finder.
+const NoteViaFinder = "moving it asks for an administrator password"
 
 // IndexApp is one app of the app index of a scan, whether or not the scan
 // offered its bundle as an item. A selector that names an app is judged over

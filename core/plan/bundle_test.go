@@ -134,17 +134,54 @@ func TestBundleRefusals(t *testing.T) {
 		{"is the engine", ReasonProtected, "engine", func(a *appEnv, it *scanner.Item) {
 			a.p.d.EngineExe = func() (string, error) { return it.Path, nil }
 		}},
-		{"owned by another user", ReasonNeedsAdmin, "owned by", func(a *appEnv, it *scanner.Item) {
+		// An ownership reason alone no longer refuses: the bundle goes through the
+		// Finder, which needs the person's own yes (see TestBundleThroughTheFinder).
+		{"owned by another user", ReasonNeedsConfirmation, "administrator password", func(a *appEnv, it *scanner.Item) {
 			t := a.t
 			restore := apps.SetUIDForTest(uint32(os.Getuid()) + 1)
 			t.Cleanup(restore)
 		}},
-		{"owned by another user in a folder you can write", ReasonNeedsAdmin, "owned by", func(a *appEnv, it *scanner.Item) {
+		{"owned by another user in a folder you can write", ReasonNeedsConfirmation, "administrator password", func(a *appEnv, it *scanner.Item) {
 			a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
 			a.t.Cleanup(apps.SetWritableForTest(func(string) bool { return true }))
 		}},
-		{"folder not writable", ReasonNeedsAdmin, "cannot be written", func(a *appEnv, it *scanner.Item) {
+		{"folder not writable", ReasonNeedsConfirmation, "administrator password", func(a *appEnv, it *scanner.Item) {
 			a.t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+		}},
+		{"owned by another user, with a launch daemon", ReasonNeedsAdmin, "owned by", func(a *appEnv, it *scanner.Item) {
+			a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+			if err := os.MkdirAll(filepath.Join(it.Path, "Contents", "Library", "LaunchDaemons"), 0o755); err != nil {
+				a.t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(it.Path, "Contents", "Library", "LaunchDaemons", "d.plist"), []byte("x"), 0o644); err != nil {
+				a.t.Fatal(err)
+			}
+		}},
+		{"folder not writable, with a system extension", ReasonNeedsAdmin, "cannot be written", func(a *appEnv, it *scanner.Item) {
+			a.t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+			if err := os.MkdirAll(filepath.Join(it.Path, "Contents", "Library", "SystemExtensions", "x.systemextension"), 0o755); err != nil {
+				a.t.Fatal(err)
+			}
+		}},
+		{"owned by another user, on another device", ReasonNeedsAdmin, "owned by", func(a *appEnv, it *scanner.Item) {
+			a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+			a.p.d.InspectBundle = func(p string) (apps.BundleFacts, error) {
+				f, err := apps.InspectBundle(p)
+				f.ParentDev++
+				return f, err
+			}
+		}},
+		{"owned by another user, Apple id", ReasonProtected, "Apple", func(a *appEnv, it *scanner.Item) {
+			a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+			plistOf(a, *it, "com.apple.Safari")
+			it.App = "com.apple.Safari"
+		}},
+		{"owned by another user, replaced by another folder", ReasonNeedsAdmin, "owned by", func(a *appEnv, it *scanner.Item) {
+			a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+			if err := os.Rename(it.Path, it.Path+".old"); err != nil {
+				a.t.Fatal(err)
+			}
+			a.bundleAt("tmp", it.Path, it.App, it.AppKey)
 		}},
 		{"launch daemon", ReasonNeedsAdmin, "daemon", func(a *appEnv, it *scanner.Item) {
 			if err := os.MkdirAll(filepath.Join(it.Path, "Contents", "Library", "LaunchDaemons"), 0o755); err != nil {
@@ -661,5 +698,264 @@ func TestBundleNotStoppedByAnIgnoredPart(t *testing.T) {
 	}
 	if !reflect.DeepEqual(acceptedIDs(pl), []string{"b"}) {
 		t.Errorf("accepted %v rejected %+v", acceptedIDs(pl), pl.Rejected)
+	}
+}
+
+// The verdict of the plan and the executor, over every combination of what
+// makes a bundle need more than a plain move. Only the two ownership reasons
+// alone give "through the Finder"; every other combination keeps today's
+// refusal, in today's order. Mutations this catches: dropping any one of the
+// four "nothing else against it" terms in BundleVerdict; letting the Apple, the
+// Preen or the engine rule come after the Finder result.
+func TestBundleVerdictTable(t *testing.T) {
+	it := scanner.Item{App: "com.acme.foo", Path: "/Applications/Foo.app", Identity: apps.BundleFacts{}.Identity}
+	for mask := 0; mask < 1<<9; mask++ {
+		var (
+			notOwned   = mask&1 != 0
+			notWritten = mask&2 != 0
+			daemon     = mask&4 != 0
+			ext        = mask&8 != 0
+			device     = mask&16 != 0
+			noID       = mask&32 != 0
+			apple      = mask&64 != 0
+			preen      = mask&128 != 0
+			engine     = mask&256 != 0
+		)
+		f := apps.BundleFacts{ID: "com.acme.foo", OwnedByUser: !notOwned, ParentWritable: !notWritten,
+			HasDaemon: daemon, SystemExtension: ext, Dev: 1, ParentDev: 1}
+		if device {
+			f.ParentDev = 2
+		}
+		item := it
+		switch {
+		case apple:
+			f.ID, item.App = "com.apple.Notes", "com.apple.Notes"
+		case preen:
+			f.ID, item.App = PreenID, PreenID
+		}
+		if noID {
+			item.App = ""
+		}
+		exe := "/elsewhere/preen"
+		if engine {
+			exe = "/Applications/Foo.app/Contents/MacOS/preen"
+		}
+		reason, _, via := BundleVerdict(item, f, exe)
+
+		// What today's rules say, written out again in the order they were.
+		var want Reason
+		switch {
+		case noID:
+			want = ReasonNoID
+		case apple, preen, engine:
+			want = ReasonProtected
+		case notOwned, notWritten, daemon:
+			want = ReasonNeedsAdmin
+		case ext:
+			want = ReasonSystemExtension
+		case device:
+			want = ReasonOtherDevice
+		}
+		wantVia := want == ReasonNeedsAdmin && !daemon && !ext && !device
+		if wantVia {
+			want = ""
+		}
+		if reason != want || via != wantVia {
+			t.Errorf("owner %v folder %v daemon %v ext %v device %v noID %v apple %v preen %v engine %v: got %q via %v, want %q via %v",
+				notOwned, notWritten, daemon, ext, device, noID, apple, preen, engine, reason, via, want, wantVia)
+		}
+		if via && reason != "" {
+			t.Errorf("mask %d: through the Finder with a refusal %q", mask, reason)
+		}
+	}
+}
+
+// A changed identity keeps its refusal even when ownership is the only other
+// reason.
+func TestBundleVerdictChangedIdentityBeatsTheFinder(t *testing.T) {
+	a := newAppEnv(t)
+	it := a.sysBundle("b", "Foo", "com.acme.foo")
+	f, err := apps.InspectBundle(it.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.OwnedByUser = false
+	if r, _, via := BundleVerdict(it, f, "/x/preen"); r != "" || !via {
+		t.Fatalf("same identity: %q via %v", r, via)
+	}
+	other := it
+	other.Identity.Ino++
+	if r, _, via := BundleVerdict(other, f, "/x/preen"); r != ReasonNeedsAdmin || via {
+		t.Errorf("changed identity: %q via %v", r, via)
+	}
+}
+
+// B-Finder: a bundle that only the Finder can move is accepted as ActionRecycle,
+// and only with its own confirmation; no other item and no other action
+// carries ActionRecycle. Mutations this catches: leaving the confirmation out
+// for ActionRecycle; letting AppPolicy or KindGuard allow another kind.
+func TestBundleThroughTheFinder(t *testing.T) {
+	for _, where := range []string{"system", "user"} {
+		t.Run(where, func(t *testing.T) {
+			a := newAppEnv(t)
+			var it scanner.Item
+			if where == "system" {
+				it = a.sysBundle("b", "Foo", "com.acme.foo")
+			} else {
+				it = a.bundle("b", "kb", "com.acme.foo")
+			}
+			a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+			a.put(it)
+
+			pl := a.plan(nil, "b")
+			r := rejection(t, pl, "b")
+			if r.Reason != ReasonNeedsConfirmation || !strings.Contains(r.Detail, "administrator password") || len(pl.Accepted) != 0 {
+				t.Fatalf("unconfirmed: %+v accepted %v", r, acceptedIDs(pl))
+			}
+			pl = a.plan([]string{"b"}, "b")
+			if len(pl.Rejected) != 0 || len(pl.Accepted) != 1 || pl.Accepted[0].Action != ActionRecycle {
+				t.Fatalf("confirmed: accepted %+v rejected %+v", pl.Accepted, pl.Rejected)
+			}
+			// A review bundle is never-auto in effect: the same needs a yes even
+			// for a bundle whose risk is review, which this one is.
+			if pl.Accepted[0].Item.Risk != catalogue.RiskReview {
+				t.Errorf("risk %q", pl.Accepted[0].Item.Risk)
+			}
+		})
+	}
+}
+
+// A confirmed bundle that a plain move can do still goes with ActionTrash.
+func TestBundleNeedingNothingStaysTrash(t *testing.T) {
+	a := newAppEnv(t)
+	it := a.sysBundle("b", "Foo", "com.acme.foo")
+	a.put(it)
+	pl := a.plan([]string{"b"}, "b")
+	if len(pl.Accepted) != 1 || pl.Accepted[0].Action != ActionTrash {
+		t.Fatalf("%+v %+v", pl.Accepted, pl.Rejected)
+	}
+}
+
+// Every refusal that precedes the Finder's verdict still applies to a bundle
+// that needs the Finder, and the parts go first.
+func TestBundleThroughTheFinderGetsEveryOtherCheck(t *testing.T) {
+	a := newAppEnv(t)
+	a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+	it := a.sysBundle("b", "Foo", "com.acme.foo")
+	part := a.part("p", it.AppKey, "com.acme.foo")
+	a.put(it)
+
+	// A running part stops the bundle.
+	a.inside = func(dir string) (string, bool, error) { return "Foo", dir == part.Path, nil }
+	pl := a.plan([]string{"b", "p"}, "b", "p")
+	if r := rejection(t, pl, "b"); r.Reason != ReasonOwnerRunning {
+		t.Errorf("a running part: %+v", r)
+	}
+	a.inside = func(string) (string, bool, error) { return "", false, nil }
+
+	// Running inside the bundle stops it.
+	a.inside = func(dir string) (string, bool, error) { return "Foo", dir == it.Path, nil }
+	pl = a.plan([]string{"b"}, "b")
+	if r := rejection(t, pl, "b"); r.Reason != ReasonOwnerRunning {
+		t.Errorf("running inside: %+v", r)
+	}
+	a.inside = func(string) (string, bool, error) { return "", false, nil }
+
+	// Parts come first, the bundle last.
+	pl = a.plan([]string{"b"}, "b", "p")
+	if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p", "b"}) {
+		t.Fatalf("order %v, rejected %+v", got, pl.Rejected)
+	}
+	if pl.Accepted[0].Action != ActionTrash || pl.Accepted[1].Action != ActionRecycle {
+		t.Errorf("actions %v %v", pl.Accepted[0].Action, pl.Accepted[1].Action)
+	}
+
+	// An ignored path stops it.
+	if _, err := a.store.AddIgnore("applications", it.Path); err != nil {
+		t.Fatal(err)
+	}
+	pl = a.plan([]string{"b"}, "b")
+	if r := rejection(t, pl, "b"); r.Reason != ReasonIgnored {
+		t.Errorf("ignored: %+v", r)
+	}
+}
+
+// No other kind of item can carry ActionRecycle. Mutations this catches:
+// relaxing AppPolicy to allow the action for any application item; relaxing
+// KindGuard.
+func TestOnlyABundleCanBeRecycled(t *testing.T) {
+	a := newAppEnv(t)
+	bundle := a.sysBundle("b", "Foo", "com.acme.foo")
+	if why := AppPolicy(bundle, ActionRecycle); why != "" {
+		t.Errorf("a bundle is refused: %s", why)
+	}
+	if why := AppPolicy(bundle, ActionTrash); why != "" {
+		t.Errorf("a bundle is refused for the Trash: %s", why)
+	}
+	for _, act := range []Action{ActionDelete, ActionCommand} {
+		if AppPolicy(bundle, act) == "" {
+			t.Errorf("a bundle is allowed %s", act)
+		}
+	}
+	part := a.part("p", "com.acme.foo", "k")
+	leftover := scanner.Item{ID: "l", Path: filepath.Join(a.home, "Library", "Application Support", "com.gone"), RuleID: scanner.RuleLeftover,
+		Module: "applications", Group: scanner.GroupLeftovers, Risk: catalogue.RiskReview, Remove: catalogue.RemoveTrash, App: "com.gone", Part: "support"}
+	pref := a.pref("com.acme.foo", "com.acme.foo")
+	cache := scanner.Item{ID: "c", Path: filepath.Join(a.home, "Library", "Caches", "x"), RuleID: "t.review", Module: "cleanup",
+		Risk: catalogue.RiskReview, Remove: catalogue.RemoveTrash}
+	notBundleRule := bundle
+	notBundleRule.RuleID = scanner.RulePart
+	partAsBundle := part
+	partAsBundle.Part = PartBundle
+	bundleAsPart := bundle
+	bundleAsPart.Part = "support"
+	for name, it := range map[string]scanner.Item{
+		"part": part, "leftover": leftover, "preference": pref, "cache": cache,
+		"bundle part under the part rule": notBundleRule, "part claiming to be a bundle": partAsBundle,
+		"bundle rule that is not a bundle": bundleAsPart,
+	} {
+		if AppPolicy(it, ActionRecycle) == "" {
+			t.Errorf("%s may be recycled", name)
+		}
+	}
+	// And the plan never makes one: a confirmed part of an app is a Trash move.
+	a.put(part)
+	pl := a.plan([]string{"p"}, "p")
+	for _, x := range pl.Accepted {
+		if x.Action == ActionRecycle {
+			t.Errorf("%s was given ActionRecycle", x.Item.ID)
+		}
+	}
+}
+
+// An app is never moved by root: with the engine running as root the plan
+// refuses a bundle that a plain move would take, and one that would go through
+// the system, whatever the confirmation. A part is not a bundle and is
+// unaffected. Mutation caught: removing the root check from bundleChecks.
+func TestPlanRefusesEveryBundleWhenRunningAsRoot(t *testing.T) {
+	for _, owned := range []bool{true, false} {
+		name := "the person owns it"
+		if !owned {
+			name = "another user owns it"
+		}
+		t.Run(name, func(t *testing.T) {
+			a := newAppEnv(t)
+			if !owned {
+				a.t.Cleanup(apps.SetUIDForTest(uint32(os.Getuid()) + 1))
+			}
+			it := a.sysBundle("b", "Foo", "com.acme.foo")
+			part := a.part("p", it.AppKey, "com.acme.foo")
+			a.put(it)
+			a.put(part)
+			a.p.d.IsRoot = func() bool { return true }
+			pl := a.plan([]string{"b", "p"}, "b", "p")
+			r := rejection(t, pl, "b")
+			if r.Reason != ReasonPolicy || r.Detail != RootRefusal {
+				t.Errorf("%+v", r)
+			}
+			if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p"}) {
+				t.Errorf("accepted %v", got)
+			}
+		})
 	}
 }

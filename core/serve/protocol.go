@@ -131,6 +131,10 @@ type itemBody struct {
 	// running app for owner-running.
 	Blocked   string `json:"blocked"`
 	BlockedBy string `json:"blocked_by"`
+	// ViaFinder is set on an app bundle that only the Finder can move, after
+	// the system asks for a password. Note says so in a sentence.
+	ViaFinder bool   `json:"via_finder,omitempty"`
+	Note      string `json:"note,omitempty"`
 	// Command is the argument list of the owner command that removes the
 	// item, only for items whose remove is "command". Label names the listed
 	// thing the item stands for (a simulator, a runtime, a model, a project).

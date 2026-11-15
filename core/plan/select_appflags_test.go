@@ -232,7 +232,7 @@ func TestOnlyDefaultPartsAreTaken(t *testing.T) {
 // says why; --reset still takes its default data.
 func TestAppRefusesABlockedBundle(t *testing.T) {
 	sess, _ := selAppsWith(t, func(root, home string, write func(string, string)) {
-		t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+		write(filepath.Join(root, "Acme Foo.app", "Contents", "Library", "LaunchDaemons", "d.plist"), "x")
 	})
 	res := SelectResult(sess, Selection{Apps: []string{"Acme Foo"}})
 	if len(res.IDs) != 0 || len(res.BlockedApps) != 1 || res.BlockedApps[0].Blocked != scanner.BlockedNeedsAdmin ||
@@ -289,5 +289,30 @@ func TestAmbiguityCountsTheWholeIndex(t *testing.T) {
 	// The offered app is still chosen by its id, which only it carries.
 	if res = SelectResult(sess, Selection{Resets: []string{"com.acme.foo"}}); len(res.IDs) == 0 || len(res.Ambiguous) != 0 {
 		t.Errorf("%+v", res)
+	}
+}
+
+// --app on a bundle that only the Finder can move selects it with its default
+// data. It is not blocked; the plan then asks for its own yes.
+func TestAppSelectsABundleThatGoesThroughTheFinder(t *testing.T) {
+	sess, _ := selAppsWith(t, func(root, home string, write func(string, string)) {
+		t.Cleanup(apps.SetWritableForTest(func(string) bool { return false }))
+	})
+	res := SelectResult(sess, Selection{Apps: []string{"Acme Foo"}})
+	if len(res.BlockedApps) != 0 || len(res.Uninstalls) != 1 {
+		t.Fatalf("--app: %+v", res)
+	}
+	var bundle scanner.Item
+	for _, id := range res.IDs {
+		if it, _ := sess.Item(id); IsBundle(it) {
+			bundle = it
+		}
+	}
+	if !bundle.ViaFinder || bundle.AppDefault || bundle.Blocked != "" {
+		t.Errorf("bundle %+v", bundle)
+	}
+	// A whole-group selector never ticks it: it is not a default of anything.
+	if res := SelectResult(sess, Selection{None: true}); len(res.IDs) != 0 {
+		t.Errorf("nothing asked for, got %v", res.IDs)
 	}
 }

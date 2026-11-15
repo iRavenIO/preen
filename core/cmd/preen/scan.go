@@ -66,6 +66,10 @@ type jsonItem struct {
 	Match      string   `json:"match,omitempty"`
 	Holds      string   `json:"holds,omitempty"`
 	AppDefault bool     `json:"app_default,omitempty"`
+	// ViaFinder and Note are set on an app bundle that only the Finder can
+	// move, after the system asks for a password.
+	ViaFinder bool   `json:"via_finder,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 type jsonGroup struct {
@@ -110,7 +114,7 @@ func toJSONItem(it scanner.Item) jsonItem {
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
 		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
-		Holds: it.Holds, AppDefault: it.AppDefault,
+		Holds: it.Holds, AppDefault: it.AppDefault, ViaFinder: it.ViaFinder, Note: it.Note,
 	}
 	if len(it.AppKeys) > 0 {
 		j.AppKeys = append([]string{}, it.AppKeys...)

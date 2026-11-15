@@ -26,6 +26,7 @@ owner-unknown
 panic
 policy
 protected
+recycle-failed
 remove-failed
 system-extension
 tool-missing

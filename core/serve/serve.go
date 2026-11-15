@@ -446,7 +446,7 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 		ID: it.ID, Path: it.Path, Rule: it.RuleID, Module: it.Module, Group: it.Group, Title: it.Title,
 		Risk: string(it.Risk), Remove: string(it.Remove), Preselected: it.Preselected,
 		SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize, Partial: it.Partial,
-		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
+		Blocked: it.Blocked, BlockedBy: it.BlockedBy, ViaFinder: it.ViaFinder, Note: it.Note,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
 		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
 		Holds: it.Holds, AppDefault: it.AppDefault,

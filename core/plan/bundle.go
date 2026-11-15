@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -44,57 +45,85 @@ func HoldsEngine(bundle, exe string) bool { return apps.HoldsEngine(bundle, exe)
 // executable. It returns the reason of a refusal and a detail that says which
 // rule, or "". The plan and the executor both call it, so the two cannot
 // disagree.
-func BundleVerdict(it scanner.Item, f apps.BundleFacts, exe string) (Reason, string) {
+//
+// The third result is true when the bundle is accepted but only the Finder may
+// move it: the reason is "" and the only things against a plain move are that
+// the bundle is owned by another user (root) or that its folder cannot be
+// written by the person. Any other doubt as well (a launch daemon or helper, a
+// system extension, another device, another identity) leaves the refusal as it
+// is for a bundle that has nothing to do with ownership.
+func BundleVerdict(it scanner.Item, f apps.BundleFacts, exe string) (Reason, string, bool) {
 	if it.App == "" {
-		return ReasonNoID, "the item names no bundle id"
+		return ReasonNoID, "the item names no bundle id", false
 	}
 	if f.ID == "" {
-		return ReasonChanged, "the bundle has no id now"
+		return ReasonChanged, "the bundle has no id now", false
 	}
 	if !strings.EqualFold(f.ID, it.App) {
-		return ReasonChanged, fmt.Sprintf("the bundle id is %s now, the scan saw %s", f.ID, it.App)
+		return ReasonChanged, fmt.Sprintf("the bundle id is %s now, the scan saw %s", f.ID, it.App), false
 	}
 	switch {
 	case strings.HasPrefix(strings.ToLower(f.ID), AppleIDPrefix):
-		return ReasonProtected, "an Apple app (" + f.ID + ") is never moved"
+		return ReasonProtected, "an Apple app (" + f.ID + ") is never moved", false
 	case strings.EqualFold(f.ID, PreenID):
-		return ReasonProtected, "Preen's own app is never moved"
+		return ReasonProtected, "Preen's own app is never moved", false
 	case HoldsEngine(it.Path, exe):
-		return ReasonProtected, "the bundle holds the program that is running this engine"
+		return ReasonProtected, "the bundle holds the program that is running this engine", false
+	}
+	if (!f.OwnedByUser || !f.ParentWritable) && !f.HasDaemon && !f.SystemExtension &&
+		f.Dev == f.ParentDev && apps.SameIdentity(f.Identity, it.Identity) {
+		return "", "", true
 	}
 	switch {
 	case !f.OwnedByUser:
-		return ReasonNeedsAdmin, fmt.Sprintf("the bundle is owned by user %d; move it to the Trash in Finder", f.OwnerUID)
+		return ReasonNeedsAdmin, fmt.Sprintf("the bundle is owned by user %d; move it to the Trash in Finder", f.OwnerUID), false
 	case !f.ParentWritable:
-		return ReasonNeedsAdmin, "the folder that holds the bundle cannot be written by you; move it to the Trash in Finder"
+		return ReasonNeedsAdmin, "the folder that holds the bundle cannot be written by you; move it to the Trash in Finder", false
 	case f.HasDaemon:
-		return ReasonNeedsAdmin, "the bundle holds a launch daemon or a privileged helper; move it to the Trash in Finder"
+		return ReasonNeedsAdmin, "the bundle holds a launch daemon or a privileged helper; move it to the Trash in Finder", false
 	case f.SystemExtension:
-		return ReasonSystemExtension, "the bundle holds a system extension; remove it in Finder so macOS removes the extension"
+		return ReasonSystemExtension, "the bundle holds a system extension; remove it in Finder so macOS removes the extension", false
 	case f.Dev != f.ParentDev:
-		return ReasonOtherDevice, "the bundle is on another device than its folder"
+		return ReasonOtherDevice, "the bundle is on another device than its folder", false
 	case !apps.SameIdentity(f.Identity, it.Identity):
-		return ReasonChanged, "the bundle is not the folder the scan saw"
+		return ReasonChanged, "the bundle is not the folder the scan saw", false
 	}
-	return "", ""
+	return "", "", false
 }
 
+// RootRefusal is the detail of a bundle refused because the engine runs as
+// root: a bundle that root moves lands in root's Trash, out of the person's
+// reach.
+const RootRefusal = "an app is never moved by root; run preen as yourself"
+
+// RunsAsRoot says whether this process runs with the user id 0, really or
+// effectively.
+func RunsAsRoot() bool { return os.Geteuid() == 0 || os.Getuid() == 0 }
+
 // bundleChecks are the checks only a bundle gets, in place of the general path
-// check: the shape and links of its path, and what the bundle is now.
-func (p *Planner) bundleChecks(it scanner.Item) (Reason, string) {
+// check: the shape and links of its path, and what the bundle is now. The
+// third result is BundleVerdict's: the bundle goes through the Finder.
+func (p *Planner) bundleChecks(it scanner.Item) (Reason, string, bool) {
+	isRoot := p.d.IsRoot
+	if isRoot == nil {
+		isRoot = RunsAsRoot
+	}
+	if isRoot() {
+		return ReasonPolicy, RootRefusal, false
+	}
 	if v := paths.CheckBundle(it.Path); !v.Allowed {
-		return ReasonProtected, fmt.Sprintf("%s (%s)", v.Reason, v.Protected)
+		return ReasonProtected, fmt.Sprintf("%s (%s)", v.Reason, v.Protected), false
 	}
 	if p.d.InspectBundle == nil || p.d.EngineExe == nil {
-		return ReasonBundleUnknown, "cannot inspect the bundle"
+		return ReasonBundleUnknown, "cannot inspect the bundle", false
 	}
 	f, err := p.d.InspectBundle(it.Path)
 	if err != nil {
-		return ReasonBundleUnknown, fmt.Sprintf("could not inspect the bundle: %v", err)
+		return ReasonBundleUnknown, fmt.Sprintf("could not inspect the bundle: %v", err), false
 	}
 	exe, err := p.d.EngineExe()
 	if err != nil {
-		return ReasonBundleUnknown, fmt.Sprintf("could not tell where the engine runs from: %v", err)
+		return ReasonBundleUnknown, fmt.Sprintf("could not tell where the engine runs from: %v", err), false
 	}
 	return BundleVerdict(it, f, exe)
 }

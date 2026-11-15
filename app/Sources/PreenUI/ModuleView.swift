@@ -243,7 +243,8 @@ enum ConfirmationText {
         return toTrash ? "Move this item to the Trash?" : "Delete this item?"
     }
 
-    static func detail(dryRun: Bool, remove: String, toTrash: Bool, hasCommand: Bool) -> String {
+    static func detail(dryRun: Bool, remove: String, toTrash: Bool, hasCommand: Bool, viaFinder: Bool = false) -> String {
+        if viaFinder && !dryRun { return AppText.viaFinderConfirm }
         if remove == "command" {
             let which = hasCommand ? "this command" : "the command of its tool"
             return dryRun
@@ -277,7 +278,7 @@ struct ConfirmationOverlay: View {
 
     private var detail: String {
         ConfirmationText.detail(dryRun: model.dryRun, remove: confirmation.remove, toTrash: toTrash,
-                                hasCommand: confirmation.commandLine != nil)
+                                hasCommand: confirmation.commandLine != nil, viaFinder: confirmation.viaFinder)
     }
 
     var body: some View {

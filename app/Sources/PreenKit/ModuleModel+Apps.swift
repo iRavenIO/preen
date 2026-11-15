@@ -44,7 +44,8 @@ extension ModuleModel {
             return UninstallTick(state: state, enabled: false,
                                  reason: "\(AppText.part(held.part)): \(why). The app stays until it can be moved with its data")
         }
-        return UninstallTick(state: state, enabled: true, reason: nil)
+        return UninstallTick(state: state, enabled: true,
+                             reason: row.bundle?.viaFinder == true ? AppText.viaFinderNote : nil)
     }
 
     /// True when the app is chosen for a reset: some of its parts are ticked

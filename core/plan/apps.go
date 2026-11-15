@@ -80,7 +80,8 @@ func IsShared(it scanner.Item) bool {
 // IsBundle reports whether an item is an app bundle.
 func IsBundle(it scanner.Item) bool { return IsAppItem(it) && it.Part == PartBundle }
 
-// AppPolicy refuses an application item that would not go to the Trash, or a
+// AppPolicy refuses an application item that would not go to the Trash (a
+// bundle may also go through the Finder, see ActionRecycle), or a
 // bundle that carries no app key (the plan could not tie parts to it), or one
 // that claims a kind it may not be (see KindGuard).
 func AppPolicy(it scanner.Item, act Action) string {
@@ -88,7 +89,7 @@ func AppPolicy(it scanner.Item, act Action) string {
 		return why
 	}
 	switch {
-	case it.Remove != catalogue.RemoveTrash || act != ActionTrash:
+	case it.Remove != catalogue.RemoveTrash || act != ActionTrash && !(act == ActionRecycle && IsBundle(it)):
 		return "an item of the applications module is only moved to the Trash"
 	case it.Risk == catalogue.RiskSafe:
 		return "nothing in the applications module is safe to remove without being asked"

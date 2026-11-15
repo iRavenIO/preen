@@ -1057,3 +1057,82 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         #expect(!planRequests(e)[1].items.contains(bundle))
     }
 }
+
+/// A bundle that only the Finder can move: the engine lists it with a note and
+/// not blocked, and the window asks about it on its own before the plan.
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct AppsViaFinderTests {
+    private func viaFinder(_ items: inout [ItemBody]) {
+        for i in items.indices where items[i].part == "bundle" {
+            items[i].viaFinder = true
+            items[i].note = "moving it asks for an administrator password"
+            items[i].appDefault = false
+        }
+    }
+
+    @Test func theTickWorksAndSaysThatAPasswordIsAsked() async throws {
+        let (m, _) = try await scannedApps(edit: viaFinder)
+        let row = try #require(m.appRows.first)
+        let tick = m.uninstallTick(row)
+        #expect(tick.enabled)
+        #expect(tick.reason == "Moving it asks for an administrator password; it is asked about on its own")
+        m.toggleUninstall(row)
+        let bundle = try #require(row.bundle)
+        #expect(m.selected.contains(bundle.id) && m.selected.count == 3)
+        #expect(AppText.remarks(bundle).contains(AppText.viaFinderNote))
+    }
+
+    @Test func aBundleOfAnotherKindKeepsTheOldTick() async throws {
+        let (m, _) = try await scannedApps()
+        let tick = m.uninstallTick(try #require(m.appRows.first))
+        #expect(tick.enabled && tick.reason == nil)
+    }
+
+    @Test func theBundleIsAskedAboutOnItsOwnAndItsYesReachesThePlan() async throws {
+        let clock = Clock()
+        let (m, e) = try await scannedApps(clock: clock, edit: viaFinder)
+        let row = try #require(m.appRows.first)
+        m.toggleUninstall(row)
+        let bundle = try #require(row.bundle)
+        e.script("plan", [planReady(accepted: m.selected.sorted())])
+        await m.clean()
+        // Only the bundle is asked about; the parts are not.
+        #expect(m.pendingConfirmations.map(\.itemID) == [bundle.id])
+        #expect(m.currentConfirmation?.viaFinder == true)
+        #expect(planRequests(e).isEmpty)
+        clock.advance(1)
+        await m.answerConfirmation(itemID: bundle.id, yes: true)
+        #expect(planRequests(e).count == 1 && planRequests(e)[0].confirmed == [bundle.id: true])
+    }
+
+    @Test func aNoDropsTheBundleAndTheAppStays() async throws {
+        let clock = Clock()
+        let (m, e) = try await scannedApps(clock: clock, edit: viaFinder)
+        let row = try #require(m.appRows.first)
+        m.toggleUninstall(row)
+        let bundle = try #require(row.bundle)
+        e.script("plan", [planReady(accepted: m.selected.subtracting([bundle.id]).sorted())])
+        await m.clean()
+        clock.advance(1)
+        await m.answerConfirmation(itemID: bundle.id, yes: false)
+        #expect(!m.selected.contains(bundle.id))
+        #expect(planRequests(e).count == 1 && !planRequests(e)[0].items.contains(bundle.id))
+    }
+
+    @Test func theWordsAreTheCommandLinesAndTheFailureNamesTheMessage() {
+        #expect(AppText.viaFinderConfirm == "macOS should ask for an administrator password. The app should go to your Trash.")
+        #expect(ResultText.text(reason: "recycle-failed", detail: "The operation was cancelled.")
+            == "macOS did not move it: The operation was cancelled.")
+        #expect(ResultText.text(reason: "recycle-failed", detail: "") == "macOS did not move it.")
+        #expect(ResultText.text(reason: "", detail: "would be moved by macOS, which asks for an administrator password")
+            == "would be moved by macOS, which asks for an administrator password")
+    }
+
+    @Test func theFieldsDecodeFromTheEnginesWords() throws {
+        let json = #"{"id":"a","via_finder":true,"note":"moving it asks for an administrator password"}"#
+        let item = try JSONDecoder().decode(ItemBody.self, from: Data(json.utf8))
+        #expect(item.viaFinder && item.note == "moving it asks for an administrator password")
+        let plain = try JSONDecoder().decode(ItemBody.self, from: Data(#"{"id":"b"}"#.utf8))
+        #expect(!plain.viaFinder && plain.note.isEmpty)
+    }
+}

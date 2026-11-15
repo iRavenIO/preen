@@ -144,6 +144,11 @@ public struct ItemBody: Codable, Sendable, Equatable {
     public var holds: String
     /// True for an item that is ticked together with its app.
     public var appDefault: Bool
+    /// True for an app bundle that only the Finder can move, after macOS asks
+    /// for an administrator password. It needs its own yes and is never ticked
+    /// with its app. `note` says so in a sentence.
+    public var viaFinder: Bool
+    public var note: String
 
     enum CodingKeys: String, CodingKey {
         case id, path, rule, module, group, title, risk, remove, preselected
@@ -151,7 +156,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         case partial, blocked, blockedBy = "blocked_by"
         case command, tool, label, sizeFromTool = "size_from_tool", toolRefuses = "tool_refuses"
         case appKey = "app_key", appKeys = "app_keys", app, appName = "app_name", part, match, holds
-        case appDefault = "app_default"
+        case appDefault = "app_default", viaFinder = "via_finder", note
     }
     public init(id: String, path: String = "", rule: String = "", module: String = "", group: String = "",
                 title: String = "", risk: String = "", remove: String = "", preselected: Bool = false,
@@ -160,7 +165,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 command: [String]? = nil, tool: String = "", label: String = "", sizeFromTool: Bool = false,
                 toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
                 appName: String = "", part: String = "", match: String = "", holds: String = "",
-                appDefault: Bool = false) {
+                appDefault: Bool = false, viaFinder: Bool = false, note: String = "") {
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
@@ -168,6 +173,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         self.command = command; self.tool = tool; self.label = label; self.sizeFromTool = sizeFromTool; self.toolRefuses = toolRefuses
         self.appKey = appKey; self.appKeys = appKeys; self.app = app; self.appName = appName
         self.part = part; self.match = match; self.holds = holds; self.appDefault = appDefault
+        self.viaFinder = viaFinder; self.note = note
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -199,6 +205,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
         match = try c.value(.match, "")
         holds = try c.value(.holds, "")
         appDefault = try c.value(.appDefault, false)
+        viaFinder = try c.value(.viaFinder, false)
+        note = try c.value(.note, "")
     }
 }
 

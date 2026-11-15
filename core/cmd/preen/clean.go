@@ -372,7 +372,8 @@ func ambiguousText(am plan.Ambiguity) []string {
 	return lines
 }
 
-// confirm asks, one item at a time, about the never-auto items among ids.
+// confirm asks, one item at a time, about the never-auto items among ids and
+// about the app bundles that only the Finder can move.
 // It asks only when the run is real and stdin is a terminal. The prompt goes
 // to stderr so that --json output stays clean.
 func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, apply bool) map[string]bool {
@@ -383,7 +384,7 @@ func (a *app) confirm(lookup func(string) (scanner.Item, bool), ids []string, ap
 	out := map[string]bool{}
 	for _, id := range ids {
 		it, ok := lookup(id)
-		if !ok || it.Risk != catalogue.RiskNeverAuto {
+		if !ok || it.Risk != catalogue.RiskNeverAuto && !it.ViaFinder {
 			continue
 		}
 		// An item that the plan refuses whatever is answered is not asked about.
@@ -414,6 +415,9 @@ func (a *app) confirmPrompt(it scanner.Item) string {
 		}
 		return fmt.Sprintf("Remove %q (%s) by running %q? [y/N] ", name, formatSize(it.SizeOnDisk),
 			a.commandText(it.RuleID, it.Command))
+	}
+	if it.ViaFinder {
+		return fmt.Sprintf("Move %q (%s) to the Trash? %s [y/N] ", it.Path, formatSize(it.SizeOnDisk), confirmViaFinder)
 	}
 	return fmt.Sprintf("Move %q (%s) to the Trash? [y/N] ", it.Path, formatSize(it.SizeOnDisk))
 }
@@ -615,7 +619,12 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 			}
 			fmt.Fprintf(w, "      %s: %s\n", verb, joinCommand(r.tool, r.Command))
 		}
-		if r.Detail != "" {
+		switch {
+		case r.Reason == executor.ReasonRecycleFailed:
+			fmt.Fprintf(w, "      %s\n", recycleFailedText(r.Detail))
+		case r.Detail != "" && r.Reason == "":
+			fmt.Fprintf(w, "      %s\n", r.Detail)
+		case r.Detail != "":
 			fmt.Fprintf(w, "      %s: %s\n", reason, r.Detail)
 		}
 	}

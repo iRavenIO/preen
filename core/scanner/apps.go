@@ -133,6 +133,9 @@ type appFields struct {
 	// bundle.
 	blocked, blockedBy string
 	lastOpened         time.Time
+	// viaFinder is set on a bundle whose only obstacle is its ownership: the
+	// Finder moves it, after asking for a password. It is not blocked.
+	viaFinder bool
 }
 
 func (f *appFields) isBundle() bool { return f.part == catalogue.PartBundle }
@@ -145,7 +148,7 @@ func (f *appFields) finish(it *Item) {
 	if !f.isBundle() {
 		return
 	}
-	it.AppDefault = it.Blocked == "" && !it.Partial && it.Risk == catalogue.RiskReview
+	it.AppDefault = it.Blocked == "" && !it.Partial && it.Risk == catalogue.RiskReview && !it.ViaFinder
 	it.LastUsed = f.lastOpened
 }
 
@@ -155,6 +158,9 @@ func (f *appFields) apply(it *Item) {
 	it.Part, it.Match, it.Holds = f.part, f.match, f.holds
 	if f.blocked != "" {
 		it.Blocked, it.BlockedBy = f.blocked, f.blockedBy
+	}
+	if f.viaFinder {
+		it.ViaFinder, it.Note = true, NoteViaFinder
 	}
 	// A very large item is never-auto, whatever else is true of it. Another
 	// reason it is held stays as it is. A bundle is not held for its size.
@@ -407,6 +413,15 @@ func bundleBlock(a apps.App, otherDevice bool, exe string) (reason, by string) {
 	return "", ""
 }
 
+// bundleViaFinder reports whether a bundle that bundleBlock refused as
+// needs-admin has nothing else against it: it is owned by another user or its
+// folder cannot be written, and it holds no launch daemon, no system extension,
+// and is not on another device. The Finder can move it. It is for display; the
+// plan and the executor decide again with plan.BundleVerdict.
+func bundleViaFinder(a apps.App, otherDevice bool, reason string) bool {
+	return reason == BlockedNeedsAdmin && !a.HasDaemon && !a.SystemExtension && !otherDevice
+}
+
 // scanBundles offers the app bundles of the index: one item for each app that
 // may be offered, is not Apple's system app and was not reached through a link.
 // The bundle is measured and identified through a handle of its parent folder,
@@ -477,11 +492,15 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		}
 		otherDev := a.Dev != a.RootDev || id.Dev != devs[parent]
 		reason, by := bundleBlock(a, otherDev, exe)
+		via := bundleViaFinder(a, otherDev, reason)
+		if via {
+			reason, by = "", ""
+		}
 		owners, protected := r.ownersOf([]int{pos}, list, carried)
 		f := &appFields{
 			key: appKey(r.sess.id, pos), app: a.BundleID, name: appName(a),
 			part: catalogue.PartBundle, match: MatchBundle,
-			blocked: reason, blockedBy: by, lastOpened: a.LastOpened,
+			blocked: reason, blockedBy: by, lastOpened: a.LastOpened, viaFinder: via,
 		}
 		risk := catalogue.RiskReview
 		if protected {
