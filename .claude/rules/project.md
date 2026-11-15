@@ -24,6 +24,9 @@ Keep working on other steps while you wait for the answer:
 
 Dry runs are always allowed. No test touches the real home.
 
+Do not stop and wait for a test that needs Kousha at the keyboard. Write the test down with its exact command,
+mark the feature "built, not run", and go on with the next step. Kousha runs the open tests when he is back.
+
 ## Working model
 - Standing go-ahead: go step after step through parts 2 to 7 without stopping, except at the stops above.
 - Order: design document, then catalogue, code and tests as one step with one commit on `main`, pushed. Commit
