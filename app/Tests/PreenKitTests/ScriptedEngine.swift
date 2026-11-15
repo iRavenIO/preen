@@ -156,10 +156,12 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
 
     func hello() async throws -> HelloEvent { try helloResult.get() }
     func scan(modules: [String]) async throws -> EngineCall { try open(.scan(modules: modules)) }
-    func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall {
-        try open(.plan(session: session, items: items, confirmed: confirmed))
+    func plan(session: String, items: [String], confirmed: [String: Bool], removal: Removal) async throws -> EngineCall {
+        try open(.plan(session: session, items: items, confirmed: confirmed, removal: removal))
     }
-    func execute(plan: String, dryRun: Bool) async throws -> EngineCall { try open(.execute(plan: plan, dryRun: dryRun)) }
+    func execute(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?) async throws -> EngineCall {
+        try open(.execute(plan: plan, dryRun: dryRun, removal: removal, confirmedPermanent: confirmedPermanent))
+    }
     func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall {
         try open(.ignore(op: op, module: module, path: path))
     }

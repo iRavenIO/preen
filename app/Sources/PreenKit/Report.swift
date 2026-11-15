@@ -13,6 +13,11 @@ public struct ItemOutcome: Equatable, Sendable {
     public var detail: String = ""
     /// The name of the listed thing the item stands for, when it has one.
     public var label: String = ""
+    /// "delete-permanently" for an item the engine deleted for good; empty otherwise.
+    public var action: String = ""
+
+    /// True for an item deleted for good.
+    public var isPermanent: Bool { action == PlanReadyEvent.permanentAction }
 
     /// What the report says about the result: the sentence for the reason,
     /// then the engine's remark. A reason without a sentence is shown as its code.
@@ -56,6 +61,20 @@ public struct DoneReport: Equatable, Sendable {
     /// What each app of the applications module went through. Empty for a
     /// run with no app in it.
     public var apps: [AppOutcome] = []
+    /// A part of `deleted` and `freedBytes`: what was deleted for good.
+    public var deletedPermanently = 0
+    public var deletedPermanentlyBytes: Int64 = 0
+
+    /// What was deleted as a cache or a log, apart from what was deleted for good.
+    public var deletedPlain: Int { max(0, deleted - deletedPermanently) }
+    public var deletedPlainBytes: Int64 { max(0, freedBytes - deletedPermanentlyBytes) }
+
+    /// A failed item that was partly deleted: some of it is gone for good and cannot be put back.
+    /// Only a result with freed bytes counts: the engine says nothing was deleted otherwise.
+    public var partlyDeleted: [ItemOutcome] { results.filter { $0.state == "failed" && $0.reason == "incomplete" && $0.bytes > 0 } }
+
+    /// An item that failed as incomplete with nothing freed: it was not deleted.
+    public var notDeleted: [ItemOutcome] { results.filter { $0.state == "failed" && $0.reason == "incomplete" && $0.bytes <= 0 } }
 
     /// A line to show as a warning above the results, if any.
     public var warning: String? {
@@ -65,10 +84,15 @@ public struct DoneReport: Equatable, Sendable {
         return "The clean stopped early: \(m) The results above are what happened before it stopped."
     }
 
-    /// Per-item results grouped by state, in the order deleted, trashed, skipped, failed.
+    /// Per-item results grouped by state, in the order deleted, deleted permanently, trashed, skipped, failed.
     public var resultsByState: [OutcomeGroup] {
-        ["deleted", "trashed", "skipped", "failed"].compactMap { s in
-            let items = results.filter { $0.state == s }
+        // What was deleted for good is its own group, apart from what is deleted as always.
+        ["deleted", "deleted-permanently", "trashed", "skipped", "failed"].compactMap { s in
+            let items: [ItemOutcome] = switch s {
+            case "deleted": results.filter { $0.state == "deleted" && !$0.isPermanent }
+            case "deleted-permanently": results.filter { $0.state == "deleted" && $0.isPermanent }
+            default: results.filter { $0.state == s }
+            }
             return items.isEmpty ? nil : OutcomeGroup(state: s, items: items)
         }
     }

@@ -149,8 +149,12 @@ public struct ItemBody: Codable, Sendable, Equatable {
     /// with its app. `note` says so in a sentence.
     public var viaFinder: Bool
     public var note: String
+    /// True when the engine says the item may be deleted for good if the person
+    /// chooses so. For display only: the plan decides again.
+    public var canDeletePermanently: Bool
 
     enum CodingKeys: String, CodingKey {
+        case canDeletePermanently = "can_delete_permanently"
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
         case partial, blocked, blockedBy = "blocked_by"
@@ -165,7 +169,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 command: [String]? = nil, tool: String = "", label: String = "", sizeFromTool: Bool = false,
                 toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
                 appName: String = "", part: String = "", match: String = "", holds: String = "",
-                appDefault: Bool = false, viaFinder: Bool = false, note: String = "") {
+                appDefault: Bool = false, viaFinder: Bool = false, note: String = "",
+                canDeletePermanently: Bool = false) {
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
@@ -173,7 +178,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         self.command = command; self.tool = tool; self.label = label; self.sizeFromTool = sizeFromTool; self.toolRefuses = toolRefuses
         self.appKey = appKey; self.appKeys = appKeys; self.app = app; self.appName = appName
         self.part = part; self.match = match; self.holds = holds; self.appDefault = appDefault
-        self.viaFinder = viaFinder; self.note = note
+        self.viaFinder = viaFinder; self.note = note; self.canDeletePermanently = canDeletePermanently
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,6 +212,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         appDefault = try c.value(.appDefault, false)
         viaFinder = try c.value(.viaFinder, false)
         note = try c.value(.note, "")
+        canDeletePermanently = try c.value(.canDeletePermanently, false)
     }
 }
 
@@ -340,14 +346,69 @@ public struct RejectedBody: Codable, Sendable, Equatable {
     }
 }
 
+/// What a plan does by one action: the items and the size on disk, as the engine counted them.
+public struct PlanTotal: Codable, Sendable, Equatable {
+    public var action: String
+    public var items: Int
+    public var bytes: Int64
+    public init(action: String, items: Int = 0, bytes: Int64 = 0) { self.action = action; self.items = items; self.bytes = bytes }
+    enum CodingKeys: String, CodingKey { case action, items, bytes }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        action = try c.value(.action, "")
+        items = try c.value(.items, 0)
+        bytes = try c.value(.bytes, 0)
+    }
+}
+
+/// For one app of a permanent plan: what is deleted for good and what goes to
+/// the Trash. The row with `shared` set holds the parts that several apps
+/// claim, which always go to the Trash.
+public struct PlanAppTotal: Codable, Sendable, Equatable {
+    public var key: String
+    public var name: String
+    public var shared: Bool
+    public var deleteItems: Int
+    public var deleteBytes: Int64
+    public var trashCount: Int
+    public var trashBytes: Int64
+    public init(key: String, name: String = "", shared: Bool = false, deleteItems: Int = 0, deleteBytes: Int64 = 0,
+                trashCount: Int = 0, trashBytes: Int64 = 0) {
+        self.key = key; self.name = name; self.shared = shared; self.deleteItems = deleteItems
+        self.deleteBytes = deleteBytes; self.trashCount = trashCount; self.trashBytes = trashBytes
+    }
+    enum CodingKeys: String, CodingKey {
+        case key, name, shared
+        case deleteItems = "delete_items", deleteBytes = "delete_bytes", trashCount = "trash_items", trashBytes = "trash_bytes"
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.value(.key, "")
+        name = try c.value(.name, "")
+        shared = try c.value(.shared, false)
+        deleteItems = try c.value(.deleteItems, 0)
+        deleteBytes = try c.value(.deleteBytes, 0)
+        trashCount = try c.value(.trashCount, 0)
+        trashBytes = try c.value(.trashBytes, 0)
+    }
+}
+
 public struct PlanReadyEvent: Codable, Sendable, Equatable {
     public var requestID: String
     public var plan: String
     public var accepted: [AcceptedBody]
     public var rejected: [RejectedBody]
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", plan, accepted, rejected }
-    public init(requestID: String, plan: String, accepted: [AcceptedBody] = [], rejected: [RejectedBody] = []) {
+    /// "delete-permanently" for a permanent plan; empty for a Trash plan.
+    public var removal: String
+    /// Items and size per action, only for a permanent plan.
+    public var totals: [PlanTotal]
+    /// Per app, only for a permanent plan.
+    public var apps: [PlanAppTotal]
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", plan, accepted, rejected, removal, totals, apps }
+    public init(requestID: String, plan: String, accepted: [AcceptedBody] = [], rejected: [RejectedBody] = [],
+                removal: String = "", totals: [PlanTotal] = [], apps: [PlanAppTotal] = []) {
         self.requestID = requestID; self.plan = plan; self.accepted = accepted; self.rejected = rejected
+        self.removal = removal; self.totals = totals; self.apps = apps
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -355,7 +416,26 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
         plan = try c.value(.plan, "")
         accepted = try c.value(.accepted, [])
         rejected = try c.value(.rejected, [])
+        removal = try c.value(.removal, "")
+        totals = try c.value(.totals, [])
+        apps = try c.value(.apps, [])
     }
+
+    /// The action name of an item the plan deletes for good.
+    public static let permanentAction = "delete-permanently"
+
+    /// The number of items the plan deletes for good, as the engine counted
+    /// it. Never added up from the rows.
+    public var permanentItems: Int {
+        totals.first { $0.action == Self.permanentAction }?.items
+            ?? accepted.filter { $0.action == Self.permanentAction }.count
+    }
+    public var permanentBytes: Int64 { totals.first { $0.action == Self.permanentAction }?.bytes ?? 0 }
+    /// What goes to the Trash by the plan: every action that is not a delete, a
+    /// delete for good or a tool's command (the Trash action and the Finder's).
+    private var movedTotals: [PlanTotal] { totals.filter { ![Self.permanentAction, "delete", "command"].contains($0.action) } }
+    public var trashCount: Int { movedTotals.reduce(0) { $0 + $1.items } }
+    public var trashBytes: Int64 { movedTotals.reduce(0) { $0 + $1.bytes } }
 }
 
 public struct ResultEvent: Codable, Sendable, Equatable {
@@ -369,16 +449,19 @@ public struct ResultEvent: Codable, Sendable, Equatable {
     public var trashedTo: String
     /// Why a command item failed, in plain words, when the engine says.
     public var detail: String
+    /// "delete-permanently" for an item the plan deleted for good; empty otherwise.
+    public var action: String
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", item, path, state, reason, bytes
-        case dryRun = "dry_run", trashedTo = "trashed_to", detail
+        case dryRun = "dry_run", trashedTo = "trashed_to", detail, action
     }
     public init(requestID: String, item: String, path: String = "", state: String = "", reason: String = "",
-                bytes: Int64 = 0, dryRun: Bool = false, trashedTo: String = "", detail: String = "") {
+                bytes: Int64 = 0, dryRun: Bool = false, trashedTo: String = "", detail: String = "",
+                action: String = "") {
         self.requestID = requestID; self.item = item; self.path = path; self.state = state
         self.reason = reason; self.bytes = bytes; self.dryRun = dryRun; self.trashedTo = trashedTo
-        self.detail = detail
+        self.detail = detail; self.action = action
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -391,6 +474,7 @@ public struct ResultEvent: Codable, Sendable, Equatable {
         dryRun = try c.value(.dryRun, false)
         trashedTo = try c.value(.trashedTo, "")
         detail = try c.value(.detail, "")
+        action = try c.value(.action, "")
     }
 }
 
@@ -402,15 +486,21 @@ public struct SummaryBody: Codable, Sendable, Equatable {
     public var freedBytes: Int64
     public var trashedBytes: Int64
     public var dryRun: Bool
+    /// A part of `deleted` and `freedBytes`: the items deleted for good.
+    public var deletedPermanently: Int
+    public var deletedPermanentlyBytes: Int64
 
     enum CodingKeys: String, CodingKey {
         case deleted, trashed, skipped, failed
         case freedBytes = "freed_bytes", trashedBytes = "trashed_bytes", dryRun = "dry_run"
+        case deletedPermanently = "deleted_permanently", deletedPermanentlyBytes = "deleted_permanently_bytes"
     }
     public init(deleted: Int = 0, trashed: Int = 0, skipped: Int = 0, failed: Int = 0,
-                freedBytes: Int64 = 0, trashedBytes: Int64 = 0, dryRun: Bool = false) {
+                freedBytes: Int64 = 0, trashedBytes: Int64 = 0, dryRun: Bool = false,
+                deletedPermanently: Int = 0, deletedPermanentlyBytes: Int64 = 0) {
         self.deleted = deleted; self.trashed = trashed; self.skipped = skipped; self.failed = failed
         self.freedBytes = freedBytes; self.trashedBytes = trashedBytes; self.dryRun = dryRun
+        self.deletedPermanently = deletedPermanently; self.deletedPermanentlyBytes = deletedPermanentlyBytes
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -421,6 +511,8 @@ public struct SummaryBody: Codable, Sendable, Equatable {
         freedBytes = try c.value(.freedBytes, 0)
         trashedBytes = try c.value(.trashedBytes, 0)
         dryRun = try c.value(.dryRun, false)
+        deletedPermanently = try c.value(.deletedPermanently, 0)
+        deletedPermanentlyBytes = try c.value(.deletedPermanentlyBytes, 0)
     }
 }
 
@@ -1038,6 +1130,13 @@ public enum EngineEvent: Sendable, Equatable {
 
 public enum IgnoreOp: String, Sendable { case add, remove, list }
 
+/// How a run removes what it removes: to the Trash, or for good (the items the
+/// engine allows; the rest still goes to the Trash).
+public enum Removal: String, Sendable, Equatable {
+    case trash
+    case deletePermanently = "delete-permanently"
+}
+
 /// What a startup change does to one row.
 public enum StartupAction: String, Sendable { case disable, enable, remove }
 
@@ -1049,8 +1148,11 @@ public enum EngineRequest: Sendable, Equatable {
     case hello(protocolVersion: Int)
     case scan(modules: [String])
     case cancel(target: String)
-    case plan(session: String, items: [String], confirmed: [String: Bool])
-    case execute(plan: String, dryRun: Bool)
+    case plan(session: String, items: [String], confirmed: [String: Bool], removal: Removal = .trash)
+    /// `removal` states the plan's removal again. `confirmedPermanent` is the
+    /// engine's own count of the items deleted for good, sent only with a real
+    /// permanent run.
+    case execute(plan: String, dryRun: Bool, removal: Removal = .trash, confirmedPermanent: Int? = nil)
     case ignore(op: IgnoreOp, module: String, path: String?)
     case roots(op: RootsOp, module: String, path: String?)
     case status
@@ -1095,9 +1197,13 @@ public enum EngineRequest: Sendable, Equatable {
         case .hello(let v): o["protocol"] = v
         case .scan(let m): o["modules"] = m
         case .cancel(let t): o["target"] = t
-        case .plan(let s, let items, let confirmed):
+        case .plan(let s, let items, let confirmed, let removal):
             o["session"] = s; o["items"] = items; o["confirmed"] = confirmed
-        case .execute(let p, let dry): o["plan"] = p; o["dry_run"] = dry
+            if removal != .trash { o["removal"] = removal.rawValue }
+        case .execute(let p, let dry, let removal, let count):
+            o["plan"] = p; o["dry_run"] = dry
+            if removal != .trash { o["removal"] = removal.rawValue }
+            if let count { o["confirmed_permanent"] = count }
         case .ignore(let op, let module, let path):
             o["op"] = op.rawValue; o["module"] = module
             if let path { o["path"] = path }

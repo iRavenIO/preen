@@ -117,6 +117,7 @@ struct AppsReviewView: View {
         HStack(spacing: Gap.m) {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 DryRunSwitch(model: model)
+                RemovalChoice(model: model)
                 Text(model.selectedCount == 0 ? "Nothing selected"
                      : "\(Format.count(model.selectedCount, "item", "items")) selected, \(Format.size(model.selectedSize))")
                     .font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
@@ -124,7 +125,7 @@ struct AppsReviewView: View {
             Spacer()
             Button("Back") { model.closeReview() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
             Button { Task { await model.clean() } } label: { Text(actionLabel) }
-                .buttonStyle(PillButtonStyle())
+                .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
                 .disabled(model.selectedCount == 0)
                 .accessibilityLabel(actionLabel)
         }
@@ -134,7 +135,7 @@ struct AppsReviewView: View {
 
     private var actionLabel: String {
         let size = model.selectedCount == 0 ? "" : " " + Format.size(model.selectedSize)
-        return (model.dryRun ? "Dry run" : "Move to Trash") + size
+        return (model.dryRun ? "Dry run" : (model.choosesPermanent ? "Delete permanently" : "Move to Trash")) + size
     }
 }
 
@@ -217,7 +218,7 @@ struct AppRowView: View {
                 .recordFrame("reset:\(row.name)")
                 .accessibilityLabel("Reset \(row.name)")
                 .accessibilityValue(reset ? "Selected" : "Not selected")
-                .help("Move only this app's data to the Trash and keep the app.")
+                .help("Remove only this app's data and keep the app.")
                 Button { toggleParts() } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.secondary)
@@ -311,6 +312,7 @@ struct AppPartRow: View {
                     ReasonLine(text: r)
                 }
                 if AppText.isSystem(item) { SystemFileNote(item: item) }
+                if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
             Text(Format.size(item.sizeOnDisk)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text)
@@ -366,6 +368,7 @@ struct LeftoverRowView: View {
                     ReasonLine(text: r)
                 }
                 if AppText.isSystem(item) { SystemFileNote(item: item) }
+                if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 2) {

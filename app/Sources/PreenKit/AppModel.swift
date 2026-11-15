@@ -34,7 +34,10 @@ public final class AppModel {
     public private(set) var startup: StartupModel?
     /// The sidebar choice that stands for the Startup screen.
     public static let startupID = "startup"
-    public var selectedModuleID: String?
+    public var selectedModuleID: String? {
+        // A change of module puts the choice to delete permanently back to the Trash.
+        didSet { if selectedModuleID != oldValue { for m in modules { m.resetRemoval() } } }
+    }
     /// Unknown until the engine answers, and when it cannot.
     public private(set) var access: FullDiskAccess = .unknown
     public private(set) var accessLocations: [StatusLocation] = []
@@ -140,7 +143,8 @@ public final class AppModel {
                 : offered
             modules = list.map {
                 ModuleModel(id: $0.id, title: $0.title.isEmpty ? $0.id : $0.title, summary: $0.summary,
-                            groups: $0.groups, client: client, now: now, preferences: preferences)
+                            groups: $0.groups, client: client, now: now, preferences: preferences,
+                            supportsPermanentDelete: h.capabilities.contains("delete-permanently"))
             }
             for m in modules { m.logPath = logPath }
             capabilities = h.capabilities

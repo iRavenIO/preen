@@ -40,6 +40,11 @@ struct ModuleView: View {
                 AppsReviewView(model: model).disabled(true)
                 AppPlanView(model: model, preview: preview)
             }
+        case .confirmPermanent(let preview):
+            ZStack {
+                ResultsView(model: model).disabled(true)
+                PermanentSheetView(model: model, preview: preview)
+            }
         case .running(let done, let total, let current, let dryRun):
             RunningView(model: model, done: done, total: total, current: current, dryRun: dryRun)
         case .done(let report):
@@ -342,6 +347,10 @@ struct ConfirmationOverlay: View {
                 .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
                 Text(detail).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if model.choosesPermanent && !model.dryRun && confirmation.remove != "command" {
+                    Text(RemovalText.neverAutoStillTrash).font(Typo.body).foregroundStyle(Palette.warn)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: Gap.s) {
                     Button("Cancel all") { model.cancelConfirmations() }
                         .buttonStyle(ChipButtonStyle()).keyboardShortcut(.cancelAction)

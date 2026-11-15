@@ -22,6 +22,12 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     ])
     var log: [String] = []
     private var sent: [String] = []
+    struct Executed: Equatable { var dryRun: Bool; var removal: Removal; var confirmedPermanent: Int? }
+    private var plans: [Removal] = []
+    private var executes: [Executed] = []
+    /// The removal of every plan request, and the fields of every execute request.
+    var planRemovals: [Removal] { lock.withLock { plans } }
+    var executed: [Executed] { lock.withLock { executes } }
     /// The kind of every request that reached the engine, in order.
     var requestTypes: [String] { lock.withLock { sent } }
 
@@ -46,8 +52,14 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
 
     func hello() async throws -> HelloEvent { helloResult }
     func scan(modules: [String]) async throws -> EngineCall { open("scan") }
-    func plan(session: String, items: [String], confirmed: [String: Bool]) async throws -> EngineCall { open("plan") }
-    func execute(plan: String, dryRun: Bool) async throws -> EngineCall { open("execute") }
+    func plan(session: String, items: [String], confirmed: [String: Bool], removal: Removal) async throws -> EngineCall {
+        lock.withLock { plans.append(removal) }
+        return open("plan")
+    }
+    func execute(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?) async throws -> EngineCall {
+        lock.withLock { executes.append(Executed(dryRun: dryRun, removal: removal, confirmedPermanent: confirmedPermanent)) }
+        return open("execute")
+    }
     func ignore(_ op: IgnoreOp, module: String, path: String?) async throws -> EngineCall { open("ignore") }
     func roots(_ op: RootsOp, module: String, path: String?) async throws -> EngineCall { open("roots") }
     func status() async throws -> EngineCall { open("status") }

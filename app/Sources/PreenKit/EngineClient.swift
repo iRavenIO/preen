@@ -134,14 +134,16 @@ public actor EngineClient {
         return try open(.scan(modules: modules))
     }
 
-    public func plan(session: String, items: [String], confirmed: [String: Bool] = [:]) throws -> EngineCall {
+    public func plan(session: String, items: [String], confirmed: [String: Bool] = [:],
+                     removal: Removal = .trash) throws -> EngineCall {
         try requireHello()
-        return try open(.plan(session: session, items: items, confirmed: confirmed))
+        return try open(.plan(session: session, items: items, confirmed: confirmed, removal: removal))
     }
 
-    public func execute(plan: String, dryRun: Bool) throws -> EngineCall {
+    public func execute(plan: String, dryRun: Bool, removal: Removal = .trash,
+                        confirmedPermanent: Int? = nil) throws -> EngineCall {
         try requireHello()
-        return try open(.execute(plan: plan, dryRun: dryRun))
+        return try open(.execute(plan: plan, dryRun: dryRun, removal: removal, confirmedPermanent: confirmedPermanent))
     }
 
     public func ignore(_ op: IgnoreOp, module: String, path: String? = nil) throws -> EngineCall {

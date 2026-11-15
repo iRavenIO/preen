@@ -26,6 +26,7 @@ public enum ResultText {
         "ignored": "It is on the ignore list, so it was left alone.",
         "unverified": "It was moved to the Trash, but Preen was not allowed to look at it there to check it.",
         "incomplete": "Part of it could not be read or removed, so some of it is still there.",
+        "not-removable": "You cannot remove all of it alone (some of it is locked or owned by someone else), so nothing of it was deleted.",
         "remove-failed": "It could not be removed, so it is still there.",
         "app-installed": "An app with this id is installed now, so this is not a leftover.",
         "app-unknown": "Preen could not ask macOS whether this app is installed, so the data was left alone. Try again.",
@@ -44,6 +45,13 @@ public enum ResultText {
         "owner-not-running": "The app that owns this item must be running for its tool to work. Open it, then clean again.",
     ]
 
+    /// An engine remark as a sentence: first letter up, a full stop at the end.
+    public static func sentence(fromDetail d: String) -> String {
+        guard let f = d.first else { return d }
+        let s = f.uppercased() + d.dropFirst()
+        return s.hasSuffix(".") ? s : s + "."
+    }
+
     /// The sentence for a reason, or nil for a code the table does not know.
     public static func sentence(_ reason: String) -> String? { sentences[reason] }
 
@@ -52,6 +60,8 @@ public enum ResultText {
     /// the remark; for no reason, the remark alone.
     public static func text(reason: String, detail: String) -> String {
         if reason.isEmpty { return detail }
+        // The engine's own words for a part left because its app was not uninstalled.
+        if reason == "app-incomplete", !detail.isEmpty { return Self.sentence(fromDetail: detail) }
         if reason == "recycle-failed" { return detail.isEmpty ? sentences[reason]! : "macOS did not move it: \(detail)" }
         guard let s = sentences[reason] else { return detail.isEmpty ? reason : "\(reason): \(detail)" }
         if detail.isEmpty { return s }

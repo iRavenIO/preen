@@ -162,12 +162,13 @@ struct ActionBar: View {
         HStack(spacing: Gap.m) {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 DryRunSwitch(model: model)
+                RemovalChoice(model: model)
                 Text(freeText).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
             Spacer()
             Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
             Button { Task { await model.clean() } } label: { Text(label) }
-                .buttonStyle(PillButtonStyle())
+                .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
                 .disabled(model.selectedCount == 0)
                 .accessibilityLabel(label)
                 .recordFrame("main-button")
@@ -177,7 +178,7 @@ struct ActionBar: View {
     }
 
     private var label: String {
-        let verb = model.dryRun ? "Dry run" : "Clean"
+        let verb = model.dryRun ? "Dry run" : (model.choosesPermanent ? "Delete permanently" : "Clean")
         return model.selectedCount == 0 ? verb : "\(verb) \(Format.size(model.selectedSize))"
     }
 
@@ -185,5 +186,13 @@ struct ActionBar: View {
         var s = "Free space: \(Format.size(model.free.raw))"
         if let p = model.free.withPurgeable, p > model.free.raw { s += " (\(Format.size(p)) with purgeable)" }
         return s
+    }
+}
+
+/// The main button: the warning colour while a real clean deletes for good, the usual one otherwise.
+struct PermanentAwareStyle: ButtonStyle {
+    var warning: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        StyledButton(configuration: configuration, kind: warning ? .warning : .primary)
     }
 }
