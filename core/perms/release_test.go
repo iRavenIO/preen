@@ -37,6 +37,7 @@ var rules = relguard.Rules{
 		"gitlab.com/koushamad/preen/core/fsx":       true,
 		"gitlab.com/koushamad/preen/core/owner":     true,
 		"gitlab.com/koushamad/preen/core/paths":     true,
+		"gitlab.com/koushamad/preen/core/records":   true,
 		"gitlab.com/koushamad/preen/core/startup":   true,
 	},
 	OnlyImport: map[string]string{
@@ -166,7 +167,7 @@ func TestOneProgramInOneFile(t *testing.T) {
 	if !ok {
 		t.Fatalf("%s is missing", runnerFile)
 	}
-	for _, want := range []string{"owner.Run(", "owner.Resolve(", "return runCommand(ctx, id, startProgram)"} {
+	for _, want := range []string{"owner.Run(", "owner.Resolve(", "return runCommand(ctx, id, startProgram)", "return runReset(ctx, service, id, startProgram)"} {
 		if !strings.Contains(string(runner), want) {
 			t.Errorf("the runner file does not hold %q", want)
 		}
@@ -184,6 +185,26 @@ func TestOneProgramInOneFile(t *testing.T) {
 	v, st := strings.Index(body, "vetCommand(id, args)"), strings.Index(body, "start(ctx")
 	if v < 0 || st < 0 || v > st {
 		t.Error("runCommand does not check with vetCommand before it starts the program")
+	}
+	body = string(check)
+	j := strings.Index(body, "func runReset(")
+	if j < 0 {
+		t.Fatal("runReset is missing")
+	}
+	body = body[j:]
+	v, st = strings.Index(body, "vetReset(args)"), strings.Index(body, "start(ctx")
+	if v < 0 || st < 0 || v > st {
+		t.Error("runReset does not check with vetReset before it starts the program")
+	}
+	// The one program that changes state is named once, as one constant, and its
+	// argument list is built in one place.
+	if strings.Count(string(check), `"/usr/bin/tccutil"`) != 1 || strings.Count(string(check), `[]string{"reset", service, id}`) != 1 {
+		t.Error("tccutil's path or its argument list is not named exactly once in runner.go")
+	}
+	for name, src := range files {
+		if name != "runner.go" && (strings.Contains(string(src), `/usr/bin/tccutil`) || strings.Contains(string(src), `[]string{"reset"`)) && !relguard.Tagged(src) {
+			t.Errorf("%s names the reset program or its verb outside runner.go", name)
+		}
 	}
 	// Every absolute path to a program is in runner.go.
 	for name, src := range files {

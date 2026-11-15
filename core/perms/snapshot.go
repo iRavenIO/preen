@@ -447,23 +447,45 @@ func withText(r Row) Row {
 	return r
 }
 
-// resetEligible says whether tccutil may be asked to reset this row: a
-// decision of the privacy databases for a service on Apple's page, held by an
-// installed app that the row was tied to by its exact id or a nested id of its
-// own, whose own id (the row's Client, not the app's spelling of it) is shaped
-// like a bundle id, clean, and not in Apple's space.
-func resetEligible(r *Row) bool {
+// resetWhy says why tccutil may not be asked to reset this row, in a fixed
+// word, or "" when it may: a decision of the privacy databases for a service on
+// Apple's page, held by an installed app that the row was tied to by its exact
+// id or a nested id of its own, whose own id (the row's Client, not the app's
+// spelling of it) is shaped like a bundle id, clean, and not in Apple's space or
+// Preen's.
+func resetWhy(r *Row) string {
 	if r.Source != SourcePersonTCC && r.Source != SourceSystemTCC {
-		return false
+		return "not-a-privacy-decision"
 	}
 	svc, ok := ServiceByKey(r.Service)
 	switch {
-	case !ok, !svc.Resettable(), r.Role == RoleControlledBy:
-		return false
-	case r.ClientKind != KindBundle, r.Odd, !validBundleID(r.Client), !cleanText(r.Client), isAppleID(r.Client):
-		return false
+	case !ok:
+		return "service-not-described"
+	case !svc.Resettable():
+		return "service-not-documented"
+	case r.Role == RoleControlledBy:
+		return "controlled-by-another-app"
+	case r.ClientKind != KindBundle:
+		return "not-a-bundle-id"
+	case strings.HasPrefix(r.Client, "-"), r.Odd, !validBundleID(r.Client), !cleanText(r.Client):
+		return "id-not-clean"
+	case isAppleID(r.Client):
+		return WhyApple
+	case isPreenID(r.Client):
+		return "preen"
 	case r.Section != SectionApp, r.Match != MatchID && r.Match != MatchNested:
-		return false
+		return "app-not-tied"
 	}
-	return true
+	return ""
 }
+
+// resetEligible says whether tccutil may be asked to reset this row.
+func resetEligible(r *Row) bool { return resetWhy(r) == "" }
+
+// isPreenID says whether an id is Preen's own or lies under it at a dot.
+func isPreenID(id string) bool {
+	low := strings.ToLower(id)
+	return low == preenID || strings.HasPrefix(low, preenID+".")
+}
+
+const preenID = "dev.koushamad.preen"

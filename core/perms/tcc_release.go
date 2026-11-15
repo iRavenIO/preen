@@ -44,3 +44,7 @@ func plistOwnerOK(kind string, uid uint32) bool {
 	}
 	return uid == uint32(os.Getuid())
 }
+
+// effectiveUID is the user the engine runs as: a reset is made as the person
+// only.
+func effectiveUID() uint32 { return uint32(os.Geteuid()) }
