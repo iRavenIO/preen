@@ -22,9 +22,11 @@ struct OverviewDoneView: View {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     hero
                     if let w = report.warning { Banner(kind: .warning, text: w) }
+                    if let s = storage.stoppedLine { Banner(kind: .info, text: s) }
                     counts
-                    if !report.startup.isEmpty { startupSection }
-                    if hasLeftAlone { leftAlone }
+                    if !report.startupHandled.isEmpty { startupSection }
+                    if !report.failedStorage.isEmpty { failedSection }
+                    if report.leftAloneCount > 0 { leftAlone }
                 }
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
@@ -47,7 +49,7 @@ struct OverviewDoneView: View {
     /// What the run freed comes first: the title, the figure, then the facts.
     private var hero: some View {
         HStack(alignment: .center, spacing: Gap.l) {
-            DoneMark(dryRun: report.dryRun)
+            DoneMark(dryRun: report.dryRun, wentWell: report.wentWell)
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(OverviewText.doneTitle(report)).font(Typo.title).foregroundStyle(Palette.text)
                 Text(report.dryRun ? "Space that would be freed" : "Space freed")
@@ -73,9 +75,8 @@ struct OverviewDoneView: View {
                     symbol: "arrow.uturn.backward")
             Counter(label: dry ? "Startup to remove" : "Startup removed",
                     value: dry ? (t?.wouldRemove ?? 0) : (t?.removed ?? 0), tint: Palette.good, symbol: "power")
-            Counter(label: "Skipped", value: storage.skipped + (t?.refused ?? 0) + (t?.notRun ?? 0), tint: Palette.warn,
-                    symbol: "forward.end")
-            Counter(label: "Failed", value: storage.failed + (t?.failed ?? 0), tint: Palette.bad, symbol: "xmark.circle")
+            Counter(label: "Left alone", value: report.leftAloneCount, tint: Palette.warn, symbol: "forward.end")
+            Counter(label: "Failed", value: report.failedCount, tint: Palette.bad, symbol: "xmark.circle")
         }
     }
 
@@ -94,9 +95,9 @@ struct OverviewDoneView: View {
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack(spacing: Gap.s) {
                 CategoryTile(CategorySymbol.module("startup"), size: TileSide.list)
-                Text("Startup items (\(report.startup.count))").font(Typo.heading).foregroundStyle(Palette.text)
+                Text("Startup items (\(report.startupHandled.count))").font(Typo.heading).foregroundStyle(Palette.text)
             }
-            ForEach(report.startup) { o in
+            ForEach(report.startupHandled) { o in
                 let m = mark(o.state)
                 HStack(alignment: .top, spacing: Gap.s) {
                     Image(systemName: m.symbol).font(Typo.icon(.xl, .regular)).foregroundStyle(m.tint)
@@ -120,31 +121,57 @@ struct OverviewDoneView: View {
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
     }
 
-    // MARK: What was left, and why
+    // MARK: What failed, what was left, and why
 
-    private var skippedAndFailed: [ItemOutcome] { storage.results.filter { $0.state == "skipped" || $0.state == "failed" } }
+    private var failedSection: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack(spacing: Gap.s) {
+                CategoryTile(CategorySymbol.outcome("failed"), size: TileSide.list)
+                Text("Failed (\(report.failedStorage.count))").font(Typo.heading).foregroundStyle(Palette.text)
+            }
+            ForEach(Array(report.failedStorage.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+                outcomeRow(o, tier: .failed)
+            }
+            if report.failedStorage.count > Metrics.maxListedOutcomes {
+                Text("and \(report.failedStorage.count - Metrics.maxListedOutcomes) more. Show Log in Finder lists them all.")
+                    .font(Typo.caption).foregroundStyle(Palette.secondary)
+            }
+        }
+        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+    }
 
-    private var hasLeftAlone: Bool {
-        !skippedAndFailed.isEmpty || !storage.rejections.isEmpty || !report.startupRejections.isEmpty
+    private func outcomeRow(_ o: ItemOutcome, tier: ReasonTier) -> some View {
+        VStack(alignment: .leading, spacing: Gap.xxs) {
+            HStack {
+                Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                Spacer()
+                if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
+            }
+            Text(o.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+            if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier) }
+        }
     }
 
     private var leftAlone: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack(spacing: Gap.s) {
                 CategoryTile(CategorySymbol.outcome("rejected"), size: TileSide.list)
-                Text("Left alone (\(skippedAndFailed.count + storage.rejections.count + report.startupRejections.count))")
+                Text("Left alone (\(report.leftAloneCount))")
                     .font(Typo.heading).foregroundStyle(Palette.text)
             }
-            ForEach(Array(skippedAndFailed.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+            ForEach(storage.leftByChoice, id: \.itemID) { c in
                 VStack(alignment: .leading, spacing: Gap.xxs) {
                     HStack {
-                        Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                        Text(ModuleModel.askName(c)).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                         Spacer()
-                        if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
+                        if c.size > 0 { Text(Format.size(c.size)).font(Typo.caption).foregroundStyle(Palette.secondary) }
                     }
-                    Text(o.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
-                    if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: o.state == "failed" ? .failed : .caution) }
+                    Text(c.path).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                    ReasonLine(text: "You left this one off, so it was not cleaned.", tier: .note)
                 }
+            }
+            ForEach(Array(report.skippedStorage.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+                outcomeRow(o, tier: .caution)
             }
             ForEach(Array(storage.rejections.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, r in
                 VStack(alignment: .leading, spacing: Gap.xxs) {
@@ -159,6 +186,15 @@ struct OverviewDoneView: View {
                 VStack(alignment: .leading, spacing: Gap.xxs) {
                     Text(r.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                     ReasonLine(text: r.text, tier: .caution)
+                }
+            }
+            ForEach(report.startupLeftAlone) { o in
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    Text(o.name).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    if !o.program.isEmpty {
+                        Text(o.program).font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    ReasonLine(text: o.text, tier: .caution)
                 }
             }
         }

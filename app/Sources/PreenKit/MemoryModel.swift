@@ -113,6 +113,13 @@ public final class MemoryModel {
     public private(set) var visible = false
     /// Set once the engine has exited: nothing more is asked.
     public private(set) var engineGone: String?
+    /// Set by the window's model: restarts Preen's helper and every screen with it.
+    @ObservationIgnored public var onRestart: (@MainActor () async -> Void)?
+    /// True when a restart is on offer: the model knows how to ask for one.
+    public var canRestart: Bool { onRestart != nil }
+    /// Restarts Preen's helper. Every screen starts again.
+    public func restart() async { await onRestart?() }
+
     @ObservationIgnored private var dialogShownAt: Date?
     /// Touched by `refreshArming()` so a view reading `canConfirm` redraws.
     public private(set) var armingTick = 0
@@ -239,7 +246,7 @@ public final class MemoryModel {
         if let e = error as? EngineError {
             switch e {
             case .engine(_, let m): return "The memory figures could not be read: \(m)"
-            case .engineExited: return "Preen's engine has stopped, so the figures cannot be read."
+            case .engineExited: return EngineText.stopped
             default: return "The memory figures could not be read: \(e)"
             }
         }
@@ -248,7 +255,7 @@ public final class MemoryModel {
 
     /// Called when the engine process ends without being asked to.
     public func engineDidExit(_ e: EngineExit) {
-        engineGone = "Preen's engine has stopped, so nothing more can be read or asked."
+        engineGone = EngineText.stopped
         loop?.cancel(); loop = nil
         dropForce()
     }
@@ -359,21 +366,21 @@ public final class MemoryModel {
                     case "cancelled":
                         notice = "The request was cancelled before anything was asked of \(label)."
                     default:
-                        notice = "The request to \(verb) \(label) failed (\(e.code)): \(e.message)"
+                        notice = "The request to \(verb) \(label) failed. \(MemoryText.reasonWords(e.code, detail: e.message))"
                     }
                 default: break
                 }
             }
-            if !answered { notice = "The engine ended the request to \(verb) \(label) without an answer. Look at the list before asking again." }
+            if !answered { notice = "Preen's helper ended the request to \(verb) \(label) without an answer. Look at the list before asking again." }
         } catch {
-            notice = "The request to \(verb) \(label) did not get an answer: \(Self.describeFailure(error))"
+            notice = "The request to \(verb) \(label) did not get an answer. \(Self.describeFailure(error))"
         }
         return readAgain
     }
 
     private static func describeFailure(_ error: Error) -> String {
         if let e = error as? EngineError, case .engine(_, let m) = e { return m }
-        if let e = error as? EngineError, case .engineExited = e { return "the engine has stopped." }
+        if let e = error as? EngineError, case .engineExited = e { return EngineText.stopped }
         return error.localizedDescription
     }
 
@@ -455,13 +462,13 @@ public final class MemoryModel {
                     answered = true
                     notice = e.code == "cancelled"
                         ? "The request was cancelled before anything was run."
-                        : "The file cache was not emptied (\(e.code)): \(e.message)"
+                        : "The file cache was not emptied. \(MemoryText.reasonWords(e.code, detail: e.message))"
                 default: break
                 }
             }
-            if !answered { notice = "The engine ended the request without an answer. The file cache may not have been emptied." }
+            if !answered { notice = "Preen's helper ended the request without an answer. The file cache may not have been emptied." }
         } catch {
-            notice = "The file cache was not emptied: \(Self.describeFailure(error))"
+            notice = "The file cache was not emptied. \(Self.describeFailure(error))"
         }
     }
 

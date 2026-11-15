@@ -129,7 +129,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
     @Test func theThreeSectionsAreInOrder() async {
         let m = await suShown(ScriptedEngine())
         #expect(m.sections.map(\.section) == [.loginItems, .agents, .daemons])
-        #expect(m.sections.map(\.section.title) == ["Login items", "Launch agents", "Launch daemons"])
+        #expect(m.sections.map(\.section.title) == ["Login items", "Background items for you", "Background items for all users"])
         #expect(m.sections[0].rows.map(\.id).sorted() == ["r6", "r7", "r9"])
         #expect(m.sections[1].rows.map(\.id).sorted() == ["r1", "r2", "r3", "r4", "r8"])
         #expect(m.sections[2].rows.map(\.id) == ["r5"])
@@ -247,8 +247,8 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         #expect(StartupText.control(suDaemon)
                 == .administrator(command: "sudo preen root disable-daemon com.example.daemon", action: .disable))
         #expect(StartupText.control(suGamma) == .settings)
-        #expect(StartupText.control(suDelta) == .info("Goes with its app. Remove the app in the Applications module."))
-        #expect(StartupText.control(suGone) == .info("Nothing runs. macOS offers no way to remove this record."))
+        #expect(StartupText.control(suDelta) == .info("Part of Delta. Uninstall Delta to remove it."))
+        #expect(StartupText.control(suGone) == .info("It does nothing. macOS gives no way to remove it."))
     }
 
     @Test func aLockWinsOverWhatTheRowSaysItCanDo() {
@@ -322,7 +322,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         let notes = StartupText.notes(StartupNotes(appleJobs: 3, appleJobsKnown: true, staleOverrides: 1, staleOverridesKnown: true,
                                                     openAtLogin: "Open at Login: see System Settings.",
                                                     indexIncomplete: ["a"], loginRecordsUnread: 2, lines: ["x"]))
-        #expect(notes.count == 6 && notes[2] == "Open at Login: see System Settings." && notes.last == "x")
+        #expect(notes.count == 5 && notes[0] == "3 parts of macOS and 1 old setting that does nothing are not shown." && notes[1] == "Open at Login: see System Settings." && notes.last == "x")
         #expect(StartupText.notes(StartupNotes()).isEmpty)
     }
 }
@@ -333,12 +333,12 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
 @Suite(.timeLimit(.minutes(2))) struct StartupConfirmationTests {
     @Test func theConfirmationNamesTheItemTheAppAndTheProgram() {
         let lines = StartupText.confirmLines(suAlpha, .disable)
-        #expect(lines == ["Item: com.example.alpha", "App: Alpha", "Program that stops: /usr/local/bin/tool"])
-        #expect(StartupText.confirmLines(suBeta, .enable) == ["Item: com.example.beta", "App: none",
-                                                               "Program that starts: /usr/local/bin/tool"])
+        #expect(lines == ["It stops /usr/local/bin/tool.", "Part of Alpha."])
+        #expect(StartupText.confirmLines(suBeta, .enable) == ["It starts /usr/local/bin/tool."])
+        #expect(StartupText.confirmLines(suBeta, .remove) == ["It stops /usr/local/bin/tool. Its file goes to the Trash, so you can put it back."])
         #expect(StartupText.confirmTitle(.disable, name: "Alpha") == "Switch off Alpha?")
         #expect(StartupText.confirmTitle(.enable, name: "Alpha") == "Switch on Alpha?")
-        #expect(StartupText.confirmTitle(.remove, name: "Alpha") == "Move Alpha to the Trash?")
+        #expect(StartupText.confirmTitle(.remove, name: "Alpha") == "Remove Alpha?")
     }
 
     @Test func anItemOfAnAppSaysSomeAppsNeedTheirItems() {
@@ -357,7 +357,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
     }
 
     @Test func aRemovalSaysTheFileGoesToTheTrash() {
-        #expect(StartupText.confirmWarnings(suBeta, .remove).contains { $0.contains("Trash") })
+        #expect(StartupText.confirmLines(suBeta, .remove).contains { $0.contains("Trash") })
     }
 
     @Test func theConfirmationIsNotArmedAtOnce() async {
@@ -623,7 +623,7 @@ private let suSeveral: StartupRowBody = {
 @Suite(.timeLimit(.minutes(2))) struct StartupReviewTests {
     @Test func aRowDeclaredForSeveralAppsShowsAllOfThem() {
         #expect(StartupText.appLine(suSeveral) == "Apps: Alpha, Beta")
-        #expect(StartupText.confirmLines(suSeveral, .disable).contains("Apps: Alpha, Beta"))
+        #expect(StartupText.confirmLines(suSeveral, .disable).contains("Part of Alpha, Beta."))
         #expect(StartupText.confirmWarnings(suSeveral, .disable).contains { $0.contains("Some apps need their items to work") })
         #expect(StartupText.appLine(suBeta) == "App: none")
         #expect(StartupText.appLine(suAlpha) == "App: Alpha")
@@ -648,7 +648,7 @@ private let suSeveral: StartupRowBody = {
         let rows = [kind, scope, change, daemonYou, settingsAgent, adminAgent, systemAgent]
         for r in rows { #expect(StartupText.control(r) == .info(StartupText.unknownItem), "\(r.id)") }
         // An unknown kind is not filed under the login items.
-        #expect(StartupText.section(of: kind) == .other && StartupText.Section.other.title == "Other items")
+        #expect(StartupText.section(of: kind) == .other && StartupText.Section.other.title == "Other")
         #expect(StartupText.section(of: suGamma) == .loginItems)
         let e = ScriptedEngine()
         let m = await suShown(e, rows: suRows + rows)

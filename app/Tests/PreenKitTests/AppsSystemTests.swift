@@ -24,12 +24,12 @@ private func bundleItem(_ key: String, _ name: String, _ id: String) -> ItemBody
     @Test func theWordsAreTheEnginesAndTheCommandLines() {
         let inApp = systemItem("s1", "/Library/Application Support/com.acme.foo", app: "com.acme.foo", name: "Acme Foo",
                                key: "k1", leftover: false)
-        #expect(AppText.part("system") == "System file")
+        #expect(AppText.part("system") == "File for all users")
         #expect(AppText.remarks(inApp) == ["A support folder for all users"])
         #expect(AppText.reason("needs-admin", isBundle: false) == AppText.systemFileSentence)
         // The sentence is the command line's, word for word (core/cmd/preen/apps.go).
         #expect(AppText.systemFileSentence ==
-                "This file is for all users of the Mac. It needs an administrator, so Preen only lists it. Preen's command line removes it, once its app is gone.")
+                "This file is for all users of the Mac. It needs an administrator, so Preen only lists it.")
     }
 
     @Test func aLeftoverShowsItsCommandsAndAnInstalledAppsFileShowsNone() {
@@ -44,11 +44,11 @@ private func bundleItem(_ key: String, _ name: String, _ id: String) -> ItemBody
         #expect(AppText.systemCommands(support) == [
             "sudo preen root remove-system-file com.gone.tool '/Library/Application Support/com.gone.tool'",
         ])
-        #expect(AppText.systemNote(support).text == "Needs an administrator. Preen's command line removes it:")
+        #expect(AppText.systemNote(support).text == "Needs an administrator. Run this in Terminal:")
         let inApp = systemItem("i", "/Library/LaunchDaemons/com.acme.foo.plist", app: "com.acme.foo", name: "Acme Foo",
                                key: "k1", leftover: false, by: "a launch daemon")
         #expect(AppText.systemCommands(inApp).isEmpty)
-        #expect(AppText.systemNote(inApp).text.contains("goes after the app is uninstalled"))
+        #expect(AppText.systemNote(inApp).text == "Needs an administrator. Preen lists it but does not remove it.")
         #expect(AppText.shellQuote("it's") == "'it'\\''s'")
         #expect(AppText.shellQuote("a b") == "'a b'")
         #expect(AppText.shellQuote("a$b") == "'a$b'")

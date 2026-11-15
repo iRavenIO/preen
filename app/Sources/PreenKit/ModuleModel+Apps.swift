@@ -65,6 +65,27 @@ extension ModuleModel {
         row.items.filter { ($0.appKey == row.id) && selected.contains($0.id) }.count
     }
 
+    /// How many apps are chosen for an uninstall, and how many for a reset.
+    public var appChoices: (uninstall: Int, reset: Int) {
+        let rows = appRows
+        return (rows.filter { r in r.bundle.map { selected.contains($0.id) } ?? false }.count, rows.filter(isReset).count)
+    }
+
+    /// The text of the main button of the apps list: what it does, and not more.
+    /// With Delete Permanently on it still says Clean: the question says what is deleted.
+    public var appActionLabel: String {
+        let size = selectedCount == 0 ? "" : " " + SizeText.format(selectedSize)
+        if dryRun { return "Dry Run" + size }
+        if choosesPermanent { return "Clean" + size }
+        let c = appChoices
+        func apps(_ n: Int) -> String { n == 1 ? "1 App" : "\(n) Apps" }
+        switch (c.uninstall, c.reset) {
+        case (let u, 0) where u > 0: return "Uninstall \(apps(u))"
+        case (0, let r) where r > 0: return "Reset \(apps(r))"
+        default: return "Clean" + size
+        }
+    }
+
     /// Ticks or unticks an app for uninstall: its bundle and its default
     /// parts, as `--app` does. Unticking clears everything ticked for the app.
     public func toggleUninstall(_ row: AppRow) {

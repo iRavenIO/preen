@@ -53,6 +53,8 @@ public final class AppModel {
     public private(set) var quitting = false
     /// Set once a quit was accepted, so a second quit changes nothing.
     public private(set) var quitRequested = false
+    /// True while Preen's helper is being started again, so a second press does nothing.
+    public private(set) var isRestarting = false
     @ObservationIgnored private var started = false
 
     /// The person chose to go on without Full Disk Access. Kept in memory only.
@@ -168,14 +170,17 @@ public final class AppModel {
                             groups: $0.groups, client: client, now: now, preferences: preferences,
                             supportsPermanentDelete: h.capabilities.contains("delete-permanently"))
             }
-            for m in modules { m.logPath = logPath }
+            for m in modules { m.logPath = logPath; m.onRestart = { [weak self] in await self?.restartEngine() } }
             capabilities = h.capabilities
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
             startup = h.capabilities.contains("startup") ? StartupModel(client: client, now: now) : nil
+            memory?.onRestart = { [weak self] in await self?.restartEngine() }
+            startup?.onRestart = { [weak self] in await self?.restartEngine() }
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath
+                o.onRestart = { [weak self] in await self?.restartEngine() }
                 o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
                 startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }
                 overview = o
@@ -190,15 +195,33 @@ public final class AppModel {
         } catch let e as EngineError {
             if case .protocolMismatch = e {
                 started = false
-                state = .failed(message: "This app and its engine do not match. Reinstall Preen to fix this.")
+                state = .failed(message: "This app and its helper do not match. Reinstall Preen to fix this.")
             } else {
                 started = false
-                state = .failed(message: "Preen could not start its engine. \(Self.describe(e))")
+                state = .failed(message: "Preen could not start. \(Self.describe(e))")
             }
         } catch {
             started = false
-            state = .failed(message: "Preen could not start its engine. \(error.localizedDescription)")
+            state = .failed(message: "Preen could not start. \(error.localizedDescription)")
         }
+    }
+
+    /// Starts Preen's helper again after it stopped (or after it failed to
+    /// start): a new process, a new hello, and every screen made again at its
+    /// start state. What was on the old screens is gone; nothing is resumed.
+    public func restartEngine() async {
+        guard !quitRequested, !isRestarting else { return }
+        isRestarting = true
+        defer { isRestarting = false }
+        watcher?.cancel()
+        watcher = nil
+        await client.restart()
+        modules = []; memory = nil; startup = nil; overview = nil
+        capabilities = []; engineVersion = ""
+        access = .unknown; accessLocations = []
+        overviewNotice = nil
+        started = false
+        await start()
     }
 
     /// Asks the engine again. Call it when the app comes to the front.
@@ -264,14 +287,15 @@ public final class AppModel {
     @discardableResult
     public func openFromOverview(module id: String, group: String? = nil) -> OverviewOpen {
         overviewNotice = nil
-        guard let o = overview, case .summary = o.state, let session = o.moduleSession else { return .unavailable }
+        guard let o = overview else { return .unavailable }
         func refuse(_ name: String) -> OverviewOpen {
             let text = "\(name) is busy with a scan or a clean of its own. Wait until it is finished."
             overviewNotice = text
             return .busy(text)
         }
-        // A question of the Overview is open: the screen it asked about stays as it is.
-        guard !o.isBusy else { return refuse(ModuleNames.name(for: Self.overviewID, fallback: "Overview")) }
+        // The Overview's one confirmation is open: the screen it asked about stays as it is.
+        if case .confirm = o.state { return refuse(ModuleNames.name(for: Self.overviewID, fallback: "Overview")) }
+        guard case .summary = o.state, let session = o.moduleSession else { return .unavailable }
         switch id {
         case Self.memoryID:
             guard memory != nil else { return .unavailable }

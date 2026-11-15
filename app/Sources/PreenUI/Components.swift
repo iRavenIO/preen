@@ -379,7 +379,7 @@ struct DryRunSwitch: View {
         } label: {
             HStack(spacing: Gap.s) {
                 ToggleCapsule(on: on)
-                Text("Dry run").font(Typo.buttonSmall)
+                Text("Dry Run").font(Typo.buttonSmall)
                     .foregroundStyle(Palette.text)
             }
             .contentShape(Rectangle())
@@ -387,7 +387,7 @@ struct DryRunSwitch: View {
         .buttonStyle(PressableStyle())
         .disabled(!model.canChangeDryRun)
         .opacity(model.canChangeDryRun ? 1 : 0.45)
-        .accessibilityLabel("Dry run")
+        .accessibilityLabel("Dry Run")
         .accessibilityValue(on ? "On" : "Off")
         .help("A dry run shows what would be removed and removes nothing.")
     }
@@ -417,6 +417,7 @@ struct RemovalChoice: View {
             .opacity(model.canChangeRemoval ? 1 : 0.55)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("What a clean does with what it removes")
+            .help(RemovalText.explanationDetail)
             Text(RemovalText.explanation)
                 .font(Typo.small).foregroundStyle(Palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)

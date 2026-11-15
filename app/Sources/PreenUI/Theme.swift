@@ -121,7 +121,7 @@ enum Metrics {
     /// The height of one row of the sidebar.
     static let sidebarRow: CGFloat = 32
     /// The height of a result tile.
-    static let resultTile: CGFloat = 184
+    static let resultTile: CGFloat = 136
     /// The width of the group list of the review.
     static let groupList: CGFloat = 232
     /// The widest a line of reading text runs.

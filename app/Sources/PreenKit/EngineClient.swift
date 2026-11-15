@@ -43,16 +43,19 @@ public actor EngineClient {
     /// The longest line the client takes from the engine. A longer one is dropped.
     public static let maxLineBytes = 8 << 20
 
-    /// Reported once, when the engine process ends for any reason.
-    public nonisolated let exits: AsyncStream<EngineExit>
+    /// Reported once for each process, when it ends for any reason. A restart
+    /// gives a new stream; read it again after `restart()`.
+    public nonisolated var exits: AsyncStream<EngineExit> { exitBox.stream }
     /// Every stderr line of the engine as it arrives.
-    public nonisolated let logLines: AsyncStream<String>
+    public nonisolated var logLines: AsyncStream<String> { logBox.stream }
 
     private let executable: URL
     private let grace: Duration
     private let lineLimit: Int
-    private let exitContinuation: AsyncStream<EngineExit>.Continuation
-    private let logContinuation: AsyncStream<String>.Continuation
+    private nonisolated let exitBox = StreamBox<EngineExit>(policy: .bufferingNewest(1))
+    private nonisolated let logBox = StreamBox<String>(policy: .bufferingNewest(200))
+    private var exitContinuation: AsyncStream<EngineExit>.Continuation { exitBox.continuation }
+    private var logContinuation: AsyncStream<String>.Continuation { logBox.continuation }
 
     private var process: Process?
     private var stdin: FileHandle?
@@ -75,8 +78,6 @@ public actor EngineClient {
         self.executable = executable
         self.grace = grace
         self.lineLimit = lineLimit
-        (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self, bufferingPolicy: .bufferingNewest(1))
-        (logLines, logContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(200))
     }
 
     /// The environment the engine gets: nothing but these keys.
@@ -245,6 +246,23 @@ public actor EngineClient {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             if exited != nil { c.resume() } else { exitWaiters.append(c) }
         }
+    }
+
+    /// Makes the client ready for a new process after the engine ended: the
+    /// next `hello()` starts it and says hello again. An engine that is still
+    /// running is stopped first. Nothing of the old process is reused.
+    public func restart() async {
+        if process != nil, exited == nil { await stop() }
+        killer?.cancel()
+        process = nil; stdin = nil; monitor = nil; killer = nil
+        streams = [:]
+        helloInfo = nil; helloPending = false
+        stopRequested = false
+        exited = nil
+        exitWaiters = []
+        // The counter is not reset: a late forget(id) or cancel(oldRunID) of the old
+        // process must never reach a new request that has the same id.
+        exitBox.renew(); logBox.renew()
     }
 
     // MARK: Start and exit
@@ -539,5 +557,28 @@ final class LineSplitter: @unchecked Sendable {
             return .dropped(size: end, head: String(decoding: buffer[0..<min(end, Self.headBytes)], as: UTF8.self))
         }
         return .line(String(decoding: buffer[0..<end], as: UTF8.self))
+    }
+}
+
+
+/// A stream that can be replaced: a restart gives a new one. Reading and
+/// replacing it are guarded by a lock, so the client can hand it out without
+/// waiting for the actor.
+final class StreamBox<Element: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let policy: AsyncStream<Element>.Continuation.BufferingPolicy
+    private var _stream: AsyncStream<Element>
+    private var _continuation: AsyncStream<Element>.Continuation
+
+    init(policy: AsyncStream<Element>.Continuation.BufferingPolicy) {
+        self.policy = policy
+        (_stream, _continuation) = AsyncStream.makeStream(of: Element.self, bufferingPolicy: policy)
+    }
+
+    var stream: AsyncStream<Element> { lock.withLock { _stream } }
+    var continuation: AsyncStream<Element>.Continuation { lock.withLock { _continuation } }
+
+    func renew() {
+        lock.withLock { (_stream, _continuation) = AsyncStream.makeStream(of: Element.self, bufferingPolicy: policy) }
     }
 }

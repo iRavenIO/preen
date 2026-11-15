@@ -11,6 +11,18 @@ public struct CleanPrompt: Equatable, Sendable {
         public var bytes: Int64 = 0
     }
 
+    /// What kind of run the question is for.
+    public enum Mode: Equatable, Sendable {
+        /// A real clean that moves to the Trash and deletes caches: the question counts and explains it.
+        case real
+        /// A dry run: nothing is removed.
+        case dry
+        /// A permanent run: the next step lists what is deleted and what goes to the Trash.
+        case permanent
+        /// An app run: the sheet after this one lists what each app goes through.
+        case apps
+    }
+
     public var deleted = Part()
     /// Items of the Trash group: they are deleted from the Trash itself.
     public var emptied = Part()
@@ -19,7 +31,16 @@ public struct CleanPrompt: Equatable, Sendable {
     /// Items with no remove method the engine knows. The engine refuses them.
     public var refused = Part()
 
-    public init(items: [ItemBody]) {
+    public var mode: Mode = .real
+    /// The items that ask first, each with its own switch. All start off.
+    public var ask: [Confirmation] = []
+    /// The ids of the switches that are on.
+    public var on: Set<String> = []
+
+    /// `items` are the selected items that count: the ones that do not ask first,
+    /// and the ones that ask first whose switch is on.
+    public init(items: [ItemBody], mode: Mode = .real, ask: [Confirmation] = [], on: Set<String> = []) {
+        self.mode = mode; self.ask = ask; self.on = on
         for it in items {
             switch it.remove {
             case "command": Self.add(&command, it)
@@ -40,40 +61,60 @@ public struct CleanPrompt: Equatable, Sendable {
     public var count: Int { deleted.count + emptied.count + trashed.count + command.count }
     public var bytes: Int64 { deleted.bytes + emptied.bytes + trashed.bytes + command.bytes }
 
-    /// "Clean 6.23 GB?"
-    public var title: String { "Clean \(SizeText.format(bytes))?" }
+    /// "Clean 6.23 GB?" ("Dry run 6.23 GB?" for a dry run). With nothing counted, the question is about the switches.
+    public var title: String {
+        if count == 0 && !ask.isEmpty { return mode == .dry ? "Include these in the dry run?" : "Clean these?" }
+        return mode == .dry ? "Dry run \(SizeText.format(bytes))?" : "Clean \(SizeText.format(bytes))?"
+    }
 
-    /// The label of the button that goes on: "Clean 6.23 GB".
-    public var buttonLabel: String { "Clean \(SizeText.format(bytes))" }
+    /// The label of the button that goes on: "Clean 6.23 GB". It counts what is on.
+    public var buttonLabel: String {
+        if count == 0 { return mode == .dry ? "Dry Run" : "Clean" }
+        return (mode == .dry ? "Dry Run " : "Clean ") + SizeText.format(bytes)
+    }
+
+    /// The items that ask first and are switched on.
+    public var askedOn: [Confirmation] { ask.filter { on.contains($0.itemID) } }
+    /// The items that ask first and are left off: they are not cleaned.
+    public var askedOff: [Confirmation] { ask.filter { !on.contains($0.itemID) } }
 
     /// "11 items."
     public var summary: String { count == 1 ? "1 item." : "\(count) items." }
 
     /// One sentence for each kind that is present, then what is left alone.
     public var lines: [String] {
+        switch mode {
+        case .dry: return ["Nothing is removed. A dry run only shows what a clean would do."]
+        case .permanent: return ["The next step shows what is deleted permanently and what still goes to the Trash."]
+        case .apps: return ["The next step shows what each app goes through."]
+        case .real: break
+        }
         var out = kindLines
         if refused.count > 0 {
-            out.append("Not removed: \(refused.count == 1 ? "1 item" : "\(refused.count) items") the engine refuses.")
+            out.append("\(refused.count == 1 ? "1 item cannot be removed and is" : "\(refused.count) items cannot be removed and are") left alone.")
         }
-        out.append("An item whose app is running, or that changed since the scan, is left alone.")
+        out.append("Preen checks each item again and leaves it alone if its app is open or it changed.")
         return out
     }
+
+    /// The line of a dry run, as `lines` says it.
+    public var dryLines: [String] { ["Nothing is removed. A dry run only shows what a clean would do."] }
 
     /// The sentences for the kinds that are deleted, emptied from the Trash, moved to
     /// the Trash or removed by a tool. Used by the permanent confirmation too.
     public var kindLines: [String] {
         var out: [String] = []
         if deleted.count > 0 {
-            out.append("Deleted: \(Self.items(deleted)). Not moved to the Trash, so \(Self.they(deleted)) cannot be put back.")
+            out.append("\(Self.items(deleted)) \(deleted.count == 1 ? "is" : "are") deleted. \(deleted.count == 1 ? "It does" : "They do") not go to the Trash and cannot be put back.")
         }
         if emptied.count > 0 {
-            out.append("Emptied from the Trash: \(Self.items(emptied)). This cannot be undone.")
+            out.append("The Trash is emptied: \(Self.items(emptied)). This cannot be undone.")
         }
         if trashed.count > 0 {
-            out.append("Moved to the Trash: \(Self.items(trashed)). You can put \(Self.them(trashed)) back from there. The space is freed when the Trash is emptied.")
+            out.append("\(Self.items(trashed)) \(trashed.count == 1 ? "goes" : "go") to the Trash. You can put \(Self.them(trashed)) back. The space comes back when you empty the Trash.")
         }
         if command.count > 0 {
-            out.append("Removed by \(command.count == 1 ? "its" : "their") own tool: \(Self.items(command)). Not moved to the Trash, so \(Self.they(command)) cannot be put back.")
+            out.append("\(Self.items(command)) \(command.count == 1 ? "is" : "are") removed by \(command.count == 1 ? "its" : "their") own tool. \(command.count == 1 ? "It does" : "They do") not go to the Trash and cannot be put back.")
         }
         return out
     }

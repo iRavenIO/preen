@@ -22,7 +22,7 @@ struct PermanentSheetView: View {
                 }
                 if !preview.left.isEmpty {
                     VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text("Left out (\(preview.left.count))").font(Typo.rowTitle)
+                        Text("Left alone (\(preview.left.count))").font(Typo.rowTitle)
                             .foregroundStyle(Palette.text)
                         ForEach(preview.left.prefix(8)) { StayLine(part: $0) }
                         if preview.left.count > 8 {
@@ -50,6 +50,7 @@ struct PermanentSheetView: View {
                         .buttonStyle(WarningButtonStyle())
                         .disabled(!model.canConfirmPlan)
                         .accessibilityLabel(preview.buttonLabel)
+                        .accessibilityHint(model.canConfirmPlan ? "" : "Available in a moment")
                         .recordFrame("permanent-confirm")
                 }
             }
@@ -67,7 +68,7 @@ struct PermanentRowLine: View {
     let row: PermanentRow
     private var word: String {
         switch row.kind {
-        case .forGood: "Deleted for good"
+        case .forGood: "Deleted permanently"
         case .trash: "Goes to the Trash"
         case .deleted: "Deleted as always"
         case .command: "Removed by its tool"

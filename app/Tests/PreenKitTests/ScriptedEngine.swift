@@ -39,8 +39,10 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     private var gates: [String: AsyncStream<Void>] = [:]
     private var gateReleases: [String: AsyncStream<Void>.Continuation] = [:]
 
-    let exits: AsyncStream<EngineExit>
-    let exitContinuation: AsyncStream<EngineExit>.Continuation
+    private(set) var exits: AsyncStream<EngineExit>
+    private(set) var exitContinuation: AsyncStream<EngineExit>.Continuation
+    /// How many times the client was made ready for a new process.
+    private(set) var restarts = 0
     var helloResult: Result<HelloEvent, EngineError> =
         .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t"))
     var log: [String] = []
@@ -65,6 +67,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func releaseQuit() { release("quit") }
     func gateStartupChange() { gate("startup_change") }
     func releaseStartupChange() { release("startup_change") }
+    func gateRestart() { gate("restart") }
+    func releaseRestart() { release("restart") }
     func gateFree() { gate("free") }
     func releaseFree() { release("free") }
     private func gate(_ type: String) {
@@ -196,6 +200,16 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     }
     func recentLog() async -> [String] { log }
     func stop() async {}
+    /// What EngineClient does: after an exit the next hello starts a new process, so
+    /// requests work again and the exit of that process is reported on a new stream.
+    func restart() async {
+        if let gate = lock.withLock({ gates["restart"] }) { for await _ in gate { break } }
+        lock.withLock {
+            restarts += 1
+            exited = nil; open = []; held = nil; early = []
+            (exits, exitContinuation) = AsyncStream.makeStream(of: EngineExit.self)
+        }
+    }
 
     // The Overview requests. They are recorded like the others; a skip of one
     // step only records itself and ends nothing.
@@ -261,4 +275,44 @@ func errorStep(_ msg: String) -> Step { .event(.error(ErrorEvent(requestID: "x",
 @MainActor
 func kitDevPrefs() -> Preferences {
     Preferences(store: MemoryPreferenceStore([Preferences.developerModeKey: true]))
+}
+
+// MARK: Shorthand for the one question of a clean
+
+/// What each test has decided so far in the one question, by model.
+@MainActor private var askDecided: [ObjectIdentifier: Set<String>] = [:]
+
+@MainActor extension ModuleModel {
+    /// The first item of the open question that asks first.
+    var currentConfirmation: Confirmation? { pendingConfirmations.first }
+    /// True once the question has been on screen for the arming time.
+    var canAnswerYes: Bool { promptIsArmed }
+
+    /// Decides one item of the question (its switch on or off). When every item
+    /// has been decided, the question is confirmed. A yes before the question
+    /// is armed changes nothing.
+    func answerConfirmation(itemID: String, yes: Bool) async {
+        guard pendingConfirmations.contains(where: { $0.itemID == itemID }) else { return }
+        if yes && !promptIsArmed { return }
+        setAsk(itemID, on: yes)
+        let key = ObjectIdentifier(self)
+        askDecided[key, default: []].insert(itemID)
+        if Set(pendingConfirmations.map(\.itemID)).isSubset(of: askDecided[key] ?? []) {
+            askDecided[key] = nil
+            await confirmClean()
+        }
+    }
+}
+
+@MainActor extension OverviewModel {
+    /// The first item that asks first in the open confirmation.
+    var currentConfirmation: Confirmation? { currentAsk }
+    /// True once the one confirmation has been on screen for the arming time.
+    var canAnswerYes: Bool { canConfirmPlan }
+
+    /// Decides one item of the confirmation (its switch on or off). The yes is a
+    /// separate step: `confirmPlan()`.
+    func answerConfirmation(itemID: String, yes: Bool) async {
+        setAsk(itemID, on: yes)
+    }
 }

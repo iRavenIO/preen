@@ -52,13 +52,23 @@ public final class ModuleModel {
     public var showsDryRunSwitch: Bool { preferences.developerMode }
     /// The window's settings. Developer mode lives here.
     public let preferences: Preferences
-    /// The question before a real clean of a module that lists paths. Nil when
-    /// none is asked. Nothing is sent to the engine while it is open.
+    /// The one question before a clean: the count and size, and the items that
+    /// ask first with a switch each. Nil when none is asked. Nothing is sent to
+    /// the engine while it is open.
     public private(set) var cleanPrompt: CleanPrompt?
     /// When the question came on screen. Clean works a moment later.
     public private(set) var cleanPromptShownAt: Date?
     /// Set when the engine stopped while the Done screen was shown.
     public private(set) var notice: String?
+    /// True once Preen's helper has stopped: the screens then offer Restart, not Try Again.
+    public internal(set) var engineStopped = false
+    /// Set by the window's model: restarts Preen's helper and every screen with it.
+    @ObservationIgnored public var onRestart: (@MainActor () async -> Void)?
+    /// True when a restart is on offer: the model knows how to ask for one.
+    public var canRestart: Bool { onRestart != nil }
+    /// Restarts Preen's helper. Every model is made again at its start state.
+    public func restart() async { await onRestart?() }
+
 
     public internal(set) var items: [ItemBody] = []
     /// The ticked item ids. In the mode of a module opened from the Overview, a
@@ -78,14 +88,18 @@ public final class ModuleModel {
     /// True when a scan has shown no event for a while, for example because
     /// macOS is asking the person about a folder. Driven by `refreshStall()`.
     public private(set) var scanLooksStalled = false
+    /// The items of the open question that ask first. Each has its own switch,
+    /// which starts off (see `askOn`). Empty when no question is open.
     public private(set) var pendingConfirmations: [Confirmation] = []
-    /// When the question at the front appeared. Yes is armed a moment later.
-    public private(set) var confirmationShownAt: Date?
-    /// Touched by `refreshArming()` so a view reading `canAnswerYes` redraws.
+    /// The ids of the switches that are on in the open question.
+    public private(set) var askOn: Set<String> = []
+    /// The items the person left off in the last question: not cleaned, and said so.
+    public private(set) var leftOff: [Confirmation] = []
+    /// Touched by `refreshArming()` so a view reading `canConfirmClean` redraws.
     public private(set) var armingTick = 0
     /// The operations log the engine reported, for the Show Log button.
     public internal(set) var logPath: String?
-    /// Item ids answered yes. Only these go into the plan's confirmed map.
+    /// Item ids whose switch was on. Only these go into the plan's confirmed map.
     public internal(set) var confirmed: [String: Bool] = [:]
     /// The stage an applications scan has reached, as the engine named it.
     /// Empty until a stage is reported and for a module with none.
@@ -259,9 +273,9 @@ public final class ModuleModel {
     public func unselectableReason(_ item: ItemBody) -> String? {
         switch item.blocked {
         case "owner-running":
-            return item.blockedBy.isEmpty ? "Quit its app to clean" : "Quit \(item.blockedBy) to clean"
+            return item.blockedBy.isEmpty ? "Its app is open. Quit it to clean this." : "\(item.blockedBy) is open. Quit it to clean this."
         case "owner-unknown":
-            return "Cannot tell whether its app is running"
+            return "Preen cannot tell whether its app is open"
         case "":
             if item.commandUnknown { return "The command to remove this is unknown" }
             if item.partial && !item.isCommandItem { return "Part of this could not be read" }
@@ -335,6 +349,7 @@ public final class ModuleModel {
                                selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
                                state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g))
             row.tickable = !(g.id == "installed-apps" && items.contains { $0.isAppItem })
+            if !isApplications { row.statusLine = RiskText.tileLine(items: inGroup, selected: selected) ?? "" }
             return row
         }
     }
@@ -393,7 +408,7 @@ public final class ModuleModel {
 
     func reset() {
         items = []; ownSelected = []; notes = []; free = FreeBody(); scanFinishedAt = nil
-        pendingConfirmations = []; confirmed = [:]; session = ""; scanGroups = []
+        pendingConfirmations = []; askOn = []; leftOff = []; confirmed = [:]; session = ""; scanGroups = []
         cleanPrompt = nil; cleanPromptShownAt = nil; removal = .trash
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
@@ -462,7 +477,7 @@ public final class ModuleModel {
             }
             guard g == generation else { return }
             if !finished {
-                await fail(message: "The engine ended the scan without an answer.", generation: g)
+                await fail(message: "Preen's helper ended the scan without an answer.", generation: g)
             }
         } catch {
             await handle(error, generation: g)
@@ -515,13 +530,6 @@ public final class ModuleModel {
         }
     }
 
-    /// True once the question at the front has been shown for `armAfter`.
-    public var canAnswerYes: Bool {
-        _ = armingTick
-        guard pendingConfirmations.first != nil, let t = confirmationShownAt else { return false }
-        return now().timeIntervalSince(t) >= Self.armAfter
-    }
-
     /// The view calls this when the arming time is over.
     public func refreshArming() { armingTick += 1 }
 
@@ -532,9 +540,10 @@ public final class ModuleModel {
 
     /// Starts the clean. A real clean of a module that lists paths first asks
     /// once, with the count, the size and where the items go; nothing is sent
-    /// until `confirmClean()`. The applications module has its own question
-    /// after the plan. A dry run asks nothing here. Never-auto items, and app
-    /// bundles that only the Finder can move, are asked about one by one.
+    /// until `confirmClean()`. Items that ask first, and app bundles that only
+    /// the Finder can move, are listed in that same question, each with a
+    /// switch that starts off. The applications module has its own sheet after
+    /// the plan. A dry run asks only when something asks first.
     public func clean() async {
         switch state {
         case .results, .review: break
@@ -546,86 +555,109 @@ public final class ModuleModel {
         if isScanExpired { state = .needsNewScan; return }
         runDry = dryRun
         runRemoval = choosesPermanent ? .deletePermanently : .trash
-        // A real permanent run asks after the plan, built from the plan. Any other real run asks first.
-        if !runDry && runRemoval == .trash && !isApplications && !selectedItems.contains(where: { $0.isAppItem }) {
-            cleanPrompt = CleanPrompt(items: selectedItems)
-            cleanPromptShownAt = now()
-            return
+        confirmed = [:]
+        leftOff = []
+        planReturnState = state
+        planNotice = nil
+        declinedApps = []
+        let asks = selectedItems.filter { $0.risk == "never-auto" || $0.viaFinder }
+        let hasApp = isApplications || selectedItems.contains(where: { $0.isAppItem })
+        let plain = !runDry && runRemoval == .trash && !hasApp
+        guard plain || !asks.isEmpty else { await runPlan(); return }
+        promptMode = runDry ? .dry : (runRemoval == .deletePermanently ? .permanent : (hasApp ? .apps : .real))
+        pendingConfirmations = asks.map {
+            Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
+                         label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool,
+                         viaFinder: $0.viaFinder)
         }
-        await startClean()
+        askOn = []
+        rebuildPrompt()
+        cleanPromptShownAt = now()
     }
 
+    @ObservationIgnored private var promptMode = CleanPrompt.Mode.real
+
+    /// Builds the question again from the selection and the switches: only the
+    /// items that do not ask first, and those whose switch is on, are counted.
+    private func rebuildPrompt() {
+        let counted = selectedItems.filter { i in
+            !pendingConfirmations.contains { $0.itemID == i.id } || askOn.contains(i.id)
+        }
+        cleanPrompt = CleanPrompt(items: counted, mode: promptMode, ask: pendingConfirmations, on: askOn)
+    }
+
+    /// Turns the switch of one item that asks first on or off. Each item has its
+    /// own; nothing turns several on at once.
+    public func setAsk(_ itemID: String, on: Bool) {
+        guard cleanPrompt != nil, pendingConfirmations.contains(where: { $0.itemID == itemID }) else { return }
+        if on { askOn.insert(itemID) } else { askOn.remove(itemID) }
+        rebuildPrompt()
+    }
+
+    public func isAskOn(_ itemID: String) -> Bool { askOn.contains(itemID) }
+
     /// True once the question has been on screen for `armAfter`, so a double
-    /// click on the main button cannot land on its button.
+    /// click on the main button cannot land on its button, and something is
+    /// left to clean.
     public var canConfirmClean: Bool {
+        _ = armingTick
+        guard let p = cleanPrompt, p.count > 0, let t = cleanPromptShownAt else { return false }
+        return now().timeIntervalSince(t) >= Self.armAfter
+    }
+
+    /// True once the question has been on screen for `armAfter`, whatever the switches say.
+    public var promptIsArmed: Bool {
         _ = armingTick
         guard cleanPrompt != nil, let t = cleanPromptShownAt else { return false }
         return now().timeIntervalSince(t) >= Self.armAfter
     }
 
-    /// The person's yes to the question of `clean()`. Only its own button calls it.
+    /// The person's yes to the question of `clean()`. Only its own button calls
+    /// it. The items whose switch is on are sent as confirmed; the others are
+    /// taken off the selection and reported as left by choice.
     public func confirmClean() async {
-        guard cleanPrompt != nil, canConfirmClean else { return }
-        // The question was for a real clean; if the setting says otherwise now, it is dropped.
-        guard !dryRun else { cancelCleanPrompt(); return }
+        guard cleanPrompt != nil, promptIsArmed else { return }
+        // The question was asked under a setting; if the setting says otherwise now, it is dropped.
+        guard dryRun == runDry else { cancelCleanPrompt(); return }
         switch state {
         case .results, .review: break
         default: return
         }
+        for c in pendingConfirmations {
+            if askOn.contains(c.itemID) {
+                confirmed[c.itemID] = true
+            } else {
+                selected.remove(c.itemID)
+                leftOff.append(c)
+                if let it = items.first(where: { $0.id == c.itemID }), it.part == "bundle", !it.appKey.isEmpty {
+                    declinedApps.insert(it.appKey)
+                }
+            }
+        }
+        pendingConfirmations = []; askOn = []
         cleanPrompt = nil; cleanPromptShownAt = nil
-        if selected.isEmpty { return }
-        if isScanExpired { state = .needsNewScan; return }
-        await startClean()
+        if selected.isEmpty {
+            confirmed = [:]
+            if !leftOff.isEmpty { planNotice = "Nothing was cleaned. You left these off: \(leftOff.map(Self.askName).joined(separator: ", "))." }
+            return
+        }
+        if isScanExpired { state = .needsNewScan; confirmed = [:]; return }
+        await runPlan()
+    }
+
+    /// The name an item that asks first goes by in a sentence.
+    public static func askName(_ c: Confirmation) -> String {
+        !c.label.isEmpty ? c.label : (c.title.isEmpty ? (c.path as NSString).lastPathComponent : c.title)
     }
 
     /// The person's no. Nothing was sent, nothing changes.
     public func cancelCleanPrompt() {
         cleanPrompt = nil; cleanPromptShownAt = nil
+        pendingConfirmations = []; askOn = []; confirmed = [:]; leftOff = []
     }
 
-    private func startClean() async {
-        confirmed = [:]
-        planReturnState = state
-        planNotice = nil
-        declinedApps = []
-        pendingConfirmations = selectedItems.filter { $0.risk == "never-auto" || $0.viaFinder }.map {
-            Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
-                         label: $0.label, remove: $0.remove, commandLine: $0.commandLine, tool: $0.tool,
-                         viaFinder: $0.viaFinder)
-        }
-        confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
-        if pendingConfirmations.isEmpty { await runPlan() }
-    }
-
-    public var currentConfirmation: Confirmation? { pendingConfirmations.first }
-
-    /// Answers the confirmation at the front of the queue. A no unticks the item.
-    /// An answer for any other item is refused, and so is a yes that comes
-    /// before the question has been shown for `armAfter`.
-    public func answerConfirmation(itemID: String, yes: Bool) async {
-        guard let c = pendingConfirmations.first, c.itemID == itemID else { return }
-        if yes && !canAnswerYes { return }
-        pendingConfirmations.removeFirst()
-        confirmationShownAt = pendingConfirmations.isEmpty ? nil : now()
-        if yes { confirmed[c.itemID] = true } else {
-            selected.remove(c.itemID)
-            if let it = items.first(where: { $0.id == c.itemID }), it.part == "bundle", !it.appKey.isEmpty {
-                declinedApps.insert(it.appKey)
-            }
-        }
-        if pendingConfirmations.isEmpty {
-            if selected.isEmpty { confirmed = [:]; return }
-            if isScanExpired { state = .needsNewScan; confirmed = [:]; return }
-            await runPlan()
-        }
-    }
-
-    /// Drops the questions and the answers so far; nothing is sent.
-    public func cancelConfirmations() {
-        pendingConfirmations = []
-        confirmationShownAt = nil
-        confirmed = [:]
-    }
+    /// Drops the question and the switches; nothing is sent.
+    public func cancelConfirmations() { cancelCleanPrompt() }
 
     private func runPlan() async {
         generation += 1
@@ -660,18 +692,18 @@ public final class ModuleModel {
             }
             guard g == generation else { return }
             guard let got else {
-                await fail(message: "The engine ended the plan without an answer.", generation: g)
+                await fail(message: "Preen's helper ended the plan without an answer.", generation: g)
                 return
             }
             // The plan must be the one that was asked for. A plan of the other kind is never run or shown.
             let planned: Removal = got.removal == Removal.deletePermanently.rawValue ? .deletePermanently : .trash
             guard planned == removalAsked else {
-                await fail(message: "The engine did not make the kind of plan that was asked for. Nothing was removed.", generation: g)
+                await fail(message: "Preen's helper did not make the kind of plan that was asked for. Nothing was removed.", generation: g)
                 return
             }
             // A Trash plan never carries a delete for good.
             if planned == .trash, got.accepted.contains(where: { $0.action == PlanReadyEvent.permanentAction }) {
-                await fail(message: "The engine made a plan that deletes for good although the Trash was asked for. Nothing was removed.", generation: g)
+                await fail(message: "Preen's helper made a plan that deletes permanently although the Trash was asked for. Nothing was removed.", generation: g)
                 return
             }
             plan = got
@@ -689,7 +721,7 @@ public final class ModuleModel {
             state = .done(DoneReport(deleted: 0, trashed: 0, skipped: 0, failed: 0, freedBytes: 0,
                                      trashedBytes: 0, dryRun: dry, results: [], rejections: rejections,
                                      freeBefore: freeBefore, freeAfter: nil,
-                                     cancelledBeforeRun: cancelRequested))
+                                     cancelledBeforeRun: cancelRequested, leftByChoice: leftOff))
             return
         }
 
@@ -743,7 +775,7 @@ public final class ModuleModel {
         }
         guard canRun, let ready = pending, canConfirmPlan else { return }
         if isScanExpired {
-            returnToReview(ready, notice: "The plan was too old to run. Nothing was moved. Scan again, or confirm again.")
+            returnToReview(ready, notice: EngineText.planTooOldNewScan)
             return
         }
         generation += 1
@@ -836,6 +868,7 @@ public final class ModuleModel {
                                             error: d.error, apps: appOutcomes(ready, results: runOutcomes))
                     report.deletedPermanently = s.deletedPermanently
                     report.deletedPermanentlyBytes = s.deletedPermanentlyBytes
+                    report.leftByChoice = leftOff
                     // A real run ends the choice: the next one starts at the Trash.
                     if !dry { removal = .trash }
                     state = .done(report)
@@ -846,7 +879,7 @@ public final class ModuleModel {
                     // ran. If results came first, that did not hold.
                     if runOutcomes.isEmpty, ready.viaSheet || ready.viaPermanentSheet, ["plan-expired", "unknown-plan", "plan-used"].contains(e.code) {
                         generation += 1
-                        returnToReview(ready, notice: "The plan was too old to run, or was already used. Nothing was moved. Scan again, or confirm again.")
+                        returnToReview(ready, notice: EngineText.planTooOld)
                     } else if runOutcomes.isEmpty {
                         await fail(message: Self.text(e), generation: g)
                     } else {
@@ -857,19 +890,20 @@ public final class ModuleModel {
                 }
             }
             guard g == generation else { return }
-            await interrupt(message: "The engine ended the run without a summary.", runID: runCall.id, dryRun: dry, generation: g)
+            await interrupt(message: "Preen's helper ended the run without a summary.", runID: runCall.id, dryRun: dry, generation: g)
         } catch {
             guard g == generation else { return }
             switch error as? EngineError {
             case .engineExited(let e)?:
+                engineStopped = true
                 await interrupt(message: Self.exitMessage(e), runID: nil, dryRun: dry, generation: g)
             case .helloRequired?, .notStarted?:
                 // Refused before anything was written: the engine never saw the run.
-                await fail(message: "The engine could not be reached (\(error)).", generation: g)
-            case .some(let e):
-                await interrupt(message: "The connection to the engine failed (\(e)).", runID: runID, dryRun: dry, generation: g)
+                await fail(message: "Preen's helper could not be reached.", generation: g)
+            case .some:
+                await interrupt(message: "The connection to Preen's helper failed.", runID: runID, dryRun: dry, generation: g)
             case nil:
-                await interrupt(message: "The connection to the engine failed (\(error.localizedDescription)).",
+                await interrupt(message: "The connection to Preen's helper failed.",
                                 runID: runID, dryRun: dry, generation: g)
             }
         }
@@ -884,12 +918,12 @@ public final class ModuleModel {
     }
 
     private static func dryRunMismatch(sent dry: Bool) -> String {
-        dry ? "A dry run was asked for, but the engine reported a real run."
-            : "A real run was asked for, but the engine reported a dry run."
+        dry ? "A dry run was asked for, but Preen's helper reported a real run."
+            : "A real run was asked for, but Preen's helper reported a dry run."
     }
 
     private static func text(_ e: ErrorEvent) -> String {
-        e.message.isEmpty ? "The engine reported an error." : e.message
+        e.message.isEmpty ? "Preen's helper reported an error." : e.message
     }
 
     // MARK: Search folders
@@ -947,7 +981,7 @@ public final class ModuleModel {
                 }
             }
             guard let paths else {
-                searchFolderMessage = "The engine ended the request without an answer."
+                searchFolderMessage = "Preen's helper ended the request without an answer."
                 return nil
             }
             searchFolderMessage = nil
@@ -955,8 +989,8 @@ public final class ModuleModel {
         } catch {
             switch error as? EngineError {
             case .engineExited(let e)?: searchFolderMessage = Self.exitMessage(e)
-            case .engine(_, let m)?: searchFolderMessage = m.isEmpty ? "The engine reported an error." : m
-            default: searchFolderMessage = "The engine could not be reached."
+            case .engine(_, let m)?: searchFolderMessage = m.isEmpty ? "Preen's helper reported an error." : m
+            default: searchFolderMessage = "Preen's helper could not be reached."
             }
             return nil
         }
@@ -987,7 +1021,7 @@ public final class ModuleModel {
             }
             guard g == generation else { return }
             if ok { remove(item) }
-            else { await fail(message: "The engine ended the request without an answer.", generation: g) }
+            else { await fail(message: "Preen's helper ended the request without an answer.", generation: g) }
         } catch {
             await handle(error, generation: g)
         }
@@ -1011,11 +1045,12 @@ public final class ModuleModel {
     /// a run the report stays on screen with a notice.
     public func engineDidExit(_ exit: EngineExit) async {
         if exit.requested { return }
+        engineStopped = true
         switch state {
         case .failed, .interrupted:
             return
         case .done:
-            notice = "\(Self.exitMessage(exit)) This report is complete. A new scan needs Preen to be opened again."
+            notice = "This report is complete. Preen's helper stopped: restart it to scan again."
             return
         case .running(_, _, _, let dry) where executeSent:
             generation += 1
@@ -1027,20 +1062,21 @@ public final class ModuleModel {
     }
 
     private static func exitMessage(_ e: EngineExit) -> String {
-        e.bySignal ? "The engine was stopped by the system." : "The engine stopped unexpectedly (exit status \(e.status))."
+        EngineText.exitMessage(e)
     }
 
     private func handle(_ error: Error, generation g: Int) async {
         guard g == generation else { return }
         switch error as? EngineError {
         case .engineExited(let e)?:
+            engineStopped = true
             await fail(message: Self.exitMessage(e), generation: g)
         case .engine(_, let m)?:
-            await fail(message: m.isEmpty ? "The engine reported an error." : m, generation: g)
+            await fail(message: m.isEmpty ? "Preen's helper reported an error." : m, generation: g)
         case .protocolMismatch?:
-            await fail(message: "The app and the engine do not match.", generation: g)
-        case .some(let e):
-            await fail(message: "The engine could not be reached (\(e)).", generation: g)
+            await fail(message: "This app and its helper do not match.", generation: g)
+        case .some:
+            await fail(message: "Preen's helper could not be reached.", generation: g)
         case nil:
             await fail(message: error.localizedDescription, generation: g)
         }
@@ -1067,8 +1103,8 @@ public final class ModuleModel {
         cleanPrompt = nil; cleanPromptShownAt = nil
         if !dryRun { removal = .trash }
         let text = dryRun
-            ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. The operations log shows what happened."
-            : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. The operations log shows what happened."
+            ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. Preen's log shows what happened."
+            : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. Preen's log shows what happened."
         let done = runOutcomes
         // A dry run that never finished says nothing per app.
         interruptedApps = dryRun ? [] : (pending.map { appOutcomes($0, results: done) } ?? [])

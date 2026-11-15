@@ -4,6 +4,14 @@ import Foundation
 public enum AppFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "All", unused = "Unused", leftovers = "Leftovers"
     public var id: String { rawValue }
+    /// What the chip says: the words of the Apps screen.
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .unused: "Not Opened in 6 Months"
+        case .leftovers: "Left by Deleted Apps"
+        }
+    }
 }
 
 public enum AppSort: String, CaseIterable, Identifiable, Sendable {

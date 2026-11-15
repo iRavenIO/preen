@@ -9,6 +9,8 @@ struct AppsReviewView: View {
     /// The search text. It only narrows the list on screen: what is ticked stays
     /// ticked, and the footer counts every ticked item.
     @State private var query = ""
+    @State private var showNotes = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func matches(_ row: AppRow) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,6 +23,7 @@ struct AppsReviewView: View {
         let apps = allApps.filter(matches)
         let leftovers: [ItemBody] = entries.compactMap { if case .leftover(let i) = $0 { i } else { nil } }
         let others = model.unplacedParts
+        let leftoverNames = AppText.leftoverNames(leftovers + others)
         VStack(spacing: 0) {
             header
             if entries.isEmpty && (others.isEmpty || model.appFilter != .all) {
@@ -41,13 +44,13 @@ struct AppsReviewView: View {
                         if !leftovers.isEmpty {
                             LeftoverHeader(model: model, count: leftovers.count,
                                            bytes: leftovers.reduce(0) { $0 + $1.sizeOnDisk })
-                            ForEach(leftovers, id: \.id) { LeftoverRowView(model: model, item: $0) }
+                            ForEach(leftovers, id: \.id) { LeftoverRowView(model: model, item: $0, name: leftoverNames[$0.id]) }
                         }
                         if model.appFilter == .all, !others.isEmpty {
-                            SectionTitle(title: "Other items",
-                                         detail: "Parts of apps that the scan found but could not place under one app. They are ticked one by one.")
+                            SectionTitle(title: "Not sure which app",
+                                         detail: "Files Preen found but could not tie to one app. Select each yourself.")
                                 .padding(.top, Gap.m).padding(.horizontal, Gap.xs)
-                            ForEach(others, id: \.id) { LeftoverRowView(model: model, item: $0) }
+                            ForEach(others, id: \.id) { LeftoverRowView(model: model, item: $0, name: leftoverNames[$0.id]) }
                         }
                     }
                     .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
@@ -61,8 +64,8 @@ struct AppsReviewView: View {
     private var emptyText: String {
         switch model.appFilter {
         case .all: "No apps were found."
-        case .unused: "No app has gone unopened for six months. An app whose last opening is unknown is not counted."
-        case .leftovers: "No leftovers of removed apps were found."
+        case .unused: "No app has been left unopened for six months. An app whose last opening is unknown is not counted."
+        case .leftovers: "Nothing was left behind by deleted apps."
         }
     }
 
@@ -72,14 +75,14 @@ struct AppsReviewView: View {
                 CategoryTile(CategorySymbol.module(model.id), size: TileSide.header)
                 Text(ModuleNames.name(for: model.id, fallback: model.title)).font(Typo.title).foregroundStyle(Palette.text)
                 Spacer(minLength: Gap.m)
-                SearchField(prompt: "Search by name or bundle id", text: $query).frame(maxWidth: 290)
+                SearchField(prompt: "Search apps", text: $query).frame(maxWidth: 290)
             }
-            Text("Tick an app to move it and its data to the Trash. Reset moves only its data and keeps the app.")
+            Text("Select an app to uninstall it. Choose Reset to remove only its data and keep the app. Both go to the Trash.")
                 .font(Typo.body).foregroundStyle(Palette.secondary)
             HStack(spacing: Gap.s) {
                 SegmentedGroup {
                     ForEach(AppFilter.allCases) { f in
-                        ChipChoice(title: f.rawValue, chosen: model.appFilter == f) { model.appFilter = f }
+                        ChipChoice(title: f.title, chosen: model.appFilter == f) { model.appFilter = f }
                     }
                 }
                 Spacer(minLength: Gap.m)
@@ -95,23 +98,46 @@ struct AppsReviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The scan's notes for the module, in the command line's sentences.
+    /// The scan's notes for the module: one quiet line, closed at first. Each
+    /// note is a sentence; its path is a tooltip.
     private var notes: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            HStack(spacing: Gap.tight) {
-                Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.s, .regular)).accessibilityHidden(true)
-                Text(Format.count(model.notes.count, "note from the scan", "notes from the scan"))
+            Button {
+                withMotion(.snappy, reduce: reduceMotion) { showNotes.toggle() }
+            } label: {
+                HStack(spacing: Gap.xs) {
+                    Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold))
+                        .rotationEffect(.degrees(showNotes ? 90 : 0))
+                        .motion(.snappy, value: showNotes)
+                    Image(systemName: "info.circle").font(Typo.icon(.s)).accessibilityHidden(true)
+                    Text(Format.count(model.notes.count, "thing", "things") + " Preen did not list")
+                    Text(showNotes ? "Hide" : "Show").foregroundStyle(Palette.lilac)
+                }
+                .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
+                .contentShape(Rectangle())
             }
-            .font(Typo.tag).foregroundStyle(Palette.warn)
-            ForEach(Array(model.notes.enumerated()), id: \.offset) { _, n in
-                Text(NoteText.line(n, size: Format.size)).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(PressableStyle())
+            .recordFrame("apps-notes")
+            .accessibilityValue(showNotes ? "Open" : "Closed")
+            if showNotes {
+                ForEach(Array(model.notes.enumerated()), id: \.offset) { _, n in
+                    Text(Self.noteSentence(n)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(n.path)
+                }
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
-        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.warn.opacity(0.09)))
-        .overlay(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).strokeBorder(Palette.warn.opacity(0.25), lineWidth: 1))
-        .padding(.bottom, Gap.xs)
+        .padding(.horizontal, Gap.xs).padding(.bottom, Gap.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A note as a sentence with a capital: the path that opens it is dropped (it is the tooltip).
+    static func noteSentence(_ n: NoteBody) -> String {
+        var line = NoteText.line(n, size: Format.size)
+        let prefix = AppText.visible(n.path) + ": "
+        if !n.path.isEmpty, line.hasPrefix(prefix) { line = String(line.dropFirst(prefix.count)) }
+        return ResultText.sentence(fromDetail: line)
     }
 
     private var footer: some View {
@@ -125,19 +151,20 @@ struct AppsReviewView: View {
             }
             Spacer()
             Button("Back") { model.closeReview() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
-            Button { Task { await model.clean() } } label: { Text(actionLabel) }
-                .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
-                .disabled(model.selectedCount == 0)
-                .accessibilityLabel(actionLabel)
+            VStack(alignment: .trailing, spacing: Gap.xs) {
+                Button { Task { await model.clean() } } label: { Text(actionLabel) }
+                    .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
+                    .disabled(model.selectedCount == 0)
+                    .accessibilityLabel(actionLabel)
+                    .recordFrame("apps-main-button")
+                if model.choosesPermanent && !model.dryRun { PermanentCaption() }
+            }
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
         .background(Color.black.opacity(0.12))
     }
 
-    private var actionLabel: String {
-        let size = model.selectedCount == 0 ? "" : " " + Format.size(model.selectedSize)
-        return (model.dryRun ? "Dry run" : (model.choosesPermanent ? "Delete permanently" : "Move to Trash")) + size
-    }
+    private var actionLabel: String { model.appActionLabel }
 }
 
 /// The rows of the list: built as they scroll into view, or all at once when a
@@ -198,7 +225,7 @@ struct AppRowView: View {
                         ReasonLine(text: why, tier: row.bundle?.blocked.isEmpty ?? true ? .note : .caution)
                     }
                     if reset {
-                        StatusChip(text: "Reset chosen: \(Format.count(model.selectedCount(of: row), "item", "items")), the app stays",
+                        StatusChip(text: "Reset: \(Format.count(model.selectedCount(of: row), "item", "items")). The app stays.",
                                    symbol: "checkmark.circle.fill", tint: Palette.good)
                     }
                 }
@@ -220,7 +247,7 @@ struct AppRowView: View {
                 .buttonStyle(PressableStyle()).disabled(!model.canReset(row)).opacity(model.canReset(row) ? 1 : 0.4)
                 .recordFrame("reset:\(row.name)")
                 .accessibilityLabel("Reset \(row.name)")
-                .accessibilityValue(reset ? "Selected" : "Not selected")
+                .accessibilityValue(reset ? "Reset chosen" : "Not chosen")
                 .help("Remove only this app's data and keep the app.")
                 Button { toggleParts() } label: {
                     Image(systemName: "chevron.right")
@@ -237,16 +264,10 @@ struct AppRowView: View {
             // chevron does. The tick, Reset and the chevron keep their clicks.
             .contentShape(Rectangle())
             .onTapGesture { toggleParts() }
-            .help(row.bundleID.isEmpty ? "No bundle id" : row.bundleID)
+            .help(row.bundleID.isEmpty ? "No app ID" : "App ID: \(row.bundleID)")
             if isOpen {
                 VStack(alignment: .leading, spacing: Gap.xs) {
                     Divider().overlay(Palette.hairline).padding(.bottom, Gap.xs)
-                    HStack(spacing: Gap.s) {
-                        Text("Bundle id").font(Typo.caption).foregroundStyle(Palette.secondary)
-                        Text(row.bundleID.isEmpty ? "No bundle id" : row.bundleID).font(Typo.path)
-                            .foregroundStyle(Palette.text).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                    }
-                    .padding(.bottom, Gap.xs).padding(.leading, TickBox.target + Gap.s)
                     ForEach(row.items, id: \.id) { AppPartRow(model: model, item: $0) }
                 }
                 .padding(.leading, TickBox.target + Gap.m)
@@ -263,11 +284,8 @@ struct AppRowView: View {
 enum TieWords {
     static func plain(_ match: String) -> String {
         switch match {
-        case "bundle": "The app itself"
-        case "id": "Matched by the app's id"
-        case "container": "Sandbox folder of the app"
-        case "name": "Matched by name only, a weaker match"
-        default: AppText.match(match)
+        case "name": AppText.match("name")
+        default: ""
         }
     }
     static func isWeak(_ match: String) -> Bool { match == "name" }
@@ -305,7 +323,11 @@ struct AppPartRow: View {
                         Text(how).font(Typo.small).foregroundStyle(Palette.secondary)
                     }
                     if item.appDefault && item.part != "bundle" {
-                        StatusChip(text: "Ticked with the app", symbol: "link", tint: Palette.lilac)
+                        HStack(spacing: Gap.xs) {
+                            Image(systemName: "link").font(Typo.icon(.xs, .bold)).accessibilityHidden(true)
+                            Text("Goes with the app")
+                        }
+                        .font(Typo.small).foregroundStyle(Palette.lilac)
                     }
                 }
                 Text(item.path).font(Typo.path).foregroundStyle(Palette.tertiary)
@@ -334,10 +356,10 @@ struct LeftoverHeader: View {
         let state = model.tick(forGroup: "leftovers")
         HStack(spacing: Gap.s) {
             Button { model.toggleGroup("leftovers") } label: { TickBox(state: state) }.buttonStyle(PressableStyle())
-                .accessibilityLabel("Select the leftovers marked review")
+                .accessibilityLabel("Select the usual leftovers")
                 .accessibilityValue(state == .on ? "All selected" : state == .mixed ? "Some selected" : "None selected")
-            SectionTitle(title: "Leftovers of removed apps", count: count,
-                         detail: "\(Format.size(bytes)). The tick takes the ones marked review; the others are ticked one by one.")
+            SectionTitle(title: "Left by deleted apps", count: count,
+                         detail: "\(Format.size(bytes)). Select All takes the usual ones. Large ones, and ones that may hold documents, you select yourself.")
             Spacer()
         }
         .padding(.top, Gap.m).padding(.horizontal, Gap.xs)
@@ -348,22 +370,25 @@ struct LeftoverRowView: View {
     @Environment(\.renderNow) private var renderNow
     let model: ModuleModel
     let item: ItemBody
+    /// The name chosen over the whole list, so two leftovers never share one.
+    var name: String? = nil
     var body: some View {
         let can = model.canSelect(item)
-        let name = AppText.visible(item.appName.isEmpty ? item.displayName : item.appName)
+        let name = self.name ?? AppText.leftoverName(item)
         HStack(alignment: .center, spacing: Gap.m) {
             if AppText.isSystem(item) {
                 Color.clear.frame(width: TickBox.target, height: TickBox.target)
             } else {
                 Button { model.toggle(item) } label: { TickBox(state: model.isSelected(item) ? .on : .off, enabled: can) }
                     .buttonStyle(PressableStyle()).disabled(!can)
-                    .accessibilityLabel("\(item.appName.isEmpty ? item.displayName : item.appName), \(AppText.part(item.part))")
+                    .accessibilityLabel("\(name), \(AppText.part(item.part))")
                     .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
             }
             CategoryTile(CategorySymbol.group("leftovers"), size: Metrics.appIconSmall)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name)
                     .font(Typo.rowTitle).foregroundStyle(Palette.text).lineLimit(1)
+                    .help(item.displayName)
                 Text(AppText.part(item.part)).font(Typo.caption).foregroundStyle(Palette.secondary)
                 Text(item.path).font(Typo.path).foregroundStyle(Palette.tertiary)
                     .lineLimit(1).truncationMode(.middle).help(item.path)
@@ -396,8 +421,7 @@ struct SystemFileNote: View {
         VStack(alignment: .leading, spacing: 2) {
             ReasonLine(text: note.text, tier: .locked)
             ForEach(note.commands, id: \.self) { c in
-                Text(c).font(Typo.path).foregroundStyle(Palette.text)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                CopyCommandView(command: c, about: item.appName.isEmpty ? item.displayName : item.appName)
             }
         }
         .accessibilityElement(children: .contain)

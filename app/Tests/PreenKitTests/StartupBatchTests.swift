@@ -81,7 +81,7 @@ private func bReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .sta
         #expect(lines.contains("com.example.alpha: /usr/local/bin/com.example.alpha"))
         #expect(lines.contains("com.example.beta: /usr/local/bin/com.example.beta"))
         #expect(!lines.joined().contains("gamma") && !lines.joined().contains("apple"))
-        #expect(lines.contains { $0.contains("Put Back in Finder") && $0.contains("checked again") })
+        #expect(lines.contains { $0.contains("put it back") && $0.contains("checks each item again") })
         // Nothing is asked of the engine before the yes, and the yes is armed a moment later.
         #expect(bChanges(e).isEmpty && !m.canConfirmBatch && !m.canAsk)
         await m.confirmRemoveBroken()

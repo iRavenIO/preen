@@ -398,7 +398,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         let m = ovModel(e, rec: rec)
         await m.scan(skipping: ["nope"])
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message.hasPrefix("The engine did not accept the request."))
+        #expect(message.hasPrefix("Preen's helper did not accept the request."))
         #expect(!message.contains("bad-request"))
     }
 
@@ -490,7 +490,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         let m = ovModel(e)
         await m.scan()
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message == "The engine ended the scan without an answer.")
+        #expect(message == "Preen's helper ended the scan without an answer.")
     }
 
     @Test func theEngineExitingInTheMiddleOfTheScanFails() async throws {
@@ -502,7 +502,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         e.exitEngine(EngineExit(status: 3))
         await finish(t)
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message == "The engine stopped unexpectedly (exit status 3).")
+        #expect(message == "Preen's helper stopped unexpectedly. Restart it to go on.")
         m.startOver()
         #expect(m.state == .start)
     }
@@ -529,7 +529,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         #expect(c.storage?.count == 1 && c.storage?.deleted.count == 1)
         #expect(c.startup.map(\.row) == ["r4", "r5", "r6"])
         let lines = c.lines
-        #expect(lines.contains("Deleted: 1 item (\(SizeText.format(4096))). Not moved to the Trash, so it cannot be put back."))
+        #expect(lines.contains("1 item (\(SizeText.format(4096))) is deleted. It does not go to the Trash and cannot be put back."))
         #expect(lines.contains("com.example.gone1: /usr/local/bin/missing1"))
         #expect(lines.contains("com.example.gone2: /usr/local/bin/missing2"))
         #expect(lines.contains("com.example.zsecret: /usr/local/bin/missing4"))
@@ -597,7 +597,8 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         for o in r.startup { #expect(o.text.hasSuffix("would be moved to your Trash and stopped.") && o.dryRun) }
         let text = OverviewText.doneLines(r).joined(separator: "\n") + r.startup.map(\.text).joined(separator: "\n")
         #expect(!text.contains("removed"), text)
-        #expect(OverviewText.doneTitle(r) == "Dry run finished")
+        // Two items and four startup rows the plan refused are problems the title counts.
+        #expect(r.problemCount == 6 && OverviewText.doneTitle(r) == "Dry run finished, with 6 problems")
         // The plan's refusals are shown with their reasons, not dropped.
         #expect(r.storage.rejections.map(\.reason) == ["not-in-scope", "needs-confirmation"])
         #expect(r.startupRejections.map(\.row) == ["r3", "r2", "r1", "r99"])
@@ -618,10 +619,10 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         let lines = c.rejectionLines
         #expect(lines.count == 6)
         #expect(lines.contains { $0.contains("Preen leaves it alone") })
-        #expect(lines.contains { $0.hasSuffix("It belongs to a part that the Overview does not clean. Clean it on its own screen.") })
-        #expect(lines.contains { $0.hasSuffix("It needs a yes of its own, which was not given.") })
-        #expect(lines.contains { $0.hasSuffix("It is not broken, so it was left out.") })
-        #expect(lines.contains { $0.hasSuffix("It is no longer in the list, so it was left out.") })
+        #expect(lines.contains { $0.hasSuffix("It belongs to a part that this clean does not cover, so it was left alone. Clean it on its own screen.") })
+        #expect(lines.contains { $0.hasSuffix("It needs a yes of its own, and none was given, so it was left alone.") })
+        #expect(lines.contains { $0.hasSuffix("It is not broken, so it was left alone.") })
+        #expect(lines.contains { $0.hasSuffix("It is no longer in the list, so it was left alone.") })
         for l in lines { #expect(!l.contains("not-in-scope") && !l.contains("not-removable") && !l.contains("unknown-row")) }
         m.backFromConfirm()
         #expect(m.state == .summary)
@@ -641,7 +642,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         #expect(r.startup[1].text == "com.example.gone2 was moved to your Trash.")
         let lines = OverviewText.doneLines(r)
         #expect(lines.contains("1 startup item was moved to your Trash."))
-        #expect(lines.contains("1 startup item not changed because it changed or is locked."))
+        #expect(lines.contains("1 item left alone. See below why."), "the refused row is the one left alone, counted once")
         m.backToSummary()
         // Only the row that was removed leaves the summary; the one that changed stays.
         #expect(m.startupRows.map(\.id) == ["r2", "r4", "r6", "r7"])
@@ -711,7 +712,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         clock.advance(enginePlanLimit + 1)
         await m.clean()
         #expect(m.state == .needsNewScan(.scanTooOld))
-        #expect(OverviewText.newScanText(.scanTooOld) == "This scan is too old to clean from. Scan again.")
+        #expect(OverviewText.newScanText(.scanTooOld) == EngineText.scanTooOld)
         #expect(requestsOf(e, "plan").isEmpty)
     }
 
@@ -729,7 +730,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         m.refreshArming()
         await m.confirmPlan()
         #expect(m.state == .needsNewScan(.planExpired))
-        #expect(OverviewText.newScanText(.planExpired) == "The plan was too old to run, so nothing was changed. Scan again.")
+        #expect(OverviewText.newScanText(.planExpired) == EngineText.planTooOldNewScan)
         #expect(requestsOf(e, "execute").isEmpty)
         // Inside its time the same plan runs.
         let (n, f, clock2, _) = try await ovScanned("with-rows")
@@ -755,8 +756,8 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         #expect(r.warning == "The clean stopped early. The clean could not run. The operations log could not be written. What is listed here is what happened before it stopped.")
         let lines = OverviewText.doneLines(r)
         #expect(lines.contains("2 startup items were moved to your Trash."))
-        #expect(lines.contains("1 startup item was not reached."))
-        #expect(r.startup[2].text.hasPrefix("com.example.zsecret was not reached.") && r.startup[2].text.contains("operations log"))
+        #expect(lines.contains("1 item left alone. See below why."), "the row that was not reached is counted once")
+        #expect(r.startup[2].text.hasPrefix("com.example.zsecret was not reached.") && r.startup[2].text.contains("Preen's log"))
         // What did go is taken out; what was not reached stays.
         m.backToSummary()
         #expect(m.startupRows.map(\.id) == ["r2", "r6", "r7"])
@@ -776,7 +777,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         await finish(t)
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         #expect(r.isPartial && r.startup.map(\.row) == ["r4"])
-        #expect(r.interrupted?.hasPrefix("The engine stopped unexpectedly (exit status 1).") == true)
+        #expect(r.interrupted?.hasPrefix("Preen's helper stopped unexpectedly. Restart it to go on.") == true)
         #expect(r.interrupted?.contains("is not resumed") == true)
     }
 
@@ -787,7 +788,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
                                                                       label: "com.example.gone1", state: "done", dryRun: false)))])
         await m.clean()
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
-        #expect(r.interrupted?.hasPrefix("A dry run was asked for, but the engine reported a real run.") == true)
+        #expect(r.interrupted?.hasPrefix("A dry run was asked for, but Preen's helper reported a real run.") == true)
         #expect(r.startup.isEmpty)
     }
 
@@ -797,7 +798,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
                                                            removal: "delete-permanently")))])
         await m.clean()
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message.contains("deletes for good"))
+        #expect(message.contains("deletes permanently"))
         m.startOver()
         await m.scan()
         e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: "p", accepted: [AcceptedBody(item: "not-asked", action: "delete")])))])
@@ -807,44 +808,36 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         #expect(requestsOf(e, "execute").isEmpty)
     }
 
-    @Test func anItemThatAsksFirstIsAskedAboutBeforeThePlan() async throws {
-        let (m, e, clock, _) = try await ovScanned("with-rows")
+    @Test func anItemThatAsksFirstComesBackFromThePlanAndSitsInTheOneConfirmationWithASwitch() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
         let ai = ovItemBody(m, 0)
         m.toggle(ai)
         #expect(m.isSelected(ai))
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0], rows: m.tickedRows.map { ovPlanRow($0.id) })]])
         await m.clean()
-        // The question comes first; nothing is sent yet.
-        #expect(m.currentConfirmation?.itemID == ai.id && requestsOf(e, "plan").isEmpty && m.isBusy)
-        await m.answerConfirmation(itemID: ai.id, yes: true)
-        #expect(m.currentConfirmation != nil && requestsOf(e, "plan").isEmpty, "a yes before the question is armed is refused")
-        clock.advance(1)
-        m.refreshArming()
-        e.script("plan", [.event(.planReady(PlanReadyEvent(requestID: "x", plan: ovPlanID,
-                                                           accepted: [AcceptedBody(item: ai.id, action: "trash"), AcceptedBody(item: ovItem(1), action: "delete")],
-                                                           startup: PlanStartupBody())))])
-        await m.answerConfirmation(itemID: ai.id, yes: true)
-        guard case .overviewPlan(_, let ids, let confirmed, let startup) = e.requests.last(where: { $0.type == "plan" }) ?? .free else {
+        // The plan is asked for with nothing confirmed, and there is no question before it.
+        guard case .overviewPlan(_, let ids, let confirmed, let startup) = requestsOf(e, "plan").last ?? .free else {
             Issue.record("no plan request"); return
         }
-        #expect(ids.contains(ai.id) && confirmed == [ai.id: true] && startup?.rows.count == 4)
+        #expect(ids.contains(ai.id) && confirmed.isEmpty && startup?.rows.count == 4)
         guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
-        #expect(c.storage?.trashed.count == 1 && c.storage?.deleted.count == 1)
-        #expect(c.lines.contains { $0.hasPrefix("Moved to the Trash: 1 item") })
+        #expect(c.asks.map(\.itemID) == [ai.id] && c.on.isEmpty && m.currentConfirmation?.itemID == ai.id)
+        #expect(c.storage?.count == 4 && c.rejectedStorage.isEmpty, "the item that asks first is a switch, not a refusal")
+        #expect(requestsOf(e, "plan").count == 1 && ovExecutes(e).isEmpty && m.isBusy)
     }
 
-    @Test func aNoToAnItemThatAsksFirstUnticksIt() async throws {
+    @Test func aSwitchLeftOffTakesTheItemOutOfTheRunAndTheRunUsesTheFirstPlan() async throws {
         let (m, e, clock, _) = try await ovScanned("with-rows")
         let ai = ovItemBody(m, 0)
         m.toggle(ai)
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0])]])
         await m.clean()
         clock.advance(1)
         m.refreshArming()
-        await m.answerConfirmation(itemID: ai.id, yes: false)
-        #expect(!m.isSelected(ai))
-        guard case .overviewPlan(_, let ids, let confirmed, _) = e.requests.last(where: { $0.type == "plan" }) ?? .free else {
-            Issue.record("no plan request"); return
-        }
-        #expect(!ids.contains(ai.id) && confirmed.isEmpty)
+        await m.confirmPlan()
+        #expect(requestsOf(e, "plan").count == 1 && ovExecutes(e).count == 1, "no second plan: the first one is run as it is")
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.storage.leftByChoice.map(\.itemID) == [ai.id])
     }
 
     @Test func theTrashIsSaidToBeEmptiedWithItsCountAndSize() async throws {
@@ -857,7 +850,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
                                                            startup: PlanStartupBody())))])
         await m.clean()
         guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
-        #expect(c.lines.contains("Emptied from the Trash: 1 item (\(SizeText.format(4096))). This cannot be undone."))
+        #expect(c.lines.contains("The Trash is emptied: 1 item (\(SizeText.format(4096))). This cannot be undone."))
     }
 
     @Test func theDryRunSwitchShowsOnlyInDeveloperMode() async throws {
@@ -1090,6 +1083,14 @@ private func ovPlanRow(_ row: String, snapshot: String = ovSnapshot) -> PlanStar
     PlanStartupRow(snapshot: snapshot, row: row, label: "l\(row)", name: "n\(row)", program: "/usr/local/bin/\(row)")
 }
 
+/// The first plan of a clean with items that ask first: it refuses them as needing a yes of their own.
+private func ovPlanAsking(accepted: [Int], asking: [Int], rows: [PlanStartupRow] = [], rejected: [RejectedBody] = []) -> Step {
+    .event(.planReady(PlanReadyEvent(requestID: "x", plan: ovPlanID,
+                                     accepted: accepted.map { AcceptedBody(item: ovItem($0), action: "delete") },
+                                     rejected: asking.map { RejectedBody(item: ovItem($0), reason: "needs-confirmation", detail: "this item needs to be confirmed on its own") } + rejected,
+                                     startup: PlanStartupBody(accepted: rows), expiresInSeconds: 900)))
+}
+
 private func ovExecutes(_ e: ScriptedEngine) -> [EngineRequest] { e.requests.filter { $0.type == "execute" } }
 
 @MainActor
@@ -1142,10 +1143,10 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         // The refused item is not part of what the clean acts on.
         #expect(p.count == 5 && p.bytes == 54_321_000)
         #expect(p.title == "Clean \(SizeText.format(54_321_000))?" && p.buttonLabel == "Clean \(SizeText.format(54_321_000))")
-        #expect(p.lines.contains("Deleted: 2 items (\(SizeText.format(21_000))). Not moved to the Trash, so they cannot be put back."))
-        #expect(p.lines.contains("Emptied from the Trash: 1 item (\(SizeText.format(4_000_000))). This cannot be undone."))
-        #expect(p.lines.contains { $0.hasPrefix("Moved to the Trash: 1 item (\(SizeText.format(300_000)))") })
-        #expect(p.lines.contains { $0.hasPrefix("Removed by its own tool: 1 item (\(SizeText.format(50_000_000)))") })
+        #expect(p.lines.contains("2 items (\(SizeText.format(21_000))) are deleted. They do not go to the Trash and cannot be put back."))
+        #expect(p.lines.contains("The Trash is emptied: 1 item (\(SizeText.format(4_000_000))). This cannot be undone."))
+        #expect(p.lines.contains { $0.hasPrefix("1 item (\(SizeText.format(300_000))) goes to the Trash.") })
+        #expect(p.lines.contains { $0.hasPrefix("1 item (\(SizeText.format(50_000_000))) is removed by its own tool.") })
     }
 
     @Test func theConfirmationTitleAndButtonCarryTheSizeOfWhatThePlanAccepted() async throws {
@@ -1360,7 +1361,7 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         e.exitEngine(EngineExit(status: 2))
         await m.engineDidExit(EngineExit(status: 2))
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message == "The engine stopped unexpectedly (exit status 2).")
+        #expect(message == "Preen's helper stopped unexpectedly. Restart it to go on.")
         clock.advance(1)
         m.refreshArming()
         await m.confirmPlan()
@@ -1377,8 +1378,8 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         await m.engineDidExit(EngineExit(status: 4))
         await finish(t)
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message == "The engine stopped unexpectedly (exit status 4).")
-        #expect(ovExecutes(e).isEmpty && m.pendingConfirmations.isEmpty)
+        #expect(message == "Preen's helper stopped unexpectedly. Restart it to go on.")
+        #expect(ovExecutes(e).isEmpty)
     }
 
     @Test func aPlanWithARowThatWasNotAskedForIsRefused() async throws {
@@ -1386,7 +1387,7 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         e.script("plan", [ovPlan([1], rows: [ovPlanRow("r4"), ovPlanRow("r99")])])
         await m.clean()
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message == "The engine made a plan with something that was not asked for. Nothing was changed.")
+        #expect(message == "Preen's helper made a plan with something that was not asked for. Nothing was changed.")
         #expect(ovExecutes(e).isEmpty)
     }
 
@@ -1404,7 +1405,7 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         e.script("plan", [ovPlan([1, 1])])
         await m.clean()
         guard case .failed(let twiceItem, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(twiceItem == "The engine made a plan that lists the same item twice. Nothing was changed.")
+        #expect(twiceItem == "Preen's helper made a plan that lists the same item twice. Nothing was changed.")
         m.startOver()
         await m.scan()
         e.script("plan", [ovPlan([1], rows: [ovPlanRow("r4"), ovPlanRow("r4")])])
@@ -1419,7 +1420,7 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         e.script("plan", [ovPlan([1], action: PlanReadyEvent.permanentAction, removal: "")])
         await m.clean()
         guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
-        #expect(message.contains("deletes for good"))
+        #expect(message.contains("deletes permanently"))
         #expect(ovExecutes(e).isEmpty)
     }
 
@@ -1453,7 +1454,7 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         await waitUntil("the step") { m.steps.first { $0.id == "cleanup" }?.state == .unrecognised }
         let row = try #require(m.steps.first { $0.id == "cleanup" })
         let line = m.line(for: row)
-        #expect(line == "The engine reported a state this version of Preen does not know. What it found is kept.")
+        #expect(line == "Preen's helper reported a state this version of Preen does not know. What it found is kept.")
         #expect(!line.contains("Could not finish") && row.state != .failed && !row.canSkip)
         e.onCancel = [scanDone(state: "cancelled")]
         await m.cancel()
@@ -1473,11 +1474,11 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         // The engine does not offer the Overview: that is not "already ended".
         e.stepCancelError = .engine(code: "unsupported", message: "no")
         await m.skip("cleanup")
-        #expect(m.notice == "This engine does not offer the Overview.")
+        #expect(m.notice == "This version of Preen does not offer the Overview.")
         // The request never arrived.
         e.stepCancelError = .engineExited(EngineExit(status: 1))
         await m.skip("cleanup")
-        #expect(m.notice == "The request to skip Junk Files did not reach the engine.")
+        #expect(m.notice == "The request to skip Junk Files did not reach Preen's helper.")
         #expect(!(m.notice ?? "").contains("already ended"))
         e.stepCancelError = nil
         e.onCancel = [scanDone(state: "cancelled")]
@@ -1684,66 +1685,46 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         let ai = ovItemBody(o, 0)
         o.toggle(ai)
         #expect(o.selection.isOpen)
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0])],
+                              [ovPlan([1, 2, 3, 4, 0], action: "trash")]])
         await o.clean()
-        // A question about the item that asks first is open: the ticks are shut.
+        // The one confirmation is open, with the switch of the item that asks first: the ticks are shut.
         #expect(o.currentConfirmation?.itemID == ai.id && !o.selection.isOpen)
         let before = o.selection.selected
         let first = try #require(m.items.first { $0.id == ovItem(1) })
         m.toggle(first)
         m.toggleGroup("user-caches")
         #expect(o.selection.selected == before && m.selected == before)
-        // And a stray write to the selection cannot change what was asked about.
+        // And a stray write to the selection cannot change what the second plan asks for.
         o.selection.selected.remove(ovItem(2))
         o.selection.selected.insert(ovItem(5))
         clock.advance(1)
         o.refreshArming()
-        e.script("plan", [ovPlan([0, 1, 2, 3, 4], action: "trash")])
-        await o.answerConfirmation(itemID: ai.id, yes: true)
-        guard case .overviewPlan(_, let ids, let confirmed, let startup) = e.requests.last(where: { $0.type == "plan" }) ?? .free else {
+        o.setAsk(ai.id, on: true)
+        await o.confirmPlan()
+        guard case .overviewPlan(_, let ids, let confirmed, _) = requestsOf(e, "plan").last ?? .free else {
             Issue.record("no plan request"); return
         }
-        #expect(ids == [0, 1, 2, 3, 4].map(ovItem) && confirmed == [ai.id: true] && startup?.rows.count == 4)
-        // The plan is on screen: the ticks stay shut until the person goes back.
-        guard case .confirm = o.state else { Issue.record("not confirm: \(o.state)"); return }
-        #expect(!o.selection.isOpen)
-        let shown = o.selection.selected
-        m.toggle(first)
-        #expect(o.selection.selected == shown)
-        o.backFromConfirm()
-        #expect(o.selection.isOpen)
-        m.toggle(first)
-        #expect(o.selection.selected != shown)
+        #expect(ids == [1, 2, 3, 4, 0].map(ovItem) && confirmed == [ai.id: true])
+        #expect(requestsOf(e, "plan").count == 2 && ovExecutes(e).count == 1)
     }
 
-    @Test func aNoToTheQuestionTakesTheItemOutOfThePlanRequest() async throws {
-        let clock = Clock()
-        let (_, o, _, e, _) = try await inMode(clock: clock)
-        let ai = ovItemBody(o, 0)
-        o.toggle(ai)
-        await o.clean()
-        clock.advance(1)
-        o.refreshArming()
-        await o.answerConfirmation(itemID: ai.id, yes: false)
-        guard case .overviewPlan(_, let ids, _, _) = e.requests.last(where: { $0.type == "plan" }) ?? .free else {
-            Issue.record("no plan request"); return
-        }
-        #expect(ids == [1, 2, 3, 4].map(ovItem))
-    }
-
-    @Test func aScreenIsNotOpenedFromTheOverviewWhileItAsksAQuestion() async throws {
-        let (a, o, m, _, _) = try await inMode()
+    @Test func aScreenIsNotOpenedFromTheOverviewWhileItAsksTheQuestion() async throws {
+        let (a, o, m, e, _) = try await inMode()
         a.backToOverview()
         m.startOver()
-        o.toggle(ovItemBody(o, 0))
+        let ai = ovItemBody(o, 0)
+        o.toggle(ai)
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0])]])
         await o.clean()
-        #expect(o.currentConfirmation != nil && o.state == .summary && o.isBusy)
+        #expect(o.currentConfirmation != nil && o.state != .summary && o.isBusy)
         let r = a.openFromOverview(module: "cleanup")
         guard case .busy(let text) = r else { Issue.record("not busy: \(r)"); return }
         #expect(text == "Overview is busy with a scan or a clean of its own. Wait until it is finished.")
         #expect(a.overviewNotice == text && !m.isFromOverview && a.overviewSelected)
         #expect(a.openFromOverview(module: "memory") == .busy(text))
-        // Once the question is answered the screens open again.
-        o.cancelConfirmations()
+        // Once the person has said no, the screens open again.
+        o.backFromConfirm()
         #expect(a.openFromOverview(module: "cleanup") == .opened)
     }
 
@@ -1770,5 +1751,228 @@ private func ovLines(_ s: String) -> [String] { s.split(separator: "\n").map(Str
         #expect(r.trashed == 1 && !r.dryRun)
         // The item that went is out of the Overview.
         #expect(!o.items.contains { $0.id == ovItem(5) } && o.afterCleaning)
+    }
+}
+
+// MARK: One question for the Overview
+
+/// The items and rows of a clean with one item that asks first: item 0 asks, items 1 to 4 do not.
+@MainActor
+private func ovAsking(dev: Bool = false, ticked: [Int] = [0], second: [Step]? = nil, firstRows: Bool = true)
+    async throws -> (OverviewModel, ScriptedEngine, Clock, [PlanStartupRow]) {
+    let (m, e, clock, _) = try await ovScanned("with-rows", dev: dev)
+    for n in ticked { m.toggle(ovItemBody(m, n)) }
+    let rows = firstRows ? m.tickedRows.map { ovPlanRow($0.id) } : []
+    var answers: [[Step]] = [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: ticked.filter { $0 == 0 }, rows: rows)]]
+    if let second { answers.append(second) }
+    e.scriptEach("plan", answers)
+    return (m, e, clock, rows)
+}
+
+@MainActor
+private func ovYes(_ m: OverviewModel, _ clock: Clock) async {
+    clock.advance(1)
+    m.refreshArming()
+    await m.confirmPlan()
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OverviewOneQuestionTests {
+    @Test func theFirstPlanNeverCarriesAYesAndNoOtherQuestionComesBefore() async throws {
+        let (m, e, _, _) = try await ovAsking()
+        await m.clean()
+        let plans = requestsOf(e, "plan")
+        #expect(plans.count == 1 && ovExecutes(e).isEmpty)
+        guard case .overviewPlan(_, _, let confirmed, _) = plans[0] else { Issue.record("no plan"); return }
+        #expect(confirmed.isEmpty, "nothing is confirmed in the first plan, whatever was ticked")
+        guard case .confirm = m.state else { Issue.record("not confirm: \(m.state)"); return }
+    }
+
+    @Test func movingASwitchSendsNothingAndTheCountAndTheButtonFollowIt() async throws {
+        let (m, e, _, _) = try await ovAsking()
+        ovSized(m, [0: 100_000, 1: 1_000, 2: 20_000, 3: 300_000, 4: 4_000_000])
+        await m.clean()
+        let before = e.requests.count
+        func confirmation() -> OverviewConfirmation? { if case .confirm(let c) = m.state { c } else { nil } }
+        #expect(confirmation()?.storage?.count == 4 && confirmation()?.askedOff.count == 1)
+        m.setAsk(ovItem(0), on: true)
+        #expect(m.askOn == [ovItem(0)] && confirmation()?.storage?.count == 5 && confirmation()?.askedOff.isEmpty == true)
+        #expect(confirmation()?.storage?.bytes == 4_421_000 && confirmation()?.buttonLabel.hasPrefix("Clean \(SizeText.format(4_421_000))") == true)
+        m.setAsk(ovItem(0), on: false)
+        #expect(m.askOn.isEmpty && confirmation()?.storage?.count == 4)
+        m.setAsk("not-an-ask", on: true)
+        #expect(m.askOn.isEmpty && e.requests.count == before, "a switch sends nothing, and an item that does not ask has none")
+    }
+
+    @Test func aSwitchThatIsOnMakesOneSecondPlanWithOnlyThatItemConfirmedAndRunsItWhenItMatches() async throws {
+        let (m, e, clock, rows) = try await ovAsking()
+        // The second plan must accept the same startup rows as the first.
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0], rows: rows)],
+                              [ovPlan([1, 2, 3, 4, 0], action: "trash", rows: rows)]])
+        await m.clean()
+        m.setAsk(ovItem(0), on: true)
+        await ovYes(m, clock)
+        let plans = requestsOf(e, "plan")
+        #expect(plans.count == 2 && ovExecutes(e).count == 1, "two plan requests and one execute")
+        guard case .overviewPlan(_, let ids, let confirmed, let startup) = plans[1] else { Issue.record("no second plan"); return }
+        #expect(ids == [1, 2, 3, 4, 0].map(ovItem) && confirmed == [ovItem(0): true])
+        #expect(startup?.rows == rows.map(\.row) && startup?.count == rows.count && startup?.snapshot == ovSnapshot)
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.storage.leftByChoice.isEmpty)
+    }
+
+    @Test func noItemThatAsksFirstIsEverSentAsConfirmedWithItsSwitchOff() async throws {
+        // Two items ask. Only the one switched on is confirmed; the other is not even asked for.
+        let (m, e, clock, _) = try await ovScanned("with-rows")
+        var asker = ovItemBody(m, 3)
+        asker.risk = "never-auto"
+        m.items = m.items.map { $0.id == asker.id ? asker : $0 }
+        m.toggle(ovItemBody(m, 0))
+        #expect(m.isSelected(ovItemBody(m, 3)))
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 4], asking: [0, 3])],
+                              [ovPlan([1, 2, 4, 3], action: "delete")]])
+        await m.clean()
+        m.setAsk(ovItem(3), on: true)
+        m.setAsk(ovItem(0), on: true)
+        m.setAsk(ovItem(0), on: false)
+        await ovYes(m, clock)
+        let plans = requestsOf(e, "plan")
+        #expect(plans.count == 2)
+        for case .overviewPlan(_, let ids, let confirmed, _) in plans {
+            #expect(!confirmed.keys.contains(ovItem(0)), "the item with its switch off is never confirmed")
+            #expect(confirmed.isEmpty || (confirmed == [ovItem(3): true] && !ids.contains(ovItem(0))))
+        }
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.storage.leftByChoice.map(\.itemID) == [ovItem(0)])
+    }
+
+    @Test func aSecondPlanThatAcceptsLessReturnsToTheConfirmationAndRunsNothing() async throws {
+        // The item that was switched on is refused the second time: an app of it opened meanwhile.
+        let refused = Step.event(.planReady(PlanReadyEvent(requestID: "x", plan: ovPlanID,
+            accepted: [1, 2, 3, 4].map { AcceptedBody(item: ovItem($0), action: "delete") },
+            rejected: [RejectedBody(item: ovItem(0), reason: "owner-running", detail: "Mail is running")], expiresInSeconds: 900)))
+        let (m, e, clock, _) = try await ovAsking(second: [refused], firstRows: false)
+        await m.clean()
+        m.setAsk(ovItem(0), on: true)
+        await ovYes(m, clock)
+        #expect(requestsOf(e, "plan").count == 2 && ovExecutes(e).isEmpty, "no execute after a plan that is not what was shown")
+        guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(c.changed && c.on.isEmpty && c.asks.isEmpty && c.storage?.count == 4)
+        #expect(c.rejectionLines.contains { $0.contains("Mail is open") })
+        #expect(c.lines.contains { $0.hasPrefix("Preen checked again after your yes") })
+        // The next yes runs the plan in hand, which holds nothing that asked first: no third request.
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        #expect(requestsOf(e, "plan").count == 2 && ovExecutes(e).count == 1)
+    }
+
+    @Test func aSecondPlanThatAcceptsMoreIsRefusedAsNotAskedFor() async throws {
+        let more = ovPlan([1, 2, 3, 4, 0, 5], action: "trash")
+        let (m, e, clock, _) = try await ovAsking(second: [more], firstRows: false)
+        await m.clean()
+        m.setAsk(ovItem(0), on: true)
+        await ovYes(m, clock)
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message.contains("not asked for") && ovExecutes(e).isEmpty)
+    }
+
+    @Test func aSecondPlanWithOtherStartupRowsIsNotRunButShownAgain() async throws {
+        let (m, e, clock, rows) = try await ovAsking()
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0], rows: rows)],
+                              [ovPlan([1, 2, 3, 4, 0], action: "trash", rows: Array(rows.dropLast()))]])
+        await m.clean()
+        m.setAsk(ovItem(0), on: true)
+        await ovYes(m, clock)
+        #expect(requestsOf(e, "plan").count == 2 && ovExecutes(e).isEmpty)
+        guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(c.changed && c.startup.count == rows.count - 1 && c.on == [ovItem(0)])
+        // The same switches and the same plan: the next yes runs it with no new request.
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        #expect(requestsOf(e, "plan").count == 2 && ovExecutes(e).count == 1)
+        if let ex = ovExecutes(e).first, case .overviewExecute(_, _, let n) = ex { #expect(n == rows.count - 1) }
+    }
+
+    @Test func aSecondPlanThatAcceptsAnItemWithoutItsYesAfterAMismatchIsNotRunWithTheSwitchOff() async throws {
+        // After a mismatch the plan in hand holds the item that was on. If the person now turns it off,
+        // that plan must not run: a new plan is asked for without it.
+        let (m, e, clock, rows) = try await ovAsking()
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [1, 2, 3, 4], asking: [0], rows: rows)],
+                              [ovPlan([1, 2, 3, 4, 0], action: "trash", rows: Array(rows.dropLast()))],
+                              [ovPlan([1, 2, 3, 4], action: "delete", rows: Array(rows.dropLast()))]])
+        await m.clean()
+        m.setAsk(ovItem(0), on: true)
+        await ovYes(m, clock)
+        #expect(ovExecutes(e).isEmpty)
+        m.setAsk(ovItem(0), on: false)
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        let plans = requestsOf(e, "plan")
+        #expect(plans.count == 3 && ovExecutes(e).count == 1)
+        guard case .overviewPlan(_, let ids, let confirmed, _) = plans[2] else { Issue.record("no third plan"); return }
+        #expect(!ids.contains(ovItem(0)) && confirmed.isEmpty)
+    }
+
+    @Test func aPlanThatAcceptsAnItemThatAsksFirstWithoutAYesIsRefused() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows")
+        m.toggle(ovItemBody(m, 0))
+        e.script("plan", [ovPlan([0, 1, 2, 3, 4], action: "trash")])
+        await m.clean()
+        guard case .failed(let message, _) = m.state else { Issue.record("not failed: \(m.state)"); return }
+        #expect(message == "Preen's helper accepted an item that asks first without your yes. Nothing was changed." && ovExecutes(e).isEmpty)
+    }
+
+    @Test func cancelSendsNothingAndKeepsTheTicks() async throws {
+        let (m, e, _, _) = try await ovAsking()
+        await m.clean()
+        m.setAsk(ovItem(0), on: true)
+        let before = e.requests.count
+        m.backFromConfirm()
+        #expect(e.requests.count == before && m.state == .summary && m.askOn.isEmpty && m.leftOff.isEmpty)
+        #expect(m.isSelected(ovItemBody(m, 0)) && !m.isBusy)
+        #expect(ovExecutes(e).isEmpty)
+        await m.confirmPlan()
+        #expect(e.requests.count == before, "a yes with no confirmation open sends nothing")
+    }
+
+    @Test func theYesWaitsForTheArmingTimeAndForSomethingToClean() async throws {
+        let (m, e, clock, _) = try await ovScanned("with-rows")
+        m.toggle(ovItemBody(m, 0))
+        for n in [1, 2, 3, 4] { m.toggle(ovItemBody(m, n)) }
+        m.toggleStartup()
+        #expect(m.tickedRows.isEmpty && m.selectedCount == 1)
+        e.scriptEach("plan", [[ovPlanAsking(accepted: [], asking: [0])], [ovPlan([0], action: "trash")]])
+        await m.clean()
+        guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(c.runCount == 0 && c.buttonLabel == "Nothing Selected" && c.title == "Clean these?")
+        clock.advance(1)
+        m.refreshArming()
+        #expect(!m.canConfirmPlan, "nothing is on, so there is nothing to clean")
+        await m.confirmPlan()
+        #expect(requestsOf(e, "plan").count == 1 && ovExecutes(e).isEmpty)
+        m.setAsk(ovItem(0), on: true)
+        #expect(m.canConfirmPlan)
+    }
+
+    @Test func aDryRunWithAnItemThatAsksFirstAsksOnceToo() async throws {
+        let (m, e, clock, _) = try await ovAsking(dev: true, second: [ovPlan([1, 2, 3, 4, 0], action: "trash")], firstRows: false)
+        await m.clean()
+        guard case .confirm(let c) = m.state else { Issue.record("not confirm: \(m.state)"); return }
+        #expect(c.dry && c.title.hasPrefix("Dry run") && c.buttonLabel.hasPrefix("Dry Run: "))
+        #expect(ovExecutes(e).isEmpty)
+        m.setAsk(ovItem(0), on: true)
+        await ovYes(m, clock)
+        #expect(requestsOf(e, "plan").count == 2 && ovExecutes(e).count == 1)
+        if let ex = ovExecutes(e).first, case .overviewExecute(_, let dry, _) = ex { #expect(dry) }
+    }
+
+    @Test func aDryRunWithNothingThatAsksFirstStillRunsAtOnce() async throws {
+        let (m, e, _, _) = try await ovScanned("with-rows", dev: true)
+        e.script("plan", [ovPlan([1, 2, 3, 4], action: "delete")])
+        await m.clean()
+        #expect(requestsOf(e, "plan").count == 1 && ovExecutes(e).count == 1)
     }
 }

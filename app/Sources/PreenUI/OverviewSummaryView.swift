@@ -130,7 +130,7 @@ struct OverviewCardView: View {
     let card: OverviewCard
 
     private var selectionOpen: Bool {
-        if case .summary = model.state { return model.pendingConfirmations.isEmpty }
+        if case .summary = model.state { return true }
         return false
     }
 

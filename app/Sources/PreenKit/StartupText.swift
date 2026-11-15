@@ -12,11 +12,11 @@ public enum StartupText {
     public static let empty = "No startup items match."
     public static let searchPrompt = "Search by name, app or program"
     public static let refresh = "Refresh"
-    public static let openSettings = "Open Login Items settings"
-    public static let copy = "Copy"
+    public static let openSettings = "Open Login Items Settings"
+    public static let copy = "Copy Command"
     public static let copied = "Copied"
     public static let remove = "Remove"
-    public static let notesTitle = "Not listed"
+    public static let notesTitle = "Not shown"
 
     // MARK: Sections, filters, sorting
 
@@ -26,15 +26,15 @@ public enum StartupText {
         public var title: String {
             switch self {
             case .loginItems: "Login items"
-            case .agents: "Launch agents"
-            case .daemons: "Launch daemons"
-            case .other: "Other items"
+            case .agents: "Background items for you"
+            case .daemons: "Background items for all users"
+            case .other: "Other"
             }
         }
     }
 
     /// The kinds this app knows. A row of any other kind is shown in its own
-    /// section, "Other items", with no action, so it is never hidden and never
+    /// section, "Other", with no action, so it is never hidden and never
     /// taken for a login item.
     public static let knownKinds = ["agent", "daemon", "app-service", "login-helper"]
 
@@ -92,9 +92,9 @@ public enum StartupText {
     public enum Chip: String, Sendable {
         case running = "Running"
         case off = "Off"
-        case unknown = "State unknown"
+        case unknown = "Status unknown"
         case broken = "Broken"
-        case missing = "Missing program"
+        case missing = "Program missing"
     }
 
     public static func chips(_ row: StartupRowBody) -> [Chip] {
@@ -121,6 +121,9 @@ public enum StartupText {
     /// True when the row belongs to at least one app.
     public static func hasApp(_ row: StartupRowBody) -> Bool { !appNames(row).isEmpty }
 
+    /// True for an item that goes with its app: it is removed by uninstalling the app.
+    public static func isWithApp(_ row: StartupRowBody) -> Bool { row.change == "with-app" && row.whyNot.isEmpty }
+
     /// "App: Alpha", "Apps: A, B", or "App: none".
     public static func appLine(_ row: StartupRowBody) -> String {
         let n = appNames(row)
@@ -142,20 +145,20 @@ public enum StartupText {
 
     // MARK: Locks
 
-    /// A lock in words. A reason without words is shown as it is.
+    /// A lock in words. A reason without words gets the plain fallback sentence, never the code.
     public static func lock(_ reason: String) -> String {
         switch reason {
         case "apple": "Part of macOS or Apple. Preen leaves it alone."
         case "preen": "Part of Preen or what runs it."
         case "protected": "A security tool, password manager or VPN. Change it in that tool."
         case "this-session": "It runs this session, or Preen cannot tell. Switching it off could end the session."
-        case "loaded-elsewhere": "launchd loaded it from another file than the one listed."
+        case "loaded-elsewhere": "macOS loaded it from another file than the one listed."
         case "link": "Its file is a link, and Preen does not follow links."
         case "state-unknown": "Preen could not read its state and does not act on a guess."
         case "index-unsure": "The list of installed apps is not complete, so Preen cannot tell who owns it."
         case "no-session": "There is no login session for this user."
         case "not-yours": "Its file is not owned by you."
-        default: reason
+        default: ResultText.unknownReason
         }
     }
 
@@ -214,10 +217,11 @@ public enum StartupText {
             guard row.kind == "app-service" || row.kind == "login-helper" else { return .info(unknownItem) }
             return .settings
         case "with-app":
-            return .info("Goes with its app. Remove the app in the Applications module.")
+            let who = appNames(row).first
+            return .info(who.map { "Part of \($0). Uninstall \($0) to remove it." } ?? "Part of an app. Uninstall the app to remove it.")
         default:
             return .info(row.broken
-                ? "Nothing runs. macOS offers no way to remove this record."
+                ? "It does nothing. macOS gives no way to remove it."
                 : "macOS offers no way to change this item.")
         }
     }
@@ -244,13 +248,13 @@ public enum StartupText {
         }
     }
 
-    public static let administratorNoCommand = "An administrator changes this. Its label cannot be given as a command here."
+    public static let administratorNoCommand = "Needs an administrator. Its name cannot be given as a command here."
 
     public static func administratorLead(_ action: StartupAction?) -> String {
         switch action {
-        case .disable: "An administrator switches it off. Run this in Terminal:"
-        case .enable: "An administrator switches it on. Run this in Terminal:"
-        default: "An administrator changes it."
+        case .disable: "Needs an administrator to switch it off. Run this in Terminal:"
+        case .enable: "Needs an administrator to switch it on. Run this in Terminal:"
+        default: "Needs an administrator."
         }
     }
 
@@ -274,19 +278,21 @@ public enum StartupText {
     /// shown only when the engine says it knows it.
     public static func notes(_ n: StartupNotes) -> [String] {
         var out: [String] = []
-        if n.appleJobsKnown {
-            out.append("\(n.appleJobs) jobs of Apple's in /System/Library are macOS and are not listed.")
+        var hidden: [String] = []
+        if n.appleJobsKnown, n.appleJobs > 0 { hidden.append(n.appleJobs == 1 ? "1 part of macOS" : "\(n.appleJobs) parts of macOS") }
+        if n.staleOverridesKnown, n.staleOverrides > 0 {
+            hidden.append(n.staleOverrides == 1 ? "1 old setting that does nothing" : "\(n.staleOverrides) old settings that do nothing")
         }
-        if n.staleOverridesKnown {
-            out.append("\(n.staleOverrides) launchd switches belong to items that no longer exist. They do nothing and are not listed.")
+        if !hidden.isEmpty {
+            out.append(hidden.joined(separator: " and ") + (hidden.count == 1 && (n.appleJobs == 1 || n.staleOverrides == 1) ? " is not shown." : " are not shown."))
         }
         if !n.openAtLogin.isEmpty { out.append(n.openAtLogin) }
         if !n.indexIncomplete.isEmpty {
-            out.append("The list of installed apps is not complete, so some items may be tied to no app: "
+            out.append("Preen could not read the full list of installed apps, so some items may show no app: "
                        + visible(n.indexIncomplete.joined(separator: "; ")))
         }
         if n.loginRecordsUnread > 0 {
-            out.append("\(n.loginRecordsUnread) login item records could not be read.")
+            out.append("\(n.loginRecordsUnread) login items could not be read.")
         }
         out.append(contentsOf: n.lines.map(visible))
         return out
@@ -298,15 +304,15 @@ public enum StartupText {
         switch action {
         case .disable: "Switch off \(name)?"
         case .enable: "Switch on \(name)?"
-        case .remove: "Move \(name) to the Trash?"
+        case .remove: "Remove \(name)?"
         }
     }
 
     public static func confirmButton(_ action: StartupAction) -> String {
         switch action {
-        case .disable: "Switch off"
-        case .enable: "Switch on"
-        case .remove: "Move to Trash"
+        case .disable: "Switch Off"
+        case .enable: "Switch On"
+        case .remove: "Remove"
         }
     }
 
@@ -314,14 +320,12 @@ public enum StartupText {
     /// app, which program, and what the action does.
     public static func confirmLines(_ row: StartupRowBody, _ action: StartupAction) -> [String] {
         var out: [String] = []
-        out.append("Item: \(visible(row.label))")
-        out.append(appLine(row))
         switch action {
-        case .disable, .remove:
-            out.append("Program that stops: \(program(row))")
-        case .enable:
-            out.append("Program that starts: \(program(row))")
+        case .disable: out.append("It stops \(program(row)).")
+        case .enable: out.append("It starts \(program(row)).")
+        case .remove: out.append("It stops \(program(row)). Its file goes to the Trash, so you can put it back.")
         }
+        if hasApp(row) { out.append("Part of \(appNames(row).joined(separator: ", ")).") }
         return out
     }
 
@@ -337,7 +341,6 @@ public enum StartupText {
         }
         switch action {
         case .remove:
-            out.append("Its file goes to your Trash. Put Back in Finder restores it.")
             if hasApp(row) { out.append("The app may write the file again the next time it starts.") }
         case .disable:
             out.append("You can switch it on again here.")
@@ -354,7 +357,9 @@ public enum StartupText {
     public static let outOfDateRead = "The list was out of date, so nothing was changed. The list below is read again: choose the item again."
 
     public static func changeFailed(code: String, message: String) -> String {
-        "The change was not made (\(code)): \(message)"
+        let known = StartupText.answerCodes.contains(code) || StartupText.lockCodes.contains(code)
+        if !known, ResultText.isSentence(message) { return "The change was not made. \(ResultText.sentence(fromDetail: message))" }
+        return "The change was not made. \(reason(code))"
     }
 
     /// The reason of a refusal or failure in a sentence.
@@ -362,13 +367,13 @@ public enum StartupText {
         switch r {
         case "changed": "The item is not the one that was listed: it, its file, its app or its state changed."
         case "not-offered": "This action is not offered for this item."
-        case "disable-failed": "The switch was not written: launchd does not show the item as switched off."
+        case "disable-failed": "macOS did not accept the change, so the item is not switched off."
         case "stop-failed": "The program could not be stopped now."
-        case "enable-failed": "launchd did not take the change, so the item is not switched on."
+        case "enable-failed": "macOS did not accept the change, so the item is not switched on."
         case "load-failed": "The item is switched on from the next login, but it could not be loaded now."
-        case "unverified": "Preen could not read the state of launchd afterwards, so it is not known what changed."
+        case "unverified": "Preen could not read the state afterwards, so it is not known what changed."
         case "cancelled": "The request was stopped before it finished."
-        case "log-failed": "The operations log could not be written, so nothing was done."
+        case "log-failed": "Preen could not write its log, so nothing was done."
         case "trash-failed": "The file could not be moved to the Trash and is where it was."
         case "changed-during-trash": "What is in the Trash is not the file that was listed. Look in your Trash."
         case "shape": "This file is not the one kind of file Preen may move."
@@ -403,7 +408,7 @@ public enum StartupText {
         case ("load-failed", _):
             return "\(name) is switched on from the next login, but it could not be loaded now."
         case ("unverified", _):
-            return "It is not known what changed for \(name): Preen could not read the state of launchd afterwards."
+            return "It is not known what changed for \(name): Preen could not read its state afterwards."
         case ("trash-failed", _):
             return "\(name) was not moved to the Trash. Its file is where it was."
         case ("changed-during-trash", _):
@@ -426,10 +431,10 @@ public enum StartupText {
 
     /// The lines of the batch confirmation: each row by name and program, then what happens.
     public static func batchLines(_ rows: [StartupRowBody]) -> [String] {
-        var out = [rows.count == 1 ? "This item is stopped and its file goes to your Trash:"
-                                   : "These items are stopped and their files go to your Trash:"]
+        var out = [rows.count == 1 ? "This item is stopped and its file goes to the Trash:"
+                                   : "These items are stopped and their files go to the Trash:"]
         for r in rows { out.append("\(name(r)): \(program(r))") }
-        out.append("Put Back in Finder restores a file. Each item is checked again right before it is removed; one that changed is left alone.")
+        out.append("Each file goes to the Trash, so you can put it back. Preen checks each item again and leaves it alone if it changed.")
         return out
     }
 

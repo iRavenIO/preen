@@ -42,11 +42,11 @@ struct MemoryView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text("Memory").font(Typo.title).foregroundStyle(Palette.text)
-                Text(model.snapshot.map { "\(MemoryText.size($0.stats.installed)) installed" } ?? "Reading the figures")
+                Text(model.snapshot.map { "\(MemoryText.size($0.stats.installed)) memory" } ?? "Reading the figures")
                     .font(Typo.lead).foregroundStyle(Palette.secondary)
             }
             Spacer()
-            Button { Task { await model.freeUp() } } label: { Text("Free up") }
+            Button { Task { await model.freeUp() } } label: { Text("Free Up Memory") }
                 .buttonStyle(PillButtonStyle(prominent: false))
                 .disabled(model.activity != .idle || model.engineGone != nil)
                 .help(MemoryText.freeHelp)
@@ -54,7 +54,7 @@ struct MemoryView: View {
     }
 
     @ViewBuilder private var messages: some View {
-        if let gone = model.engineGone { Banner(kind: .bad, text: gone) }
+        if let gone = model.engineGone { StoppedBanner(text: gone, canRestart: model.canRestart) { await model.restart() } }
         if let f = model.readFailure { Banner(kind: .warning, text: f) }
         if let n = model.notice { Banner(kind: .warning, text: n) }
         if case .quitting(let name, let force) = model.activity {
@@ -109,7 +109,7 @@ struct MemoryFigures: View {
     private var parts: [Part] {
         // Category colours, not status colours: a normal Mac must not look like a warning.
         [Part(label: "App memory", bytes: stats.app, colour: Tint.violet),
-         Part(label: "Wired", bytes: stats.wired, colour: Tint.pink),
+         Part(label: "System", bytes: stats.wired, colour: Tint.pink),
          Part(label: "Compressed", bytes: stats.compressed, colour: Tint.orange),
          Part(label: "Cached files", bytes: stats.cached, colour: Tint.cyan),
          Part(label: "Free", bytes: stats.free, colour: Color.white.opacity(0.12))]
@@ -132,7 +132,7 @@ struct MemoryFigures: View {
             }
             Divider().overlay(Palette.hairline)
             HStack(alignment: .top, spacing: Gap.xl) {
-                figure("Used", MemoryText.size(stats.used))
+                figure("Used", MemoryText.size(stats.used)).help(MemoryText.formulas)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Pressure").font(Typo.caption).foregroundStyle(Palette.secondary)
                     HStack(spacing: Gap.tight) {
@@ -145,8 +145,6 @@ struct MemoryFigures: View {
                 figure("Swap", "\(MemoryText.size(stats.swapUsed)) of \(MemoryText.size(stats.swapTotal))")
                 Spacer(minLength: 0)
             }
-            Text(MemoryText.formulas).font(Typo.caption).foregroundStyle(Palette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
     }
@@ -196,7 +194,7 @@ struct MemoryList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            SectionTitle(title: "Biggest consumers", count: snapshot.rows.isEmpty ? nil : snapshot.rows.count)
+            SectionTitle(title: "Apps using the most memory", count: snapshot.rows.isEmpty ? nil : snapshot.rows.count)
                 .padding(.horizontal, Gap.xs)
             if snapshot.rows.isEmpty {
                 Text("No consumers were found.").font(Typo.body).foregroundStyle(Palette.secondary)
@@ -236,11 +234,8 @@ struct MemoryRowView: View {
                             .accessibilityLabel("Uses more than a fifth of installed memory")
                     }
                 }
-                if !row.bundleID.isEmpty {
-                    Text(row.bundleID).font(Typo.caption).foregroundStyle(Palette.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
             }
+            .help(row.bundleID.isEmpty ? row.name : "\(row.name) (app ID \(row.bundleID))")
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 1) {
                 Text(MemoryText.size(row.footprint)).font(Typo.rowFigure)
@@ -286,7 +281,7 @@ struct MemoryChange: View {
             ForEach(rows, id: \.0) { label, key in
                 HStack(spacing: Gap.s) {
                     Text(label).font(Typo.body).foregroundStyle(Palette.secondary).frame(width: 100, alignment: .leading)
-                    Text("\(MemoryText.size(before[keyPath: key])) to \(MemoryText.size(after[keyPath: key]))")
+                    Text("\(MemoryText.size(before[keyPath: key])) before, \(MemoryText.size(after[keyPath: key])) now")
                         .font(Typo.bodyMedium).foregroundStyle(Palette.text)
                 }
             }
@@ -327,11 +322,11 @@ struct QuitOutcomeCard: View {
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
             }
             if let b = outcome.before, let a = outcome.after {
-                MemoryChange(rows: [("Free", \.free), ("Used", \.used), ("Cached files", \.cached)], before: b, after: a)
+                MemoryChange(rows: [("Free memory", \.free), ("Used", \.used), ("Cached files", \.cached)], before: b, after: a)
             }
             if let offer = model.availableForce, offer.rowID == outcome.rowID {
                 Divider().overlay(Palette.hairline)
-                Text("It did not quit. You can force it to end, which loses any unsaved work in it. This is offered for two minutes.")
+                Text("It did not quit. Force Quit ends it at once. Unsaved work is lost. This is offered for two minutes.")
                     .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Force Quit") { model.askToForce() }
                     .buttonStyle(DestructiveButtonStyle())
@@ -357,6 +352,9 @@ struct FreeOutcomeCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
+            }
+            if outcome.kind == .needsAdmin {
+                CopyCommandView(command: MemoryText.freeCommand, about: "freeing memory")
             }
             if outcome.kind == .done {
                 if let b = outcome.before, let a = outcome.after {
@@ -393,9 +391,6 @@ struct MemoryDialog: View {
                     AppIcon(path: row.id, name: row.name, size: Metrics.appIcon)
                     VStack(alignment: .leading, spacing: Gap.xs) {
                         Text(row.name).font(Typo.heading).foregroundStyle(Palette.text)
-                        if !row.bundleID.isEmpty {
-                            Text(row.bundleID).font(Typo.caption).foregroundStyle(Palette.secondary)
-                        }
                         Text(MemoryText.size(row.footprint)).font(Typo.figure).foregroundStyle(Palette.text)
                     }
                     Spacer(minLength: 0)
@@ -413,6 +408,7 @@ struct MemoryDialog: View {
                         .buttonStyle(PillButtonStyle())
                         .disabled(!model.canConfirm)
                         .accessibilityLabel(isForce ? "Force Quit \(row.name)" : "Quit \(row.name)")
+                        .accessibilityHint(model.canConfirm ? "" : "Available in a moment")
                 }
             }
                     }

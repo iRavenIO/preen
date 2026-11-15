@@ -240,7 +240,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
             }
         }
         let row = try #require(m.appRows.first)
-        #expect(m.uninstallTick(row).reason == "Quit Acme Foo to clean")
+        #expect(m.uninstallTick(row).reason == "Acme Foo is open. Quit it to uninstall.")
         m.toggleUninstall(row)
         #expect(m.selected.isEmpty)
         #expect(!m.canReset(row))
@@ -252,7 +252,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         }
         let row = try #require(m.appRows.first)
         #expect(!m.uninstallTick(row).enabled)
-        #expect(m.uninstallTick(row).reason == "Part of the app could not be read, so it cannot be uninstalled")
+        #expect(m.uninstallTick(row).reason == "Part of the app could not be read, so Preen cannot uninstall it")
     }
 
     @Test func aRunningPartHoldsTheUninstallBack() async throws {
@@ -262,7 +262,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         let row = try #require(m.appRows.first)
         let tick = m.uninstallTick(row)
         #expect(!tick.enabled)
-        #expect(tick.reason?.hasPrefix("Caches: Quit Updater to clean") == true)
+        #expect(tick.reason?.hasPrefix("Caches: Updater is open. Quit it to clean this.") == true)
         m.toggleUninstall(row)
         #expect(m.selected.isEmpty)
         // A reset still takes the parts that can be ticked.
@@ -276,7 +276,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         }
         let row = try #require(m.appRows.first)
         let tick = m.uninstallTick(row)
-        #expect(!tick.enabled && tick.reason?.hasPrefix("A protected kind of app") == true)
+        #expect(!tick.enabled && tick.reason?.hasPrefix("A security app") == true)
         let bundle = try #require(row.bundle)
         m.toggle(bundle)
         #expect(m.selected == [bundle.id])
@@ -324,7 +324,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         let foo = try #require(rows.first { $0.id == "k1" })
         m.toggleUninstall(foo)
         #expect(!m.selected.contains("shared1"))
-        #expect(AppText.remarks(try #require(m.items.first { $0.id == "shared1" })) == ["Shared by 2 apps"])
+        #expect(AppText.remarks(try #require(m.items.first { $0.id == "shared1" })) == ["Used by 2 apps. Kept unless both go"])
     }
 }
 
@@ -406,7 +406,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         await m.clean()
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.canRun && p.apps.count == 1)
-        #expect(p.apps[0].headline == "Uninstall Acme Foo: 3 items, 12.3 KB, to the Trash")
+        #expect(p.apps[0].headline == "Uninstall Acme Foo: 3 items, 12.3 KB")
         // One item of the app is not selected: the name match.
         #expect(p.apps[0].notSelectedCount == 1 && p.apps[0].notSelectedBytes == 4096)
         #expect(p.apps[0].refused.isEmpty)
@@ -454,7 +454,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(!p.canRun)
         let app = try #require(p.apps.first)
-        #expect(app.mode == .staysInstalled && app.headline == "Acme Foo would stay installed")
+        #expect(app.mode == .staysInstalled && app.headline == "Acme Foo cannot be uninstalled")
         #expect(app.bundleRefusal?.text == "Preen cannot move this app by itself. Move it to the Trash in Finder.")
         await confirm(m)   // must not run the parts as an uninstall
         #expect({ if case .confirmPlan = m.state { true } else { false } }())
@@ -479,7 +479,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         #expect(plans[0].contains(bundle) && !plans[1].contains(bundle) && Set(plans[1]) == parts)
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.canRun && p.apps[0].mode == .reset)
-        #expect(p.apps[0].headline == "Reset Acme Foo: 2 items, 8.19 KB, to the Trash")
+        #expect(p.apps[0].headline == "Reset Acme Foo: 2 items, 8.19 KB")
     }
 
     @Test func partsThePlanRefusedAreNamedWithTheirReasons() async throws {
@@ -494,7 +494,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         let app = try #require(p.apps.first)
         #expect(app.mode == .uninstall && app.refused.count == 1)
         #expect(app.refused[0].reason == "shared")
-        #expect(app.refused[0].text == "Other apps share this folder, so it stays unless the bundle of every one of them is in the same run.")
+        #expect(app.refused[0].text == "Other apps use this folder. It stays unless you uninstall all of them now.")
         #expect(app.itemCount == 2)
     }
 
@@ -746,8 +746,8 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
 
     @Test func aBundleThatWasSkippedIsNeverUninstalled() async throws {
         for (state, reason, words) in [("skipped", "ignored", "It is on the ignore list, so it was left alone."),
-                                       ("skipped", "gone", "It was already gone, so nothing was moved for it."),
-                                       ("failed", "trash-failed", "trash-failed")] {
+                                       ("skipped", "gone", "It was already gone, so nothing was moved."),
+                                       ("failed", "trash-failed", "It could not go to the Trash, so it is still in place. Preen never deletes an item instead.")] {
             let (_, r) = try await outcome(dry: false, select: { m, row in m.toggleUninstall(row) },
                 accepted: { $0.selected.sorted() },
                 results: { m in [result(idOf(m, part: "caches"), "trashed", dry: false),
@@ -816,9 +816,9 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
         guard case .interrupted = m.state else { Issue.record("not interrupted: \(m.state)"); return }
         let a = try #require(m.interruptedApps.first)
         #expect(a.bundleUnreported && a.unreported == 2)
-        #expect(a.headline == "Acme Foo may not be uninstalled; no result was received for the app. The operations log has what was done")
+        #expect(a.headline == "Acme Foo may not be uninstalled; no result was received for the app. Preen's log has what was done")
         #expect(!a.headline.contains("none of its files were moved"))
-        #expect(a.stays.count == 1 && a.stays[0].text == "No result was received for this item; the operations log has what was done.")
+        #expect(a.stays.count == 1 && a.stays[0].text == "No result came back for this item. Preen's log shows what was done.")
     }
 
     @Test func noFilesMovedIsSaidOnlyWhenEveryItemHasAResultSayingSo() async throws {
@@ -895,7 +895,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         clock.advance(16 * 60)
         await m.confirmPlan()
         #expect(m.state == .review(group: "installed-apps") && m.selected == ticks)
-        #expect(m.planNotice?.hasPrefix("The plan was too old to run") == true)
+        #expect(m.planNotice?.hasPrefix("Nothing was removed. Too much time passed") == true)
         #expect(executeCount(e) == 0)
     }
 
@@ -1085,7 +1085,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         let row = try #require(m.appRows.first)
         let tick = m.uninstallTick(row)
         #expect(tick.enabled)
-        #expect(tick.reason == "Moving it asks for an administrator password; it is asked about on its own")
+        #expect(tick.reason == "Asks for an administrator password")
         m.toggleUninstall(row)
         let bundle = try #require(row.bundle)
         #expect(m.selected.contains(bundle.id) && m.selected.count == 3)
@@ -1132,8 +1132,8 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
     @Test func theWordsAreTheCommandLinesAndTheFailureNamesTheMessage() {
         #expect(AppText.viaFinderConfirm == "macOS should ask for an administrator password. The app should go to your Trash.")
         #expect(ResultText.text(reason: "recycle-failed", detail: "The operation was cancelled.")
-            == "macOS did not move it: The operation was cancelled.")
-        #expect(ResultText.text(reason: "recycle-failed", detail: "") == "macOS did not move it.")
+            == "macOS did not move it to the Trash: The operation was cancelled.")
+        #expect(ResultText.text(reason: "recycle-failed", detail: "") == "macOS did not move it to the Trash, so it is still in place.")
         #expect(ResultText.text(reason: "", detail: "would be moved by macOS, which asks for an administrator password")
             == "would be moved by macOS, which asks for an administrator password")
     }
@@ -1220,10 +1220,10 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.isPermanentRun && !p.dryRun && m.cleanPrompt == nil)
         #expect(p.apps[0].headline == "Uninstall Acme Foo: 3 items, 12.3 KB")
-        #expect(p.apps[0].permanentLines == ["Deleted for good: 3 items, 12.3 KB."])
+        #expect(p.apps[0].permanentLines == ["Deleted permanently: 3 items, 12.3 KB."])
         #expect(p.sheetTitle == "Delete 3 items (12.3 KB) permanently?")
         #expect(p.introLines.first == "This cannot be undone. The Trash keeps no copy.")
-        #expect(p.actionLabel == "Delete 12.3 KB permanently")
+        #expect(p.actionLabel == "Delete 12.3 KB Permanently")
         #expect(!e.requests.contains { $0.type == "execute" })
         // Not armed: nothing runs.
         await m.confirmPlan()
@@ -1243,7 +1243,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.apps[0].bundleGoesToTrash)
         #expect(p.apps[0].bundleAction == "trash")
-        #expect(p.apps[0].permanentLines.contains("The app goes to the Trash, not for good."))
+        #expect(p.apps[0].permanentLines.contains("The app goes to the Trash. It is not deleted permanently."))
         #expect(p.apps[0].permanentLines.contains("Its data goes with it to the Trash: 3 items, 12.3 KB."))
         #expect(!p.apps[0].permanentLines.contains { $0.contains("never deleted") || $0.contains("does not go for good") })
     }
@@ -1277,7 +1277,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         await confirm(m)
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         #expect(r.apps.count == 1 && r.apps[0].done && r.apps[0].deletedPermanently == ids.count)
-        #expect(r.apps[0].headline == "Acme Foo was uninstalled and deleted for good")
+        #expect(r.apps[0].headline == "Acme Foo was uninstalled and deleted permanently")
     }
 
     @Test func aBundleThroughTheFinderSaysSoFromThePlansAction() async throws {
@@ -1291,7 +1291,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
             apps: [PlanAppTotal(key: key, name: "Acme Foo", trashCount: acts.count, trashBytes: 2)])))])
         await m.clean()
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
-        #expect(p.apps[0].permanentLines.first == "The app goes through the Finder, so it goes to the Trash, not for good.")
+        #expect(p.apps[0].permanentLines.first == "The app goes through the Finder, so it goes to the Trash. It is not deleted permanently.")
         #expect(p.permanent?.trashCount == acts.count)
     }
 
@@ -1332,7 +1332,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         guard case .confirmPlan(let p) = m.state else { Issue.record("not confirming: \(m.state)"); return }
         #expect(p.apps[0].mode == .reset && p.apps[0].bundleDeclined)
         let t = try #require(p.apps[0].declinedPermanentText)
-        #expect(t == "You said no to removing the app itself, so it stays installed. This is a reset: the parts listed are deleted for good and cannot be put back.")
+        #expect(t == "You said no to removing the app itself, so it stays installed. This is a reset: the parts listed are deleted permanently and cannot be put back.")
         #expect(!t.contains("go to the Trash"))
         #expect(!e.requests.contains { $0.type == "execute" })
     }

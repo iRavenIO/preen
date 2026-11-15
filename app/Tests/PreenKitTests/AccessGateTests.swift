@@ -118,52 +118,47 @@ struct AccessGateTests {
         return (m, e, clock)
     }
 
-    @Test func answerForAnotherItemIsRefused() async {
+    @Test func aSwitchForAnotherItemChangesNothing() async {
         let (m, _, clock) = await asking()
         clock.advance(1)
-        await m.answerConfirmation(itemID: "n2", yes: true)
+        m.setAsk("not-in-the-question", on: true)
         #expect(m.pendingConfirmations.map(\.itemID) == ["n1", "n2"])
-        #expect(m.confirmed.isEmpty)
+        #expect(m.askOn.isEmpty && m.confirmed.isEmpty)
     }
 
-    @Test func doubleClickOnYesConfirmsOnlyOneItem() async {
+    @Test func theSwitchesAreOneByOneAndNothingTurnsSeveralOn() async {
         let (m, _, clock) = await asking()
         clock.advance(1)
-        // The card for n1 is clicked twice; both clicks carry n1.
-        await m.answerConfirmation(itemID: "n1", yes: true)
-        await m.answerConfirmation(itemID: "n1", yes: true)
-        #expect(m.confirmed == ["n1": true])
-        #expect(m.currentConfirmation?.itemID == "n2")
+        m.setAsk("n1", on: true)
+        m.setAsk("n1", on: true)
+        #expect(m.askOn == ["n1"], "n1 is on once, n2 stays off")
+        m.setAsk("n1", on: false)
+        #expect(m.askOn.isEmpty)
     }
 
-    @Test func yesWaitsHalfASecondForEachNewItem() async {
+    @Test func theYesWaitsHalfASecond() async {
         let (m, e, clock) = await asking()
-        #expect(!m.canAnswerYes)
-        await m.answerConfirmation(itemID: "n1", yes: true)
-        #expect(m.pendingConfirmations.count == 2, "too early")
+        #expect(!m.canConfirmClean)
+        m.setAsk("n1", on: true)
+        await m.confirmClean()
+        #expect(m.pendingConfirmations.count == 2 && e.requests.filter { $0.type == "plan" }.isEmpty, "too early")
         clock.advance(0.4)
-        #expect(!m.canAnswerYes)
+        #expect(!m.canConfirmClean)
         clock.advance(0.1)
-        #expect(m.canAnswerYes)
-        await m.answerConfirmation(itemID: "n1", yes: true)
-        // The next item starts unarmed again, even with the same clock.
-        #expect(m.currentConfirmation?.itemID == "n2")
-        #expect(!m.canAnswerYes)
-        await m.answerConfirmation(itemID: "n2", yes: true)
-        #expect(m.confirmed == ["n1": true])
-        clock.advance(0.5)
+        #expect(m.canConfirmClean)
         e.script("plan", [planReady(accepted: ["a", "n1", "n2"])])
         e.script("execute", [runDone(SummaryBody(deleted: 3, dryRun: true))])
-        await m.answerConfirmation(itemID: "n2", yes: true)
+        m.setAsk("n2", on: true)
+        await m.confirmClean()
         #expect(m.confirmed == ["n1": true, "n2": true])
     }
 
-    @Test func noAndCancelWorkAtOnce() async {
-        let (m, _, _) = await asking()
-        await m.answerConfirmation(itemID: "n1", yes: false)
-        #expect(m.currentConfirmation?.itemID == "n2")
+    @Test func cancelWorksAtOnceAndDropsTheSwitches() async {
+        let (m, e, _) = await asking()
+        m.setAsk("n1", on: true)
         m.cancelConfirmations()
-        #expect(m.pendingConfirmations.isEmpty)
+        #expect(m.pendingConfirmations.isEmpty && m.askOn.isEmpty && m.cleanPrompt == nil)
+        #expect(e.requests.filter { $0.type == "plan" }.isEmpty)
     }
 
     @Test func ignoreIsRefusedWhileAsking() async {

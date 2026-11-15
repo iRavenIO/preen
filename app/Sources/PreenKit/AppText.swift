@@ -13,14 +13,14 @@ public enum AppText {
         case "bundle": "The app"
         case "support": "Support files"
         case "caches": "Caches"
-        case "container": "Sandbox container"
+        case "container": "App data folder"
         case "scripts": "Scripts"
-        case "saved-state": "Saved window state"
+        case "saved-state": "Saved windows"
         case "logs": "Logs"
         case "web-data": "Web data"
         case "preferences": "Preferences"
-        case "launch-agent": "Launch agent"
-        case "system": "System file"
+        case "launch-agent": "Background item"
+        case "system": "File for all users"
         case "": "Item"
         default: part
         }
@@ -29,23 +29,48 @@ public enum AppText {
     /// How a part was tied to its app, in plain words.
     public static func match(_ match: String) -> String {
         switch match {
-        case "bundle": "the app itself"
-        case "id": "named with the app's id"
-        case "container": "its sandbox container names the app"
-        case "name": "named like the app (a weaker match)"
-        case "": ""
-        default: match
+        case "name": "Found by name only. Check it is this app's."
+        default: ""
         }
     }
 
-    /// Why a part is not ticked with its app.
+    /// Why a part is not selected with its app.
     public static func holds(_ holds: String) -> String {
         switch holds {
         case "": ""
-        case "documents": "holds documents, so it is ticked on its own"
-        case "large": "very large, so it is ticked on its own"
-        default: "holds \"\(holds)\" of another module, so it is ticked on its own"
+        case "documents": "may hold your documents. Select it yourself"
+        case "large": "very large. Select it yourself"
+        default: "belongs to \"\(holds)\" of another module. Select it yourself"
         }
+    }
+
+    /// The name of a leftover: its app's name, else the last part of its ID written
+    /// as a name ("com.gone.virtualbox" is "Virtualbox"). The full ID is for a tooltip.
+    public static func leftoverName(_ item: ItemBody) -> String {
+        let raw = item.appName.isEmpty ? item.displayName : item.appName
+        let parts = raw.split(separator: ".")
+        let looksLikeID = parts.count >= 3 && !raw.contains(" ")
+        guard looksLikeID, let last = parts.last else { return visible(raw) }
+        return visible(String(last).prefix(1).uppercased() + last.dropFirst())
+    }
+
+    /// The raw id or name a leftover is named from.
+    private static func leftoverRaw(_ item: ItemBody) -> String { item.appName.isEmpty ? item.displayName : item.appName }
+
+    /// The names of a list of leftovers. Two leftovers of different ids that would
+    /// get the same name ("Helper") are told apart by the last two parts of the id
+    /// ("one.helper", "two.helper"). Leftovers of one id keep one name.
+    public static func leftoverNames(_ items: [ItemBody]) -> [String: String] {
+        var idsOfName: [String: Set<String>] = [:]
+        for it in items { idsOfName[leftoverName(it), default: []].insert(leftoverRaw(it)) }
+        var out: [String: String] = [:]
+        for it in items {
+            let name = leftoverName(it)
+            guard (idsOfName[name]?.count ?? 0) > 1 else { out[it.id] = name; continue }
+            let parts = leftoverRaw(it).split(separator: ".")
+            out[it.id] = parts.count >= 2 ? visible(parts.suffix(2).joined(separator: ".")) : name
+        }
+        return out
     }
 
     // MARK: System files
@@ -53,7 +78,7 @@ public enum AppText {
     /// The sentence for the plan's reason `needs-admin` on a file of an app
     /// under /Library. The command line says the same words.
     public static let systemFileSentence =
-        "This file is for all users of the Mac. It needs an administrator, so Preen only lists it. Preen's command line removes it, once its app is gone."
+        "This file is for all users of the Mac. It needs an administrator, so Preen only lists it."
 
     /// True for a file of an app under /Library. It has no tick: this program
     /// lists it and never removes it.
@@ -91,9 +116,9 @@ public enum AppText {
     public static func systemNote(_ item: ItemBody) -> (text: String, commands: [String]) {
         let cmds = systemCommands(item)
         if cmds.isEmpty {
-            return ("Needs an administrator. It goes after the app is uninstalled. Then Preen's command line removes it.", [])
+            return ("Needs an administrator. Preen lists it but does not remove it.", [])
         }
-        return ("Needs an administrator. Preen's command line removes it:", cmds)
+        return ("Needs an administrator. Run this in Terminal:", cmds)
     }
 
     // MARK: Reasons
@@ -111,7 +136,7 @@ public enum AppText {
     public static func reason(_ reason: String, isBundle: Bool) -> String? {
         switch reason {
         case "shared":
-            return "Other apps share this folder, so it stays unless the bundle of every one of them is in the same run."
+            return "Other apps use this folder. It stays unless you uninstall all of them now."
         case "app-incomplete":
             return "Part of this app's data was not moved, so the app itself was left in place and still starts. Fix the cause and clean again."
         case "app-installed":
@@ -123,7 +148,7 @@ public enum AppText {
         if !isBundle {
             switch reason {
             case "needs-admin": return systemFileSentence
-            case "other-device": return "This folder is on another volume than the one it was found on, so Preen leaves it alone."
+            case "other-device": return "This folder is on another disk than the one it was found on, so Preen leaves it alone."
             case "changed": return "This folder changed after the scan, so Preen left it alone. Scan again."
             case "protected": return "This folder is protected, so Preen never touches it."
             default: return nil
@@ -132,10 +157,10 @@ public enum AppText {
         switch reason {
         case "needs-admin": return "Preen cannot move this app by itself. Move it to the Trash in Finder."
         case "system-extension": return "This app holds a system extension. Remove it in Finder, so that macOS removes the extension too."
-        case "no-id": return "This app has no bundle id, so its data cannot be told from other data. Move it to the Trash in Finder."
+        case "no-id": return "This app has no app ID, so its data cannot be told from other data. Move it to the Trash in Finder."
         case "apple": return "This is an Apple app. Preen never moves it."
         case "protected": return "Preen never moves this app. It is listed so that nothing found is hidden."
-        case "other-device": return "This app is on another volume than its folder. Move it to the Trash in Finder."
+        case "other-device": return "This app is on another disk than its folder. Move it to the Trash in Finder."
         case "bundle-unknown": return "Preen could not look inside this app. Scan again, or move it to the Trash in Finder."
         case "changed": return "This app is not the one the scan saw. Scan again."
         default: return nil
@@ -144,7 +169,7 @@ public enum AppText {
 
     /// What a bundle that only the Finder can move says about itself: the
     /// command line says the same words.
-    public static let viaFinderNote = "Moving it asks for an administrator password; it is asked about on its own"
+    public static let viaFinderNote = "Asks for an administrator password"
 
     /// The question's second part for such a bundle, in the same words as the
     /// command line.
@@ -162,20 +187,20 @@ public enum AppText {
             if !item.blockedBy.isEmpty { out.append(item.blockedBy.prefix(1).uppercased() + item.blockedBy.dropFirst()) }
             return out
         }
-        if item.risk == "never-auto" { out.append("Asked about one at a time") }
+        if item.risk == "never-auto" { out.append(RiskText.asksFirst) }
         if item.viaFinder { out.append(viaFinderNote) }
         if item.partial { out.append("Part of it could not be read") }
         let h = holds(item.holds)
         if !h.isEmpty { out.append(h.prefix(1).uppercased() + h.dropFirst()) }
         if item.appKey.isEmpty, item.appKeys.count > 1 {
-            out.append("Shared by \(item.appKeys.count) apps")
+            out.append("Used by \(item.appKeys.count) apps. Kept unless both go")
         }
         switch item.blocked {
         case "": break
         case "owner-running":
-            out.append(item.blockedBy.isEmpty ? "Quit its app to clean" : "Quit \(item.blockedBy) to clean")
+            out.append(item.blockedBy.isEmpty ? "Its app is open. Quit it to clean this." : "\(item.blockedBy) is open. Quit it to clean this.")
         case "owner-unknown":
-            out.append("Cannot tell whether its app is running")
+            out.append("Preen cannot tell whether its app is open")
         default:
             out.append(reason(item.blocked, isBundle: item.part == "bundle") ?? "Blocked: \(item.blocked)")
         }
@@ -185,15 +210,15 @@ public enum AppText {
     /// Why an app cannot be ticked for uninstall, from its bundle item alone.
     /// Nil when the engine marks the bundle as ticked with its app.
     public static func uninstallBlocked(bundle: ItemBody?) -> String? {
-        guard let b = bundle else { return "Preen found no app to move, only its data" }
+        guard let b = bundle else { return "Preen found no app to uninstall, only its data" }
         if (b.appDefault || b.viaFinder) && b.blocked.isEmpty && !b.partial { return nil }
         switch b.blocked {
-        case "owner-running": return b.blockedBy.isEmpty ? "Quit its app to clean" : "Quit \(b.blockedBy) to clean"
-        case "owner-unknown": return "Cannot tell whether its app is running"
+        case "owner-running": return b.blockedBy.isEmpty ? "Its app is open. Quit it to uninstall." : "\(b.blockedBy) is open. Quit it to uninstall."
+        case "owner-unknown": return "Preen cannot tell whether its app is open"
         case "":
-            if b.partial { return "Part of the app could not be read, so it cannot be uninstalled" }
+            if b.partial { return "Part of the app could not be read, so Preen cannot uninstall it" }
             if b.risk == "never-auto" {
-                return "A protected kind of app: it needs its own yes, ticked in its parts below"
+                return "A security app. Preen asks first, so select it in its parts below."
             }
             return "Cannot be uninstalled right now"
         default:
