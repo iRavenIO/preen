@@ -103,13 +103,12 @@ func TestStartupListJSON(t *testing.T) {
 	golden(t, "startup.json", startupNorm(startupRunsRE.ReplaceAllString(timeRE.ReplaceAllString(r.stdout, "TIME"), "X"), home, sim))
 }
 
-// Point 3: the help says the command is new, that it works while the module is
-// hidden, and that a change is a dry run unless --apply.
+// Point 3: the help says the command is new and that a change is a dry run unless --apply.
 func TestStartupHelpSaysNewAndDryRun(t *testing.T) {
 	startupWorld(t)
 	for _, args := range [][]string{{"startup", "--help"}, {"startup", "disable", "--help"}, {"startup", "enable", "--help"}, {"startup", "remove", "--help"}} {
 		r := runCmd(t, opts{}, args...)
-		for _, s := range []string{"New command", "not shown in the window yet", "--apply"} {
+		for _, s := range []string{"New command", "--apply"} {
 			if r.code != exitOK || !strings.Contains(r.stdout, s) {
 				t.Errorf("%v help lacks %q: code %d", args, s, r.code)
 			}

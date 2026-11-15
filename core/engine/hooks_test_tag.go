@@ -22,7 +22,6 @@ var (
 	hookNotReady bool                  // a module that is not ready may be scanned
 	hookAppKnown func(id string) (bool, error)
 	hookExe      *string // the executable declared as running the engine
-	hookStartup  bool    // the startup module is announced to the app
 )
 
 // SetAllowNotReadyForTest lets Engine.Scan accept a module that is described
@@ -253,26 +252,4 @@ func hookSeams(s *seams) {
 	if s.execOwners == nil {
 		s.execOwners = func(o []string) (bool, string, error) { return hookCheck().Running(o) }
 	}
-}
-
-// SetStartupVisibleForTest makes the engine announce the startup module to the
-// app, which a release build never does. It exists only in test builds. The
-// returned function puts the previous setting back.
-func SetStartupVisibleForTest(visible bool) (restore func()) {
-	hookMu.Lock()
-	prev := hookStartup
-	hookStartup = visible
-	hookMu.Unlock()
-	return func() {
-		hookMu.Lock()
-		hookStartup = prev
-		hookMu.Unlock()
-	}
-}
-
-// startupVisible says whether the startup module is announced.
-func startupVisible() bool {
-	hookMu.Lock()
-	defer hookMu.Unlock()
-	return hookStartup
 }

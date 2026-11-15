@@ -174,6 +174,16 @@ public actor EngineClient {
         return try open(.free)
     }
 
+    public func startup() throws -> EngineCall {
+        try requireHello()
+        return try open(.startup)
+    }
+
+    public func startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool) throws -> EngineCall {
+        try requireHello()
+        return try open(.startupChange(snapshot: snapshot, row: row, action: action, dryRun: dryRun))
+    }
+
     /// Asks the engine to cancel a running scan or run. The target's own
     /// stream ends with its normal terminal event.
     public func cancel(_ requestID: String) throws {

@@ -176,7 +176,7 @@ private func fill(_ line: String) -> String {
     guard case .hello(let h) = try EngineEvent.decode(line: Data(try #require(text.split(separator: "\n").first).utf8)) else {
         Issue.record("the first line is not hello"); return
     }
-    #expect(h.capabilities == ["memory"])
+    #expect(h.capabilities.contains("memory"))
 }
 
 @Test func theMemoryRecordingsDecodeWithTheirFields() throws {
@@ -195,7 +195,7 @@ private func fill(_ line: String) -> String {
         }
     }
     for ev in events {
-        if case .hello(let h) = ev { #expect(h.capabilities == ["memory"]) }
+        if case .hello(let h) = ev { #expect(h.capabilities.contains("memory")) }
     }
     let snapshots = events.compactMap { if case .memory(let m) = $0 { m } else { nil } }
     #expect(snapshots.count == 5)
@@ -226,4 +226,89 @@ private func fill(_ line: String) -> String {
     let errors = events.compactMap { if case .error(let e) = $0 { e } else { nil } }
     #expect(Set(errors.map(\.code)) == ["unknown-snapshot", "unknown-row", "bad-request"])
     for ev in events { if case .memory = ev { #expect(ev.isTerminal) }; if case .quitDone = ev { #expect(ev.isTerminal) } }
+}
+
+@Test func theStartupRecordingsDecodeWithTheirFields() throws {
+    let root = try #require(repoRoot(), "repo root not found")
+    let dir = root.appendingPathComponent("core/serve/testdata/startup")
+    let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        .filter { $0.hasSuffix(".out.jsonl") }.sorted()
+    #expect(files.count == 9)
+    func read(_ f: String) throws -> [EngineEvent] {
+        let text = try String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)
+        let t = text.replacingOccurrences(of: "\"$SNAP\"", with: "\"snap1\"")
+            .replacingOccurrences(of: "\"$DATE\"", with: "\"2026-11-15T10:00:00Z\"")
+            .replacingOccurrences(of: "$HOME", with: "/Users/test")
+            .replacingOccurrences(of: "$SYS", with: "")
+            .replacingOccurrences(of: "$UID", with: "501")
+        return try t.split(separator: "\n").filter { !$0.isEmpty }.map {
+            let ev = try EngineEvent.decode(line: Data($0.utf8))
+            if case .unknown(let t, _) = ev { Issue.record("\(f): unknown type \(t)") }
+            return ev
+        }
+    }
+    var all: [EngineEvent] = []
+    for f in files where f != "nohello.out.jsonl" { all += try read(f) }
+
+    // The hello of a recording offers startup.
+    for ev in all { if case .hello(let h) = ev { #expect(h.capabilities.contains("startup")) } }
+
+    let lists = all.compactMap { if case .startup(let s) = $0 { s } else { nil } }
+    #expect(lists.count >= 12)
+    let list = try #require(try read("list.out.jsonl").compactMap { if case .startup(let s) = $0 { s } else { nil } }.first)
+    #expect(list.snapshot == "snap1" && list.taken == "2026-11-15T10:00:00Z" && list.rows.map(\.id) == ["r1", "r2", "r3", "r4", "r5"])
+    let r1 = list.rows[0], r2 = list.rows[1], r3 = list.rows[2], r5 = list.rows[4]
+    #expect(r1.label == "com.apple.thing" && r1.whyNot == "apple" && r1.locks == ["apple"] && r1.change == "you")
+    #expect(r2.label == "com.example.alpha" && r2.enabled == "on" && r2.running == "yes" && r2.pid == 812)
+    #expect(r2.program == "/usr/local/bin/tool" && r2.programState == "present" && r2.starts == ["at load"])
+    #expect(r2.kind == "agent" && r2.scope == "user" && r2.whyNot == "" && !r2.broken)
+    #expect(r3.enabled == "off" && r3.loaded == "no" && r3.running == "no")
+    #expect(r5.kind == "daemon" && r5.scope == "system" && r5.change == "administrator")
+    #expect(list.notes.appleJobsKnown && list.notes.appleJobs == 0 && list.notes.staleOverridesKnown)
+    #expect(list.notes.openAtLogin.contains("System Settings"))
+    #expect(StartupText.notes(list.notes).count == 3)
+    // What the window offers follows from the engine's own fields.
+    #expect(StartupText.control(r1) == .locked("apple"))
+    #expect(StartupText.control(r2) == .person(toggle: .disable, remove: true))
+    #expect(StartupText.control(r3) == .person(toggle: .enable, remove: true))
+    #expect(StartupText.control(r5) == .administrator(command: "sudo preen root disable-daemon com.example.daemon", action: .disable))
+
+    let dones = all.compactMap { if case .startupDone(let d) = $0 { d } else { nil } }
+    #expect(Set(dones.map(\.state)) == ["done", "refused"])
+    let off = try #require(dones.first { $0.action == "disable" && $0.state == "done" && !$0.dryRun })
+    #expect(off.enabled == "off" && off.loaded == "no" && off.runs.count == 2 && off.runs.allSatisfy { $0.exit == 0 })
+    #expect(off.label == "com.example.alpha" && off.program == "/usr/local/bin/tool")
+    let dry = dones.filter { $0.dryRun && $0.reason.isEmpty }
+    #expect(dry.count == 3 && dry.allSatisfy { $0.state == "done" && $0.would.count == 3 && $0.runs.isEmpty })
+    let removed = try #require(dones.first { $0.action == "remove" && !$0.dryRun })
+    #expect(removed.trashedTo == "/Users/test/.Trash/com.example.gamma.plist" && removed.detail.contains("Trash"))
+    let refused = dones.filter { $0.state == "refused" }
+    #expect(Set(refused.map(\.reason)) == ["apple", "not-offered", "changed"])
+    #expect(refused.allSatisfy { $0.enabled == "" && $0.runs.isEmpty })
+    #expect(refused.filter(StartupText.isOutOfDate).count == 2)
+    for r in refused { #expect(StartupText.reason(r.reason) != r.reason) }
+    #expect(StartupText.outcome(off, name: "Alpha") == "Alpha is switched off.")
+
+    let errors = try read("errors.out.jsonl").compactMap { if case .error(let e) = $0 { e } else { nil } }
+    #expect(errors.map(\.code) == ["unknown-snapshot", "unknown-row", "bad-request", "bad-request", "bad-request",
+                                    "bad-request", "bad-request", "bad-request"])
+    for ev in all { if case .startup = ev { #expect(ev.isTerminal) }; if case .startupDone = ev { #expect(ev.isTerminal) } }
+
+    // Before hello, the engine answers both requests with an error.
+    let early = try String(contentsOf: dir.appendingPathComponent("nohello.out.jsonl"), encoding: .utf8)
+    let earlyEvents = try early.split(separator: "\n").map { try EngineEvent.decode(line: Data($0.utf8)) }
+    #expect(earlyEvents.count == 2)
+    for ev in earlyEvents { if case .error(let e) = ev { #expect(e.code == "hello-required") } else { Issue.record("not an error") } }
+}
+
+@Test func everyReasonTheWindowWordsIsAReasonOfTheEngine() throws {
+    let root = try #require(repoRoot(), "repo root not found")
+    let text = try String(contentsOf: root.appendingPathComponent("core/serve/testdata/startup-reasons.txt"), encoding: .utf8)
+    let known = Set(text.split(separator: "\n").map(String.init))
+    #expect(!known.isEmpty)
+    for code in StartupText.lockCodes + StartupText.answerCodes {
+        #expect(known.contains(code), "\(code) is not in startup-reasons.txt")
+        #expect(StartupText.reason(code) != code, "\(code) has no words in the window")
+    }
+    for code in StartupText.lockCodes { #expect(StartupText.lock(code) != code) }
 }

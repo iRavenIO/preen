@@ -201,14 +201,3 @@ func TestStartupChangeLockAndSecondActionAreRefusals(t *testing.T) {
 		t.Errorf("forms = %v", got)
 	}
 }
-
-func TestStartupVisibleOnlyWhenATestSaysSo(t *testing.T) {
-	e := &Engine{}
-	if e.StartupVisible() {
-		t.Error("visible by default in a test build")
-	}
-	defer SetStartupVisibleForTest(true)()
-	if !e.StartupVisible() {
-		t.Error("not visible after the test said so")
-	}
-}

@@ -44,8 +44,6 @@ type Engine interface {
 	MemoryFree(ctx context.Context) (memory.FreeResult, error)
 	StartupSnapshot(ctx context.Context) (*startup.Snapshot, error)
 	StartupChange(ctx context.Context, snapshotID, row, action string, dryRun bool) (startup.Result, error)
-	// StartupVisible says whether hello announces the startup requests.
-	StartupVisible() bool
 }
 
 // stagedEngine is an Engine that can tell when a module reaches a stage of its
@@ -290,10 +288,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory"}
-	if s.eng.StartupVisible() {
-		caps = append(caps, "startup")
-	}
+	caps := []string{"memory", "startup"}
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 

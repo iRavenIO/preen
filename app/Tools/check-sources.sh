@@ -19,7 +19,7 @@ other=$(find "$src" -type f ! -name '*.swift' ! -name '.DS_Store' | sort)
 
 # Calls that change files, run programs, or reach code by name. The C module
 # may not be named outright (`Darwin.remove`).
-banned='(^|[^[:alnum:]_])(removeItem|trashItem|moveItem|replaceItem|copyItem|linkItem|createFile|createDirectory|createSymbolicLink|setAttributes|changeFileAttributes|setResourceValue|setUbiquitous|evictUbiquitous|write\(to:|write\(toFile:|FileHandle\(forWriting|FileHandle\(forUpdating|fopen|freopen|fdopen|creat\(|truncate\(|ftruncate|mkdir|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|unlink|rmdir|rename|exchangedata|removefile|copyfile|clonefile|symlink|chmod|chown|chflags|setxattr|removexattr|utimes|futimes|openat|NSFileCoordinator|NSFileVersion|duplicate\(|openApplication|recycle|NSTask|NSUserUnixTask|NSUserAppleScriptTask|NSUserScriptTask|posix_spawn|popen|execl|execv|execve|fork\(|vfork|NSAppleScript|OSAScript|NSAppleEventDescriptor|AESend|LSOpen|dlopen|dlsym|NSClassFromString|NSSelectorFromString|Selector\(\(|sel_registerName|sel_getUid|objc_|\.load\(\)|@_silgen_name|@_cdecl|/bin/|/usr/bin/|/usr/sbin/|Darwin\.|Glibc\.)|(^|[^.[:alnum:]_])system\('
+banned='(^|[^[:alnum:]_])(removeItem|trashItem|moveItem|replaceItem|copyItem|linkItem|createFile|createDirectory|createSymbolicLink|setAttributes|changeFileAttributes|setResourceValue|setUbiquitous|evictUbiquitous|write\(to:|write\(toFile:|FileHandle\(forWriting|FileHandle\(forUpdating|fopen|freopen|fdopen|creat\(|truncate\(|ftruncate|mkdir|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|unlink|rmdir|rename|exchangedata|removefile|copyfile|clonefile|symlink|chmod|chown|chflags|setxattr|removexattr|utimes|futimes|openat|NSFileCoordinator|NSFileVersion|duplicate\(|openApplication|recycle|NSTask|NSUserUnixTask|NSUserAppleScriptTask|NSUserScriptTask|posix_spawn|popen|execl|execv|execve|fork\(|vfork|NSAppleScript|OSAScript|NSAppleEventDescriptor|AESend|LSOpen|dlopen|dlsym|NSClassFromString|NSSelectorFromString|Selector\(\(|@_exported|SMJobBless|SMJobSubmit|SMJobRemove|SMLoginItemSetEnabled|SMCopyAllJobDictionaries|sel_registerName|sel_getUid|objc_|\.load\(\)|@_silgen_name|@_cdecl|/bin/|/usr/bin/|/usr/sbin/|Darwin\.|Glibc\.)|(^|[^.[:alnum:]_])system\('
 
 # C calls that share a name with common Swift methods. Written without a dot
 # they are the C call, unless the file declares its own method of that name,
@@ -81,6 +81,33 @@ $procs" ;;
 	esac
 	[ -z "$bad" ] || say "NSWorkspace used for something other than the two known calls in $f:
 $bad"
+
+	# Service management: only the one call that opens the Login Items page of
+	# System Settings, alone on its line, once, in one named file. It never
+	# registers or removes anything. The framework is imported nowhere else.
+	sm=$(printf '%s\n' "$lines" | grep -n 'SMAppService' || true)
+	case "$f" in
+	*/PreenUI/LoginItemsSettings.swift)
+		bad=$(printf '%s\n' "$sm" | grep -vE '^[0-9]+:[[:space:]]*SMAppService\.openSystemSettingsLoginItems\(\)[[:space:]]*$' | grep -v '^$' || true)
+		n=$(printf '%s\n' "$sm" | grep -cE '^[0-9]+:[[:space:]]*SMAppService\.openSystemSettingsLoginItems\(\)[[:space:]]*$' || true)
+		[ -z "$bad" ] || say "SMAppService used for something other than the one known call in $f:
+$bad"
+		[ "$n" -le 1 ] || say "the Login Items call appears $n times in $f, expected once"
+		smcount=$(printf '%s' "$joined" | grep -o 'SMAppService' | wc -l | tr -d ' ')
+		[ "$smcount" -le 1 ] || say "SMAppService appears $smcount times in $f, expected once"
+		# The framework is named once, by the plain import and nothing else.
+		sman=$(printf '%s\n' "$lines" | grep -n 'ServiceManagement' | grep -vE '^[0-9]+:import ServiceManagement$' || true)
+		[ -z "$sman" ] || say "ServiceManagement named in a way other than the plain import in $f:
+$sman"
+		smn=$(printf '%s' "$joined" | grep -o 'ServiceManagement' | wc -l | tr -d ' ')
+		[ "$smn" -le 1 ] || say "ServiceManagement appears $smn times in $f, expected once" ;;
+	*)
+		[ -z "$sm" ] || say "SMAppService used outside LoginItemsSettings.swift in $f:
+$sm"
+		if printf '%s' "$joined" | grep -q 'ServiceManagement'; then
+			say "ServiceManagement named outside LoginItemsSettings.swift in $f"
+		fi ;;
+	esac
 done < <(find "$src" -type f -name '*.swift' -print0 | sort -z)
 
 [ "$count" -gt 0 ] || say "no Swift files under $src"
@@ -88,6 +115,11 @@ done < <(find "$src" -type f -name '*.swift' -print0 | sort -z)
 if [ -f "$src/PreenUI/FirstLaunchView.swift" ]; then
 	grep -qE 'settingsURL[[:space:]]*=[[:space:]]*"x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_AllFiles"' "$src/PreenUI/FirstLaunchView.swift" ||
 		say "settingsURL in FirstLaunchView.swift is not the Full Disk Access page"
+fi
+
+if [ -f "$src/PreenUI/LoginItemsSettings.swift" ]; then
+	n=$(grep -cE '^[[:space:]]*SMAppService\.openSystemSettingsLoginItems\(\)[[:space:]]*$' "$src/PreenUI/LoginItemsSettings.swift" || true)
+	[ "$n" -eq 1 ] || say "LoginItemsSettings.swift does not hold the Login Items call exactly once"
 fi
 
 [ "$fail" -eq 0 ] || exit 1

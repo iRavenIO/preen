@@ -38,10 +38,8 @@ type fakeEngine struct {
 	memFree func(ctx context.Context) (memory.FreeResult, error)
 
 	// The startup calls; a nil one answers that the engine has no startup.
-	// startVisible is what hello is told about the module.
-	startSnap    func(ctx context.Context) (*startup.Snapshot, error)
-	startChange  func(ctx context.Context, snapshot, row, action string, dry bool) (startup.Result, error)
-	startVisible bool
+	startSnap   func(ctx context.Context) (*startup.Snapshot, error)
+	startChange func(ctx context.Context, snapshot, row, action string, dry bool) (startup.Result, error)
 
 	// freeBefore and freeAfter are what a real run reports as measured.
 	freeBefore, freeAfter *int64
@@ -110,8 +108,6 @@ func (f *fakeEngine) StartupChange(ctx context.Context, snapshot, row, action st
 	}
 	return f.startChange(ctx, snapshot, row, action, dry)
 }
-
-func (f *fakeEngine) StartupVisible() bool { return f.startVisible }
 
 // Catalogue is the built-in one, loaded with stub path checks so that no test
 // depends on a home folder.

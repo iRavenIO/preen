@@ -727,6 +727,236 @@ public struct FreeDoneEvent: Codable, Sendable, Equatable {
     }
 }
 
+// MARK: Startup
+
+/// One row of a startup snapshot (core/serve/startup.go). `id` is the engine's
+/// name for the row inside one snapshot; a change names it with the snapshot.
+/// The engine never sends a job's arguments or environment, so there is no
+/// field for them here.
+public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    /// agent, daemon, app-service or login-helper.
+    public var kind: String
+    /// user, all-users or system.
+    public var scope: String
+    public var label: String
+    public var plist: String
+    public var state: String
+    public var detail: String
+    public var app: String
+    public var appName: String
+    public var apps: [String]
+    public var match: String
+    public var goneApp: String
+    public var program: String
+    public var script: String
+    public var programHidden: Bool
+    /// present, missing or unknown.
+    public var programState: String
+    public var starts: [String]
+    /// on, off or unknown.
+    public var enabled: String
+    public var loaded: String
+    public var loadedFrom: String
+    /// yes, no or unknown.
+    public var running: String
+    public var pid: Int
+    public var broken: Bool
+    public var brokenWhy: String
+    /// you, administrator, system-settings, with-app or nobody.
+    public var change: String
+    /// The first lock that holds. Empty when the row is not locked.
+    public var whyNot: String
+    public var locks: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, scope, label, plist, state, detail, app, appName = "app_name", apps, match
+        case goneApp = "gone_app", program, script, programHidden = "program_hidden", programState = "program_state"
+        case starts, enabled, loaded, loadedFrom = "loaded_from", running, pid, broken
+        case brokenWhy = "broken_why", change, whyNot = "why_not", locks
+    }
+
+    public init(id: String, kind: String = "agent", scope: String = "user", label: String = "", plist: String = "",
+                state: String = "ok", detail: String = "", app: String = "", appName: String = "", apps: [String] = [],
+                match: String = "", goneApp: String = "", program: String = "", script: String = "",
+                programHidden: Bool = false, programState: String = "present", starts: [String] = [],
+                enabled: String = "on", loaded: String = "yes", loadedFrom: String = "", running: String = "no",
+                pid: Int = 0, broken: Bool = false, brokenWhy: String = "", change: String = "you",
+                whyNot: String = "", locks: [String] = []) {
+        self.id = id; self.kind = kind; self.scope = scope; self.label = label; self.plist = plist
+        self.state = state; self.detail = detail; self.app = app; self.appName = appName; self.apps = apps
+        self.match = match; self.goneApp = goneApp; self.program = program; self.script = script
+        self.programHidden = programHidden; self.programState = programState; self.starts = starts
+        self.enabled = enabled; self.loaded = loaded; self.loadedFrom = loadedFrom; self.running = running
+        self.pid = pid; self.broken = broken; self.brokenWhy = brokenWhy; self.change = change
+        self.whyNot = whyNot; self.locks = locks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.value(.id, "")
+        kind = try c.value(.kind, "")
+        scope = try c.value(.scope, "")
+        label = try c.value(.label, "")
+        plist = try c.value(.plist, "")
+        state = try c.value(.state, "")
+        detail = try c.value(.detail, "")
+        app = try c.value(.app, "")
+        appName = try c.value(.appName, "")
+        apps = try c.value(.apps, [])
+        match = try c.value(.match, "")
+        goneApp = try c.value(.goneApp, "")
+        program = try c.value(.program, "")
+        script = try c.value(.script, "")
+        programHidden = try c.value(.programHidden, false)
+        programState = try c.value(.programState, "")
+        starts = try c.value(.starts, [])
+        enabled = try c.value(.enabled, "")
+        loaded = try c.value(.loaded, "")
+        loadedFrom = try c.value(.loadedFrom, "")
+        running = try c.value(.running, "")
+        pid = try c.value(.pid, 0)
+        broken = try c.value(.broken, false)
+        brokenWhy = try c.value(.brokenWhy, "")
+        change = try c.value(.change, "")
+        whyNot = try c.value(.whyNot, "")
+        locks = try c.value(.locks, [])
+    }
+}
+
+/// The lines of the list that are not rows.
+public struct StartupNotes: Codable, Sendable, Equatable {
+    public var appleJobs: Int
+    public var appleJobsKnown: Bool
+    public var staleOverrides: Int
+    public var staleOverridesKnown: Bool
+    /// The engine's sentence about Open at Login entries, which it cannot list.
+    public var openAtLogin: String
+    public var indexIncomplete: [String]
+    public var loginRecordsUnread: Int
+    public var lines: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case appleJobs = "apple_jobs", appleJobsKnown = "apple_jobs_known", staleOverrides = "stale_overrides"
+        case staleOverridesKnown = "stale_overrides_known", openAtLogin = "open_at_login"
+        case indexIncomplete = "index_incomplete", loginRecordsUnread = "login_records_unread", lines
+    }
+    public init(appleJobs: Int = 0, appleJobsKnown: Bool = false, staleOverrides: Int = 0, staleOverridesKnown: Bool = false,
+                openAtLogin: String = "", indexIncomplete: [String] = [], loginRecordsUnread: Int = 0, lines: [String] = []) {
+        self.appleJobs = appleJobs; self.appleJobsKnown = appleJobsKnown; self.staleOverrides = staleOverrides
+        self.staleOverridesKnown = staleOverridesKnown; self.openAtLogin = openAtLogin
+        self.indexIncomplete = indexIncomplete; self.loginRecordsUnread = loginRecordsUnread; self.lines = lines
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        appleJobs = try c.value(.appleJobs, 0)
+        appleJobsKnown = try c.value(.appleJobsKnown, false)
+        staleOverrides = try c.value(.staleOverrides, 0)
+        staleOverridesKnown = try c.value(.staleOverridesKnown, false)
+        openAtLogin = try c.value(.openAtLogin, "")
+        indexIncomplete = try c.value(.indexIncomplete, [])
+        loginRecordsUnread = try c.value(.loginRecordsUnread, 0)
+        lines = try c.value(.lines, [])
+    }
+}
+
+/// The answer to a startup request.
+public struct StartupEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    /// The name of the snapshot; a change names it.
+    public var snapshot: String
+    /// RFC 3339 text.
+    public var taken: String
+    public var rows: [StartupRowBody]
+    public var notes: StartupNotes
+
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", snapshot, taken, rows, notes }
+    public init(requestID: String, snapshot: String = "", taken: String = "", rows: [StartupRowBody] = [],
+                notes: StartupNotes = StartupNotes()) {
+        self.requestID = requestID; self.snapshot = snapshot; self.taken = taken; self.rows = rows; self.notes = notes
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        snapshot = try c.value(.snapshot, "")
+        taken = try c.value(.taken, "")
+        rows = try c.value(.rows, [])
+        notes = try c.value(.notes, StartupNotes())
+    }
+}
+
+/// One form of launchctl that a change ran, with its exit status.
+public struct StartupRun: Codable, Sendable, Equatable {
+    public var form: String
+    public var exit: Int
+    public init(form: String = "", exit: Int = 0) { self.form = form; self.exit = exit }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        form = try c.value(.form, "")
+        exit = try c.value(.exit, 0)
+    }
+    enum CodingKeys: String, CodingKey { case form, exit }
+}
+
+/// The end of a startup change. `state` is done, failed or refused; `reason`
+/// says why for the last two. `enabled` and `loaded` are the row's state read
+/// again after the change.
+public struct StartupDoneEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var action: String
+    public var state: String
+    public var reason: String
+    public var detail: String
+    public var dryRun: Bool
+    public var label: String
+    public var kind: String
+    public var scope: String
+    public var app: String
+    public var appName: String
+    public var program: String
+    public var script: String
+    public var would: [String]
+    public var runs: [StartupRun]
+    public var enabled: String
+    public var loaded: String
+    public var trashedTo: String
+
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", action, state, reason, detail, dryRun = "dry_run", label, kind, scope, app
+        case appName = "app_name", program, script, would, runs, enabled, loaded, trashedTo = "trashed_to"
+    }
+    public init(requestID: String, action: String = "", state: String = "", reason: String = "", detail: String = "",
+                dryRun: Bool = false, label: String = "", kind: String = "", scope: String = "", app: String = "",
+                appName: String = "", program: String = "", script: String = "", would: [String] = [],
+                runs: [StartupRun] = [], enabled: String = "", loaded: String = "", trashedTo: String = "") {
+        self.requestID = requestID; self.action = action; self.state = state; self.reason = reason
+        self.detail = detail; self.dryRun = dryRun; self.label = label; self.kind = kind; self.scope = scope
+        self.app = app; self.appName = appName; self.program = program; self.script = script; self.would = would
+        self.runs = runs; self.enabled = enabled; self.loaded = loaded; self.trashedTo = trashedTo
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        action = try c.value(.action, "")
+        state = try c.value(.state, "")
+        reason = try c.value(.reason, "")
+        detail = try c.value(.detail, "")
+        dryRun = try c.value(.dryRun, false)
+        label = try c.value(.label, "")
+        kind = try c.value(.kind, "")
+        scope = try c.value(.scope, "")
+        app = try c.value(.app, "")
+        appName = try c.value(.appName, "")
+        program = try c.value(.program, "")
+        script = try c.value(.script, "")
+        would = try c.value(.would, [])
+        runs = try c.value(.runs, [])
+        enabled = try c.value(.enabled, "")
+        loaded = try c.value(.loaded, "")
+        trashedTo = try c.value(.trashedTo, "")
+    }
+}
+
 /// One line from the engine.
 public enum EngineEvent: Sendable, Equatable {
     case hello(HelloEvent)
@@ -742,6 +972,8 @@ public enum EngineEvent: Sendable, Equatable {
     case memory(MemoryEvent)
     case quitDone(QuitDoneEvent)
     case freeDone(FreeDoneEvent)
+    case startup(StartupEvent)
+    case startupDone(StartupDoneEvent)
     case error(ErrorEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
@@ -761,6 +993,8 @@ public enum EngineEvent: Sendable, Equatable {
         case .memory(let e): e.requestID
         case .quitDone(let e): e.requestID
         case .freeDone(let e): e.requestID
+        case .startup(let e): e.requestID
+        case .startupDone(let e): e.requestID
         case .error(let e): e.requestID
         case .unknown(_, let id): id
         }
@@ -769,7 +1003,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// True for the event that ends a request's stream.
     public var isTerminal: Bool {
         switch self {
-        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .error: true
+        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error: true
         case .progress, .item, .result, .unknown: false
         }
     }
@@ -792,6 +1026,8 @@ public enum EngineEvent: Sendable, Equatable {
         case "memory": return .memory(try decoder.decode(MemoryEvent.self, from: line))
         case "quit_done": return .quitDone(try decoder.decode(QuitDoneEvent.self, from: line))
         case "free_done": return .freeDone(try decoder.decode(FreeDoneEvent.self, from: line))
+        case "startup": return .startup(try decoder.decode(StartupEvent.self, from: line))
+        case "startup_done": return .startupDone(try decoder.decode(StartupDoneEvent.self, from: line))
         case "error": return .error(try decoder.decode(ErrorEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
@@ -801,6 +1037,9 @@ public enum EngineEvent: Sendable, Equatable {
 // MARK: Requests
 
 public enum IgnoreOp: String, Sendable { case add, remove, list }
+
+/// What a startup change does to one row.
+public enum StartupAction: String, Sendable { case disable, enable, remove }
 
 /// What a roots request does to the list of search folders.
 public enum RootsOp: String, Sendable { case add, remove, list }
@@ -823,6 +1062,13 @@ public enum EngineRequest: Sendable, Equatable {
     case quit(snapshot: String, row: String, force: Bool)
     /// Empty the file cache.
     case free
+    /// One snapshot of the startup items.
+    case startup
+    /// Do one action to one row of a startup snapshot. A request names the
+    /// snapshot and the row the engine gave; it never names a path, a label
+    /// or a domain. `dryRun` is always sent: the engine refuses a request
+    /// without it.
+    case startupChange(snapshot: String, row: String, action: StartupAction, dryRun: Bool)
 
     public var type: String {
         switch self {
@@ -837,6 +1083,8 @@ public enum EngineRequest: Sendable, Equatable {
         case .memory: "memory"
         case .quit: "quit"
         case .free: "free"
+        case .startup: "startup"
+        case .startupChange: "startup_change"
         }
     }
 
@@ -856,7 +1104,9 @@ public enum EngineRequest: Sendable, Equatable {
         case .roots(let op, let module, let path):
             o["op"] = op.rawValue; o["module"] = module
             if let path { o["path"] = path }
-        case .status, .memory, .free: break
+        case .status, .memory, .free, .startup: break
+        case .startupChange(let snapshot, let row, let action, let dry):
+            o["snapshot"] = snapshot; o["row"] = row; o["action"] = action.rawValue; o["dry_run"] = dry
         case .quit(let snapshot, let row, let force):
             o["snapshot"] = snapshot; o["row"] = row; o["force"] = force
         }

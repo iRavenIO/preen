@@ -3,7 +3,6 @@ package serve
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/engine"
@@ -108,22 +107,8 @@ type startupDoneEvent struct {
 	TrashedTo string           `json:"trashed_to,omitempty"`
 }
 
-// startupHidden answers a startup request as an unknown request type while the
-// engine does not announce the module, and says so. A request that hello did
-// not offer acts on nothing.
-func (s *server) startupHidden(req request) bool {
-	if s.eng.StartupVisible() {
-		return false
-	}
-	s.sendError(req.RequestID, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
-	return true
-}
-
 // startupSnapshot answers with one reading of the startup items.
 func (s *server) startupSnapshot(req request) {
-	if s.startupHidden(req) {
-		return
-	}
 	ctx, ok := s.start(req.RequestID, "startup")
 	if !ok {
 		return
@@ -164,9 +149,6 @@ func (s *server) startupSnapshot(req request) {
 // request, a cancel before anything ran, or an unexpected failure. A request
 // without dry_run is refused, so that a missing field never means a real change.
 func (s *server) startupChange(req request) {
-	if s.startupHidden(req) {
-		return
-	}
 	id := req.RequestID
 	if req.DryRun == nil {
 		s.sendError(id, codeBadRequest, "startup_change needs dry_run")
