@@ -5,6 +5,8 @@ package root
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -22,6 +24,15 @@ var (
 	bootStub   func(ctx context.Context, label string) (int, string, error)
 	loadedStub func(ctx context.Context, label string) (bool, string, error)
 	procStub   func() ([]string, int, error)
+	formStub   func(args []string) (int, string, error)
+	loadHook   func()
+	ownerStub  *uint32
+	folderStub func(folder string) uint32
+	flagStub   func(args []string) string
+	progStub   func(path string) uint32
+	treeSelf   = 4242
+	treeParent = map[int]int{4242: 4000, 4000: 1}
+	exeStub    *string
 	statHook   func(name string)
 	openHook   func(name string)
 	movedHook  func(name string)
@@ -118,7 +129,7 @@ func runningExes() ([]string, int, error) {
 	return f()
 }
 
-func launchctlBootout(ctx context.Context, label string) (int, string, error) {
+func launchctlBootout(ctx context.Context, _ caller, label string) (int, string, error) {
 	seamMu.Lock()
 	f := bootStub
 	seamMu.Unlock()
@@ -128,7 +139,7 @@ func launchctlBootout(ctx context.Context, label string) (int, string, error) {
 	return f(ctx, label)
 }
 
-func launchctlLoaded(ctx context.Context, label string) (bool, string, error) {
+func launchctlLoaded(ctx context.Context, _ caller, label string) (bool, string, error) {
 	seamMu.Lock()
 	f := loadedStub
 	seamMu.Unlock()
@@ -249,4 +260,187 @@ func SetGiveHooksForTest(afterStat, afterOpen, afterMoved func(name string)) (re
 	statHook, openHook, movedHook = afterStat, afterOpen, afterMoved
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); statHook, openHook, movedHook = ps, po, pm; seamMu.Unlock() }
+}
+
+// launchctlForm never starts a program in a test build: the argument list is
+// built and checked as in a release build and handed to the stub.
+func launchctlForm(ctx context.Context, c caller, f daemonForm, label string) (runOutput, error) {
+	return runForm(ctx, c, f, label, startStub)
+}
+
+func startStub(ctx context.Context, args []string) (runOutput, error) {
+	seamMu.Lock()
+	f := formStub
+	seamMu.Unlock()
+	if f == nil {
+		return runOutput{}, errors.New("root: launchctl cannot be run in a test build")
+	}
+	exit, out, err := f(append([]string(nil), args...))
+	if err != nil {
+		return runOutput{}, err
+	}
+	o := runOutput{Exit: exit, Stdout: out, Stderr: "stderr text"}
+	seamMu.Lock()
+	fl := flagStub
+	seamMu.Unlock()
+	if fl != nil {
+		flags := fl(args)
+		o.TimedOut = strings.Contains(flags, "timeout")
+		o.Canceled = strings.Contains(flags, "canceled")
+		o.Incomplete = strings.Contains(flags, "incomplete")
+		o.Cut = strings.Contains(flags, "cut")
+	}
+	return o, nil
+}
+
+func beforeLoad() {
+	seamMu.Lock()
+	f := loadHook
+	seamMu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// plistOwner is the user a launch daemon's plist must belong to. A test build
+// is not root, so the files of a test belong to the user that runs it, unless
+// a test sets another one.
+func plistOwner() uint32 {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if ownerStub == nil {
+		return uint32(os.Getuid())
+	}
+	return *ownerStub
+}
+
+func selfExe() string {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if exeStub == nil {
+		return "/opt/preen-test/preen"
+	}
+	return *exeStub
+}
+
+// SetFormForTest sets the answer of every run of a form of launchctl of the
+// switch actions: the exit status, the text of stdout and an error. It sees the
+// argument list that passed the check of the forms. No test build ever runs the
+// real program.
+func SetFormForTest(f func(args []string) (exit int, stdout string, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := formStub
+	formStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); formStub = prev; seamMu.Unlock() }
+}
+
+// SetBeforeLoadForTest sets a function that runs right before the plist of an
+// enabled daemon is looked at again for the last time before it is loaded: the
+// test changes the plist there to see that the second look holds.
+func SetBeforeLoadForTest(f func()) (restore func()) {
+	seamMu.Lock()
+	prev := loadHook
+	loadHook = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); loadHook = prev; seamMu.Unlock() }
+}
+
+// SetPlistOwnerForTest sets the user a launch daemon's plist must belong to. The
+// default is the user that runs the test.
+func SetPlistOwnerForTest(uid uint32) (restore func()) {
+	seamMu.Lock()
+	prev := ownerStub
+	ownerStub = &uid
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); ownerStub = prev; seamMu.Unlock() }
+}
+
+// SetSelfExeForTest sets the path of the engine's own executable, "" for one
+// that cannot be told.
+func SetSelfExeForTest(path string) (restore func()) {
+	seamMu.Lock()
+	prev := exeStub
+	exeStub = &path
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); exeStub = prev; seamMu.Unlock() }
+}
+
+func folderOwner(folder string) uint32 {
+	seamMu.Lock()
+	f := folderStub
+	seamMu.Unlock()
+	if f == nil {
+		return uint32(os.Getuid())
+	}
+	return f(folder)
+}
+
+func programOwner(path string) uint32 {
+	seamMu.Lock()
+	f := progStub
+	seamMu.Unlock()
+	if f == nil {
+		return uint32(os.Getuid())
+	}
+	return f(path)
+}
+
+func selfPID() int {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	return treeSelf
+}
+
+func parentPID(pid int) (int, error) {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	p, ok := treeParent[pid]
+	if !ok {
+		return 0, errors.New("root: no such process in the test tree")
+	}
+	return p, nil
+}
+
+// SetFolderOwnerForTest sets, for each of the folders /Library/LaunchDaemons and
+// /Library, the user it must belong to. The default is the user that runs the
+// test.
+func SetFolderOwnerForTest(f func(folder string) uint32) (restore func()) {
+	seamMu.Lock()
+	prev := folderStub
+	folderStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); folderStub = prev; seamMu.Unlock() }
+}
+
+// SetFormFlagsForTest sets, for each form that is run, the outcomes of the run
+// besides its status: a text with any of the words timeout, canceled,
+// incomplete and cut.
+func SetFormFlagsForTest(f func(args []string) string) (restore func()) {
+	seamMu.Lock()
+	prev := flagStub
+	flagStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); flagStub = prev; seamMu.Unlock() }
+}
+
+// SetProgramOwnerForTest sets, for the program of a daemon and for its folder
+// (each by its path), the user it must belong to. The default is the user that
+// runs the test.
+func SetProgramOwnerForTest(f func(path string) uint32) (restore func()) {
+	seamMu.Lock()
+	prev := progStub
+	progStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); progStub = prev; seamMu.Unlock() }
+}
+
+// SetProcessTreeForTest sets the engine's own process id and the parent of each
+// process. A process that is not in the map has no readable parent.
+func SetProcessTreeForTest(self int, parents map[int]int) (restore func()) {
+	seamMu.Lock()
+	ps, pp := treeSelf, treeParent
+	treeSelf, treeParent = self, parents
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); treeSelf, treeParent = ps, pp; seamMu.Unlock() }
 }

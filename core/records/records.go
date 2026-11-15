@@ -463,8 +463,11 @@ type RootRecord struct {
 	Path      string    `json:"path,omitempty"`
 	Label     string    `json:"label,omitempty"`
 	TrashedTo string    `json:"trashed_to,omitempty"`
-	Reason    string    `json:"reason"`
-	Detail    string    `json:"detail"`
+	// Runs lists the forms of launchctl the action ran, in order, with their
+	// exit status. It is left out when the action ran none.
+	Runs   []StartupRun `json:"runs,omitempty"`
+	Reason string       `json:"reason"`
+	Detail string       `json:"detail"`
 }
 
 // kindStartup marks the line of one action on a startup item.
