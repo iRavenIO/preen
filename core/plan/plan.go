@@ -70,6 +70,9 @@ const (
 	ReasonOwnerRunning      Reason = "owner-running"
 	ReasonOwnerUnknown      Reason = "owner-unknown"
 	ReasonNeedsConfirmation Reason = "needs-confirmation"
+	// ReasonNotInScope: the request limits the plan to some modules (Scope)
+	// and the item's module is not one of them.
+	ReasonNotInScope Reason = "not-in-scope"
 
 	// Reasons of items of the applications module.
 	//
@@ -121,6 +124,10 @@ type Request struct {
 	// Removal is "trash" (or empty) or "delete-permanently". Anything else
 	// refuses the whole request.
 	Removal Removal
+	// Scope, when not empty, limits the plan to items of the named modules. An
+	// item of another module that every other check accepts is refused with
+	// ReasonNotInScope. Empty means no limit.
+	Scope []string
 }
 
 // Deps are what a Planner needs. Every field is required.
@@ -315,6 +322,10 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 			continue
 		}
 		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id], st)
+		if rej == nil {
+			// Last, so that every other refusal wins and keeps its order.
+			rej = scopeRefusal(f.item, req.Scope)
+		}
 		if rej != nil {
 			pl.Rejected = append(pl.Rejected, *rej)
 			stops.note(f.item, *rej)
