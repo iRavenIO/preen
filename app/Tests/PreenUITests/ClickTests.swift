@@ -339,4 +339,79 @@ struct ClickTests {
         for _ in 0..<60 { if case .done = m.state { break }; try await Task.sleep(for: .milliseconds(50)) }
         #expect(e.executed == [.init(dryRun: false, removal: .deletePermanently, confirmedPermanent: acts.count)])
     }
+
+    // MARK: The Review footer and the result tiles
+
+    @Test func theReviewFooterCleanButtonAsksTheSameQuestionAsTheResultsButton() async throws {
+        let clock = TestClock()
+        let e = ScreenEngine()
+        let m = await realCleanupModel(e, clock: clock)
+        let sentBefore = e.requestTypes
+        let group = try #require(m.groupRows.first { $0.state == .ok }).id
+        m.openReview(group: group)
+        #expect(m.state == .review(group: group))
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        let main = try #require(frame(w, "review-clean"), "the Clean button of the Review footer was not found")
+        #expect(main.width >= 90 && main.height >= 30, "button \(main.size)")
+        // The button is drawn in the footer, below the item list.
+        try await click(w, at: centre(main))
+        try await Task.sleep(for: .milliseconds(150))
+        let fromReview = try #require(m.cleanPrompt, "the Review button did not ask the question")
+        #expect(e.requestTypes == sentBefore)
+        try await click(w, at: centre(try #require(frame(w, "clean-cancel"))))
+        #expect(m.cleanPrompt == nil && m.state == .review(group: group))
+        // The same question comes from the Results bar.
+        m.closeReview()
+        try await Task.sleep(for: .milliseconds(500))
+        try await click(w, at: centre(try #require(frame(w, "main-button"))))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(m.cleanPrompt == fromReview)
+        #expect(e.requestTypes == sentBefore)
+    }
+
+    @Test func theReviewFooterBackButtonGoesBackToTheTiles() async throws {
+        let m = await cleanupModel()
+        let group = try #require(m.groupRows.first { $0.state == .ok }).id
+        m.openReview(group: group)
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        try await click(w, at: centre(try #require(frame(w, "review-back"))))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(m.state == .results)
+    }
+
+    @Test func aClickOnAResultTileOpensItsReview() async throws {
+        let m = await cleanupModel()
+        let row = try #require(m.groupRows.first { $0.state == .ok })
+        let w = try await host(ModuleView(model: m)); defer { w.close() }
+        // The tiles rise in one after another; wait until the last has landed.
+        try await Task.sleep(for: .milliseconds(900))
+        let tile = try #require(frame(w, "tile:\(row.id)"), "the tile was not found")
+        // Right of the title, below the tick: nothing but the tile itself is there.
+        try await click(w, at: NSPoint(x: tile.maxX - 30, y: tile.midY))
+        #expect(m.state == .review(group: row.id))
+    }
+
+    @Test func aGroupWithNothingFoundIsAQuietLineAndNotATile() async throws {
+        let m = await cleanupModel()
+        let rows = m.groupRows
+        let quiet = rows.filter(ResultsView.isQuiet).map(\.id)
+        #expect(quiet == ["downloads"])
+        let tiles = ResultsView.tileRows(rows).map(\.id)
+        #expect(!tiles.contains("downloads"))
+        // Every group is still on the screen: a tile or a place in the quiet line.
+        #expect(Set(tiles + quiet) == Set(rows.map(\.id)))
+        // The tiles with findings come largest first.
+        let sizes = ResultsView.tileRows(rows).filter { $0.state == .ok }.map(\.size)
+        #expect(sizes == sizes.sorted(by: >))
+    }
+
+    @Test func aGroupThatCannotBeReadKeepsItsTile() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.scanSteps(noAccess: true))
+        let m = ModuleModel(id: "cleanup", title: "Cleanup", summary: "s", groups: [], client: e, now: { Recorded.now }, preferences: uiDevPrefs())
+        await m.scan()
+        let tiles = ResultsView.tileRows(m.groupRows)
+        #expect(tiles.last?.state == .noAccess)
+        #expect(tiles.contains { $0.id == "trash" })
+    }
 }

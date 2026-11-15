@@ -6,18 +6,46 @@ import PreenKit
 /// choice is made by `ModuleModel`.
 struct ModuleView: View {
     let model: ModuleModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Which screen the module is on. A change of it fades one screen into the
+    /// next; a change inside a screen (the items found so far, the group being
+    /// reviewed, a question over the results) does not.
+    private var phase: String {
+        switch model.state {
+        case .start: "start"
+        case .scanning: "scanning"
+        case .results, .confirmPermanent: "results"
+        case .review, .confirmPlan: "review"
+        case .running: "running"
+        case .done: "done"
+        case .needsNewScan, .failed, .interrupted: "message"
+        }
+    }
+
+    private var screenTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Motion.screenScale))
+    }
+
+    /// A dialog fades out when it is answered; its entrance is its own.
+    private var dialogExit: AnyTransition { .asymmetric(insertion: .identity, removal: .opacity) }
 
     var body: some View {
         ZStack {
             screen
+                .id(phase)
+                .transition(screenTransition)
                 .disabled(model.currentConfirmation != nil || model.cleanPrompt != nil)
             if let c = model.currentConfirmation {
-                ConfirmationOverlay(model: model, confirmation: c).id(c.itemID)
+                ConfirmationOverlay(model: model, confirmation: c).id(c.itemID).transition(dialogExit)
             }
             if let p = model.cleanPrompt {
-                CleanPromptView(model: model, prompt: p)
+                CleanPromptView(model: model, prompt: p).transition(dialogExit)
             }
         }
+        .animation(reduceMotion ? Motion.fade : Motion.screen, value: phase)
+        .animation(reduceMotion ? Motion.fade : Motion.dialogOut, value: model.currentConfirmation?.itemID)
+        .animation(reduceMotion ? Motion.fade : Motion.dialogOut, value: model.cleanPrompt != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -81,15 +109,15 @@ struct StartView: View {
                 ModuleArt(moduleID: model.id)
             }
             VStack(spacing: Gap.s) {
-                Text(model.title).font(Typo.display).foregroundStyle(Palette.text)
+                Text(ModuleNames.name(for: model.id, fallback: model.title)).font(Typo.display).foregroundStyle(Palette.text)
                 if !model.summary.isEmpty {
-                    Text(model.summary).font(.system(size: 16)).foregroundStyle(Palette.secondary)
+                    Text(model.summary).font(Typo.lead).foregroundStyle(Palette.secondary)
                         .multilineTextAlignment(.center).frame(maxWidth: 460)
                 }
             }
             if compact { SearchFoldersPanel(model: model) }
             Button { Task { await model.scan() } } label: {
-                Text("Scan").font(.system(size: 24, weight: .semibold, design: .rounded))
+                Text("Scan").font(Typo.scan)
                     .foregroundStyle(Palette.text)
                     .frame(width: Metrics.scanButton, height: Metrics.scanButton)
             }
@@ -137,8 +165,8 @@ private struct ScanButtonBody: View {
             .scaleEffect(reduceMotion ? 1 : (pressed ? 0.96 : (hover ? 1.04 : 1)))
             .opacity(enabled ? 1 : 0.5)
             .onHover { hover = $0 }
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: hover)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: pressed)
+            .animation(reduceMotion ? Motion.fade : Motion.emphasis, value: hover)
+            .motion(.press, value: pressed)
             .focusEffectDisabled()
     }
 }
@@ -165,7 +193,7 @@ struct SearchFoldersPanel: View {
             } else {
                 ForEach(model.searchFolders, id: \.self) { path in
                     HStack(spacing: Gap.s) {
-                        Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Palette.lilac)
+                        Image(systemName: "folder").font(Typo.icon(.m, .regular)).foregroundStyle(Palette.lilac)
                         Text(path).font(Typo.path).foregroundStyle(Palette.text)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: Gap.s)
@@ -210,14 +238,21 @@ struct ScanningView: View {
             ScanPulse(symbol: ModuleSymbol.art(model.id).main)
             Text("Scanning").font(Typo.title).foregroundStyle(Palette.text)
             if let stage = AppText.stage(model.scanStage) {
-                Text(stage).font(.system(size: 15)).foregroundStyle(Palette.secondary)
+                Text(stage).font(Typo.lead).foregroundStyle(Palette.secondary)
             }
             VStack(spacing: Gap.xs) {
-                Text(Format.size(bytes)).font(.system(size: 54, weight: .bold, design: .rounded))
-                    .foregroundStyle(Palette.text).monospacedDigit()
-                Text(Format.count(items, "item found", "items found"))
-                    .font(.system(size: 15)).foregroundStyle(Palette.secondary).monospacedDigit()
+                // Nothing found yet: "Looking" instead of "0 bytes".
+                if items == 0 {
+                    LookingFigure()
+                } else {
+                    SizeFigure(bytes: bytes, style: .hero)
+                    Text(Format.count(items, "item found", "items found"))
+                        .font(Typo.lead).foregroundStyle(Palette.secondary).monospacedDigit()
+                        .contentTransition(.numericText(value: Double(items)))
+                        .motion(.roll, value: items)
+                }
             }
+            .frame(minHeight: 96)
             if model.scanLooksStalled {
                 Banner(kind: .warning, text: "macOS may be asking for permission in a separate window. Answer it to go on, or give Preen Full Disk Access so it does not ask.")
                     .frame(maxWidth: 480)
@@ -254,11 +289,11 @@ struct RunningView: View {
             Text(dryRun ? "Dry run in progress" : "Cleaning").font(Typo.title)
                 .foregroundStyle(Palette.text)
             if dryRun {
-                Text("Nothing is being removed.").font(.system(size: 15)).foregroundStyle(Palette.secondary)
+                Text("Nothing is being removed.").font(Typo.lead).foregroundStyle(Palette.secondary)
             }
             VStack(spacing: Gap.s) {
                 ProgressBar(fraction: total == 0 ? 0 : Double(done) / Double(total)).frame(maxWidth: 480)
-                Text("\(done) of \(total)").font(.system(size: 15)).foregroundStyle(Palette.text)
+                Text("\(done) of \(total)").font(Typo.lead).foregroundStyle(Palette.text)
                     .monospacedDigit()
                 Text(current.isEmpty ? " " : current).font(Typo.path)
                     .foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
@@ -322,16 +357,15 @@ struct ConfirmationOverlay: View {
     var body: some View {
         let name = !confirmation.label.isEmpty ? confirmation.label
             : confirmation.title.isEmpty ? Format.name(confirmation.path) : confirmation.title
-        ZStack {
-            Palette.scrim.contentShape(Rectangle()).onTapGesture {}
+        DialogOverlay(width: 520) {
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(title).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                Text(title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
                 HStack(alignment: .top, spacing: Gap.m) {
                     if AppIcon.isBundle(confirmation.path) {
                         AppIcon(path: confirmation.path, name: name, size: Metrics.appIcon)
                     }
                     VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text(name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.text)
+                        Text(name).font(Typo.heading).foregroundStyle(Palette.text)
                         Text(confirmation.path).font(Typo.path)
                             .foregroundStyle(Palette.secondary).textSelection(.enabled)
                         if let c = confirmation.commandLine {
@@ -362,7 +396,6 @@ struct ConfirmationOverlay: View {
                         .disabled(!model.canAnswerYes)
                 }
             }
-            .dialogCard(width: 520)
         }
         .task {
             // Yes works once the question has been on screen for a moment.

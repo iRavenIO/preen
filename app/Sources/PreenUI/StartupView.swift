@@ -34,7 +34,7 @@ struct StartupView: View {
                 } else if model.readFailure == nil && model.engineGone == nil {
                     HStack(spacing: Gap.m) {
                         Spinner()
-                        Text(StartupText.reading).font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
+                        Text(StartupText.reading).font(Typo.lead).foregroundStyle(Palette.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 200)
                 }
@@ -47,7 +47,7 @@ struct StartupView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(StartupText.title).font(Typo.title).foregroundStyle(Palette.text)
-                Text(StartupText.subtitle).font(.system(size: 14)).foregroundStyle(Palette.secondary)
+                Text(StartupText.subtitle).font(Typo.lead).foregroundStyle(Palette.secondary)
             }
             Spacer()
             Button { Task { await model.load() } } label: { Text(StartupText.refresh) }
@@ -63,7 +63,7 @@ struct StartupView: View {
         if case .changing(let name, let action) = model.activity {
             HStack(spacing: Gap.m) {
                 Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
-                Text(Self.working(name, action)).font(.system(size: 15, weight: .semibold, design: .rounded))
+                Text(Self.working(name, action)).font(Typo.statValue)
                     .foregroundStyle(Palette.text)
                 Spacer(minLength: 0)
             }
@@ -91,13 +91,13 @@ struct StartupNotesView: View {
         let lines = StartupText.notes(notes)
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: Gap.s) {
-                HStack(spacing: Gap.xs + 2) {
-                    Image(systemName: "info.circle.fill").font(.system(size: 12)).foregroundStyle(Palette.lilac)
+                HStack(spacing: Gap.tight) {
+                    Image(systemName: "info.circle.fill").font(Typo.icon(.m, .regular)).foregroundStyle(Palette.lilac)
                         .accessibilityHidden(true)
                     Text(StartupText.notesTitle).font(Typo.heading.weight(.semibold)).foregroundStyle(Palette.text)
                 }
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
-                    Text(l).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                    Text(l).font(Typo.caption).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button(StartupText.openSettings) { LoginItemsSettings.openPage() }
@@ -169,7 +169,7 @@ struct StartupRowView: View {
             HStack(alignment: .center, spacing: Gap.m) {
                 // The engine sends the app's bundle id, not its path, so no
                 // bundle can be read for an icon here: a neutral tile stands in.
-                AppIconPlaceholder(name: StartupText.name(row), size: Metrics.appIconSmall + 4).accessibilityHidden(true)
+                CategoryTile(CategorySymbol.startup(kind: row.kind), size: TileSide.group)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: Gap.s) {
                         Text(StartupText.name(row)).font(Typo.rowTitle)
@@ -184,21 +184,21 @@ struct StartupRowView: View {
                             .lineLimit(2)
                     }
                     if !StartupText.stateNote(row).isEmpty {
-                        ReasonLine(text: StartupText.stateNote(row))
+                        ReasonLine(text: StartupText.stateNote(row), tier: .note)
                     }
                     if row.broken, !row.brokenWhy.isEmpty {
-                        ReasonLine(text: StartupText.visible(row.brokenWhy), symbol: "exclamationmark.triangle.fill", tint: Palette.bad)
+                        ReasonLine(text: StartupText.visible(row.brokenWhy), tier: .failed)
                     }
                 }
                 Spacer(minLength: Gap.s)
                 trailing(control).frame(width: 230, alignment: .trailing)
-                Button { open.toggle() } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.secondary)
+                Button { withMotion(.snappy, reduce: reduceMotion) { open.toggle() } } label: {
+                    Image(systemName: "chevron.right").font(Typo.icon(.m, .bold)).foregroundStyle(Palette.secondary)
                         .rotationEffect(.degrees(open ? 90 : 0))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: open)
+                        .motion(.snappy, value: open)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
                 .accessibilityLabel(open ? "Hide the details of \(StartupText.name(row))" : "Show the details of \(StartupText.name(row))")
             }
             below(control)
@@ -208,10 +208,11 @@ struct StartupRowView: View {
                     detail("Label", StartupText.visible(row.label))
                     detail("Program", StartupText.program(row))
                 }
-                .padding(.leading, Metrics.appIconSmall + 4 + Gap.m)
+                .padding(.leading, TileSide.group + Gap.m)
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
-        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard(tint: row.broken ? Palette.warn.opacity(0.08) : nil)
         .help(StartupText.program(row))
         .accessibilityElement(children: .contain)
@@ -245,13 +246,13 @@ struct StartupRowView: View {
             Button(StartupText.openSettings) { LoginItemsSettings.openPage() }
                 .buttonStyle(ChipButtonStyle())
         case .administrator:
-            ReasonLine(text: "Needs an administrator", symbol: "lock.fill", tint: Palette.secondary)
+            ReasonLine(text: "Needs an administrator", tier: .locked)
         case .info(let text):
             Text(text).font(Typo.caption).foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
         case .locked(let reason):
-            HStack(alignment: .top, spacing: Gap.xs + 2) {
-                Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Palette.secondary)
+            HStack(alignment: .top, spacing: Gap.tight) {
+                Image(systemName: "lock.fill").font(Typo.icon(.s, .regular)).foregroundStyle(Palette.secondary)
                     .padding(.top, 2).accessibilityHidden(true)
                 Text(StartupText.lock(reason)).font(Typo.caption).foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -318,7 +319,7 @@ struct StartupSwitch: View {
                 .padding(3)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
         .accessibilityLabel(name)
@@ -337,7 +338,7 @@ struct StartupCommand: View {
 
     var body: some View {
         HStack(spacing: Gap.s) {
-            Text(command).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text)
+            Text(command).font(Typo.pathLarge).foregroundStyle(Palette.text)
                 .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.28)))
@@ -371,19 +372,19 @@ struct StartupOutcomeCard: View {
             HStack(alignment: .top, spacing: Gap.s) {
                 Image(systemName: outcome.state == "done" ? "checkmark.circle.fill"
                       : outcome.state == "refused" ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
-                    .font(.system(size: 15)).foregroundStyle(colour).padding(.top, 1).accessibilityHidden(true)
+                    .font(Typo.lead).foregroundStyle(colour).padding(.top, 1).accessibilityHidden(true)
                 Text(outcome.text).font(Typo.rowTitle).foregroundStyle(colour)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
             }
             if !outcome.detail.isEmpty {
-                Text(outcome.detail).font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                Text(outcome.detail).font(Typo.caption).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !outcome.trashedTo.isEmpty {
                 Text("In your Trash: \(StartupText.visible(outcome.trashedTo))")
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.secondary)
+                    .font(Typo.pathLarge).foregroundStyle(Palette.secondary)
                     .lineLimit(2).truncationMode(.middle)
             }
         }
@@ -402,21 +403,20 @@ struct StartupDialog: View {
     private var row: StartupRowBody { pending.row }
 
     var body: some View {
-        ZStack {
-            Palette.scrim.contentShape(Rectangle()).onTapGesture {}
+        DialogOverlay(width: 560) {
             VStack(alignment: .leading, spacing: Gap.m) {
                 Text(StartupText.confirmTitle(pending.action, name: StartupText.name(row)))
-                    .font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                    .font(Typo.dialogTitle).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: Gap.xs) {
                     ForEach(StartupText.confirmLines(row, pending.action), id: \.self) { l in
-                        Text(l).font(.system(size: 13, design: .rounded)).foregroundStyle(Palette.text)
+                        Text(l).font(Typo.body).foregroundStyle(Palette.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 VStack(alignment: .leading, spacing: Gap.xs) {
                     ForEach(StartupText.confirmWarnings(row, pending.action), id: \.self) { w in
-                        Text(w).font(.system(size: 13)).foregroundStyle(Palette.secondary)
+                        Text(w).font(Typo.body).foregroundStyle(Palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -430,8 +430,7 @@ struct StartupDialog: View {
                         .accessibilityLabel("\(StartupText.confirmButton(pending.action)) \(StartupText.name(row))")
                 }
             }
-            .dialogCard(width: 560)
-        }
+                    }
         .task {
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
             model.refreshArming()

@@ -57,7 +57,7 @@ struct PreenApp: App {
         .windowResizability(.contentMinSize)
         // The standard Settings window, opened with Command-comma.
         Settings {
-            SettingsView(preferences: Shared.model.preferences)
+            SettingsView(preferences: Shared.model.preferences, app: Shared.model)
         }
     }
 }

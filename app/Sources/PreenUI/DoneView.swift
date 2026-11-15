@@ -6,6 +6,7 @@ struct DoneView: View {
     let model: ModuleModel
     let report: DoneReport
     @State private var open: Set<String> = ["skipped", "failed"]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,21 +45,13 @@ struct DoneView: View {
     /// What the run freed comes first: the title, the figure, then the free space.
     private var hero: some View {
         HStack(alignment: .center, spacing: Gap.l) {
-            ZStack {
-                Circle().fill(Palette.good.opacity(0.16))
-                Circle().strokeBorder(Palette.good.opacity(0.5), lineWidth: 1.5)
-                Image(systemName: report.dryRun ? "doc.text.magnifyingglass" : "checkmark")
-                    .font(.system(size: 30, weight: .semibold)).foregroundStyle(Palette.good)
-            }
-            .frame(width: 76, height: 76)
-            .accessibilityHidden(true)
+            DoneMark(dryRun: report.dryRun)
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(report.dryRun ? "Dry run finished" : "All done")
                     .font(Typo.title).foregroundStyle(Palette.text)
                 Text(report.dryRun ? "Space that would be freed" : "Space freed")
                     .font(Typo.heading).foregroundStyle(Palette.secondary).padding(.top, Gap.xs)
-                Text(Format.size(report.freedBytes)).font(.system(size: 48, weight: .bold, design: .rounded))
-                    .foregroundStyle(Palette.text).monospacedDigit()
+                HeroSize(bytes: report.freedBytes)
                 if report.deletedPermanently > 0 {
                     Text("\(Format.size(report.deletedPermanentlyBytes)) \(report.dryRun ? "would be deleted" : "was deleted") permanently. The Trash has no copy.")
                         .font(Typo.body).foregroundStyle(Palette.secondary)
@@ -110,55 +103,136 @@ struct DoneView: View {
         let isOpen = open.contains(g.state)
         return VStack(alignment: .leading, spacing: Gap.s) {
             Button {
-                if isOpen { open.remove(g.state) } else { open.insert(g.state) }
+                withMotion(.snappy, reduce: reduceMotion) {
+                    if isOpen { open.remove(g.state) } else { open.insert(g.state) }
+                }
             } label: {
                 HStack(spacing: Gap.s) {
-                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .bold))
+                    Image(systemName: "chevron.right").font(Typo.icon(.s, .bold))
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .motion(.snappy, value: isOpen)
                         .frame(width: 12)
+                    CategoryTile(CategorySymbol.outcome(g.state), size: TileSide.list)
                     Text("\(title(g.state)) (\(g.items.count))").font(Typo.heading)
                     Spacer()
                 }
                 .foregroundStyle(Palette.text)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
+            .accessibilityValue(isOpen ? "Shown" : "Hidden")
             if isOpen {
-                ForEach(Array(g.items.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                            Spacer()
-                            if o.bytes > 0 { Text(Format.size(o.bytes)).font(.system(size: 12)).foregroundStyle(Palette.secondary) }
+                VStack(alignment: .leading, spacing: Gap.s) {
+                    ForEach(Array(g.items.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+                        VStack(alignment: .leading, spacing: Gap.xxs) {
+                            HStack {
+                                Text(o.label.isEmpty ? Format.name(o.path) : o.label).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                                Spacer()
+                                if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
+                            }
+                            Text(o.path).font(Typo.path).foregroundStyle(Palette.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                            if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier(for: g.state)) }
                         }
-                        Text(o.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                        if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText) }
+                    }
+                    if g.items.count > Metrics.maxListedOutcomes {
+                        Text("and \(g.items.count - Metrics.maxListedOutcomes) more. The operations log lists all of them.")
+                            .font(Typo.caption).foregroundStyle(Palette.secondary)
                     }
                 }
-                if g.items.count > Metrics.maxListedOutcomes {
-                    Text("and \(g.items.count - Metrics.maxListedOutcomes) more. The operations log lists all of them.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                }
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
     }
 
+    /// How serious the line under an item is: from the section it is in.
+    private func tier(for state: String) -> ReasonTier {
+        switch state {
+        case "failed": .failed
+        case "skipped": .caution
+        default: .note
+        }
+    }
+
     private var rejected: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Text("Not accepted (\(report.rejections.count))").font(.system(size: 16, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.text)
+            HStack(spacing: Gap.s) {
+                CategoryTile(CategorySymbol.outcome("rejected"), size: TileSide.list)
+                Text("Not accepted (\(report.rejections.count))").font(Typo.heading)
+                    .foregroundStyle(Palette.text)
+            }
             ForEach(Array(report.rejections.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, r in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(r.title.isEmpty ? Format.name(r.path) : r.title).font(.system(size: 13, weight: .medium))
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    Text(r.title.isEmpty ? Format.name(r.path) : r.title).font(Typo.bodyMedium)
                         .foregroundStyle(Palette.text)
-                    Text(r.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+                    Text(r.path).font(Typo.path).foregroundStyle(Palette.secondary)
                         .lineLimit(1).truncationMode(.middle)
-                    ReasonLine(text: r.detail.isEmpty ? r.reason : "\(r.reason): \(r.detail)")
+                    ReasonLine(text: r.detail.isEmpty ? r.reason : "\(r.reason): \(r.detail)", tier: .caution)
                 }
             }
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+    }
+}
+
+/// The mark of a finished run. The circle grows, the tick draws itself, a soft
+/// glow rises and fades, and the trackpad gives one tap. With Reduce Motion
+/// the mark stands at once; in pictures it is shown at rest.
+struct DoneMark: View {
+    var dryRun: Bool
+    @Environment(\.staticRender) private var staticRender
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    @State private var glow = 0.0
+
+    var body: some View {
+        let on = appeared || staticRender || reduceMotion
+        ZStack {
+            Circle().fill(RadialGradient(colors: [Palette.good.opacity(0.5), .clear], center: .center,
+                                         startRadius: 0, endRadius: 70))
+                .frame(width: 140, height: 140).opacity(glow)
+            Circle().fill(Palette.good.opacity(0.16))
+                .overlay(Circle().strokeBorder(Palette.good.opacity(0.5), lineWidth: 1.5))
+                .frame(width: 76, height: 76)
+                .scaleEffect(on ? 1 : 0.6)
+                .animation(Motion.emphasis, value: appeared)
+            if dryRun {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(Typo.art(30, .semibold)).foregroundStyle(Palette.good)
+                    .symbolEffect(.bounce, value: appeared)
+            } else {
+                CheckShape().trim(from: 0, to: on ? 1 : 0)
+                    .stroke(Palette.good, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    .frame(width: 30, height: 22)
+                    .animation(Motion.draw.delay(0.1), value: appeared)
+            }
+        }
+        .frame(width: 76, height: 76)
+        .sensoryFeedback(.success, trigger: appeared)
+        .onAppear {
+            guard !staticRender, !appeared else { return }
+            appeared = true
+            guard !reduceMotion else { return }
+            withAnimation(Motion.glowIn) { glow = 0.5 }
+        }
+        .task(id: appeared) {
+            guard appeared, !reduceMotion else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            withAnimation(Motion.glowOut) { glow = 0 }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A tick, as a line that can be drawn with `trim`.
+struct CheckShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY + r.height * 0.55))
+        p.addLine(to: CGPoint(x: r.minX + r.width * 0.36, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        return p
     }
 }
 
@@ -169,14 +243,14 @@ struct Counter: View {
     var symbol: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            HStack(spacing: Gap.xs + 2) {
+            HStack(spacing: Gap.tight) {
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                    Image(systemName: symbol).font(Typo.icon(.s, .semibold))
                         .foregroundStyle(value == 0 ? Palette.tertiary : tint).accessibilityHidden(true)
                 }
                 Text(label).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
-            Text("\(value)").font(.system(size: 28, weight: .bold, design: .rounded))
+            Text("\(value)").font(Typo.tileFigure)
                 .foregroundStyle(value == 0 ? Palette.secondary : tint).monospacedDigit()
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()

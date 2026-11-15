@@ -24,7 +24,7 @@ struct AppsReviewView: View {
         VStack(spacing: 0) {
             header
             if entries.isEmpty && (others.isEmpty || model.appFilter != .all) {
-                Text(emptyText).font(.system(size: 15)).foregroundStyle(Palette.secondary)
+                Text(emptyText).font(Typo.lead).foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center).padding(Gap.xl)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -67,9 +67,10 @@ struct AppsReviewView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Gap.s + 2) {
+        VStack(alignment: .leading, spacing: Gap.cozy) {
             HStack(alignment: .firstTextBaseline, spacing: Gap.m) {
-                Text(model.title).font(Typo.title).foregroundStyle(Palette.text)
+                CategoryTile(CategorySymbol.module(model.id), size: TileSide.header)
+                Text(ModuleNames.name(for: model.id, fallback: model.title)).font(Typo.title).foregroundStyle(Palette.text)
                 Spacer(minLength: Gap.m)
                 SearchField(prompt: "Search by name or bundle id", text: $query).frame(maxWidth: 290)
             }
@@ -97,8 +98,8 @@ struct AppsReviewView: View {
     /// The scan's notes for the module, in the command line's sentences.
     private var notes: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            HStack(spacing: Gap.xs + 2) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).accessibilityHidden(true)
+            HStack(spacing: Gap.tight) {
+                Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.s, .regular)).accessibilityHidden(true)
                 Text(Format.count(model.notes.count, "note from the scan", "notes from the scan"))
             }
             .font(Typo.tag).foregroundStyle(Palette.warn)
@@ -171,7 +172,9 @@ struct AppRowView: View {
     let row: AppRow
 
     private func toggleParts() {
-        if model.expandedApps.contains(row.id) { model.expandedApps.remove(row.id) } else { model.expandedApps.insert(row.id) }
+        withMotion(.snappy, reduce: reduceMotion) {
+            if model.expandedApps.contains(row.id) { model.expandedApps.remove(row.id) } else { model.expandedApps.insert(row.id) }
+        }
     }
 
     var body: some View {
@@ -181,7 +184,7 @@ struct AppRowView: View {
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack(alignment: .center, spacing: Gap.m) {
                 Button { model.toggleUninstall(row) } label: { TickBox(state: tick.state, enabled: tick.enabled) }
-                    .buttonStyle(.plain).disabled(!tick.enabled)
+                    .buttonStyle(PressableStyle()).disabled(!tick.enabled)
                     .recordFrame("uninstall:\(row.name)")
                     .accessibilityLabel("Uninstall \(row.name)")
                     .accessibilityValue(tick.state == .on ? "Selected" : "Not selected")
@@ -192,7 +195,7 @@ struct AppRowView: View {
                     Text(AppDates.lastOpened(row.lastOpened, now: renderNow ?? Date()))
                         .font(Typo.caption).foregroundStyle(Palette.secondary)
                     if let why = tick.reason {
-                        ReasonLine(text: why)
+                        ReasonLine(text: why, tier: row.bundle?.blocked.isEmpty ?? true ? .note : .caution)
                     }
                     if reset {
                         StatusChip(text: "Reset chosen: \(Format.count(model.selectedCount(of: row), "item", "items")), the app stays",
@@ -200,33 +203,33 @@ struct AppRowView: View {
                     }
                 }
                 Spacer(minLength: Gap.s)
-                Text(Format.size(row.size)).font(.system(size: 15, weight: .semibold, design: .rounded))
+                Text(Format.size(row.size)).font(Typo.statValue)
                     .foregroundStyle(Palette.text).monospacedDigit()
                     .frame(minWidth: 70, alignment: .trailing)
                 Button { model.toggleReset(row) } label: {
                     HStack(spacing: Gap.xs) {
-                        if reset { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                        if reset { Image(systemName: "checkmark").font(Typo.icon(.xs, .bold)) }
                         Text("Reset")
                     }
                     .font(Typo.buttonSmall).foregroundStyle(Palette.text)
-                    .padding(.horizontal, Gap.m - 2).padding(.vertical, Gap.xs + 2)
+                    .padding(.horizontal, Gap.sm).padding(.vertical, Gap.tight)
                     .background(Capsule().fill(reset ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
                     .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain).disabled(!model.canReset(row)).opacity(model.canReset(row) ? 1 : 0.4)
+                .buttonStyle(PressableStyle()).disabled(!model.canReset(row)).opacity(model.canReset(row) ? 1 : 0.4)
                 .recordFrame("reset:\(row.name)")
                 .accessibilityLabel("Reset \(row.name)")
                 .accessibilityValue(reset ? "Selected" : "Not selected")
                 .help("Remove only this app's data and keep the app.")
                 Button { toggleParts() } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.secondary)
+                        .font(Typo.icon(.m, .bold)).foregroundStyle(Palette.secondary)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isOpen)
+                        .motion(.snappy, value: isOpen)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableStyle())
                 .recordFrame("chevron:\(row.name)")
                 .accessibilityLabel(isOpen ? "Hide the parts of \(row.name)" : "Show the parts of \(row.name)")
             }
@@ -247,10 +250,10 @@ struct AppRowView: View {
                     ForEach(row.items, id: \.id) { AppPartRow(model: model, item: $0) }
                 }
                 .padding(.leading, TickBox.target + Gap.m)
-                .transition(.opacity)
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
-        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard()
     }
 }
@@ -285,7 +288,7 @@ struct AppPartRow: View {
         HStack(alignment: .top, spacing: Gap.s) {
             if tickable {
                 Button { model.toggle(item) } label: { TickBox(state: model.isSelected(item) ? .on : .off, enabled: can) }
-                    .buttonStyle(.plain).disabled(!can)
+                    .buttonStyle(PressableStyle()).disabled(!can)
                     .accessibilityLabel("\(AppText.part(item.part)) of \(item.appName)")
                     .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
             } else {
@@ -293,7 +296,7 @@ struct AppPartRow: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Gap.s) {
-                    Text(AppText.part(item.part)).font(.system(size: 13, weight: .medium))
+                    Text(AppText.part(item.part)).font(Typo.bodyMedium)
                         .foregroundStyle(Palette.text)
                     let how = TieWords.plain(item.match)
                     if TieWords.isWeak(item.match) {
@@ -309,13 +312,13 @@ struct AppPartRow: View {
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .help(item.path)
                 ForEach(AppText.remarks(item), id: \.self) { r in
-                    ReasonLine(text: r)
+                    ReasonLine(text: r, tier: RemarkTier.of(r, item: item))
                 }
                 if AppText.isSystem(item) { SystemFileNote(item: item) }
                 if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
-            Text(Format.size(item.sizeOnDisk)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text)
+            Text(Format.size(item.sizeOnDisk)).font(Typo.buttonSmall).foregroundStyle(Palette.text)
                 .monospacedDigit()
         }
         .padding(.vertical, 2)
@@ -330,7 +333,7 @@ struct LeftoverHeader: View {
     var body: some View {
         let state = model.tick(forGroup: "leftovers")
         HStack(spacing: Gap.s) {
-            Button { model.toggleGroup("leftovers") } label: { TickBox(state: state) }.buttonStyle(.plain)
+            Button { model.toggleGroup("leftovers") } label: { TickBox(state: state) }.buttonStyle(PressableStyle())
                 .accessibilityLabel("Select the leftovers marked review")
                 .accessibilityValue(state == .on ? "All selected" : state == .mixed ? "Some selected" : "None selected")
             SectionTitle(title: "Leftovers of removed apps", count: count,
@@ -353,11 +356,11 @@ struct LeftoverRowView: View {
                 Color.clear.frame(width: TickBox.target, height: TickBox.target)
             } else {
                 Button { model.toggle(item) } label: { TickBox(state: model.isSelected(item) ? .on : .off, enabled: can) }
-                    .buttonStyle(.plain).disabled(!can)
+                    .buttonStyle(PressableStyle()).disabled(!can)
                     .accessibilityLabel("\(item.appName.isEmpty ? item.displayName : item.appName), \(AppText.part(item.part))")
                     .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
             }
-            AppIconPlaceholder(name: name, size: Metrics.appIconSmall).accessibilityHidden(true)
+            CategoryTile(CategorySymbol.group("leftovers"), size: Metrics.appIconSmall)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name)
                     .font(Typo.rowTitle).foregroundStyle(Palette.text).lineLimit(1)
@@ -365,20 +368,20 @@ struct LeftoverRowView: View {
                 Text(item.path).font(Typo.path).foregroundStyle(Palette.tertiary)
                     .lineLimit(1).truncationMode(.middle).help(item.path)
                 ForEach(AppText.remarks(item), id: \.self) { r in
-                    ReasonLine(text: r)
+                    ReasonLine(text: r, tier: RemarkTier.of(r, item: item))
                 }
                 if AppText.isSystem(item) { SystemFileNote(item: item) }
                 if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(Format.size(item.sizeOnDisk)).font(.system(size: 14, weight: .semibold, design: .rounded))
+                Text(Format.size(item.sizeOnDisk)).font(Typo.rowFigure)
                     .foregroundStyle(Palette.text).monospacedDigit()
                 Text(Format.relative(item.lastUsed, now: renderNow ?? Date())).font(Typo.small)
                     .foregroundStyle(Palette.secondary)
             }
         }
-        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard()
     }
 }
@@ -391,12 +394,23 @@ struct SystemFileNote: View {
     var body: some View {
         let note = AppText.systemNote(item)
         VStack(alignment: .leading, spacing: 2) {
-            ReasonLine(text: note.text, symbol: "lock.fill", tint: Palette.secondary)
+            ReasonLine(text: note.text, tier: .locked)
             ForEach(note.commands, id: \.self) { c in
                 Text(c).font(Typo.path).foregroundStyle(Palette.text)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// How serious a remark under an app part is, from the item the remark is
+/// about. A fact is a note; a part that could not be read, and a part that is
+/// held back until something is done, are cautions.
+enum RemarkTier {
+    static func of(_ text: String, item: ItemBody) -> ReasonTier {
+        if item.partial && text.hasPrefix("Part of it could not be read") { return .caution }
+        if !item.blocked.isEmpty, text == AppText.remarks(item).last { return .caution }
+        return .note
     }
 }

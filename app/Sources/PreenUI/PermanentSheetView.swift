@@ -10,20 +10,19 @@ struct PermanentSheetView: View {
     let preview: PermanentPreview
 
     var body: some View {
-        ZStack {
-            Palette.scrim.contentShape(Rectangle()).onTapGesture {}
+        DialogOverlay(width: 640) {
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(preview.title).font(.system(size: 22, weight: .semibold, design: .rounded))
+                Text(preview.title).font(Typo.dialogTitle)
                     .foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
                 if !preview.warning.isEmpty {
-                    Text(preview.warning).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.warn)
+                    Text(preview.warning).font(Typo.heading).foregroundStyle(Palette.warn)
                 }
                 ForEach(preview.lines, id: \.self) { line in
                     Text(line).font(Typo.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if !preview.left.isEmpty {
                     VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text("Left out (\(preview.left.count))").font(.system(size: 13, weight: .semibold))
+                        Text("Left out (\(preview.left.count))").font(Typo.rowTitle)
                             .foregroundStyle(Palette.text)
                         ForEach(preview.left.prefix(8)) { StayLine(part: $0) }
                         if preview.left.count > 8 {
@@ -54,8 +53,7 @@ struct PermanentSheetView: View {
                         .recordFrame("permanent-confirm")
                 }
             }
-            .dialogCard(width: 640)
-        }
+                    }
         .task {
             // The button works once the sheet has been on screen for a moment.
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
@@ -78,12 +76,12 @@ struct PermanentRowLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Text(row.name).font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
                 Text(row.path).font(Typo.path).foregroundStyle(Palette.tertiary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: Gap.s)
             Text(word).font(Typo.small).foregroundStyle(row.kind == .forGood ? Palette.warn : Palette.secondary)
-            Text(Format.size(row.bytes)).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text).monospacedDigit()
+            Text(Format.size(row.bytes)).font(Typo.buttonSmall).foregroundStyle(Palette.text).monospacedDigit()
         }
     }
 }

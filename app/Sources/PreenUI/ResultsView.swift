@@ -5,6 +5,22 @@ struct ResultsView: View {
     let model: ModuleModel
     @State private var showNotes = false
     @State private var showInfo = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A group with nothing found, no note and no access problem folds into the
+    /// line under the grid. Every other group keeps its tile: a group that
+    /// needs Full Disk Access, or that has a note, is itself a finding.
+    static func isQuiet(_ row: GroupRow) -> Bool { row.state == .empty && row.notes.isEmpty }
+
+    /// The tiles, with findings first and the largest first. Groups that could
+    /// not be read follow in the engine's order.
+    static func tileRows(_ rows: [GroupRow]) -> [GroupRow] {
+        let tiled = rows.filter { !isQuiet($0) }
+        let found = tiled.enumerated().filter { $0.element.state == .ok }
+            .sorted { ($0.element.size, $1.offset) > ($1.element.size, $0.offset) }.map(\.element)
+        let rest = tiled.filter { $0.state != .ok }
+        return found + rest
+    }
 
     var body: some View {
         let rows = model.groupRows
@@ -12,30 +28,34 @@ struct ResultsView: View {
         let total = ok.reduce(Int64(0)) { $0 + $1.size }
         let items = ok.reduce(0) { $0 + $1.itemCount }
         let largest = max(1, ok.map(\.size).max() ?? 1)
+        let tiles = Self.tileRows(rows)
+        let quiet = rows.filter(Self.isQuiet)
         VStack(spacing: 0) {
             Scroller {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     VStack(alignment: .leading, spacing: Gap.xs) {
-                        HStack(spacing: Gap.xs + 2) {
+                        HStack(spacing: Gap.tight) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.good)
                                 .accessibilityHidden(true)
                             Text("Scan complete").foregroundStyle(Palette.secondary)
                         }
                         .font(Typo.heading)
-                        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
-                            Text(Format.size(total)).font(Typo.display).foregroundStyle(Palette.text).monospacedDigit()
-                            Text("found").font(.system(size: 20, weight: .medium, design: .rounded))
-                                .foregroundStyle(Palette.secondary)
-                        }
-                        Text("\(Format.count(items, "item", "items")) in \(Format.count(ok.count, "group", "groups")). Choose what to clean. Nothing is removed until you press the button below.")
-                            .font(.system(size: 14)).foregroundStyle(Palette.secondary)
+                        HeroSize(bytes: total)
+                        Text("Found in \(Format.count(items, "item", "items")), \(Format.count(ok.count, "group", "groups")). Choose what to clean. Nothing is removed until you press the button below.")
+                            .font(Typo.lead).foregroundStyle(Palette.secondary)
+                            .frame(maxWidth: Metrics.readable, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)
                     if !model.unreadNotes.isEmpty { notes }
                     if !model.infoNotes.isEmpty { infoNotes }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: Gap.m)], spacing: Gap.m) {
-                        ForEach(rows) { row in GroupTile(model: model, row: row, share: Double(row.size) / Double(largest)) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 360), spacing: Gap.m)], spacing: Gap.m) {
+                        ForEach(Array(tiles.enumerated()), id: \.element.id) { index, row in
+                            GroupTile(model: model, row: row, share: Double(row.size) / Double(largest))
+                                .risesIn(index: index)
+                        }
                     }
+                    if !quiet.isEmpty { QuietGroups(rows: quiet) }
                 }
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
@@ -44,47 +64,116 @@ struct ResultsView: View {
         }
     }
 
+    private func toggle(_ flag: Binding<Bool>) {
+        withMotion(.snappy, reduce: reduceMotion) { flag.wrappedValue.toggle() }
+    }
+
     private var infoNotes: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Button { showInfo.toggle() } label: {
+            Button { toggle($showInfo) } label: {
                 HStack(spacing: Gap.xs) {
-                    Image(systemName: showInfo ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold))
+                        .rotationEffect(.degrees(showInfo ? 90 : 0))
+                        .motion(.snappy, value: showInfo)
+                    Image(systemName: "info.circle").font(Typo.icon(.s)).accessibilityHidden(true)
                     Text(Format.count(model.infoNotes.count, "note", "notes"))
                 }
                 .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
+            .accessibilityValue(showInfo ? "Shown" : "Hidden")
             if showInfo {
-                ForEach(Array(model.infoNotes.enumerated()), id: \.offset) { _, n in
-                    Text(NoteText.info(n, size: Format.size))
-                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.secondary)
-                        .lineLimit(3).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: Gap.s) {
+                    ForEach(Array(model.infoNotes.enumerated()), id: \.offset) { _, n in
+                        Text(NoteText.info(n, size: Format.size))
+                            .font(Typo.pathLarge).foregroundStyle(Palette.secondary)
+                            .lineLimit(3).truncationMode(.middle)
+                    }
                 }
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
     }
 
     private var notes: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Button { showNotes.toggle() } label: {
+            Button { toggle($showNotes) } label: {
                 HStack(spacing: Gap.xs) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).accessibilityHidden(true)
-                    Image(systemName: showNotes ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.s, .regular)).accessibilityHidden(true)
+                    Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold))
+                        .rotationEffect(.degrees(showNotes ? 90 : 0))
+                        .motion(.snappy, value: showNotes)
                     Text(Format.count(model.unreadNotes.count, "place could not be fully read", "places could not be fully read"))
                 }
                 .font(Typo.buttonSmall).foregroundStyle(Palette.warn)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
+            .accessibilityValue(showNotes ? "Shown" : "Hidden")
             if showNotes {
-                ForEach(Array(model.unreadNotes.enumerated()), id: \.offset) { _, n in
-                    Text(NoteText.line(n, size: Format.size))
-                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.secondary)
-                        .lineLimit(2).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: Gap.s) {
+                    ForEach(Array(model.unreadNotes.enumerated()), id: \.offset) { _, n in
+                        Text(NoteText.line(n, size: Format.size))
+                            .font(Typo.pathLarge).foregroundStyle(Palette.secondary)
+                            .lineLimit(2).truncationMode(.middle)
+                    }
                 }
+                .transition(reduceMotion ? .opacity : .reveal)
             }
         }
+    }
+}
+
+/// The groups with nothing found: one quiet line under the grid. They stay on
+/// the screen, each with its own small tile and name.
+struct QuietGroups: View {
+    let rows: [GroupRow]
+    var body: some View {
+        FlowLayout(spacing: Gap.s, lineSpacing: Gap.s) {
+            Text("Nothing found in").font(Typo.caption).foregroundStyle(Palette.tertiary)
+            ForEach(rows) { row in
+                HStack(spacing: Gap.tight) {
+                    CategoryTile(CategorySymbol.group(row.id), size: TileSide.chip, dimmed: true)
+                    Text(row.title).font(Typo.caption).foregroundStyle(Palette.secondary)
+                }
+                .padding(.trailing, Gap.xs)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Nothing found in " + rows.map(\.title).joined(separator: ", "))
+    }
+}
+
+/// Lays its children out in lines, starting a new line when one is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = Gap.s
+    var lineSpacing: CGFloat = Gap.s
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(proposal.width ?? .infinity, subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let placed = arrange(bounds.width, subviews)
+        for (view, point) in zip(subviews, placed.points) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, points: [CGPoint]) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > width { x = 0; y += lineHeight + lineSpacing; lineHeight = 0 }
+            points.append(CGPoint(x: x, y: y))
+            x += s.width + spacing
+            lineHeight = max(lineHeight, s.height)
+            widest = max(widest, x - spacing)
+        }
+        return (CGSize(width: widest, height: y + lineHeight), points)
     }
 }
 
@@ -93,25 +182,55 @@ struct GroupTile: View {
     let row: GroupRow
     /// This group's size as a fraction of the largest group's, for the bar.
     var share: Double = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
+
     var body: some View {
         let usable = row.state == .ok
-        VStack(alignment: .leading, spacing: Gap.s) {
-            HStack(alignment: .top) {
+        ZStack(alignment: .topTrailing) {
+            // The whole tile is one button: a click anywhere on it opens the
+            // review. The tick keeps its own click, on top.
+            Button { if usable { model.openReview(group: row.id) } } label: { face(usable: usable) }
+                .buttonStyle(PressableStyle())
+                .disabled(!usable)
+            if usable && row.tickable {
+                Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }
+                    .buttonStyle(PressableStyle())
+                    .recordFrame("tile-tick:\(row.id)")
+                    .padding(.top, Gap.sm).padding(.trailing, Gap.sm)
+                    .accessibilityLabel("Select \(row.title)")
+                    .accessibilityValue(row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Metrics.resultTile)
+        .onHover { hover = $0 }
+        .motion(.hover, value: hover)
+        .opacity(usable ? 1 : 0.8)
+        .recordFrame("tile:\(row.id)")
+    }
+
+    private func face(usable: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
+        return VStack(alignment: .leading, spacing: Gap.s) {
+            HStack(alignment: .center, spacing: Gap.sm) {
+                CategoryTile(CategorySymbol.group(row.id), size: TileSide.group, dimmed: !usable)
                 Text(row.title).font(Typo.heading)
                     .foregroundStyle(Palette.text).lineLimit(2)
                 Spacer(minLength: Gap.s)
-                if usable && row.tickable {
-                    Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }
-                        .buttonStyle(.plain)
-                        .recordFrame("tile-tick:\(row.id)")
-                        .accessibilityLabel("Select \(row.title)")
-                        .accessibilityValue(row.tick == .on ? "All selected" : row.tick == .mixed ? "Some selected" : "None selected")
+                if usable && row.tickable { Color.clear.frame(width: TickBox.target, height: TickBox.target) }
+            }
+            HStack(alignment: .lastTextBaseline, spacing: Gap.s) {
+                SizeFigure(bytes: row.size, style: .tile)
+                Spacer(minLength: 0)
+                if usable {
+                    HStack(spacing: Gap.xs) {
+                        Text("Review")
+                        Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold))
+                    }
+                    .font(Typo.buttonSmall)
+                    .foregroundStyle(hover ? Palette.text : Palette.secondary)
                 }
             }
-            Text(Format.size(row.size)).font(.system(size: 30, weight: .bold, design: .rounded))
-                .foregroundStyle(Palette.text).monospacedDigit()
             if usable {
                 Capsule().fill(Palette.chip).frame(height: 4)
                     .overlay(alignment: .leading) {
@@ -133,25 +252,28 @@ struct GroupTile: View {
                     .font(Typo.body).foregroundStyle(Palette.secondary).lineLimit(2)
             }
             ForEach(row.notes, id: \.self) { n in
-                ReasonLine(text: n)
+                ReasonLine(text: n, tier: .note, lineLimit: 2).help(n)
             }
-            Spacer(minLength: Gap.xs)
-            Button("Review") { model.openReview(group: row.id) }
-                .buttonStyle(ChipButtonStyle()).disabled(!usable)
+            Spacer(minLength: 0)
         }
         .padding(Gap.m)
-        .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
-        // A click anywhere on a usable tile opens the review, as the Review
-        // button does. The tick and the button keep their own clicks.
-        .contentShape(Rectangle())
-        .onTapGesture { if usable { model.openReview(group: row.id) } }
-        .tile()
-        .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-            .fill(Color.white.opacity(hover && usable ? 0.05 : 0)).allowsHitTesting(false))
-        .onHover { hover = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hover)
-        .opacity(usable ? 1 : 0.8)
-        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity, minHeight: Metrics.resultTile, maxHeight: Metrics.resultTile, alignment: .topLeading)
+        .background(shape.fill(Palette.tile))
+        .overlay(shape.fill(Palette.rowHover.opacity(hover && usable ? 0.5 : 0)).allowsHitTesting(false))
+        .overlay(shape.strokeBorder(hover && usable ? Palette.rowHoverStroke : Color.clear, lineWidth: 1))
+        .overlay(shape.strokeBorder(Palette.edge, lineWidth: 1))
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The text of the main button: what the next real step is, with the size
+/// that is ticked. The Results bar and the Review footer both use it.
+@MainActor
+enum MainAction {
+    static func label(_ model: ModuleModel) -> String {
+        let verb = model.dryRun ? "Dry run" : (model.choosesPermanent ? "Delete permanently" : "Clean")
+        return model.selectedCount == 0 ? verb : "\(verb) \(Format.size(model.selectedSize))"
     }
 }
 
@@ -177,10 +299,7 @@ struct ActionBar: View {
         .background(Color.black.opacity(0.12))
     }
 
-    private var label: String {
-        let verb = model.dryRun ? "Dry run" : (model.choosesPermanent ? "Delete permanently" : "Clean")
-        return model.selectedCount == 0 ? verb : "\(verb) \(Format.size(model.selectedSize))"
-    }
+    private var label: String { MainAction.label(model) }
 
     private var freeText: String {
         var s = "Free space: \(Format.size(model.free.raw))"

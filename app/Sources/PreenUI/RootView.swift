@@ -50,44 +50,59 @@ public struct RootView: View {
 struct Sidebar: View {
     let app: AppModel
     var plain: Bool
+    @Namespace private var selection
+
+    /// What the sidebar can show: the modules of the engine, and Memory and
+    /// Startup when the engine offers them.
+    private var available: [String] {
+        var ids = app.modules.map(\.id)
+        if app.hasMemory { ids.append(AppModel.memoryID) }
+        if app.hasStartup { ids.append(AppModel.startupID) }
+        return ids
+    }
+
+    private func isChosen(_ id: String) -> Bool {
+        switch id {
+        case AppModel.memoryID where app.hasMemory: app.memorySelected
+        case AppModel.startupID where app.hasStartup: app.startupSelected
+        default: id == app.selectedModuleID && !app.memorySelected && !app.startupSelected
+        }
+    }
+
+    private func title(_ id: String) -> String {
+        ModuleNames.name(for: id, fallback: app.modules.first { $0.id == id }?.title ?? id)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             brand
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(app.modules, id: \.id) { m in
-                    SidebarRow(id: m.id, title: m.title, chosen: m.id == app.selectedModuleID) { app.selectedModuleID = m.id }
-                }
-                if app.hasMemory || app.hasStartup {
-                    Text("System").font(Typo.section).textCase(.uppercase).tracking(0.7)
-                        .foregroundStyle(Palette.tertiary)
-                        .padding(.horizontal, Gap.m - 6).padding(.top, Gap.m).padding(.bottom, Gap.xs)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                if app.hasMemory {
-                    SidebarRow(id: AppModel.memoryID, title: "Memory", chosen: app.memorySelected) {
-                        app.selectedModuleID = AppModel.memoryID
+            VStack(alignment: .leading, spacing: Gap.xxs) {
+                ForEach(Array(ModuleNames.layout(available: available).enumerated()), id: \.offset) { index, section in
+                    if let heading = section.title {
+                        Text(heading).font(Typo.section).textCase(.uppercase).tracking(0.6)
+                            .foregroundStyle(Palette.tertiary)
+                            .padding(.horizontal, Gap.cozy).padding(.top, index == 0 ? Gap.xs : Gap.m).padding(.bottom, Gap.xs)
+                            .accessibilityAddTraits(.isHeader)
+                    } else if index > 0 {
+                        Color.clear.frame(height: Gap.s)
                     }
-                }
-                if app.hasStartup {
-                    SidebarRow(id: AppModel.startupID, title: StartupText.title, chosen: app.startupSelected) {
-                        app.selectedModuleID = AppModel.startupID
+                    ForEach(section.ids, id: \.self) { id in
+                        SidebarRow(id: id, title: title(id), chosen: isChosen(id), selection: selection) {
+                            app.selectedModuleID = id
+                        }
                     }
                 }
             }
-            .padding(.horizontal, Gap.s + 2)
+            .motion(.snappy, value: app.selectedModuleID)
+            .padding(.horizontal, Gap.s)
             .frame(maxHeight: .infinity, alignment: .top)
-            if !app.engineVersion.isEmpty {
-                Text("Engine \(app.engineVersion)").font(Typo.small).foregroundStyle(Palette.tertiary)
-                    .padding(.horizontal, Gap.m).padding(.bottom, Gap.m)
-            }
         }
         .frame(width: Metrics.sidebarWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background {
             ZStack {
                 if plain { Palette.sidebarFallback } else { Rectangle().fill(.ultraThinMaterial) }
-                Color.black.opacity(plain ? 0 : 0.16)
+                Color.black.opacity(plain ? 0 : 0.28)
             }
         }
         .overlay(alignment: .trailing) { Rectangle().fill(Palette.hairline).frame(width: 1) }
@@ -95,14 +110,9 @@ struct Sidebar: View {
 
     /// The app's mark and name. The traffic lights of the window sit above it.
     private var brand: some View {
-        HStack(spacing: Gap.s + 2) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.accent)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
-                .overlay(Sparkle().fill(Palette.text).frame(width: 15, height: 15))
-                .frame(width: 28, height: 28)
-                .shadow(color: Palette.pink.opacity(0.35), radius: 6, y: 2)
-                .accessibilityHidden(true)
-            Text("Preen").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(Palette.text)
+        HStack(spacing: Gap.cozy) {
+            BrandMark(side: 28, breathes: false)
+            Text("Preen").font(Typo.brand).foregroundStyle(Palette.text)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Gap.m).padding(.top, Metrics.titleBar + Gap.xs).padding(.bottom, Gap.m)
@@ -110,48 +120,82 @@ struct Sidebar: View {
     }
 }
 
-/// One choice of the sidebar: a module, or the Memory or Startup screen.
+/// The app's mark: the accent tile with the sparkle. It breathes while the
+/// app starts, and stands still otherwise, with Reduce Motion, and in pictures.
+struct BrandMark: View {
+    var side: CGFloat
+    var breathes: Bool
+    @Environment(\.staticRender) private var staticRender
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var big = false
+
+    var body: some View {
+        let moves = breathes && !staticRender && !reduceMotion
+        let corner = side * 0.29
+        ZStack {
+            if breathes {
+                Circle().fill(RadialGradient(colors: [Palette.pink.opacity(0.35), .clear], center: .center,
+                                             startRadius: 0, endRadius: side * 1.3))
+                    .frame(width: side * 3, height: side * 3)
+                    .opacity(moves ? (big ? 1 : 0.6) : 0.8)
+            }
+            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Palette.accent)
+                .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
+                .overlay(Sparkle().fill(Palette.text).frame(width: side * 0.54, height: side * 0.54))
+                .frame(width: side, height: side)
+                .shadow(color: Palette.pink.opacity(0.35), radius: side * 0.22, y: side * 0.07)
+                .scaleEffect(moves && big ? 1.04 : 1)
+        }
+        .animation(moves ? Motion.breatheFast : nil, value: big)
+        .onAppear { if moves { big = true } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One choice of the sidebar: a module, or the Memory or Startup screen. The
+/// colour is in its tile; a chosen row is only a little lighter than the rest.
 struct SidebarRow: View {
     let id: String
     let title: String
     let chosen: Bool
+    var selection: Namespace.ID
     let choose: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isFocused) private var focused
     @State private var hover = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.small - 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
         Button(action: choose) {
-            HStack(spacing: Gap.s + 2) {
-                Image(systemName: ModuleSymbol.sidebar(id)).font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(chosen ? Palette.text : Palette.lilac).frame(width: 20)
-                    .accessibilityHidden(true)
-                Text(title).font(.system(size: 14, weight: chosen ? .semibold : .medium))
+            HStack(spacing: Gap.cozy) {
+                CategoryTile(CategorySymbol.module(id), size: TileSide.sidebar)
+                Text(title).font(chosen ? Typo.sidebarChosen : Typo.sidebar)
                     .foregroundStyle(chosen ? Palette.text : Palette.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Gap.s + 2).padding(.vertical, Gap.s + 1)
+            .padding(.horizontal, Gap.cozy)
+            .frame(height: Metrics.sidebarRow)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 ZStack {
-                    shape.fill(Palette.accent).opacity(chosen ? 0.75 : 0)
-                    shape.fill(Palette.chip).opacity(hover && !chosen ? 1 : 0)
+                    shape.fill(Palette.sidebarHover).opacity(hover && !chosen ? 1 : 0)
+                    if chosen {
+                        shape.fill(Palette.selection)
+                            .overlay(shape.strokeBorder(Palette.selectionStroke, lineWidth: 1))
+                            .matchedGeometryEffect(id: "sidebar-selection", in: selection)
+                    }
                 }
             }
-            .overlay(shape.strokeBorder(chosen ? Color.white.opacity(0.22) : Color.clear, lineWidth: 1))
             .overlay(shape.strokeBorder(Palette.focus, lineWidth: 2).opacity(focused ? 1 : 0))
             // A plain button only takes clicks where something is drawn: without
             // this, a click past the end of the title (the row's centre for a
             // short title) fell through and the row never opened.
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .focusEffectDisabled()
         .onHover { hover = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hover)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: chosen)
+        .motion(.hover, value: hover)
         .recordFrame("sidebar:\(id)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -183,12 +227,13 @@ struct ModuleHost: View {
 
 struct LaunchingView: View {
     var body: some View {
-        VStack(spacing: Gap.m) {
-            Spinner()
-            Text("Starting Preen").font(.system(size: 18, weight: .medium, design: .rounded))
-                .foregroundStyle(Palette.text)
+        VStack(spacing: Gap.l) {
+            BrandMark(side: 64, breathes: true).frame(width: 96, height: 96)
+            Text("Starting Preen").font(Typo.heading).foregroundStyle(Palette.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Starting Preen")
     }
 }
 
@@ -197,28 +242,14 @@ struct LaunchFailedView: View {
     var retry: () -> Void
     var body: some View {
         VStack(spacing: Gap.l) {
-            AlertMark()
-            Text("Preen could not start").font(.system(size: 26, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.text)
-            Text(message).font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
+            CategoryTile(CategorySymbol.failed, size: TileSide.message)
+            Text("Preen could not start").font(Typo.title).foregroundStyle(Palette.text)
+            Text(message).font(Typo.lead).foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.center).frame(maxWidth: 480).textSelection(.enabled)
             Button("Try Again", action: retry).buttonStyle(PillButtonStyle())
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// A round exclamation mark, drawn here.
-struct AlertMark: View {
-    var body: some View {
-        ZStack {
-            Circle().fill(Palette.warn.opacity(0.2))
-            Circle().strokeBorder(Palette.warn, lineWidth: 2)
-            Text("!").font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(Palette.warn)
-        }
-        .frame(width: 72, height: 72)
-        .accessibilityHidden(true)
     }
 }
 
@@ -229,13 +260,13 @@ struct QuittingNotice: View {
             Palette.scrim.contentShape(Rectangle()).onTapGesture {}
             VStack(spacing: Gap.m) {
                 Spinner()
-                Text("Finishing the current item").font(.system(size: 18, weight: .semibold, design: .rounded))
+                Text("Finishing the current item").font(Typo.dialogTitle)
                     .foregroundStyle(Palette.text)
-                Text("Preen quits as soon as the engine has stopped.").font(.system(size: 13))
+                Text("Preen quits as soon as the engine has stopped.").font(Typo.body)
                     .foregroundStyle(Palette.secondary)
             }
             .padding(Gap.l)
-            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.sidebarFallback))
+            .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.surfaceDialog))
         }
     }
 }

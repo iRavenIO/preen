@@ -8,14 +8,13 @@ struct AppPlanView: View {
     let preview: AppPlanPreview
 
     var body: some View {
-        ZStack {
-            Palette.scrim.contentShape(Rectangle()).onTapGesture {}
+        DialogOverlay(width: 680) {
             VStack(alignment: .leading, spacing: Gap.m) {
                 Text(preview.sheetTitle)
-                    .font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
+                    .font(Typo.dialogTitle).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(preview.introLines.enumerated()), id: \.offset) { i, line in
-                    Text(line).font(i == 0 && preview.isPermanentRun ? .system(size: 14, weight: .semibold) : Typo.body)
+                    Text(line).font(i == 0 && preview.isPermanentRun ? Typo.heading : Typo.body)
                         .foregroundStyle(i == 0 && preview.isPermanentRun ? Palette.warn : Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -30,7 +29,7 @@ struct AppPlanView: View {
                         }
                         if !preview.otherRefused.isEmpty {
                             VStack(alignment: .leading, spacing: Gap.xs) {
-                                Text("Not accepted").font(.system(size: 14, weight: .semibold, design: .rounded))
+                                Text("Not accepted").font(Typo.rowFigure)
                                     .foregroundStyle(Palette.text)
                                 ForEach(preview.otherRefused) { StayLine(part: $0) }
                             }
@@ -52,8 +51,7 @@ struct AppPlanView: View {
                         .accessibilityLabel(actionLabel)
                 }
             }
-            .dialogCard(width: 680)
-        }
+                    }
         .task {
             // Run works once the confirmation has been on screen for a moment.
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
@@ -83,7 +81,7 @@ struct AppPlanCard: View {
             HStack(alignment: .center, spacing: Gap.m) {
                 AppIcon(path: app.path, name: app.name, size: Metrics.appIcon)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(app.headline).font(.system(size: 15, weight: .semibold))
+                    Text(app.headline).font(Typo.heading)
                         .foregroundStyle(app.mode == .staysInstalled ? Palette.warn : Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if app.showsIdentity { Identity(appID: app.appID, path: app.path) }
@@ -91,11 +89,11 @@ struct AppPlanCard: View {
                 Spacer(minLength: 0)
             }
             ForEach(app.permanentLines, id: \.self) { line in
-                Text(line).font(.system(size: 12)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if app.mode == .staysInstalled {
                 if let r = app.bundleRefusal {
-                    ReasonLine(text: r.text)
+                    ReasonLine(text: r.text, tier: .caution)
                 }
                 if app.resetPossible {
                     Text("Nothing of it runs as an uninstall. You can go back, or reset it: only its data is removed and the app stays.")
@@ -117,23 +115,23 @@ struct AppPlanCard: View {
 
     @ViewBuilder private var stays: some View {
         if app.bundleDeclined, let t = app.declinedPermanentText {
-            ReasonLine(text: t)
+            ReasonLine(text: t, tier: .note)
         } else if app.bundleDeclined {
-            ReasonLine(text: "You said no to moving the app itself, so it stays installed. Only the parts you ticked go to the Trash, which is a reset.")
+            ReasonLine(text: "You said no to moving the app itself, so it stays installed. Only the parts you ticked go to the Trash, which is a reset.", tier: .note)
         } else if app.mode == .reset {
-            Text("The app itself stays installed.").font(.system(size: 12)).foregroundStyle(Palette.secondary)
+            Text("The app itself stays installed.").font(Typo.caption).foregroundStyle(Palette.secondary)
         }
         if app.refused.isEmpty && app.notSelectedCount == 0 {
             if app.mode == .uninstall {
-                Text("Nothing else Preen found for it stays behind.").font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                Text("Nothing else Preen found for it stays behind.").font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         } else {
-            Text("Stays behind").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
+            Text("Stays behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                 .padding(.top, Gap.xs)
             ForEach(app.refused) { StayLine(part: $0) }
             if app.notSelectedCount > 0 {
                 Text("\(Format.count(app.notSelectedCount, "other part", "other parts")) not selected, \(Format.size(app.notSelectedBytes))")
-                    .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                    .font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         }
     }
@@ -145,9 +143,9 @@ struct Identity: View {
     let path: String
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(appID.isEmpty ? "No bundle id" : appID).font(.system(size: 11, design: .monospaced))
+            Text(appID.isEmpty ? "No bundle id" : appID).font(Typo.path)
                 .foregroundStyle(Palette.secondary)
-            Text(path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+            Text(path).font(Typo.path).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
         }
     }
@@ -158,14 +156,14 @@ struct SharedPartLine: View {
     let part: SharedPart
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
-            Text(part.label).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-            Text("\(part.part), \(Format.size(part.bytes))").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-            Text(part.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+            Text(part.label).font(Typo.rowFigure).foregroundStyle(Palette.text)
+            Text("\(part.part), \(Format.size(part.bytes))").font(Typo.caption).foregroundStyle(Palette.secondary)
+            Text(part.path).font(Typo.path).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
             if let r = part.refusal {
-                ReasonLine(text: r.text)
+                ReasonLine(text: r.text, tier: .note)
             } else if part.accepted {
-                Text("Goes to the Trash.").font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                Text("Goes to the Trash.").font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
@@ -177,10 +175,10 @@ struct StayLine: View {
     let part: StayPart
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(part.part).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.text)
-            Text(part.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+            Text(part.part).font(Typo.buttonSmall).foregroundStyle(Palette.text)
+            Text(part.path).font(Typo.path).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
-            ReasonLine(text: part.text)
+            ReasonLine(text: part.text, tier: .note)
         }
     }
 }
@@ -197,9 +195,9 @@ struct AppOutcomesView: View {
                     HStack(alignment: .center, spacing: Gap.m) {
                         AppIcon(path: a.path, name: a.name, size: Metrics.appIconSmall)
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(alignment: .firstTextBaseline, spacing: Gap.xs + 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
                                 Image(systemName: a.done ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .font(.system(size: 13)).foregroundStyle(a.done ? Palette.good : Palette.warn)
+                                    .font(Typo.body).foregroundStyle(a.done ? Palette.good : Palette.warn)
                                     .accessibilityHidden(true)
                                 Text(a.headline).font(Typo.rowTitle)
                                     .foregroundStyle(a.done ? Palette.good : Palette.warn)
@@ -213,11 +211,11 @@ struct AppOutcomesView: View {
                         ReasonLine(text: a.reasonText)
                     }
                     if !a.stays.isEmpty || a.notSelectedCount > 0 {
-                        Text("Stays behind").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
+                        Text("Stays behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                         ForEach(a.stays) { StayLine(part: $0) }
                         if a.notSelectedCount > 0 {
                             Text("\(Format.count(a.notSelectedCount, "other part", "other parts")) not selected, \(Format.size(a.notSelectedBytes))")
-                                .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                                .font(Typo.caption).foregroundStyle(Palette.secondary)
                         }
                     }
                 }

@@ -40,6 +40,7 @@ struct ReviewView: View {
     @State private var query = ""
     @State private var sort = ReviewSort.size
     @Environment(\.staticRender) private var staticRender
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let rows = model.groupRows
@@ -56,24 +57,49 @@ struct ReviewView: View {
                 } else {
                     Scroller {
                         LazyVStack(spacing: Gap.xs) {
-                            ForEach(shown, id: \.id) { ItemRow(model: model, item: $0) }
+                            ForEach(shown, id: \.id) {
+                                ItemRow(model: model, item: $0)
+                                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: Motion.screenScale)))
+                            }
                         }
                         .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
+                        // Searching and sorting move the rows to their new places; a row that no longer matches fades.
+                        .animation(reduceMotion ? Motion.fade : Motion.snappy, value: shown.map(\.id))
                     }
                 }
                 Divider().overlay(Palette.hairline)
-                HStack {
-                    Text(model.selectedCount == 0 ? "Nothing selected"
-                         : "\(Format.count(model.selectedCount, "item", "items")) selected, \(Format.size(model.selectedSize))")
-                        .font(Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
-                    Spacer()
-                    Button("Back") { model.closeReview() }.buttonStyle(PillButtonStyle())
-                        .keyboardShortcut(.cancelAction)
-                }
-                .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
-                .background(Color.black.opacity(0.12))
+                footer
             }
         }
+    }
+
+    /// The footer: what is selected, Back as the quiet button, and the same
+    /// main button as the Results bar, so the person can clean from here. It
+    /// calls the same model action, with the same question after it.
+    private var footer: some View {
+        let label = MainAction.label(model)
+        return HStack(spacing: Gap.m) {
+            Text(model.selectedCount == 0 ? "Nothing selected"
+                 : "\(Format.count(model.selectedCount, "item", "items")) selected, \(Format.size(model.selectedSize))")
+                .font(Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
+            Spacer()
+            Button { model.closeReview() } label: {
+                HStack(spacing: Gap.tight) {
+                    Image(systemName: "chevron.left").font(Typo.icon(.m, .bold)).accessibilityHidden(true)
+                    Text("Back")
+                }
+            }
+            .buttonStyle(PillButtonStyle(prominent: false))
+            .keyboardShortcut(.cancelAction)
+            .recordFrame("review-back")
+            Button { Task { await model.clean() } } label: { Text(label) }
+                .buttonStyle(PermanentAwareStyle(warning: model.choosesPermanent && !model.dryRun))
+                .disabled(model.selectedCount == 0)
+                .accessibilityLabel(label)
+                .recordFrame("review-clean")
+        }
+        .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
+        .background(Color.black.opacity(0.12))
     }
 
     private func groupList(_ rows: [GroupRow]) -> some View {
@@ -84,17 +110,17 @@ struct ReviewView: View {
             }
             .padding(Gap.m)
         }
-        .frame(width: 250)
+        .frame(width: Metrics.groupList)
         .background(Color.black.opacity(0.1))
     }
 
     private func header(_ current: GroupRow?) -> some View {
-        VStack(alignment: .leading, spacing: Gap.s + 2) {
-            HStack(alignment: .firstTextBaseline, spacing: Gap.m) {
+        VStack(alignment: .leading, spacing: Gap.cozy) {
+            HStack(alignment: .center, spacing: Gap.sm) {
+                CategoryTile(CategorySymbol.group(groupID), size: TileSide.header)
                 Text(current?.title ?? groupID).font(Typo.title).foregroundStyle(Palette.text).lineLimit(1)
                 if let c = current {
-                    Text(Format.size(c.size)).font(.system(size: 16, weight: .medium, design: .rounded))
-                        .foregroundStyle(Palette.secondary).monospacedDigit()
+                    SizeFigure(bytes: c.size, style: .row).padding(.leading, Gap.xs)
                 }
                 Spacer(minLength: 0)
             }
@@ -117,35 +143,37 @@ struct GroupListRow: View {
     let model: ModuleModel
     let row: GroupRow
     let chosen: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.small - 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
         HStack(spacing: Gap.s) {
             if row.state == .ok {
-                Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }.buttonStyle(.plain)
+                Button { model.toggleGroup(row.id) } label: { TickBox(state: row.tick) }.buttonStyle(PressableStyle())
                     .accessibilityLabel("Select \(row.title)")
             } else {
                 TickBox(state: .off, enabled: false)
             }
             Button { model.openReview(group: row.id) } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.title).font(.system(size: 14, weight: chosen ? .semibold : .medium))
-                        .foregroundStyle(Palette.text).lineLimit(2)
-                    Text(row.stateText ?? Format.size(row.size)).font(Typo.caption)
-                        .foregroundStyle(Palette.secondary).monospacedDigit()
+                HStack(spacing: Gap.s) {
+                    CategoryTile(CategorySymbol.group(row.id), size: TileSide.list, dimmed: row.state != .ok)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.title).font(chosen ? Typo.rowTitle : Typo.bodyMedium)
+                            .foregroundStyle(Palette.text).lineLimit(2)
+                        Text(row.stateText ?? Format.size(row.size)).font(Typo.caption)
+                            .foregroundStyle(Palette.secondary).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
         }
         .padding(Gap.s)
-        .background(shape.fill(chosen ? Color.white.opacity(0.13) : (hover ? Palette.row : Color.clear)))
-        .overlay(shape.strokeBorder(chosen ? Color.white.opacity(0.16) : Color.clear, lineWidth: 1))
+        .background(shape.fill(chosen ? Palette.selection : (hover ? Palette.row : Color.clear)))
+        .overlay(shape.strokeBorder(chosen ? Palette.selectionStroke : Color.clear, lineWidth: 1))
         .onHover { hover = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
+        .motion(.hover, value: hover)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
@@ -184,7 +212,7 @@ struct ItemRow: View {
             Button { model.toggle(item) } label: {
                 TickBox(state: model.isSelected(item) ? .on : .off, enabled: can)
             }
-            .buttonStyle(.plain).disabled(!can)
+            .buttonStyle(PressableStyle()).disabled(!can)
             .accessibilityLabel(item.displayName)
             .accessibilityValue(model.isSelected(item) ? "Selected" : "Not selected")
             VStack(alignment: .leading, spacing: 3) {
@@ -198,19 +226,19 @@ struct ItemRow: View {
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
                 if let p = ItemText.partialNote(item) {
-                    ReasonLine(text: p, symbol: "info.circle", tint: Palette.secondary)
+                    ReasonLine(text: p, tier: .note)
                 }
                 if let n = ItemText.sizeNote(item) {
                     Text(n).font(Typo.caption).foregroundStyle(Palette.secondary)
                 }
                 if let reason {
-                    ReasonLine(text: reason)
+                    ReasonLine(text: reason, tier: item.blocked.isEmpty && !item.partial ? .note : .caution)
                 }
                 if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(Format.size(item.sizeOnDisk)).font(.system(size: 14, weight: .semibold, design: .rounded))
+                Text(Format.size(item.sizeOnDisk)).font(Typo.rowFigure)
                     .foregroundStyle(Palette.text).monospacedDigit()
                 if item.sizeFromTool {
                     Text(ItemText.fromTool).font(Typo.small).foregroundStyle(Palette.secondary)
@@ -230,7 +258,7 @@ struct ItemRow: View {
                 .accessibilityLabel("More actions for \(item.displayName)")
             }
         }
-        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s + 2)
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
         .rowCard()
         .contextMenu { Button("Add to ignore list") { Task { await model.addToIgnore(item) } } }
     }

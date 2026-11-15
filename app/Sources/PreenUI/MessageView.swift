@@ -10,14 +10,25 @@ struct MessageView: View {
     }
     let model: ModuleModel
     let kind: Kind
+    @State private var showLog = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The picture of the message: a symbol tile, not a typed mark.
+    private var mark: CategoryStyle {
+        switch kind {
+        case .needsNewScan: CategorySymbol.needsNewScan
+        case .failed: CategorySymbol.failed
+        case .interrupted: CategorySymbol.interrupted
+        }
+    }
 
     var body: some View {
-        Scroller {
+        Scroller(centered: true) {
             VStack(spacing: Gap.l) {
-                AlertMark()
-                Text(heading).font(.system(size: 28, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-                Text(message).font(.system(size: 15, design: .rounded)).foregroundStyle(Palette.secondary)
-                    .multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled)
+                CategoryTile(mark, size: TileSide.message)
+                Text(heading).font(Typo.title).foregroundStyle(Palette.text)
+                Text(message).font(Typo.lead).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: Metrics.readable).textSelection(.enabled)
                 if case .interrupted(_, _, let outcomes, let dry) = kind {
                     outcomeSummary(outcomes, dryRun: dry)
                     if !model.interruptedApps.isEmpty {
@@ -26,9 +37,30 @@ struct MessageView: View {
                     outcomeRemarks(outcomes)
                 }
                 if !tail.isEmpty {
-                    VStack(alignment: .leading, spacing: Gap.xs) {
-                        Text("Latest engine log").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.secondary)
-                        LogLines(lines: tail)
+                    VStack(alignment: .center, spacing: Gap.s) {
+                        Button {
+                            withMotion(.snappy, reduce: reduceMotion) { showLog.toggle() }
+                        } label: {
+                            HStack(spacing: Gap.tight) {
+                                Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold))
+                                    .rotationEffect(.degrees(showLog ? 90 : 0))
+                                    .motion(.snappy, value: showLog)
+                                Text(showLog ? "Hide Details" : "Show Details")
+                            }
+                            .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityLabel("Latest engine log")
+                        .accessibilityValue(showLog ? "Shown" : "Hidden")
+                        if showLog {
+                            VStack(alignment: .leading, spacing: Gap.xs) {
+                                Text("Latest engine log").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+                                LogLines(lines: tail)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .transition(reduceMotion ? .opacity : .reveal)
+                        }
                     }
                     .frame(maxWidth: 640)
                 }
@@ -36,7 +68,7 @@ struct MessageView: View {
                     switch kind {
                     case .needsNewScan:
                         Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
-                        Button("Scan again") { again() }.buttonStyle(PillButtonStyle())
+                        Button("Scan Again") { again() }.buttonStyle(PillButtonStyle())
                     case .failed:
                         Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
                         Button("Try Again") { again() }.buttonStyle(PillButtonStyle())
@@ -86,8 +118,8 @@ struct MessageView: View {
                 ForEach(Array(remarks.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(o.label.isEmpty ? Format.name(o.path) : o.label)
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                        ReasonLine(text: o.reasonText)
+                            .font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                        ReasonLine(text: o.reasonText, tier: o.state == "failed" ? .failed : .caution)
                     }
                 }
             }
