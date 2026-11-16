@@ -1,0 +1,5 @@
+{"build":"00000100","request_id":"hs","state":"ready","type":"helper_state"}
+{"call":"c1","modules":["cleanup"],"op":"scan","request_id":"s1","type":"root_call"}
+{"item":{"blocked":"","blocked_by":"","group":"user-logs","id":"i1","label":"","last_used":null,"module":"cleanup","nominal_size":10,"partial":false,"path":"/fake/home/Library/Logs/f1","preselected":true,"remove":"delete","risk":"safe","rule":"cleanup.user-logs","size_from_tool":false,"size_on_disk":4096,"title":"User logs","tool_refuses":false},"request_id":"s1","type":"item"}
+{"call":"c2","op":"cancel","request":"c1","request_id":"s1","type":"root_call"}
+{"free":{"raw":1000,"with_purgeable":2000},"groups":[],"notes":[],"request_id":"s1","session":"","state":"cancelled","type":"scan_done"}

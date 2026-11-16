@@ -696,7 +696,7 @@ func (s *server) plan(req request) {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.planCombined(req, rs, root, own)
+			s.planCombined(req, rs, root, own, plainPlanner{s, req})
 		}()
 		return
 	}
@@ -805,13 +805,11 @@ func (s *server) execute(req request) {
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
-		if oe, ok := s.overviewEngine(); ok && oe.IsOverviewPlan(req.Plan) {
-			if len(req.QuitApps) > 0 || len(req.SettingsApps) > 0 {
-				s.finish(id)
-				s.sendError(id, codeQuitMismatch, "an overview plan has no apps to quit or whose settings are handled")
-				return
-			}
-			s.runOverviewPlan(ctx, req, id, dry, oe)
+		oe, hasOv := s.overviewEngine()
+		isOv := hasOv && (oe.IsOverviewPlan(req.Plan) || s.combinedIsOverview(req.Plan))
+		if isOv && (len(req.QuitApps) > 0 || len(req.SettingsApps) > 0) {
+			s.finish(id)
+			s.sendError(id, codeQuitMismatch, "an overview plan has no apps to quit or whose settings are handled")
 			return
 		}
 		// A plan that also holds items of the root helper is run across both
@@ -824,6 +822,10 @@ func (s *server) execute(req request) {
 			// A plan that had a root part is spent for good, whatever became of it.
 			s.finish(id)
 			s.sendError(id, codePlanUsed, "plan: this plan was already taken")
+			return
+		}
+		if isOv {
+			s.runOverviewPlan(ctx, req, id, dry, oe)
 			return
 		}
 		pr, code, msg := s.personPart(ctx, req, id, dry)

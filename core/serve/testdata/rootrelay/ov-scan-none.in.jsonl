@@ -1,0 +1,5 @@
+# No helper: no new group before helper_state, the needs-helper groups after it.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"scan","request_id":"s1","overview":true}
+{"type":"helper_state","request_id":"hs","state":"none","build":""}
+{"type":"scan","request_id":"s2","overview":true}

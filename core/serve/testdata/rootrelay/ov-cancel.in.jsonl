@@ -1,0 +1,7 @@
+# A cancel of the Overview is relayed.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","overview":true,"$until":"root_call"}
+{"type":"cancel","request_id":"k1","target":"s1","$until":"root_call"}
+{"type":"root_reply","request_id":"r2","call":"c2","reply":{"id":"c2","type":"ok"},"$until":"quiet"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"error","code":"cancelled","message":"x"},"$until":"scan_done"}

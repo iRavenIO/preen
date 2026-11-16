@@ -220,18 +220,50 @@ in brackets in the message. A restore waits up to 10 minutes, as a run does.
 
 ## 4. What is not done
 
-- The Overview (`scan` with `overview`, and plans with `scope`) does not take the root groups. It runs its
-  own engine path, and the change is more than a small one.
 - `finish` of a stopped hand-over has no request.
 - Hand test T16 (the real XPC path) is the owner's.
 
 Nothing reaches the window after the end of its request: a result or item is sent under the lock that the end takes.
+
+## 4a. The Overview
+
+The Overview uses the same code and the same rules as the plain scan, plan and run. Only what differs is
+listed here.
+
+- **Scan.** The Overview's modules that have system entries (not the ones named in `skip`) get one
+  `root_call` scan, sent when the Overview starts. Items, groups, notes, `needs-helper` (only after the
+  first `helper_state`), `incomplete` and the cancel behave as in 3.1. System items are counted in the
+  `progress` totals (`items`, `bytes`). The step events and the step figures are the engine's own and do
+  not count them. A step skipped while the Overview runs (`cancel` with `step`) does not stop the helper's
+  scan of that module.
+- **Summary.** System items are worth a look and are never ticked, so the engine's `ready` and `look`
+  figures do not hold them. `scan_done.overview` gets one more field when the helper took part and
+  finished:
+
+```json
+{"overview":{"steps":[...],"summary":{...},"system":{"items":2,"size":12288}}}
+```
+
+- **Plan.** `plan` with `"scope":"overview"` splits the ids as in 3.2. The person's part is the Overview's
+  own plan (storage items and startup rows). `plan_ready` is the Overview's, with `startup` as before, plus
+  `person` and `administrator` as in 3.2. A system item of a module that is not one of the four storage
+  modules is refused as `not-in-scope`. `expires_in_seconds` is the earlier of the Overview plan's life and
+  the helper plan's. With only system items the plan id is serve's own (`rp...`) and `startup` is empty.
+- **Run.** Order: the startup rows, then the person's storage items (the engine's own order), then the
+  root plan. Results, the spent plan, expiry, the ignore re-check and the `failed` or `skipped` rules are as
+  in 3.3. `run_done` has `summary` with both parts, `administrator`, and `startup` as before.
+  A refusal of the Overview part (unknown, used or expired plan, busy, a wrong count) refuses the whole run.
+
+```json
+{"administrator":{"failed":0,"skipped":0,"trashed":2,"trashed_bytes":12288},"request_id":"x1","startup":{"failed":0,"not_run":0,"refused":0,"removed":0,"would_remove":0},"summary":{"deleted":0,"dry_run":false,"failed":0,"freed_bytes":0,"skipped":0,"trashed":3,"trashed_bytes":16384},"type":"run_done"}
+```
 
 ## 5. Tests
 
 - Goldens in `core/serve/testdata/rootrelay` (`*.in.jsonl`, `*.out.jsonl`): the script is the app. Rewrite
   with `go test ./serve/ -update-relay`.
 - `core/serve/rootrelay_test.go`: timers, cancel, records, expiry, fallback of `free`, strict decoding.
-- `core/serve/rootrelay_e2e_test.go` (tag `preentest`, external package): the test is the app and hands
+- `core/serve/rootoverview_test.go`: goldens of the Overview with a scripted helper (`ov-*` in `testdata/rootrelay`), on a fake Overview engine.
+- `core/serve/rootrelay_e2e_test.go` (tag `preentest`, external package, with one Overview pass): the test is the app and hands
   each call to the real `helper.Handler` over the real root engine on a fake system root. Free is the one
   op where the engine is replaced (no real `purge`).

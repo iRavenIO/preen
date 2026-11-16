@@ -68,6 +68,8 @@ type combinedPlan struct {
 	expires time.Time
 	items   []*rootItem // the accepted items, in the helper's order
 	byHelp  map[string]*rootItem
+	// overview says the plan is the Overview's: its run also reports startup totals.
+	overview bool
 }
 
 // splitPlan sorts the ids of a plan request into the helper's and the person's
@@ -94,32 +96,81 @@ func (s *server) splitPlan(req request) (*rootSession, []*rootItem, []string) {
 	return rs, root, own
 }
 
+// personPlanner is the person's side of a plan that has a root part. The plain
+// plan and the Overview's plan each have one; everything else about the root part
+// is shared.
+type personPlanner interface {
+	// scope lists the modules whose root items may be planned; nil means any.
+	scope() []string
+	// needed says whether the person's engine has anything to plan.
+	needed(own []string) bool
+	// absent is called when it has not. It may refuse the request: it then sends
+	// the error and says true.
+	absent(id string) bool
+	// empty is the plan_ready event of a plan with no person's plan.
+	empty(id string) planReadyEvent
+	// plan makes the person's plan. It reports false after sending an error.
+	plan(id string, own []string, confirmed map[string]bool) (ev planReadyEvent, expires time.Time, tot partTotalsBody, ok bool)
+	// overview says that the plan is the Overview's.
+	overview() bool
+}
+
+type plainPlanner struct {
+	s   *server
+	req request
+}
+
+func (pp plainPlanner) scope() []string          { return nil }
+func (pp plainPlanner) needed(own []string) bool { return len(own) > 0 }
+func (pp plainPlanner) overview() bool           { return false }
+func (pp plainPlanner) absent(id string) bool {
+	if len(pp.req.QuitApps) > 0 || len(pp.req.SettingsApps) > 0 {
+		pp.s.sendError(id, codeBadRequest, "quit_apps and settings_apps need the app bundle among the items")
+		return true
+	}
+	return false
+}
+func (pp plainPlanner) empty(id string) planReadyEvent {
+	return planReadyEvent{Type: "plan_ready", RequestID: id, Plan: randomID("rp"), Accepted: []acceptedBody{}, Rejected: []rejectedBody{}}
+}
+func (pp plainPlanner) plan(id string, own []string, confirmed map[string]bool) (planReadyEvent, time.Time, partTotalsBody, bool) {
+	made, err := pp.s.eng.Plan(pp.s.personRequest(pp.req, own, confirmed))
+	if pp.s.planFailure(id, err) {
+		return planReadyEvent{}, time.Time{}, partTotalsBody{}, false
+	}
+	var tot partTotalsBody
+	for _, a := range made.Accepted {
+		tot.Items++
+		tot.Bytes += a.Item.SizeOnDisk
+	}
+	return pp.s.planEvent(id, made), made.Created.Add(plan.ScanTTL), tot, true
+}
+
 // planCombined makes the plan of a request that names items of the helper.
-func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, own []string) {
+func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, own []string, pp personPlanner) {
 	id := req.RequestID
-	var p *plan.Plan
-	if len(own) > 0 {
+	var ev planReadyEvent
+	var expires time.Time
+	pt := &partTotalsBody{}
+	havePerson := false
+	if pp.needed(own) {
 		confirmed := map[string]bool{}
 		for _, it := range own {
 			if v, ok := req.Confirmed[it]; ok {
 				confirmed[it] = v
 			}
 		}
-		made, err := s.eng.Plan(s.personRequest(req, own, confirmed))
-		if s.planFailure(id, err) {
+		var tot partTotalsBody
+		var ok bool
+		if ev, expires, tot, ok = pp.plan(id, own, confirmed); !ok {
 			return
 		}
-		p = made
-	} else if len(req.QuitApps) > 0 || len(req.SettingsApps) > 0 {
-		s.sendError(id, codeBadRequest, "quit_apps and settings_apps need the app bundle among the items")
-		return
-	}
-
-	var ev planReadyEvent
-	if p != nil {
-		ev = s.planEvent(id, p)
+		*pt, havePerson = tot, true
 	} else {
-		ev = planReadyEvent{Type: "plan_ready", RequestID: id, Plan: randomID("rp"), Accepted: []acceptedBody{}, Rejected: []rejectedBody{}}
+		if pp.absent(id) {
+			return
+		}
+		ev = pp.empty(id)
 	}
 	refuse := func(it *rootItem, reason, detail string) {
 		ev.Rejected = append(ev.Rejected, rejectedBody{Item: it.id, Reason: reason, Detail: detail, By: byAdministrator})
@@ -143,6 +194,8 @@ func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, ow
 		switch {
 		case !complete:
 			refuse(it, "scan-incomplete", "the scan of the system places did not finish, so this item cannot be planned")
+		case pp.scope() != nil && !containsString(pp.scope(), it.module):
+			refuse(it, string(plan.ReasonNotInScope), "this plan does not take items of the module "+it.module)
 		default:
 			if ig, rel, hit := plan.IgnoredBy(it.path, ignored); hit {
 				switch rel {
@@ -203,18 +256,9 @@ func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, ow
 		}
 	}
 	ev.Administrator = admin
-	pt := &partTotalsBody{}
-	var expires time.Time
-	if p != nil {
-		for _, a := range p.Accepted {
-			pt.Items++
-			pt.Bytes += a.Item.SizeOnDisk
-		}
-		expires = p.Created.Add(plan.ScanTTL)
-	}
 	ev.Person = pt
 	if cp != nil {
-		cp.session, cp.person, cp.id = req.Session, p != nil, ev.Plan
+		cp.session, cp.person, cp.id, cp.overview = req.Session, havePerson, ev.Plan, pp.overview()
 		if expires.IsZero() || cp.expires.Before(expires) {
 			expires = cp.expires
 		}
@@ -345,4 +389,14 @@ func (s *server) wasCombined(planID string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.spent[planID]
+}
+
+// combinedIsOverview says whether the plan id names a combined Overview plan, without
+// taking it.
+func (s *server) combinedIsOverview(planID string) bool {
+	st := &s.root
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	cp := st.combined[planID]
+	return cp != nil && cp.overview
 }
