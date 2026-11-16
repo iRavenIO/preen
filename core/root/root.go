@@ -124,8 +124,8 @@ type UserEntry struct {
 }
 
 // Person is the user the engine acts for. It is made by a constructor that
-// checks it against the user database (FromSudo for the command line; the
-// helper will have its own, R6, from the peer's audit token), never from a
+// checks it against the user database (FromSudo for the command line, FromPeer
+// for the root helper), never from a
 // request, and a Person that was not made by one is not Valid. Its fields are
 // not exported: a copy cannot be changed into another person, and no caller can
 // build one.
@@ -134,7 +134,8 @@ type Person struct {
 	gid  uint32
 	name string
 	home string
-	// source says where the user id came from: SourceSudo for the command line.
+	// source says where the user id came from: SourceSudo for the command line,
+	// SourceHelper for the root helper.
 	source string
 	// phys is home below the system root: the same in a release build, a
 	// folder of the fake system root in a test build.
@@ -153,13 +154,17 @@ func (p Person) Name() string { return p.name }
 // Home is the logical home folder, "/Users/<name>".
 func (p Person) Home() string { return p.home }
 
-// Source says where the user id came from: SourceSudo for the command line.
+// Source says where the user id came from: SourceSudo for the command line,
+// SourceHelper for the root helper.
 func (p Person) Source() string { return p.source }
 
-// The sources of a person. The helper will add its own.
+// The sources of a person.
 const (
 	// SourceSudo is the user that sudo ran the command line for.
 	SourceSudo = "sudo"
+	// SourceHelper is the user whose connection the root helper answers: the
+	// user id comes from the system's description of the XPC peer (FromPeer).
+	SourceHelper = "helper"
 	// SourceSelf is the user that started a dry run of a part 5 action without
 	// root.
 	SourceSelf = "self"
@@ -278,6 +283,29 @@ func resolvePerson() (Person, string) {
 	} else {
 		uid = realUID()
 	}
+	var vouch func(UserEntry) string
+	source := SourceSelf
+	if root {
+		source = SourceSudo
+		vouch = func(u UserEntry) string {
+			if name, ok := sudoUser(u.Name); !ok || name != u.Name {
+				return fmt.Sprintf("SUDO_USER is not the account name of user %d", uid)
+			}
+			return ""
+		}
+	}
+	return checkedPerson(uid, source, vouch)
+}
+
+// checkedPerson is the part of making a person that every constructor shares,
+// once the user id is known and where it came from is settled: the id is that
+// of an ordinary account, the user database knows it and answers for that same
+// id, vouch (when not nil) accepts the entry, and the home folder is directly
+// under /Users and is a folder (not a link) that belongs to that user. It reads
+// no environment variable and no audit id: whatever the source needs to read
+// is done by the caller before, or by vouch. It returns a reason, "" when the
+// person is made.
+func checkedPerson(uid uint32, source string, vouch func(UserEntry) string) (Person, string) {
 	if uid < minPersonUID {
 		return Person{}, fmt.Sprintf("user %d is not an ordinary account (the user id is below %d)", uid, minPersonUID)
 	}
@@ -288,9 +316,9 @@ func resolvePerson() (Person, string) {
 	if u.UID != uid {
 		return Person{}, "the user database answered for another user"
 	}
-	if root {
-		if name, ok := sudoUser(u.Name); !ok || name != u.Name {
-			return Person{}, fmt.Sprintf("SUDO_USER is not the account name of user %d", uid)
+	if vouch != nil {
+		if why := vouch(u); why != "" {
+			return Person{}, why
 		}
 	}
 	if !filepath.IsAbs(u.Home) || filepath.Clean(u.Home) != u.Home ||
@@ -311,11 +339,7 @@ func resolvePerson() (Person, string) {
 	case st.Uid != uid:
 		return Person{}, fmt.Sprintf("the home folder of user %d is not owned by that user", uid)
 	}
-	p := Person{uid: u.UID, gid: u.GID, name: u.Name, home: u.Home, phys: phys, source: SourceSelf}
-	if root {
-		p.source = SourceSudo
-	}
-	return p, ""
+	return Person{uid: u.UID, gid: u.GID, name: u.Name, home: u.Home, phys: phys, source: source}, ""
 }
 
 // run is one action in progress.
@@ -376,11 +400,27 @@ func (r *run) fail(reason, detail string) (Result, error) {
 // engine is root, and it knows the person. It returns false when it ended the
 // action with a refusal.
 func (r *run) gate() (Person, bool, error) {
+	return r.gateWith(resolvePerson)
+}
+
+// gateFor is gate for a person that a constructor already made (FromPeer for
+// the helper): nothing is read from the environment. A person that is not
+// Valid is refused.
+func (r *run) gateFor(p Person) (Person, bool, error) {
+	return r.gateWith(func() (Person, string) {
+		if !p.Valid() {
+			return Person{}, "the person was not made by a constructor"
+		}
+		return p, ""
+	})
+}
+
+func (r *run) gateWith(who func() (Person, string)) (Person, bool, error) {
 	if !IsRoot() {
 		_, err := r.refuse(ReasonNeedsRoot, "this needs the engine to run as root: use sudo")
 		return Person{}, false, err
 	}
-	p, why := resolvePerson()
+	p, why := who()
 	if why != "" {
 		_, err := r.refuse(ReasonNoPerson, why)
 		return Person{}, false, err
@@ -405,6 +445,17 @@ func (r *run) asked() (ok bool, err error) {
 // two logs agree: this package's asked and outcome lines surround the lines
 // that memory.Free writes itself.
 func Free(ctx context.Context, log Logger, o Options) (Result, error) {
+	return free(ctx, log, o, (*run).gate)
+}
+
+// FreeFor is Free for a person that a constructor made (FromPeer, for the
+// root helper). The person is the one the lines of the log name; nothing is
+// read from the environment.
+func FreeFor(ctx context.Context, log Logger, p Person, o Options) (Result, error) {
+	return free(ctx, log, o, func(r *run) (Person, bool, error) { return r.gateFor(p) })
+}
+
+func free(ctx context.Context, log Logger, o Options, gate func(*run) (Person, bool, error)) (Result, error) {
 	if log == nil && !o.DryRun {
 		return Result{}, errors.New("root: no log to write to")
 	}
@@ -417,7 +468,7 @@ func Free(ctx context.Context, log Logger, o Options) (Result, error) {
 		r.res.Steps = []string{"empty the system's file cache with /usr/sbin/purge (needs root)"}
 		return r.res, nil
 	}
-	if _, ok, err := r.gate(); !ok {
+	if _, ok, err := gate(r); !ok {
 		return r.res, err
 	}
 	if ok, err := r.asked(); !ok {

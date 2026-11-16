@@ -14,6 +14,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/root"
@@ -32,6 +33,7 @@ type fakeEngine struct {
 	execute func(ctx context.Context, p root.Person, planID string, dry bool, digest string, emit func(executor.Result)) (engine.RootRun, error)
 	moves   func(p root.Person) ([]root.MoveInfo, error)
 	restore func(ctx context.Context, p root.Person, id string, dry bool, confirm string) (root.Result, error)
+	free    func(ctx context.Context, p root.Person) (memory.FreeResult, error)
 }
 
 func (f *fakeEngine) note(call string, p root.Person) {
@@ -97,6 +99,14 @@ func (f *fakeEngine) Restore(ctx context.Context, p root.Person, id string, dry 
 		return f.restore(ctx, p, id, dry, confirm)
 	}
 	return root.Result{State: "done"}, nil
+}
+
+func (f *fakeEngine) Free(ctx context.Context, p root.Person) (memory.FreeResult, error) {
+	f.note("free", p)
+	if f.free != nil {
+		return f.free(ctx, p)
+	}
+	return memory.FreeResult{State: memory.StateDone}, nil
 }
 
 func (f *fakeEngine) Finish(ctx context.Context, p root.Person, id string, dry bool, confirm string) (root.Result, error) {
@@ -857,7 +867,7 @@ func TestUnsupportedOpsAreDecodedAndRefused(t *testing.T) {
 	e := newEnv(t)
 	e.start()
 	c := e.dial(502)
-	for _, raw := range []string{`{"op":"startup"}`, `{"op":"free"}`, `{"op":"read","read":"processes"}`,
+	for _, raw := range []string{`{"op":"startup"}`, `{"op":"read","read":"processes"}`,
 		`{"op":"startup_change","snapshot":"s","row":"r","action":"disable","dry_run":true}`} {
 		wantErr(t, e.call(c, raw), CodeUnsupported)
 	}

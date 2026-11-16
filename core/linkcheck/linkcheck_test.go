@@ -318,3 +318,33 @@ func TestHelperProgramLinksNothingOfThePersonsProgram(t *testing.T) {
 		}
 	}
 }
+
+// The person's command line forgets the helper's floor (sudo preen root
+// forget-helper-floor) through the pure Go package helper/floor. It must not
+// link package helper, which holds the XPC listener (cgo, the XPC library).
+func TestPersonsProgramLinksNoXPCListener(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal("go is not on the PATH: the check cannot run, and a check that cannot run is a failure")
+	}
+	for _, tags := range []string{"", "preentest"} {
+		out := goList(t, goBin, tags, "{{.ImportPath}}", []string{"cmd/preen"})
+		deps := map[string]bool{}
+		for _, l := range strings.Fields(out) {
+			deps[l] = true
+		}
+		if !deps[mod+"helper/floor"] {
+			t.Errorf("tags %q: cmd/preen does not list helper/floor: the check would see nothing", tags)
+		}
+		if deps[mod+"helper"] {
+			t.Errorf("tags %q: cmd/preen links package helper, and with it the XPC listener", tags)
+		}
+	}
+	// The helper package does hold the listener, so the check can see it.
+	if cg := goList(t, goBin, "", "{{.CgoFiles}}", []string{"helper"}); !strings.Contains(cg, "xpc_darwin.go") {
+		t.Errorf("package helper lists no xpc_darwin.go (%s): the check would see nothing", strings.TrimSpace(cg))
+	}
+	if cg := goList(t, goBin, "", "{{.CgoFiles}}", []string{"helper/floor"}); strings.Contains(cg, ".go") {
+		t.Errorf("package helper/floor has cgo files: %s", strings.TrimSpace(cg))
+	}
+}

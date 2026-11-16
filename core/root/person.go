@@ -32,14 +32,31 @@ var (
 // to that user. It needs the engine to run as root, which is what sudo makes
 // it, and it is the only place below the command line that reads SUDO_UID.
 //
-// The helper (R6) will not call this: its person comes from the peer's audit
-// token, and it will have its own constructor with the same checks of the user
-// database and the home folder.
+// The helper does not call this: its person is made by FromPeer.
 func FromSudo() (Person, error) {
 	if !IsRoot() {
 		return Person{}, fmt.Errorf("%w: use sudo", ErrNeedsRoot)
 	}
 	p, why := resolvePerson()
+	if why != "" {
+		return Person{}, fmt.Errorf("%w: %s", ErrNoPerson, why)
+	}
+	return p, nil
+}
+
+// FromPeer makes the person for the root helper: the user id comes from the
+// system's description of the XPC peer (its effective user id), taken by the
+// transport and never from a message. The checks are those of FromSudo from
+// the user id on (one function, checkedPerson, runs both): an ordinary account,
+// known to the user database, a home folder directly under /Users that is a
+// folder of that user. It needs the engine to run as root. It never reads
+// SUDO_UID, SUDO_USER or the audit user id: a helper started by launchd has
+// none of them, and a client cannot set them.
+func FromPeer(uid uint32) (Person, error) {
+	if !IsRoot() {
+		return Person{}, fmt.Errorf("%w: the helper runs as root", ErrNeedsRoot)
+	}
+	p, why := checkedPerson(uid, SourceHelper, nil)
 	if why != "" {
 		return Person{}, fmt.Errorf("%w: %s", ErrNoPerson, why)
 	}

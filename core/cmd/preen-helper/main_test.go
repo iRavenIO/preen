@@ -16,6 +16,7 @@ import (
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/helper"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -100,6 +101,10 @@ func (fakeEng) Restore(context.Context, root.Person, string, bool, string) (root
 }
 func (fakeEng) Finish(context.Context, root.Person, string, bool, string) (root.Result, error) {
 	return root.Result{}, errors.New("no")
+}
+
+func (fakeEng) Free(context.Context, root.Person) (memory.FreeResult, error) {
+	return memory.FreeResult{}, errors.New("no")
 }
 
 type clock struct {
@@ -307,8 +312,18 @@ func TestANewerHelperRaisesTheFloor(t *testing.T) {
 	}
 }
 
-func TestPersonForSaysNoUntilRootHasAConstructor(t *testing.T) {
-	if _, err := personFor(502); err == nil {
-		t.Error("a person was made")
+// personFor is root.FromPeer: refused when the program is not root, and
+// refused when the user database does not know the user id (a test build has no
+// database unless a test sets one).
+func TestPersonForIsFromPeer(t *testing.T) {
+	if _, err := personFor(502); !errors.Is(err, root.ErrNeedsRoot) {
+		t.Errorf("not root: %v", err)
+	}
+	t.Cleanup(root.SetEffectiveUIDForTest(0))
+	if _, err := personFor(502); !errors.Is(err, root.ErrNoPerson) {
+		t.Errorf("unknown user: %v", err)
+	}
+	if _, err := personFor(0); !errors.Is(err, root.ErrNoPerson) {
+		t.Errorf("root as the person: %v", err)
 	}
 }

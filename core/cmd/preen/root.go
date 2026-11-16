@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"gitlab.com/koushamad/preen/core/helper/floor"
 	"gitlab.com/koushamad/preen/core/memory"
 	rootengine "gitlab.com/koushamad/preen/core/root"
 )
@@ -33,7 +34,8 @@ func newRootCmd(a *app) *cobra.Command {
 			"  sudo preen root clean [module...]             move system items to your Trash (a dry run unless --apply)\n" +
 			"  sudo preen root moves                         list what was moved for you, and what can be done with it\n" +
 			"  sudo preen root restore ID                    put one move back where it came from (--apply to do it)\n" +
-			"  sudo preen root finish ID                     finish handing over a move that stopped (--apply to do it)\n\n" +
+			"  sudo preen root finish ID                     finish handing over a move that stopped (--apply to do it)\n" +
+			"  sudo preen root forget-helper-floor           let an older build of the root helper run again\n\n" +
 			"Each has --dry-run: it makes every check, says what it would do, and changes nothing. A dry run\n" +
 			"needs no root.",
 		Args: noArgs,
@@ -43,7 +45,7 @@ func newRootCmd(a *app) *cobra.Command {
 		},
 	}
 	cmd.AddCommand(a.newRootFreeCmd(), a.newRootRemoveCmd(), a.newRootStopCmd(), a.newRootDisableCmd(), a.newRootEnableCmd(),
-		a.newRootScanCmd(), a.newRootCleanCmd(), a.newRootMovesCmd(), a.newRootRestoreCmd(), a.newRootFinishCmd())
+		a.newRootScanCmd(), a.newRootCleanCmd(), a.newRootMovesCmd(), a.newRootRestoreCmd(), a.newRootFinishCmd(), a.newRootForgetFloorCmd())
 	return cmd
 }
 
@@ -310,4 +312,57 @@ func shellWord(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// openRootLogDir opens root's log folder at its fixed place (the one the helper
+// uses) and returns its path. Never a path from a flag or the environment.
+func openRootLogDir() (string, error) {
+	l, err := rootengine.OpenRootLog()
+	if err != nil {
+		return "", err
+	}
+	return l.Dir(), nil
+}
+
+func (a *app) newRootForgetFloorCmd() *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   "forget-helper-floor",
+		Short: "Let an older build of the root helper run again (needs root)",
+		Long: "The root helper keeps the highest build it has run in a file in root's log folder, and a helper below\n" +
+			"that build refuses to work. This removes the file, so that you can go back to an older build on purpose.\n" +
+			"Only an administrator can do it, here and nowhere else: the helper refuses it. The next helper that\n" +
+			"starts writes its own build as the new floor. Run it as sudo preen root forget-helper-floor. With\n" +
+			"--dry-run it says what it would do and changes nothing; it needs no root.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			w := a.stdout
+			if dry {
+				fmt.Fprintln(w, "Dry run: it would remove the root helper's floor file from root's log folder. Nothing was changed.")
+				return nil
+			}
+			if !a.isRoot() {
+				return needsSudo(cmd, "preen root forget-helper-floor")
+			}
+			dir, err := a.rootLogDir()
+			if err != nil {
+				return fmt.Errorf("cannot open root's log folder, so nothing was done: %w", err)
+			}
+			build, berr := floor.Of(dir)
+			removed, err := floor.Forget(dir)
+			switch {
+			case err != nil:
+				return fmt.Errorf("the floor file was not removed: %w", err)
+			case !removed:
+				fmt.Fprintln(w, "There was no floor file, so nothing was removed.")
+			case berr != nil:
+				fmt.Fprintln(w, "Removed the floor file (its content could not be read). An older build of the root helper may run again.")
+			default:
+				fmt.Fprintf(w, "Removed the floor file (build %08d). An older build of the root helper may run again.\n", build)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "say what would happen; change nothing")
+	return cmd
 }

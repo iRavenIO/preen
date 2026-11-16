@@ -1558,3 +1558,45 @@ func TestReleaseSeamsAreTheRealOnes(t *testing.T) {
 		t.Error("the audit user id of a test run is root")
 	}
 }
+
+// The helper's person is made from the user id of the XPC peer and from nothing
+// the sudo path reads. FromPeer and checkedPerson (the tail both constructors
+// share) may not name the readers of SUDO_UID, SUDO_USER or the audit user id,
+// the real user id, resolvePerson or FromSudo, nor mention either variable.
+func TestFromPeerReadsNoSudoOrAuditUser(t *testing.T) {
+	src := sources(t)
+	banned := map[string]bool{
+		"sudoUID": true, "sudoUser": true, "auditUID": true, "auditUserID": true, "realUID": true,
+		"resolvePerson": true, "FromSudo": true, "SourceSudo": true, "SourceSelf": true,
+	}
+	want := map[string]bool{"FromPeer": true, "checkedPerson": true}
+	for name, b := range src {
+		f, err := parser.ParseFile(token.NewFileSet(), name, b, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil || !want[fd.Name.Name] {
+				continue
+			}
+			delete(want, fd.Name.Name)
+			ast.Inspect(fd, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.Ident:
+					if banned[x.Name] {
+						t.Errorf("%s in %s names %s", fd.Name.Name, name, x.Name)
+					}
+				case *ast.BasicLit:
+					if strings.Contains(x.Value, "SUDO_") || strings.Contains(strings.ToLower(x.Value), "audit") {
+						t.Errorf("%s in %s has the text %s", fd.Name.Name, name, x.Value)
+					}
+				}
+				return true
+			})
+		}
+	}
+	for name := range want {
+		t.Errorf("%s was not found: the guard would see nothing", name)
+	}
+}

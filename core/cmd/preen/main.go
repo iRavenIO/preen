@@ -57,7 +57,10 @@ type app struct {
 	// newRootEngine builds the root engine for sudo preen root scan, clean,
 	// moves, restore and finish. It refuses unless the program runs as root.
 	newRootEngine func() (*engine.RootEngine, error)
-	stdin         io.Reader
+	// rootLogDir opens root's log folder at its fixed place and says where it
+	// is. A test replaces it.
+	rootLogDir func() (string, error)
+	stdin      io.Reader
 	// rd is the one buffered reader of stdin, made when the first answer is
 	// read, so that no two questions each take part of the input.
 	rd *bufio.Reader
@@ -127,6 +130,7 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 	return &app{
 		newEngine:     func() (*engine.Engine, error) { return engine.New(engine.Options{Recycler: recycle.Default()}) },
 		newRootEngine: engine.NewRoot,
+		rootLogDir:    openRootLogDir,
 		stdin:         stdin,
 		stdout:        stdout,
 		stderr:        stderr,

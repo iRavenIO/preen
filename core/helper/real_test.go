@@ -34,6 +34,7 @@ const realYAML = `- id: sys.caches
 type realEnv struct {
 	*env
 	sys string
+	re  *engine.RootEngine
 }
 
 func newRealEnv(t *testing.T) *realEnv {
@@ -95,7 +96,7 @@ func newRealEnv(t *testing.T) *realEnv {
 		Build: fakeBuild, Bundle: "/Applications/Preen.app", Floor: FloorState{Floor: 100}, Clock: e.clock.now,
 		Access: func(root.Person) Access { return ProbeAccess(person) },
 	}
-	r := &realEnv{env: e, sys: sys}
+	r := &realEnv{env: e, sys: sys, re: re}
 	// The floor goes in root's log folder, as the program does it.
 	if st, err := ApplyFloor(re.Records().Dir(), 100); err != nil || st.Older {
 		t.Fatalf("floor %+v %v", st, err)
