@@ -192,3 +192,39 @@ func (c *Catalogue) GroupTitle(id string) string {
 	}
 	return id
 }
+
+// splitRootGroups takes the groups that only entries of scope root use out of
+// the modules: the person's module list never shows a group the person's scan
+// cannot fill. They are kept apart, for the root engine (RootGroups).
+func splitRootGroups(mods []Module, entries []Entry) ([]Module, []Group) {
+	person := map[string]bool{}
+	root := map[string]bool{}
+	for _, e := range entries {
+		if e.Scope == ScopeRoot {
+			root[e.Group] = true
+		} else {
+			person[e.Group] = true
+		}
+	}
+	var rootOnly []Group
+	out := make([]Module, len(mods))
+	for i, m := range mods {
+		kept := []Group{}
+		for _, g := range m.Groups {
+			if root[g.ID] && !person[g.ID] {
+				rootOnly = append(rootOnly, g)
+				continue
+			}
+			kept = append(kept, g)
+		}
+		m.Groups = kept
+		out[i] = m
+	}
+	return out, rootOnly
+}
+
+// RootGroups returns copies of the groups that only entries of scope root use,
+// in modules.yaml order. The person's Modules and Group never show them.
+func (c *Catalogue) RootGroups() []Group {
+	return append([]Group(nil), c.rootGroups...)
+}
