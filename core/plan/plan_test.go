@@ -67,7 +67,10 @@ type env struct {
 
 // newEnv makes a fake home with one file in each rule folder, scans it at
 // t0 and builds a planner whose clock also reads t0.
-func newEnv(t *testing.T, specs ...spec) *env {
+func newEnv(t *testing.T, specs ...spec) *env { return newEnvWith(t, "", specs...) }
+
+// newEnvWith is newEnv with more catalogue text, which it does not populate.
+func newEnvWith(t *testing.T, extraYAML string, specs ...spec) *env {
 	t.Helper()
 	home := t.TempDir()
 	t.Cleanup(paths.SetRootForTest(home))
@@ -104,6 +107,7 @@ func newEnv(t *testing.T, specs ...spec) *env {
 			t.Cleanup(func() { os.Chmod(locked, 0o755) })
 		}
 	}
+	y.WriteString(extraYAML)
 	cat, err := catalogue.Load(cattest.FS(y.String()), catalogue.DefaultOptions())
 	if err != nil {
 		t.Fatalf("catalogue: %v\n%s", err, y.String())

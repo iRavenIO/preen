@@ -8,6 +8,9 @@ func (c *Catalogue) Claim(rel []string) (Entry, bool) {
 	best := -1
 	var bestPat Pattern
 	for i, e := range c.entries {
+		if e.Scope == ScopeRoot {
+			continue // the home is the person's; root's paths are absolute
+		}
 		p, ok := e.match(rel)
 		if !ok {
 			continue

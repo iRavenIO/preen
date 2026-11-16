@@ -17,6 +17,11 @@ func allowAll() Options {
 		Expand:      func(s string) (string, error) { return "/home" + strings.TrimPrefix(s, "~"), nil },
 		CheckItem:   func(string) error { return nil },
 		CheckParent: func(string) error { return nil },
+		// The user database of the tests: system accounts and one person.
+		LookupUser: func(name string) (int, bool) {
+			uid, ok := map[string]int{"root": 0, "daemon": 1, "nobody": -2, "_mdnsresponder": 65, "kousha": 501}[name]
+			return uid, ok
+		},
 	}
 }
 

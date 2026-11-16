@@ -202,15 +202,41 @@ Never touched, never offered, also if a catalogue entry or a bug names them:
 - `/Library/Extensions`, `/Library/SystemExtensions`, `/Library/Filesystems`, `/Library/StagedExtensions`;
 - `/Users` and every home, `/Users/Shared`;
 - every other volume, and the backing store of Time Machine.
+- `/private` as a whole, except `/private/var/log` (the allow-list's log place) and
+  `/private/var/db/receipts` (read only): this covers root's home `/private/var/root`, where root's log
+  and the helper's floor file live, and everything else under `/private/var`.
+- `/private/var/root` and `/var/root`: root's home, named on its own so a change to the row above cannot
+  open it.
+- `/etc`, `/var` and `/tmp`: the links macOS keeps to `/private`, whole, with no exception (so
+  `/var/log/x` is refused; the allow-list names `/private/var/log` only).
+- `/cores`, `/Network`, `/net`, `/home`: mount points and crash-dump folder that are not Preen's to touch.
+- `/Applications/Preen.app`: Preen's own app.
+- Every entry of `/Library/Application Support` whose name begins with `dev.koushamad.preen`: Preen's own
+  folders (the app's bundle id). The helper's floor file and root's log are under `/var/root`, already
+  protected above.
 
-The list is engine data with a test, as the person's protected lists are.
+The list is engine data with a test, as the person's protected lists are; the test holds the whole list,
+so a row added or removed in code fails until the design and the test say so.
+
+A place of the allow-list is never made protected by a row inside it (`/Applications` holds
+`/Applications/Preen.app`); the row protects its own entry.
+
+On disk, the root checker also refuses, for an item it would act on: a file with a link count above 1
+(a link made by another user in a shared folder such as `/Library/Caches` would otherwise get a system
+file handed over), and an item or a folder between its place and it on another device than the place.
 
 ### 6.4 What the catalogue must say
 
 - `scope: root` on every root entry; load checks refuse a root entry whose path is not inside the
   allow-list or touches the protected list, or that uses `~`.
 - A root entry names the owners it expects (`root`, a system user, or `any`), and the scanner marks an
-  entry with another owner `blocked: owner-unexpected`.
+  entry with another owner `blocked: owner-unexpected`. `any` means root, the system accounts (user ids
+  below 500) and the person the engine acts for, never another person's account (501 or more). The load
+  takes every named owner from the user database and refuses one that is not there or is not a system
+  account; the scan checks each item's owner against the same meaning.
+- The person's engine never sees a root entry: the catalogue's `Entries`, `Module`, `Entry` and `Claim`
+  return person entries only, `RootEntries` and `RootEntry` return the root ones, and the person's
+  scanner refuses an absolute pattern.
 - A root entry may not use `remove: delete`. Every root removal is `trash` (6.5).
 - Risk: system caches are `safe` and system logs `safe`, as CleanMyMac lists them, but no root item
   is preselected in this version (open point 2). Root-owned app bundles, launch items, helper tools

@@ -9,26 +9,63 @@ import (
 // ErrPattern is wrapped by every error that Parse returns.
 var ErrPattern = errors.New("invalid path pattern")
 
-// Pattern is a limited glob below the home folder. The only wildcard is *,
-// which matches within one path component and never crosses a slash.
+// Pattern is a limited glob below the home folder, or, for an entry of scope
+// root, below the root of the disk ("/Library/Caches/*"). The only wildcard is
+// *, which matches within one path component and never crosses a slash.
 type Pattern struct {
 	comps []string
+	// abs says the pattern is an absolute path (ParseRoot), not one below ~.
+	abs bool
+}
+
+// Absolute reports whether the pattern is an absolute path, as the entries of
+// scope root have, instead of a path below the home folder.
+func (p Pattern) Absolute() bool { return p.abs }
+
+// ParseRoot checks s against the rules of Parse for an absolute path: it
+// starts with /, has at least two components, and the first is literal. The
+// result is an absolute pattern. Whether it is inside the root allow-list is
+// a later check (see checkRootPattern).
+func ParseRoot(s string) (Pattern, error) {
+	rest, ok := strings.CutPrefix(s, "/")
+	if !ok {
+		return Pattern{}, fmt.Errorf("%w %q: a root path must start with /", ErrPattern, s)
+	}
+	comps, err := parseComps(s, rest, "/")
+	if err != nil {
+		return Pattern{}, err
+	}
+	return Pattern{comps: comps, abs: true}, nil
 }
 
 // Parse checks s against the pattern rules and returns the pattern.
 func Parse(s string) (Pattern, error) {
-	fail := func(format string, args ...any) (Pattern, error) {
-		return Pattern{}, fmt.Errorf("%w %q: %s", ErrPattern, s, fmt.Sprintf(format, args...))
-	}
 	if s == "~" {
-		return fail("bare ~ is not allowed")
+		return Pattern{}, fmt.Errorf("%w %q: bare ~ is not allowed", ErrPattern, s)
 	}
 	rest, ok := strings.CutPrefix(s, "~/")
 	if !ok {
-		return fail("must start with ~/")
+		return Pattern{}, fmt.Errorf("%w %q: must start with ~/", ErrPattern, s)
+	}
+	comps, err := parseComps(s, rest, "~/")
+	if err != nil {
+		return Pattern{}, err
+	}
+	return Pattern{comps: comps}, nil
+}
+
+// parseComps checks the part of s after its start (~/ or /) and returns its
+// components.
+func parseComps(s, rest, start string) ([]string, error) {
+	fail := func(format string, args ...any) ([]string, error) {
+		return nil, fmt.Errorf("%w %q: %s", ErrPattern, s, fmt.Sprintf(format, args...))
+	}
+	after := "~"
+	if start == "/" {
+		after = "/"
 	}
 	if rest == "" {
-		return fail("no components after ~/")
+		return fail("no components after %s", start)
 	}
 	if strings.HasSuffix(rest, "/") {
 		return fail("trailing slash")
@@ -57,12 +94,12 @@ func Parse(s string) (Pattern, error) {
 		}
 	}
 	if len(comps) < 2 {
-		return fail("needs at least two components after ~")
+		return fail("needs at least two components after %s", after)
 	}
 	if strings.Contains(comps[0], "*") {
-		return fail("first component after ~ must be literal")
+		return fail("first component after %s must be literal", after)
 	}
-	return Pattern{comps: comps}, nil
+	return comps, nil
 }
 
 // Components returns the components after ~/, as written.
@@ -82,6 +119,9 @@ func (p Pattern) Literal() bool {
 
 // String returns the pattern in its source form.
 func (p Pattern) String() string {
+	if p.abs {
+		return "/" + strings.Join(p.comps, "/")
+	}
 	return "~/" + strings.Join(p.comps, "/")
 }
 
