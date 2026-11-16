@@ -89,6 +89,25 @@ func dmg(scale: CGFloat) -> CGContext {
     text.draw(at: NSPoint(x: (w - tw.width) / 2, y: y(62) - tw.height / 2))
     NSGraphicsContext.restoreGraphicsState()
 
+    // Two soft, near-white plates behind the icon names. Finder draws those names in dark
+    // text, so they need a light ground. The icons are 128 points at x 180 and x 480, y 200,
+    // so the names sit at about y 270 to 295 from the top.
+    for cx in [CGFloat(180), CGFloat(480)] {
+        let plate = CGRect(x: (cx - 100) * scale, y: y(302), width: 200 * scale, height: 36 * scale)
+        let path = CGPath(roundedRect: plate, cornerWidth: 12 * scale, cornerHeight: 12 * scale, transform: nil)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -2 * scale), blur: 10 * scale,
+                      color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.25))
+        ctx.setFillColor(CGColor(red: 0.96, green: 0.95, blue: 0.98, alpha: 0.92))
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
+        ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.35))
+        ctx.setLineWidth(1 * scale)
+        ctx.addPath(path)
+        ctx.strokePath()
+    }
+
     // The arrow from x 180 to x 480 at y 200. It stops short of the icons.
     ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.75))
     ctx.setLineWidth(5 * scale)

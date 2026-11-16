@@ -217,6 +217,7 @@ struct SetupLayoutTests {
         #expect(SetupText.startFirstScan == "Start Your First Scan" && SetupText.notNow == "Not now" && SetupText.start == "Start Using Preen")
         #expect(SetupText.floatingLines(.access) == ["1. Find Preen in the list.", "2. Switch it on.", "3. If macOS asks, choose Quit & Reopen."])
         #expect(SetupText.floatingTitle(.helper) == "Administrator helper")
+        #expect(SetupText.welcomeDone == "Preen can see and clean everything it needs to. Start with a full scan of your Mac." && SetupText.welcomeDone != SetupText.welcome)
         #expect(SetupButton.openSystemSettings.opensSystemSettings && SetupButton.openLoginItems.opensSystemSettings && !SetupButton.installHelper.opensSystemSettings)
     }
 }

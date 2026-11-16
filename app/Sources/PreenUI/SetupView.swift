@@ -126,7 +126,7 @@ struct SetupStepView: View {
         HStack(alignment: .top, spacing: Gap.m) {
             mark.frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: Gap.s) {
-                Text("\(number). \(row.title)").font(Typo.heading).foregroundStyle(Palette.text)
+                Text(row.title).font(Typo.heading).foregroundStyle(Palette.text)
                 if let guide = row.guide {
                     VStack(alignment: .leading, spacing: Gap.xs) {
                         ForEach(Array(SetupText.numbered(guide).enumerated()), id: \.offset) { _, line in
