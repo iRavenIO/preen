@@ -80,6 +80,14 @@ public final class Preferences {
         didSet { if showInMenuBar != oldValue { store.set(!showInMenuBar, forKey: Self.menuBarHiddenKey) } }
     }
 
+    /// The one key under which the first-run setup is kept as closed.
+    public static let setupDoneKey = "setupDone"
+
+    /// True once the person closed the first-run setup. It is not shown again by itself.
+    public var setupDone: Bool {
+        didSet { if setupDone != oldValue { store.set(setupDone, forKey: Self.setupDoneKey) } }
+    }
+
     @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
 
     /// Calls `change` at once, on the main actor, whenever developer mode changes.
@@ -100,6 +108,7 @@ public final class Preferences {
         developerMode = store.bool(forKey: Self.developerModeKey)
         lastScreen = store.string(forKey: Self.lastScreenKey)
         showInMenuBar = !store.bool(forKey: Self.menuBarHiddenKey)
+        setupDone = store.bool(forKey: Self.setupDoneKey)
     }
 
     /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.

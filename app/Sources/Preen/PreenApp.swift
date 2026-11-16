@@ -20,6 +20,9 @@ enum Shared {
     /// Joins the parts: the relay starts after each engine hello, and hears of each change of the helper's state.
     static func wire() {
         let relay = relay, helper = helper
+        // The first-run setup takes the place of the first-launch screen, and watches the helper.
+        model.setupAvailable = true
+        model.helper = helper
         // The engine hears the helper's real state before any scan can start: the first read comes first.
         model.onEngineReady = { capabilities in
             await helper.ensureChecked()

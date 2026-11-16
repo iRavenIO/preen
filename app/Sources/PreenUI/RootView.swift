@@ -24,7 +24,9 @@ public struct RootView: View {
             case .failed(let message):
                 LaunchFailedView(message: message) { Task { await app.restartEngine() } }
             case .ready:
-                if case .firstLaunch(let unreadable) = app.accessScreen {
+                if app.setupShown {
+                    SetupView(app: app)
+                } else if case .firstLaunch(let unreadable) = app.accessScreen {
                     FirstLaunchView(unreadable: unreadable, openSettings: FirstLaunchView.openSettings,
                                     skip: { app.continueWithoutAccess() })
                 } else {

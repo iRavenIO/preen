@@ -43,6 +43,8 @@ public struct PreenCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("Preen Help") { app.helpShown = true }
+            Button(SetupText.showAgain) { app.showSetup() }
+                .disabled(!app.setupAvailable)
         }
     }
 }
