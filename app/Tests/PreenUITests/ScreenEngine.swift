@@ -54,6 +54,8 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     /// Answers for the next requests of one kind, one script each, in order. Then the plain script answers.
     func scriptEach(_ type: String, _ answers: [[Step]]) { lock.withLock { queues[type] = answers } }
     func finishHeld() { lock.withLock { held }?.finish() }
+    /// Sends one event into the held stream, which stays open.
+    func pushHeld(_ e: EngineEvent) { lock.withLock { held }?.yield(e) }
 
     private func open(_ type: String) -> EngineCall {
         let steps = lock.withLock { () -> [Step] in
@@ -111,6 +113,37 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall {
         lock.withLock { overviewExecutes.append((dryRun, startupCount)) }
         return open("overview_execute")
+    }
+    // The quit to uninstall and the permissions: one script each, and a record of what was asked.
+    struct AppsAsk: Equatable { var quitApps: [String]; var settingsApps: [String] }
+    private var appPlanAsks: [AppsAsk] = []
+    private var appRunAsks: [AppsAsk] = []
+    private var decisionsSent: [(pending: Int, decision: QuitAnswer)] = []
+    private var resetsSent: [(services: [String], dryRun: Bool)] = []
+    var appPlanRequests: [AppsAsk] { lock.withLock { appPlanAsks } }
+    var appRunRequests: [AppsAsk] { lock.withLock { appRunAsks } }
+    var quitDecisions: [(pending: Int, decision: QuitAnswer)] { lock.withLock { decisionsSent } }
+    var permissionResets: [(services: [String], dryRun: Bool)] { lock.withLock { resetsSent } }
+
+    func planApps(session: String, items: [String], confirmed: [String: Bool], removal: Removal,
+                  quitApps: [String], settingsApps: [String]) async throws -> EngineCall {
+        lock.withLock { plans.append(removal); planAsks.append((items, confirmed)); appPlanAsks.append(AppsAsk(quitApps: quitApps, settingsApps: settingsApps)) }
+        return open("plan")
+    }
+    func executeApps(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?,
+                     quitApps: [String], settingsApps: [String]) async throws -> EngineCall {
+        lock.withLock { executes.append(Executed(dryRun: dryRun, removal: removal, confirmedPermanent: confirmedPermanent))
+            appRunAsks.append(AppsAsk(quitApps: quitApps, settingsApps: settingsApps)) }
+        return open("execute")
+    }
+    func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall {
+        lock.withLock { decisionsSent.append((pending, decision)) }
+        return open("quit_decision")
+    }
+    func permissions() async throws -> EngineCall { open("permissions") }
+    func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall {
+        lock.withLock { resetsSent.append((services, dryRun)) }
+        return open("permissions_reset")
     }
     func recentLog() async -> [String] { log }
     func stop() async {}

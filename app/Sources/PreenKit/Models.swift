@@ -341,12 +341,17 @@ public struct ScanDoneEvent: Codable, Sendable, Equatable {
 public struct AcceptedBody: Codable, Sendable, Equatable {
     public var item: String
     public var action: String
-    public init(item: String, action: String) { self.item = item; self.action = action }
-    enum CodingKeys: String, CodingKey { case item, action }
+    /// The item belongs to an app that runs and will be asked to quit first.
+    public var needsQuit: Bool
+    public init(item: String, action: String, needsQuit: Bool = false) {
+        self.item = item; self.action = action; self.needsQuit = needsQuit
+    }
+    enum CodingKeys: String, CodingKey { case item, action, needsQuit = "needs_quit" }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         item = try c.value(.item, "")
         action = try c.value(.action, "")
+        needsQuit = try c.value(.needsQuit, false)
     }
 }
 
@@ -428,13 +433,20 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
     public var startup: PlanStartupBody?
     /// Set for an Overview plan: the seconds left to run it, counted from this event.
     public var expiresInSeconds: Int?
+    /// Set only for a plan made with `quit_apps`: what each app will be asked
+    /// and which jobs are stopped, or why the app cannot be quit.
+    public var quits: [QuitPlanBody]
+    /// Set only for a plan made with `settings_apps`.
+    public var settings: [SettingsPlanBody]
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", plan, accepted, rejected, removal, totals, apps, startup
-        case expiresInSeconds = "expires_in_seconds"
+        case expiresInSeconds = "expires_in_seconds", quits, settings
     }
     public init(requestID: String, plan: String, accepted: [AcceptedBody] = [], rejected: [RejectedBody] = [],
                 removal: String = "", totals: [PlanTotal] = [], apps: [PlanAppTotal] = [],
-                startup: PlanStartupBody? = nil, expiresInSeconds: Int? = nil) {
+                startup: PlanStartupBody? = nil, expiresInSeconds: Int? = nil,
+                quits: [QuitPlanBody] = [], settings: [SettingsPlanBody] = []) {
+        self.quits = quits; self.settings = settings
         self.requestID = requestID; self.plan = plan; self.accepted = accepted; self.rejected = rejected
         self.removal = removal; self.totals = totals; self.apps = apps
         self.startup = startup; self.expiresInSeconds = expiresInSeconds
@@ -450,6 +462,8 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
         apps = try c.value(.apps, [])
         startup = try c.decodeIfPresent(PlanStartupBody.self, forKey: .startup)
         expiresInSeconds = try c.decodeIfPresent(Int.self, forKey: .expiresInSeconds)
+        quits = try c.value(.quits, [])
+        settings = try c.value(.settings, [])
     }
 
     /// The action name of an item the plan deletes for good.
@@ -520,15 +534,21 @@ public struct SummaryBody: Codable, Sendable, Equatable {
     /// A part of `deleted` and `freedBytes`: the items deleted for good.
     public var deletedPermanently: Int
     public var deletedPermanentlyBytes: Int64
+    /// The apps that were asked to quit and the apps whose permissions and
+    /// settings were handled, in a real run.
+    public var quits: Int
+    public var settings: Int
 
     enum CodingKeys: String, CodingKey {
+        case quits, settings
         case deleted, trashed, skipped, failed
         case freedBytes = "freed_bytes", trashedBytes = "trashed_bytes", dryRun = "dry_run"
         case deletedPermanently = "deleted_permanently", deletedPermanentlyBytes = "deleted_permanently_bytes"
     }
     public init(deleted: Int = 0, trashed: Int = 0, skipped: Int = 0, failed: Int = 0,
                 freedBytes: Int64 = 0, trashedBytes: Int64 = 0, dryRun: Bool = false,
-                deletedPermanently: Int = 0, deletedPermanentlyBytes: Int64 = 0) {
+                deletedPermanently: Int = 0, deletedPermanentlyBytes: Int64 = 0, quits: Int = 0, settings: Int = 0) {
+        self.quits = quits; self.settings = settings
         self.deleted = deleted; self.trashed = trashed; self.skipped = skipped; self.failed = failed
         self.freedBytes = freedBytes; self.trashedBytes = trashedBytes; self.dryRun = dryRun
         self.deletedPermanently = deletedPermanently; self.deletedPermanentlyBytes = deletedPermanentlyBytes
@@ -544,6 +564,8 @@ public struct SummaryBody: Codable, Sendable, Equatable {
         dryRun = try c.value(.dryRun, false)
         deletedPermanently = try c.value(.deletedPermanently, 0)
         deletedPermanentlyBytes = try c.value(.deletedPermanentlyBytes, 0)
+        quits = try c.value(.quits, 0)
+        settings = try c.value(.settings, 0)
     }
 }
 
@@ -1104,6 +1126,14 @@ public enum EngineEvent: Sendable, Equatable {
     case step(StepEvent)
     /// The outcome of one startup row of an Overview run (not terminal).
     case startupResult(StartupResultEvent)
+    /// The events of an uninstall run that quits apps (none is terminal).
+    case appQuit(UninstallQuitEvent)
+    case quitPending(QuitPendingEvent)
+    case settingsDone(SettingsDoneEvent)
+    /// The engine took a `quit_decision`.
+    case quitDecided(QuitDecisionEvent)
+    case permissions(PermissionsEvent)
+    case permissionsResetDone(PermissionsResetDoneEvent)
     case error(ErrorEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
@@ -1127,6 +1157,12 @@ public enum EngineEvent: Sendable, Equatable {
         case .startupDone(let e): e.requestID
         case .step(let e): e.requestID
         case .startupResult(let e): e.requestID
+        case .appQuit(let e): e.requestID
+        case .quitPending(let e): e.requestID
+        case .settingsDone(let e): e.requestID
+        case .quitDecided(let e): e.requestID
+        case .permissions(let e): e.requestID
+        case .permissionsResetDone(let e): e.requestID
         case .error(let e): e.requestID
         case .unknown(_, let id): id
         }
@@ -1136,13 +1172,14 @@ public enum EngineEvent: Sendable, Equatable {
     public var isTerminal: Bool {
         switch self {
         case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error: true
-        case .progress, .item, .result, .step, .startupResult, .unknown: false
+        case .quitDecided, .permissions, .permissionsResetDone: true
+        case .progress, .item, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone: false
         }
     }
 
     /// Decodes one engine line.
     public static func decode(line: Data, decoder: JSONDecoder = JSONDecoder()) throws -> EngineEvent {
-        struct Envelope: Decodable { var type: String; var request_id: String? }
+        struct Envelope: Decodable { var type: String; var request_id: String?; var app_key: String? }
         let env = try decoder.decode(Envelope.self, from: line)
         switch env.type {
         case "hello": return .hello(try decoder.decode(HelloEvent.self, from: line))
@@ -1156,6 +1193,12 @@ public enum EngineEvent: Sendable, Equatable {
         case "roots": return .roots(try decoder.decode(RootsEvent.self, from: line))
         case "status": return .status(try decoder.decode(StatusEvent.self, from: line))
         case "memory": return .memory(try decoder.decode(MemoryEvent.self, from: line))
+        case "quit_done" where env.app_key != nil: return .appQuit(try decoder.decode(UninstallQuitEvent.self, from: line))
+        case "quit_pending": return .quitPending(try decoder.decode(QuitPendingEvent.self, from: line))
+        case "settings_done": return .settingsDone(try decoder.decode(SettingsDoneEvent.self, from: line))
+        case "quit_decision": return .quitDecided(try decoder.decode(QuitDecisionEvent.self, from: line))
+        case "permissions": return .permissions(try decoder.decode(PermissionsEvent.self, from: line))
+        case "permissions_reset_done": return .permissionsResetDone(try decoder.decode(PermissionsResetDoneEvent.self, from: line))
         case "quit_done": return .quitDone(try decoder.decode(QuitDoneEvent.self, from: line))
         case "free_done": return .freeDone(try decoder.decode(FreeDoneEvent.self, from: line))
         case "startup": return .startup(try decoder.decode(StartupEvent.self, from: line))
@@ -1226,6 +1269,19 @@ public enum EngineRequest: Sendable, Equatable {
     /// person was shown as accepted; it is sent only with a real run of a plan
     /// that holds rows.
     case overviewExecute(plan: String, dryRun: Bool, startupCount: Int?)
+    /// A plan of the applications module with the apps to quit and the apps
+    /// whose permissions and settings go with them. Only for an engine that
+    /// offers `quit-to-uninstall`.
+    case planApps(session: String, items: [String], confirmed: [String: Bool], removal: Removal, quitApps: [String], settingsApps: [String])
+    /// An execute that states the same two lists again.
+    case executeApps(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?, quitApps: [String], settingsApps: [String])
+    /// The person's answer about an app that stayed open. `pending` is the
+    /// number of the question it answers.
+    case quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer)
+    /// One reading of the permissions of every app.
+    case permissions
+    /// Reset the named permissions of one app of a reading. `dryRun` is always sent.
+    case permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool)
 
     public var type: String {
         switch self {
@@ -1246,6 +1302,11 @@ public enum EngineRequest: Sendable, Equatable {
         case .cancelStep: "cancel"
         case .overviewPlan: "plan"
         case .overviewExecute: "execute"
+        case .planApps: "plan"
+        case .executeApps: "execute"
+        case .quitDecision: "quit_decision"
+        case .permissions: "permissions"
+        case .permissionsReset: "permissions_reset"
         }
     }
 
@@ -1289,6 +1350,22 @@ public enum EngineRequest: Sendable, Equatable {
         case .overviewExecute(let plan, let dry, let count):
             o["plan"] = plan; o["dry_run"] = dry
             if let count { o["startup_count"] = count }
+        case .planApps(let s, let items, let confirmed, let removal, let quit, let settings):
+            o["session"] = s; o["items"] = items; o["confirmed"] = confirmed
+            if removal != .trash { o["removal"] = removal.rawValue }
+            if !quit.isEmpty { o["quit_apps"] = quit }
+            if !settings.isEmpty { o["settings_apps"] = settings }
+        case .executeApps(let p, let dry, let removal, let count, let quit, let settings):
+            o["plan"] = p; o["dry_run"] = dry
+            if removal != .trash { o["removal"] = removal.rawValue }
+            if let count { o["confirmed_permanent"] = count }
+            if !quit.isEmpty { o["quit_apps"] = quit }
+            if !settings.isEmpty { o["settings_apps"] = settings }
+        case .quitDecision(let plan, let appKey, let pending, let decision):
+            o["plan"] = plan; o["app_key"] = appKey; o["pending"] = pending; o["decision"] = decision.rawValue
+        case .permissions: break
+        case .permissionsReset(let snapshot, let app, let services, let dry):
+            o["snapshot"] = snapshot; o["app"] = app; o["services"] = services; o["dry_run"] = dry
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

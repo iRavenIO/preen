@@ -18,26 +18,14 @@ struct AppPlanView: View {
                         .foregroundStyle(i == 0 && preview.isPermanentRun ? Palette.warn : Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Scroller {
-                    VStack(alignment: .leading, spacing: Gap.s) {
-                        ForEach(preview.apps) { AppPlanCard(model: model, app: $0) }
-                        ForEach(preview.shared) { SharedPartLine(part: $0) }
-                        if preview.leftoverCount > 0 {
-                            Text(leftoverLine)
-                                .font(Typo.rowTitle).foregroundStyle(Palette.text)
-                                .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
-                        }
-                        if !preview.otherRefused.isEmpty {
-                            VStack(alignment: .leading, spacing: Gap.xs) {
-                                Text("Left alone").font(Typo.rowFigure)
-                                    .foregroundStyle(Palette.text)
-                                ForEach(preview.otherRefused) { StayLine(part: $0) }
-                            }
-                            .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
-                        }
+                // As tall as its content up to 420 points, and a scroller beyond that.
+                HeightCap(limit: 420) {
+                    ViewThatFits(in: .vertical) {
+                        planContent
+                        Scroller { planContent }
                     }
                 }
-                .frame(maxHeight: 420)
+                .recordFrame("plan-content")
                 HStack(spacing: Gap.s) {
                     Button("Back") { model.backFromPlan() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
                         .dialogFirstFocus()
@@ -51,7 +39,7 @@ struct AppPlanView: View {
                         .accessibilityHint(model.canConfirmPlan ? "" : "Available in a moment")
                 }
             }
-                    }
+        }
         .task {
             // Run works once the confirmation has been on screen for a moment.
             try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
@@ -60,6 +48,26 @@ struct AppPlanView: View {
     }
 
     private var actionLabel: String { preview.actionLabel }
+
+    private var planContent: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            ForEach(preview.apps) { AppPlanCard(model: model, app: $0) }
+            ForEach(preview.shared) { SharedPartLine(part: $0) }
+            if preview.leftoverCount > 0 {
+                Text(leftoverLine)
+                    .font(Typo.rowTitle).foregroundStyle(Palette.text)
+                    .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+            }
+            if !preview.otherRefused.isEmpty {
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    Text("Left alone").font(Typo.rowFigure)
+                        .foregroundStyle(Palette.text)
+                    ForEach(preview.otherRefused) { StayLine(part: $0) }
+                }
+                .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+            }
+        }
+    }
 
     private var leftoverLine: String {
         let n = Format.count(preview.leftoverCount, "item", "items"), b = Format.size(preview.leftoverBytes)
@@ -107,10 +115,12 @@ struct AppPlanCard: View {
                 }
             } else {
                 stays
+                UninstallPlanLines(model: model, app: app)
             }
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
         .accessibilityElement(children: .contain)
+        .recordFrame("plan-card:\(app.name)")
     }
 
     @ViewBuilder private var stays: some View {
@@ -122,8 +132,8 @@ struct AppPlanCard: View {
             Text("The app itself stays installed.").font(Typo.caption).foregroundStyle(Palette.secondary)
         }
         if app.refused.isEmpty && app.notSelectedCount == 0 {
-            if app.mode == .uninstall {
-                Text("Nothing of it is left.").font(Typo.caption).foregroundStyle(Palette.secondary)
+            if let line = app.nothingLeftLine {
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         } else {
             Text("Left behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
@@ -210,6 +220,7 @@ struct AppOutcomesView: View {
                     if !a.done && !a.reasonText.isEmpty {
                         ReasonLine(text: a.reasonText)
                     }
+                    ForEach(a.lines) { l in OutcomeLineView(appName: a.name, line: l) }
                     if !a.stays.isEmpty || a.notSelectedCount > 0 {
                         Text("Left behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
                         ForEach(a.stays) { StayLine(part: $0) }
@@ -222,5 +233,82 @@ struct AppOutcomesView: View {
                 .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
             }
         }
+    }
+}
+
+/// What the confirmation says about an app that is open, its login items and
+/// its permissions, with the tick that turns the permissions part off, and the
+/// pages of System Settings for what Preen leaves to the person.
+struct UninstallPlanLines: View {
+    let model: ModuleModel
+    let app: AppPlanApp
+    var body: some View {
+        if app.settingsTickable || !app.planLines.isEmpty {
+            VStack(alignment: .leading, spacing: Gap.xs) {
+                if app.settingsTickable {
+                    HStack(alignment: .center, spacing: Gap.s) {
+                        TickButton(state: app.settingsOn ? .on : .off, label: "\(UninstallText.settingsTick) of \(app.name)",
+                                   value: app.settingsOn ? "On" : "Off") {
+                            Task { await model.setSettings(!app.settingsOn, appKey: app.id) }
+                        }
+                        .recordFrame("settings-tick:\(app.name)")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(UninstallText.settingsTick).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                            Text(UninstallText.settingsTickDetail).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        }
+                    }
+                    .padding(.top, Gap.xs)
+                }
+                ForEach(app.planLines) { l in ReasonLine(text: l.text, tier: l.tier == .warn ? .caution : .note) }
+                if !app.leftPanes.isEmpty {
+                    Text(UninstallText.leftHelp).font(Typo.small).foregroundStyle(Palette.tertiary)
+                    FlowLayout(spacing: Gap.s, lineSpacing: Gap.s) {
+                        ForEach(Array(app.leftPanes.enumerated()), id: \.offset) { i, l in
+                            Button("Open \(l.plain.shownName)") { PrivacySettings.open(l.pane.isEmpty ? "privacy" : l.pane) }
+                                .buttonStyle(ChipButtonStyle())
+                                .recordFrame("plan-pane:\(app.name):\(i)")
+                                .accessibilityLabel("Open \(l.plain) in System Settings")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One line of what a run did about an app's quit, login items or permissions,
+/// with a button to the page of System Settings when the line has one.
+struct OutcomeLineView: View {
+    let appName: String
+    let line: UninstallLine
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+            Image(systemName: symbol).font(Typo.icon(.s, .bold)).foregroundStyle(tint).accessibilityHidden(true)
+            Text(line.text).font(Typo.caption).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Gap.s)
+            if let pane = line.pane {
+                PaneButton(pane: pane, about: appName, frameName: "done-pane:\(line.id)")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+    private var symbol: String {
+        switch line.tier { case .good: "checkmark.circle.fill"; case .warn: "exclamationmark.triangle.fill"; case .note: "info.circle" }
+    }
+    private var tint: Color {
+        switch line.tier { case .good: Palette.good; case .warn: Palette.warn; case .note: Palette.secondary }
+    }
+}
+
+/// Offers its one child at most `limit` points of height and takes the size the
+/// child answers with. (`frame(maxHeight:)` would take the whole limit.)
+struct HeightCap: Layout {
+    var limit: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(ProposedViewSize(width: proposal.width, height: min(proposal.height ?? limit, limit)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }

@@ -221,6 +221,25 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall {
         try open(.overviewExecute(plan: plan, dryRun: dryRun, startupCount: startupCount))
     }
+    // The quit to uninstall and the permissions: recorded like the others. The
+    // plan and the run keep the scripts of "plan" and "execute".
+    func planApps(session: String, items: [String], confirmed: [String: Bool], removal: Removal,
+                  quitApps: [String], settingsApps: [String]) async throws -> EngineCall {
+        try open(.planApps(session: session, items: items, confirmed: confirmed, removal: removal,
+                           quitApps: quitApps, settingsApps: settingsApps))
+    }
+    func executeApps(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?,
+                     quitApps: [String], settingsApps: [String]) async throws -> EngineCall {
+        try open(.executeApps(plan: plan, dryRun: dryRun, removal: removal, confirmedPermanent: confirmedPermanent,
+                              quitApps: quitApps, settingsApps: settingsApps))
+    }
+    func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall {
+        try open(.quitDecision(plan: plan, appKey: appKey, pending: pending, decision: decision))
+    }
+    func permissions() async throws -> EngineCall { try open(.permissions) }
+    func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall {
+        try open(.permissionsReset(snapshot: snapshot, app: app, services: services, dryRun: dryRun))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }

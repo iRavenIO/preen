@@ -107,7 +107,11 @@ struct ModuleView: View {
             case .scanning(let items, let bytes):
                 ScanningView(model: model, items: items, bytes: bytes)
             case .running(let done, let total, let current, let dryRun):
-                RunningView(model: model, done: done, total: total, current: current, dryRun: dryRun)
+                ZStack {
+                    RunningView(model: model, done: done, total: total, current: current, dryRun: dryRun)
+                        .disabled(model.uninstallRun.forceDialog != nil)
+                    if let d = model.uninstallRun.forceDialog { ForceQuitDialog(model: model, dialog: d).id(d.pending) }
+                }
             case .done(let report):
                 DoneView(model: model, report: report)
             case .needsNewScan:
@@ -337,6 +341,7 @@ struct RunningView: View {
             if dryRun && !preparing {
                 Text("Nothing is being removed.").font(Typo.lead).foregroundStyle(Palette.secondary)
             }
+            UninstallRunView(model: model)
             if preparing {
                 // Nothing has run yet: no count to show, so a moving mark instead of a bar that stands still.
                 Text("Preen checks each item before it removes anything.").font(Typo.lead).foregroundStyle(Palette.secondary)

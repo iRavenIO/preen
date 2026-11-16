@@ -86,6 +86,74 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
     /// The plan's action for the app's bundle when it does not go for good: "trash", or the Finder's own action.
     public var bundleAction = ""
 
+    /// What the plan saw of the app's quit, and what it will do about its
+    /// permissions and settings. Nil for a plan made without them.
+    public var quit: QuitPlanBody?
+    public var settings: SettingsPlanBody?
+    /// True when the plan accepted the app's bundle with `needs_quit`.
+    var needsQuit = false
+    /// True when the sheet offers the "Permissions and Settings" tick: an
+    /// uninstall, with an engine that can handle them. Never for a reset.
+    public var settingsTickable = false
+    /// True when the plan was made with this app in `settings_apps`.
+    public var settingsOn = false
+
+    /// True when the app is open and will be asked to quit first.
+    public var willQuit: Bool { mode == .uninstall && (needsQuit || !(quit?.ask.isEmpty ?? true)) }
+
+    /// What the sheet says under the app about its quit, its login items and
+    /// its permissions. Empty for a plan made without them.
+    public var planLines: [UninstallLine] {
+        var out: [UninstallLine] = []
+        guard mode != .staysInstalled else { return out }
+        var stopped = Set<String>()
+        func stop(_ j: JobBody) {
+            guard stopped.insert(j.label).inserted else { return }
+            out.append(UninstallLine("job:" + j.label, UninstallText.jobLine(j.label), .note))
+        }
+        if willQuit { out.append(UninstallLine("open", UninstallText.openLine(name), .warn)) }
+        // The jobs the run stops are named whether or not the app is open and asked to quit.
+        if mode == .uninstall { for j in quit?.jobs ?? [] { stop(j) } }
+        guard mode == .uninstall, settingsTickable else { return out }
+        guard settingsOn else {
+            out.append(UninstallLine("off", UninstallText.settingsOffLine, .note))
+            return out
+        }
+        guard let s = settings else { return out }
+        for j in s.stop { stop(j) }
+        if s.resetAll {
+            out.append(UninstallLine("reset", UninstallText.resetAllLine(s.resetAllText, why: s.why), .note))
+        } else if s.reset.isEmpty {
+            // "None" is only said when macOS was read: an unreadable list says so.
+            out.append(UninstallLine("reset", s.why.isEmpty ? UninstallText.noneToReset : UninstallText.unreadableLine(why: s.why), .note))
+        } else {
+            out.append(UninstallLine("reset", UninstallText.resetLine(s.reset.map(\.plain)), .note))
+        }
+        if !s.left.isEmpty {
+            out.append(UninstallLine("left", UninstallText.leftLine(s.left.map(\.plain)), .note))
+        }
+        return out
+    }
+
+    /// True when the run resets permissions of this app: an uninstall with the
+    /// permissions tick on, and something named to reset.
+    public var resetsPermissions: Bool {
+        guard mode == .uninstall, settingsTickable, settingsOn, let s = settings else { return false }
+        return s.resetAll || !s.reset.isEmpty
+    }
+
+    /// "No file of it is left.", said only when nothing else is left for the
+    /// person: not when System Settings holds something of it, and not when
+    /// its permissions and settings were switched off.
+    public var nothingLeftLine: String? {
+        guard mode == .uninstall, refused.isEmpty, notSelectedCount == 0 else { return nil }
+        if !leftPanes.isEmpty || (settingsTickable && !settingsOn) { return nil }
+        return "No file of it is left."
+    }
+
+    /// The pages of System Settings that hold what Preen leaves for the person.
+    public var leftPanes: [SettingsLeftBody] { settingsOn ? (settings?.left ?? []) : [] }
+
     /// For a reset that follows a No to moving the app, in a permanent plan: what the
     /// engine's row says happens to the parts. Nil for a Trash plan.
     public var declinedPermanentText: String? {
@@ -182,6 +250,13 @@ public struct AppPlanPreview: Equatable, Sendable {
     /// True for a real run that deletes for good: its yes names what cannot be undone.
     public var isPermanentRun: Bool { permanent != nil && !dryRun }
 
+    /// The apps the plan was made to quit and the apps whose permissions and
+    /// settings go with them. A run restates exactly these.
+    public var quitApps: [String] = []
+    public var settingsApps: [String] = []
+    /// The apps that will be asked to quit first.
+    public var quitting: [AppPlanApp] { apps.filter(\.willQuit) }
+
     /// The title of the confirmation: what the run does to the apps.
     public var sheetTitle: String {
         if !canRun {
@@ -193,6 +268,7 @@ public struct AppPlanPreview: Equatable, Sendable {
                                 : "Delete \(PermanentPreview.items(f.count)) (\(SizeText.format(f.bytes))) permanently?"
         }
         if dryRun { return permanent != nil ? "What a permanent clean would do" : "What a clean would do" }
+        if quitting.count == 1, apps.count == 1, permanent == nil { return UninstallText.quitTitle(quitting[0].name) }
         return Self.question(uninstalls: apps.filter { $0.mode == .uninstall }.count,
                              resets: apps.filter { $0.mode == .reset }.count, other: totalCount)
     }
@@ -210,10 +286,13 @@ public struct AppPlanPreview: Equatable, Sendable {
 
     /// The sentences under the title of a permanent plan.
     public var introLines: [String] {
+        let resets = apps.contains(where: \.resetsPermissions)
         guard let f = permanent else {
-            return [dryRun
+            var lines = [dryRun
                 ? "Dry run: nothing will be moved. A real clean would move everything to the Trash."
-                : "Everything goes to the Trash, so you can put it back."]
+                : (resets ? UninstallText.filesGoToTrash : "Everything goes to the Trash, so you can put it back.")]
+            if resets { lines.append(UninstallText.resetCannotBeUndone) }
+            return lines
         }
         var out: [String] = []
         if dryRun {
@@ -224,6 +303,7 @@ public struct AppPlanPreview: Equatable, Sendable {
         if f.trashCount > 0 {
             out.append("These still go to the Trash: \(PermanentPreview.items(f.trashCount)), \(SizeText.format(f.trashBytes)).")
         }
+        if resets { out.append(UninstallText.resetCannotBeUndone) }
         return out
     }
 
@@ -231,14 +311,15 @@ public struct AppPlanPreview: Equatable, Sendable {
     /// the yes says so: "Delete 1.03 GB Permanently". "Clean" only when nothing is.
     public var actionLabel: String {
         if dryRun { return "Run Dry Run" }
-        if let f = permanent { return f.count == 0 ? "Clean" : "Delete \(SizeText.format(f.bytes)) Permanently" }
+        let lead = quitting.isEmpty ? "" : "Quit and "
+        if let f = permanent { return lead + (f.count == 0 ? "Clean" : "Delete \(SizeText.format(f.bytes)) Permanently") }
         let u = apps.filter { $0.mode == .uninstall }.count, r = apps.filter { $0.mode == .reset }.count
         func count(_ n: Int) -> String { n == 1 ? "1 App" : "\(n) Apps" }
         switch (u, r) {
-        case (0, 0): return "Clean \(SizeText.format(totalBytes))"
-        case (_, 0): return "Uninstall \(count(u))"
+        case (0, 0): return lead + "Clean \(SizeText.format(totalBytes))"
+        case (_, 0): return quitting.isEmpty ? "Uninstall \(count(u))" : (u == 1 ? UninstallText.quitAndUninstall : "\(UninstallText.quitAndUninstall) \(count(u))")
         case (0, _): return "Reset \(count(r))"
-        default: return "Clean \(SizeText.format(totalBytes))"
+        default: return lead + "Clean \(SizeText.format(totalBytes))"
         }
     }
 
@@ -292,10 +373,20 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
     public var stays: [StayPart]
     public var notSelectedCount: Int
     public var notSelectedBytes: Int64
+    /// What the quit, the login items and the permissions of the app came to,
+    /// in words. Empty for a run that handled none of them.
+    public var lines: [UninstallLine] = []
+    /// True when the app was asked to quit and did not, or Preen did not ask:
+    /// nothing of it was removed.
+    public var leftWhole = false
 
     public var headline: String {
         let would = dryRun
         if damaged { return damagedHeadline }
+        if leftWhole && mode == .uninstall {
+            return would ? "\(name) would not be uninstalled; it would be left whole"
+                         : "\(name) was not uninstalled; it was left whole and nothing of it was removed"
+        }
         if deletedPermanently > 0 { return permanentHeadline }
         switch (mode, done) {
         case (.uninstall, true):
@@ -412,7 +503,8 @@ public enum AppPlan {
     /// whose bundle the person answered No to.
     public static func preview(items: [ItemBody], requested: [String], accepted: [String],
                                rejected: [RejectedBody], dryRun: Bool, declined: Set<String> = [],
-                               plan: PlanReadyEvent? = nil) -> AppPlanPreview {
+                               plan: PlanReadyEvent? = nil, quitApps: [String] = [], settingsApps: [String] = [],
+                               uninstallCapable: Bool = false) -> AppPlanPreview {
         let p = parse(items: items, requested: requested)
         let permanentPlan = plan.map { $0.removal == PlanReadyEvent.permanentAction || $0.removal == Removal.deletePermanently.rawValue } ?? false
         let rows = Dictionary((plan?.apps ?? []).filter { !$0.shared }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
@@ -474,6 +566,11 @@ public enum AppPlan {
                                  acceptedIDs: ids, itemCount: ids.count, bytes: bytes, bundleRefusal: refusal,
                                  refused: refused, notSelectedCount: notCount, notSelectedBytes: notBytes)
             app.bundleItemID = b?.id ?? ""
+            app.quit = plan?.quits.first { $0.appKey == key }
+            app.settings = plan?.settings.first { $0.appKey == key }
+            if let b, let a = plan?.accepted.first(where: { $0.item == b.id }) { app.needsQuit = a.needsQuit }
+            app.settingsTickable = uninstallCapable && mode == .uninstall
+            app.settingsOn = settingsApps.contains(key)
             app.bundleDeclined = mode == .reset && declined.contains(key)
             if permanentPlan {
                 app.engineRow = rows[key]
@@ -513,6 +610,7 @@ public enum AppPlan {
         otherRefused.sort { $0.path < $1.path }
         var preview = AppPlanPreview(apps: apps, shared: shared, leftoverCount: other, leftoverBytes: otherBytes,
                                      otherRefused: otherRefused, dryRun: dryRun)
+        preview.quitApps = quitApps; preview.settingsApps = settingsApps
         if permanentPlan, let plan {
             preview.permanent = PermanentFacts(plan: plan)
             preview.planUnreadable = apps.contains { $0.mode != .staysInstalled && $0.engineRow == nil }
@@ -531,7 +629,8 @@ public enum AppPlan {
     /// interrupted run the app cannot know what happened to it.
     public static func outcomes(items: [ItemBody], requested: [String], accepted: [String],
                                 rejected: [RejectedBody], results: [ItemOutcome], dryRun: Bool,
-                                declined: Set<String> = [], plan: PlanReadyEvent? = nil) -> [AppOutcome] {
+                                declined: Set<String> = [], plan: PlanReadyEvent? = nil,
+                                quits: [UninstallQuitEvent] = [], settings: [SettingsDoneEvent] = []) -> [AppOutcome] {
         let pv = preview(items: items, requested: requested, accepted: accepted, rejected: rejected,
                          dryRun: dryRun, declined: declined, plan: plan)
         var by: [String: ItemOutcome] = [:]
@@ -597,6 +696,9 @@ public enum AppPlan {
                 o.damaged = true
                 o.damagedDetail = damagedDetail
             }
+            let mine = quits.filter { $0.appKey == app.id }
+            o.lines = mine.flatMap { UninstallText.lines($0) } + settings.filter { $0.appKey == app.id }.flatMap { UninstallText.lines($0) }
+            o.leftWhole = mine.contains { $0.state == "skipped" || $0.state == "refused" }
             o.showsIdentity = app.showsIdentity
             o.bundleUnreported = bundleUnreported && app.mode == .uninstall
             out.append(o)

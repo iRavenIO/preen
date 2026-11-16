@@ -127,6 +127,7 @@ public enum AppText {
     /// uninstalled is worded from the remark when there is one.
     public static func reason(_ reason: String, detail: String, isBundle: Bool) -> String? {
         if reason == "app-incomplete", !detail.isEmpty { return ResultText.sentence(fromDetail: detail) }
+        if reason == "quit-refused" || reason == "this-session" { return UninstallText.refusal(reason: reason, detail: detail) }
         return Self.reason(reason, isBundle: isBundle)
     }
 

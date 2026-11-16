@@ -1,0 +1,166 @@
+import Foundation
+
+/// Words for the permissions of apps. The engine decides every state, source
+/// and reason; these only word them. A code is never shown.
+public enum PermissionsText {
+    public static let title = "Permissions"
+    public static let sectionTitle = "Permissions and Settings"
+    public static let filterTitle = "Permissions"
+
+    /// The state of one permission.
+    public static func state(_ s: String) -> String {
+        switch s {
+        case "allowed": "Allowed"
+        case "denied": "Denied"
+        case "limited": "Limited"
+        case "has-settings": "Has settings"
+        default: "Unknown"
+        }
+    }
+
+    /// What a row's `remove` says about taking the permission away.
+    public static func removal(_ row: PermRowBody) -> String {
+        switch row.remove {
+        case "tccutil": "Preen can reset this"
+        case "with-app": "Removed with the app"
+        case "settings": "Change it in System Settings"
+        case "needs-admin": "Needs an administrator"
+        default: "Preen cannot remove this"
+        }
+    }
+
+    /// True when the row has a place in System Settings to point at.
+    public static func hasPane(_ row: PermRowBody) -> Bool { row.remove == "settings" || row.remove == "needs-admin" }
+
+    /// The plain name of a permission, safe to show. A service macOS does not
+    /// describe arrives as its raw key; the key is never shown.
+    public static func shown(_ plain: String) -> String {
+        let t = DisplayText.safe(plain)
+        if t.contains("kTCCService") || t.hasSuffix(" (not described)") { return "A permission macOS does not describe" }
+        return t
+    }
+
+    /// The name of one row, with the app it controls or is controlled by.
+    public static func name(_ row: PermRowBody) -> String {
+        let target = DisplayText.safe(row.target)
+        let plain = shown(row.plain)
+        switch row.role {
+        case "controls": return target.isEmpty ? "\(plain): controls other apps" : "\(plain): controls \(target)"
+        case "controlled-by": return target.isEmpty ? "Can be controlled by another app" : "Can be controlled by \(target)"
+        default: break
+        }
+        if row.clientKind == "path" { return "\(plain) (a program inside the app)" }
+        return plain
+    }
+
+    /// The source of a list, in plain words.
+    public static func source(_ name: String) -> String {
+        switch name {
+        case "tcc-person": "Your privacy settings"
+        case "tcc-system": "The privacy settings of this Mac"
+        case "location": "Location Services"
+        case "notifications": "Notifications"
+        case "system-extensions": "System extensions"
+        case "vpn": "VPN and network extensions"
+        case "profiles": "Configuration profiles"
+        case "startup": "Login and background items"
+        default: "Another list"
+        }
+    }
+
+    /// Why a source could not be read, in a sentence.
+    public static func reason(_ r: String) -> String {
+        switch r {
+        case "no-access": "Give Preen Full Disk Access to see them."
+        case "not-found": "macOS hides this list until Preen has Full Disk Access."
+        case "link", "not-regular", "wrong-owner", "writable-by-others":
+            "The file does not look the way macOS keeps it, so Preen does not read it."
+        case "untested-version": "macOS changed this list, and Preen cannot read the new form yet."
+        case "wrong-columns", "not-database", "malformed": "The list is not in a form Preen knows."
+        case "too-many-rows", "too-large": "The list is larger than Preen reads."
+        case "too-slow": "Reading it took too long."
+        case "changed": "It changed while Preen read it. Refresh to try again."
+        case "cancelled": "The reading was stopped."
+        default: "Preen could not read it."
+        }
+    }
+
+    /// "Your privacy settings: Give Preen Full Disk Access to see them."
+    public static func sourceLine(_ s: PermSourceBody) -> String { "\(source(s.name)): \(reason(s.reason))" }
+
+    /// The count line of a permission: "4 apps".
+    public static func apps(_ n: Int) -> String { n == 1 ? "1 app" : "\(n) apps" }
+
+    /// How old a reading is.
+    public static func age(since taken: Date?, now: Date) -> String {
+        guard let taken else { return "Not read yet" }
+        let s = max(0, Int(now.timeIntervalSince(taken)))
+        if s < 10 { return "Read just now" }
+        if s < 60 { return "Read \(s) seconds ago" }
+        let m = s / 60
+        return m == 1 ? "Read 1 minute ago" : "Read \(m) minutes ago"
+    }
+
+    /// The line that says the list may be behind.
+    public static let mayBeBehind = "The list may be a few minutes behind."
+
+    // MARK: Reset Permissions
+
+    public static let resetButton = "Reset Permissions\u{2026}"
+    public static func resetTitle(_ name: String) -> String { "Reset the permissions of \(name)?" }
+    /// The title of what a reset did: only "reset" when every permission is gone from the list.
+    public static func resetDoneTitle(_ name: String, allGone: Bool) -> String {
+        allGone ? "Permissions of \(DisplayText.safe(name)) reset" : "Result for \(DisplayText.safe(name))"
+    }
+    public static func resetAsk(_ name: String) -> String {
+        "\(name) will ask again the next time it needs these. Until you allow them again, it may not work fully."
+    }
+    public static let resetNothing = "Preen has no permission of this app that it can reset."
+    public static let resetConfirm = "Reset Permissions"
+
+    /// What one item of a dry run says it would do.
+    public static func wouldReset(_ i: ResetItemBody, plain: String) -> String { "Reset \(plain)" }
+
+    /// A reason of a reset in words.
+    public static func resetReason(_ reason: String, detail: String) -> String {
+        switch reason {
+        case "not-in-snapshot": "This app does not hold it in this list any more. Refresh the list."
+        case "stale": "The list is out of date. Refresh it."
+        case "root": "Preen is running as an administrator, and does not reset permissions that way."
+        case "changed": "The app is not the one in the list any more. Refresh the list."
+        case "no-services": "Nothing was chosen to reset."
+        case "reset-failed": "macOS did not take the request."
+        case "reset-left": "macOS took the request, but the permission is still listed."
+        case "protected": "Preen does not change the permissions of this app. Change them in the app itself."
+        case "generic-id": "The app has no id of its own, so Preen does not reset anything for it."
+        case "unverified": "macOS took the request, but Preen could not check it."
+        case "log-failed": "Preen could not write its log, so nothing was done."
+        case "not-run": "It was not run."
+        default: ResultText.isSentence(detail) ? ResultText.sentence(fromDetail: detail) : "Preen did not reset it."
+        }
+    }
+
+    /// The result of one item after a real reset.
+    public static func resetOutcome(_ i: ResetItemBody, plain: String) -> String {
+        if i.state == "refused" { return "\(plain): not reset. \(resetReason(i.reason, detail: i.detail))" }
+        if i.state == "failed" { return "\(plain): not reset. \(resetReason(i.reason.isEmpty ? "reset-failed" : i.reason, detail: i.detail))" }
+        switch i.verified {
+        case "gone": return "\(plain): reset, and gone from the list."
+        case "still-there": return "\(plain): macOS took the request, but it is still listed."
+        default: return "\(plain): macOS took the request, but Preen could not check it."
+        }
+    }
+
+    /// The words for an error answer to a reset or a reading.
+    public static func errorText(_ code: String) -> String {
+        switch code {
+        case "unknown-snapshot": "The list is out of date. Refresh it and try again."
+        case "unknown-row": "The app is not in the list any more. Refresh it and try again."
+        case "cancelled": "It was stopped before anything was done."
+        case "permissions-failed": "Preen could not read the permissions."
+        case "permissions-reset-failed": "Preen could not reset the permissions."
+        case "unsupported": "This version of Preen's helper cannot do this."
+        default: "Preen's helper could not do this."
+        }
+    }
+}

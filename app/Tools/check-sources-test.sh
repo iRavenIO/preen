@@ -225,6 +225,55 @@ if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
 	bad=1
 fi
 
+# The table of System Settings pages (PreenUI/PrivacySettings.swift) may hold
+# its one open call and addresses that start with the System Settings scheme.
+# One passing case: a further page in the table is accepted.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+printf 'let extraPage = "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"\n' >> "$tmp/s/PreenUI/PrivacySettings.swift"
+if ! "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: a System Settings address in the table was refused" >&2
+	bad=1
+fi
+# One failing case: an address of any other kind in that file is refused.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+printf 'let evil = "file:///tmp/run.command"\n' >> "$tmp/s/PreenUI/PrivacySettings.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: another kind of address in the table was not refused" >&2
+	bad=1
+fi
+
+# Other ways to make an address in the table are refused, one case each.
+plant_in_table() {
+	rm -rf "$tmp/s"
+	cp -R "$src" "$tmp/s"
+	printf '%s\n' "$1" >> "$tmp/s/PreenUI/PrivacySettings.swift"
+	if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+		echo "check-sources-test: not refused in PrivacySettings.swift: $1" >&2
+		bad=1
+	fi
+}
+plant_in_table 'let c1 = "x-apple.systempreferences:" + engineValue'
+plant_in_table 'let c2 = engineValue + "x-apple.systempreferences:com.apple.preference.security"'
+plant_in_table 'let c3 = prefix + engineValue'
+plant_in_table 'func c4() { var a = "x-apple.systempreferences:"; a += engineValue }'
+plant_in_table 'func u1() -> URL? { URL(fileURLWithPath: engineValue) }'
+plant_in_table 'func u2() -> URL? { URL(filePath: engineValue) }'
+plant_in_table 'func u3() -> URL? { URL.init(string: engineValue) }'
+plant_in_table 'func u4() -> NSURL? { NSURL(string: engineValue) }'
+plant_in_table 'func u5() -> URLComponents { URLComponents() }'
+plant_in_table 'func u6() -> URL? { let x: URL? = .init(string: engineValue); return x }'
+plant_in_table 'let m1 = """
+x-apple.systempreferences:com.apple.preference.security
+"""'
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+sed -i '' 's/{ table\[key\] ?? fallback }/{ engineValue }/' "$tmp/s/PreenUI/PrivacySettings.swift"
+if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+	echo "check-sources-test: an address(for:) that is not a read of the table was not noticed" >&2
+	bad=1
+fi
 # A file that is not Swift is refused.
 rm -rf "$tmp/s"
 cp -R "$src" "$tmp/s"

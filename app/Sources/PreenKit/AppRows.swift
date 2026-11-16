@@ -2,7 +2,7 @@ import Foundation
 
 /// Filters of the app list. Leftovers are the data of apps that are gone.
 public enum AppFilter: String, CaseIterable, Identifiable, Sendable {
-    case all = "All", unused = "Unused", leftovers = "Leftovers"
+    case all = "All", unused = "Unused", leftovers = "Leftovers", permissions = "Permissions"
     public var id: String { rawValue }
     /// What the chip says: the words of the Apps screen.
     public var title: String {
@@ -10,6 +10,7 @@ public enum AppFilter: String, CaseIterable, Identifiable, Sendable {
         case .all: "All"
         case .unused: "Not Opened in 6 Months"
         case .leftovers: "Left by Deleted Apps"
+        case .permissions: "Permissions"
         }
     }
 }

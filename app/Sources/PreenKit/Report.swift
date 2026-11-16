@@ -64,6 +64,9 @@ public struct DoneReport: Equatable, Sendable {
     /// A part of `deleted` and `freedBytes`: what was deleted for good.
     public var deletedPermanently = 0
     public var deletedPermanentlyBytes: Int64 = 0
+    /// The apps that were asked to quit, and the apps whose permissions and settings were handled.
+    public var quits = 0
+    public var settings = 0
     /// Items that ask first and whose switch the person left off: not cleaned, by choice.
     public var leftByChoice: [Confirmation] = []
 
