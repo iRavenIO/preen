@@ -29,6 +29,7 @@ public struct MenuBarPanel: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
+            header
             switch model.engine {
             case .starting: starting
             case .stopped(let text): stopped(text)
@@ -45,6 +46,16 @@ public struct MenuBarPanel: View {
     }
 
     // MARK: States
+
+    private var header: some View {
+        HStack(spacing: Gap.cozy) {
+            BrandMark(side: 24, breathes: false)
+            Text("Preen").font(Typo.rowTitle).foregroundStyle(Palette.text)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Gap.xs)
+        .accessibilityElement(children: .combine)
+    }
 
     private var starting: some View {
         HStack(spacing: Gap.sm) {

@@ -44,7 +44,10 @@ struct HelpView: View {
     var body: some View {
         DialogOverlay(width: 600) {
             VStack(alignment: .leading, spacing: Gap.m) {
-                Text(HelpText.title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                HStack(spacing: Gap.cozy) {
+                    BrandMark(side: 32, breathes: false)
+                    Text(HelpText.title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                }
                 Text(HelpText.intro).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Scroller {

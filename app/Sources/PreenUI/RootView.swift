@@ -117,8 +117,9 @@ struct Sidebar: View {
     }
 }
 
-/// The app's mark: the accent tile with the sparkle. It breathes while the
-/// app starts, and stands still otherwise, with Reduce Motion, and in pictures.
+/// The app's mark: the Dock icon. A rounded square with the icon's gradient and
+/// its white glyph. It breathes while the app starts, and stands still otherwise,
+/// with Reduce Motion, and in pictures.
 struct BrandMark: View {
     var side: CGFloat
     var breathes: Bool
@@ -128,7 +129,7 @@ struct BrandMark: View {
 
     var body: some View {
         let moves = breathes && !staticRender && !reduceMotion
-        let corner = side * 0.29
+        let corner = side * 0.225
         ZStack {
             if breathes {
                 Circle().fill(RadialGradient(colors: [Palette.pink.opacity(0.35), .clear], center: .center,
@@ -137,8 +138,7 @@ struct BrandMark: View {
                     .opacity(moves ? (big ? 1 : 0.6) : 0.8)
             }
             RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Palette.accent)
-                .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
-                .overlay(Sparkle().fill(Palette.text).frame(width: side * 0.54, height: side * 0.54))
+                .overlay(PreenGlyph().fill(Color.white.opacity(0.95)))
                 .frame(width: side, height: side)
                 .shadow(color: Palette.pink.opacity(0.35), radius: side * 0.22, y: side * 0.07)
                 .scaleEffect(moves && big ? 1.04 : 1)

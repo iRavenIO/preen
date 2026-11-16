@@ -1,0 +1,66 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import PreenKit
+@testable import PreenUI
+
+@MainActor
+private func brandPicture(_ name: String, _ view: some View, scale: CGFloat) throws -> Data {
+    let r = ImageRenderer(content: view.environment(\.staticRender, true))
+    r.scale = scale
+    let cg = try #require(r.cgImage, "no image")
+    let png = try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+    #expect(png.count > 1_000, "\(name) looks empty (\(png.count) bytes)")
+    if let dir = ProcessInfo.processInfo.environment["PREEN_SCREENS_DIR"], !dir.isEmpty {
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+    return png
+}
+
+/// The brand mark and the menu bar glyph, off-screen. The item itself in the
+/// menu bar cannot be drawn here: its strip is drawn the way macOS tints it.
+@Suite(.serialized) @MainActor
+struct BrandScreenTests {
+    @Test func theMarkAtThreeSizes() throws {
+        let row = HStack(alignment: .center, spacing: 32) {
+            BrandMark(side: 28, breathes: false)
+            BrandMark(side: 64, breathes: false)
+            BrandMark(side: 128, breathes: false)
+        }
+        .padding(32)
+        .background(Color(red: 0.067, green: 0.051, blue: 0.102))
+        _ = try brandPicture("brand-01-mark", row, scale: 2)
+    }
+
+    @Test func theMenuBarGlyphIsATemplateImageOfTheRightHeight() {
+        let image = MenuBarGlyph.image
+        #expect(image.isTemplate)
+        #expect(image.size.height == 18)
+        #expect(image.representations.first.map { $0.pixelsHigh >= 36 } == true)
+    }
+
+    @Test func theMenuBarGlyphOnALightAndADarkStrip() throws {
+        func strip(_ tint: Color, _ back: Color) -> some View {
+            HStack(spacing: 14) {
+                Image(nsImage: MenuBarGlyph.image).renderingMode(.template).foregroundStyle(tint)
+                Image(systemName: "wifi").foregroundStyle(tint)
+                Image(systemName: "battery.100").foregroundStyle(tint)
+            }
+            .font(.system(size: 14))
+            .padding(.horizontal, 14).frame(width: 150, height: 28)
+            .background(back)
+        }
+        let both = VStack(spacing: 0) {
+            strip(.black, Color(white: 0.92))
+            strip(.white, Color(white: 0.16))
+        }
+        _ = try brandPicture("brand-02-menubar", both, scale: 4)
+    }
+
+    @Test func theGlyphFillsItsRectWhenFitted() {
+        let b = PreenGlyph(fitted: true).path(in: CGRect(x: 0, y: 0, width: 100, height: 100)).boundingRect
+        #expect(abs(b.midX - 50) < 0.5 && abs(b.midY - 50) < 0.5)
+        #expect(max(b.width, b.height) > 99)
+    }
+}
