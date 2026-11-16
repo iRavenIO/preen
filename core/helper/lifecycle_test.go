@@ -159,3 +159,39 @@ func TestShutdownGivesUpAfterItsTime(t *testing.T) {
 		t.Error("Shutdown said the job ended")
 	}
 }
+
+// scan_done counts what can be chosen, as the group events do: an item that is
+// blocked for its owner or by the lists is sent as an item and left out of the
+// totals.
+func TestScanDoneTotalsLeaveOutBlockedItems(t *testing.T) {
+	e := newEnv(t)
+	e.fe.scan = func(ctx context.Context, p root.Person, m []string, emit func(scanner.Item)) (ScanOut, error) {
+		a, b, c := item(hex32, "a"), item(hex32, "b"), item(hex32, "c")
+		b.Blocked, b.BlockedBy, b.SizeOnDisk = scanner.BlockedOwnerUnexpected, "user 240", 320
+		c.Blocked, c.SizeOnDisk = scanner.BlockedNotAllowed, 7
+		emit(a)
+		emit(b)
+		emit(c)
+		return ScanOut{Session: hex32, Groups: []scanner.GroupSummary{{ID: "g", Items: 1, Size: 10, Cannot: 2, CannotSize: 327}}}, nil
+	}
+	e.start()
+	raw, events, err := e.dial(502).Call([]byte(`{"op":"scan","modules":["cleanup"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := parse(t, raw)
+	if done["items"].(float64) != 1 || done["bytes"].(float64) != 10 {
+		t.Errorf("scan_done %v", done)
+	}
+	n := 0
+	for _, ev := range events {
+		if m := parse(t, ev); m["type"] == "item" {
+			n++
+		} else if m["type"] == "group" && (m["items"].(float64) != 1 || m["size"].(float64) != 10) {
+			t.Errorf("group %v", m)
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d item events, want all 3 listed", n)
+	}
+}

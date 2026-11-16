@@ -333,3 +333,32 @@ func TestRootHelpNamesTheNewCommands(t *testing.T) {
 		}
 	}
 }
+
+// The group line of a root scan counts what can be chosen and says how many
+// more cannot be cleaned; an empty folder is left out and a note says so. The
+// blocked item is still listed with its reason.
+func TestRootScanGroupLineSaysWhatCannotBeCleaned(t *testing.T) {
+	sys, _ := sysWorld(t, sysYAML)
+	// The test user owns these, which the entry (expected owner root) does not
+	// expect: they are listed as blocked.
+	cachePut(t, sys, "Library/Logs/com.apple.iconservices.store/f", 4)
+	cachePut(t, sys, "Library/Logs/com.apple.other.store/f", 4)
+	if err := os.MkdirAll(filepath.Join(sys, "Library/Caches/Xsan"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := rootRun(t, opts{}, "scan")
+	if r.code != exitOK {
+		t.Fatalf("code %d err %q", r.code, r.err)
+	}
+	if !strings.Contains(r.stdout, "[sysroot]: nothing that can be cleaned (2 more cannot be cleaned, ") {
+		t.Errorf("group line:\n%s", r.stdout)
+	}
+	for _, want := range []string{"com.apple.iconservices.store", "does not expect", "1 empty item was left out  (sys.caches)"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("the scan lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, "Xsan") {
+		t.Errorf("an empty folder is listed:\n%s", r.stdout)
+	}
+}

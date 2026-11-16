@@ -102,11 +102,12 @@ func (sc *RootScanner) Scan(ctx context.Context, modules []string, emit func(Ite
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	sess := newSession(mods, entries)
-	r := &rootRun{sc: sc, ctx: ctx, sess: sess, seen: map[string]bool{}}
+	r := &rootRun{sc: sc, ctx: ctx, sess: sess, seen: map[string]string{}}
 	r.run = &run{sc: &Scanner{Now: sc.Now}, ctx: ctx, sess: sess, emit: emit, comps: map[string]catalogue.Pattern{},
 		notes: map[RuleNote]bool{}, seen: map[string]bool{}}
 	err := r.scan(entries)
 	r.noteOthers()
+	r.noteEmpties()
 	state := Finished
 	switch {
 	case ctx.Err() != nil:
@@ -126,8 +127,10 @@ type rootRun struct {
 	// session: matching a component, the notes and handing an item over.
 	run     *run
 	checker *paths.RootChecker
-	root    string // the system root, with its links resolved
-	seen    map[string]bool
+	root    string            // the system root, with its links resolved
+	seen    map[string]string // lower-case path -> id of the entry that listed it
+	empties map[string]int    // group -> items of 0 bytes left out
+	emptyBy map[string]string // group -> the entry the note is for
 
 	// others counts, per account, the items of another person left out.
 	others map[uint32]int
@@ -180,6 +183,24 @@ func (r *rootRun) scan(entries []catalogue.Entry) error {
 		}
 	}
 	return nil
+}
+
+// noteEmpties adds one note for each group in which items of 0 bytes were left
+// out.
+func (r *rootRun) noteEmpties() {
+	groups := make([]string, 0, len(r.empties))
+	for g := range r.empties {
+		groups = append(groups, g)
+	}
+	sort.Strings(groups)
+	for _, g := range groups {
+		n := r.empties[g]
+		word := "empty items were"
+		if n == 1 {
+			word = "empty item was"
+		}
+		r.run.addNote(RuleNote{RuleID: r.emptyBy[g], Reason: ReasonEmpty, Detail: fmt.Sprintf("%d %s left out", n, word)})
+	}
 }
 
 // noteOthers adds one note for each account of another person whose items were
@@ -291,8 +312,12 @@ func (r *rootRun) offer(e catalogue.Entry, dir *fsx.Dir, dev uint64, comps []str
 	name := comps[len(comps)-1]
 	path := "/" + strings.Join(comps, "/")
 	key := strings.ToLower(path)
-	if r.seen[key] {
-		r.note(e, path, ReasonDuplicate, "")
+	if by, dup := r.seen[key]; dup {
+		// The same entry matched it by another pattern: nothing to say. Another
+		// entry that holds it is told.
+		if by != e.ID {
+			r.note(e, path, ReasonDuplicate, "")
+		}
 		return nil
 	}
 	for _, x := range e.Excludes {
@@ -339,7 +364,7 @@ func (r *rootRun) offer(e catalogue.Entry, dir *fsx.Dir, dev uint64, comps []str
 			r.others = map[uint32]int{}
 		}
 		r.others[uid]++
-		r.seen[key] = true
+		r.seen[key] = e.ID
 		return nil
 	}
 	use, err := dir.Measure(r.ctx, name, nil)
@@ -370,7 +395,21 @@ func (r *rootRun) offer(e catalogue.Entry, dir *fsx.Dir, dev uint64, comps []str
 			r.run.markBlocked(&it)
 		}
 	}
-	r.seen[key] = true
+	if use.OnDisk == 0 && !use.Partial && it.Blocked == "" {
+		// Nothing to free: left out, and counted for one note per group. An item
+		// whose size could not be read (Partial) is not empty and is kept, and
+		// so is one that is listed as blocked, with its reason.
+		if r.empties == nil {
+			r.empties, r.emptyBy = map[string]int{}, map[string]string{}
+		}
+		r.empties[e.Group]++
+		if cur, ok := r.emptyBy[e.Group]; !ok || e.ID < cur {
+			r.emptyBy[e.Group] = e.ID
+		}
+		r.seen[key] = e.ID
+		return nil
+	}
+	r.seen[key] = e.ID
 	r.run.offerItem(it)
 	return nil
 }

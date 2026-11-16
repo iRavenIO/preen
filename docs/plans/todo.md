@@ -33,18 +33,12 @@ points are listed here with where they came from.
 - The Overview does not take the root groups yet: it runs its own engine path. Bring the relay into the Overview
   scan, its one plan and its run. (R9.)
 - `finish` of a stopped hand-over has no request in `preen serve`, and the window has no button for it. (R9.)
+- Restore in the window was built against a scripted engine; run it against the real helper (hand test T5).
 - `helper_state` `none` does not end open relay calls; they wait for their timers. (Review of R9, notes.)
 - A `free` done by the helper leaves no line in the person's log; root's log has it. (Review of R9, notes.)
 - `min_age_days` on a folder reads the folder's own modification time, so a service that writes into an existing
   file inside a log folder does not make the folder look fresh. Block a place that a process holds open, with the
   name of the process. (Review of R5 to R7, point 7.)
-- Root scan on the real Mac (2026-11-16): a file that two patterns of one entry match gets the note "already listed,
-  so it is not offered a second time" (`system.log.0.gz`, `wifi.log.0.bz2`). Say nothing when the same entry
-  matched it twice.
-- Root scan: empty folders and 0 byte files are listed (`/Library/Logs/Xsan`, an empty `.out.log`). Decide whether
-  to leave them out or show them as "empty".
-- Root scan: the group total counts blocked items (320 MB of a live store in "System caches"). Show the total of
-  what can be chosen, and the blocked size apart.
 - "Watching and protecting" (Endpoint Security): starts only after Apple grants the entitlement.
 
 ## Files
