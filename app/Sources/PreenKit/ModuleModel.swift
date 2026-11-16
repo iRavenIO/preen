@@ -35,6 +35,9 @@ public final class ModuleModel {
         case interrupted(message: String, logTail: [String], outcomes: [ItemOutcome], dryRun: Bool)
     }
 
+    /// Puts back what the helper moved, from the Done screen. Nil where there is none: no Restore is offered.
+    @ObservationIgnored public var restores: RootRestoreModel?
+
     public let id: String
     public let title: String
     public let summary: String

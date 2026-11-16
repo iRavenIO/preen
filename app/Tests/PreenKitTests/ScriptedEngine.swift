@@ -257,6 +257,9 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall {
         try open(.planFiles(session: session, items: items, confirmed: confirmed, confirmedCount: confirmedCount))
     }
+    func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall {
+        try open(.rootRestore(record: record, dryRun: dryRun))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }

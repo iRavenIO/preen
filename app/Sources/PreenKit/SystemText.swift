@@ -30,4 +30,31 @@ public enum SystemText {
     /// "Put <name> back in <folder>?"
     public static func restoreQuestion(name: String, folder: String) -> String { "Put \(name) back in \(folder)?" }
     public static let restoreButton = "Restore"
+
+    // MARK: Restore
+
+    public static let restoreCancel = "Cancel"
+    public static let restoreClose = "Close"
+    public static let restoreDone = "Put back"
+    public static let restoreBusy = "Preen's helper is busy. Try again in a moment."
+    public static let restoreNoHelper = "Preen's helper is not ready, so nothing was put back."
+    public static let restoreUnclear = "Preen could not confirm this. Look in the log."
+    public static let restoreAttributes = "Its extended attributes are not put back."
+
+    /// Why a restore is refused or failed, in plain words. A reason with no sentence here is worded by the table of results.
+    public static func restoreWhy(reason: String, detail: String) -> String {
+        switch reason {
+        case "busy": return restoreBusy
+        case "place-taken": return "Something is already in its old place, so it was not put back."
+        case "already-restored": return "It was put back before."
+        case "not-restorable": return "Preen cannot put this back."
+        case "no-record", "unknown-move", "not-yours": return "Preen has no record of this move that it can use, so it cannot put this back."
+        case "no-space": return "There is not enough free space to put it back."
+        case "no-helper": return restoreNoHelper
+        case "no-answer", "bad-reply", "unfinished", "interrupted", "": return restoreUnclear
+        default:
+            let text = ResultText.text(reason: reason, detail: detail)
+            return text.isEmpty ? restoreUnclear : text
+        }
+    }
 }

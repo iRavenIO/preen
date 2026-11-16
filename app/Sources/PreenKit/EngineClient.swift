@@ -301,6 +301,15 @@ public actor EngineClient {
         return try open(.helperState(ready: ready, build: build))
     }
 
+    /// Puts an item the helper moved back. Only an engine that lists `root-helper` takes it.
+    public func rootRestore(record: String, dryRun: Bool) throws -> EngineCall {
+        try requireHello()
+        guard helloInfo?.capabilities.contains(RootRelay.capability) == true else {
+            throw EngineError.engine(code: "unsupported", message: "This engine does not offer this.")
+        }
+        return try open(.rootRestore(record: record, dryRun: dryRun))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

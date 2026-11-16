@@ -25,7 +25,10 @@ enum Shared {
             await helper.ensureChecked()
             await relay.engineStarted(capabilities: capabilities)
         }
-        helper.onChange = { ready, build in Task { await relay.helperChanged(ready: ready, build: build) } }
+        helper.onChange = { ready, build in
+            model.restores.helperReady = ready
+            Task { await relay.helperChanged(ready: ready, build: build) }
+        }
         // The helper is not updated while a call is open, and a failed connection takes `ready` back.
         helper.hasOpenCalls = { relay.openCalls > 0 }
         relay.onConnectionFailure = { Task { @MainActor in await helper.refresh() } }

@@ -125,3 +125,47 @@ public struct HelperStateEvent: Codable, Sendable, Equatable {
         build = try c.value(.build, "")
     }
 }
+
+/// The answer of `root_restore`: what a restore of one moved item would do (a dry run) or did.
+public struct RootRestoreDoneEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var record: String
+    public var dryRun: Bool
+    /// "would" for a dry run that can go on, "done", "refused" or "failed".
+    public var state: String
+    public var reason: String
+    public var detail: String
+    public var path: String
+    public var trashedTo: String
+    public var entries: Int
+    public var restorable: Bool
+    /// How many entries stay as they were, owned by someone else.
+    public var left: Int
+    /// In words, what the restore does, in order.
+    public var steps: [String]
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", record, dryRun = "dry_run", state, reason, detail, path
+        case trashedTo = "trashed_to", entries, restorable, left, steps
+    }
+    public init(requestID: String = "x", record: String, dryRun: Bool, state: String, reason: String = "", detail: String = "",
+                path: String = "", trashedTo: String = "", entries: Int = 0, restorable: Bool = true, left: Int = 0, steps: [String] = []) {
+        self.requestID = requestID; self.record = record; self.dryRun = dryRun; self.state = state; self.reason = reason
+        self.detail = detail; self.path = path; self.trashedTo = trashedTo; self.entries = entries; self.restorable = restorable
+        self.left = left; self.steps = steps
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        record = try c.value(.record, "")
+        dryRun = try c.value(.dryRun, false)
+        state = try c.value(.state, "")
+        reason = try c.value(.reason, "")
+        detail = try c.value(.detail, "")
+        path = try c.value(.path, "")
+        trashedTo = try c.value(.trashedTo, "")
+        entries = try c.value(.entries, 0)
+        restorable = try c.value(.restorable, false)
+        left = try c.value(.left, 0)
+        steps = try c.value(.steps, [])
+    }
+}

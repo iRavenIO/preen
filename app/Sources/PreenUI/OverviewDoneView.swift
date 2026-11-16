@@ -25,6 +25,7 @@ struct OverviewDoneView: View {
                     if let s = storage.stoppedLine { Banner(kind: .info, text: s) }
                     counts
                     if !report.startupHandled.isEmpty { startupSection }
+                    if !report.systemMoved.isEmpty { systemSection }
                     if !report.failedStorage.isEmpty { failedSection }
                     if report.leftAloneCount > 0 { leftAlone }
                 }
@@ -43,6 +44,9 @@ struct OverviewDoneView: View {
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
             .background(Color.black.opacity(0.12))
+        }
+        .overlay {
+            if let r = model.restores, let q = r.question { RestoreQuestionView(restores: r, question: q) }
         }
     }
 
@@ -154,7 +158,26 @@ struct OverviewDoneView: View {
             }
             Text(o.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
             if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier) }
+            RestoreRow(restores: model.restores, outcome: o)
         }
+    }
+
+    /// What the helper moved to your Trash as administrator, each with its Restore.
+    private var systemSection: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack(spacing: Gap.s) {
+                CategoryTile(CategorySymbol.outcome("trashed"), size: TileSide.list)
+                Text("Moved as administrator (\(report.systemMoved.count))").font(Typo.heading).foregroundStyle(Palette.text)
+            }
+            ForEach(Array(report.systemMoved.prefix(Metrics.maxListedOutcomes).enumerated()), id: \.offset) { _, o in
+                outcomeRow(o, tier: .note)
+            }
+            if report.systemMoved.count > Metrics.maxListedOutcomes {
+                Text("and \(report.systemMoved.count - Metrics.maxListedOutcomes) more. Show Log in Finder lists them all.")
+                    .font(Typo.caption).foregroundStyle(Palette.secondary)
+            }
+        }
+        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
     }
 
     private var leftAlone: some View {

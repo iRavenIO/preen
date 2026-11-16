@@ -156,6 +156,13 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
         lock.withLock { filesScans.append(FilesScanAsk(folder: folder, minSize: minSize, recentDays: recentDays)) }
         return open("scan")
     }
+    private var restoreAsks: [(record: String, dryRun: Bool)] = []
+    /// Every restore asked for, in order: the record and whether it was a dry run.
+    var restoreRequests: [(record: String, dryRun: Bool)] { lock.withLock { restoreAsks } }
+    func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall {
+        lock.withLock { restoreAsks.append((record, dryRun)) }
+        return open("root_restore")
+    }
     func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall {
         lock.withLock { filesPlans.append(FilesPlanAsk(items: items, confirmed: confirmed, count: confirmedCount)) }
         return open("plan")
