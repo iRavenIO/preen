@@ -815,6 +815,18 @@ Without root and without touching the real Mac:
 
 ## 16. Hand tests that need the owner
 
+Run so far, on the reference Mac, build `f77b98a` (bundle version `00000166`), 2026-11-16:
+
+- T1 passed: Install Helper in Settings, allowed in Login Items; `launchctl print system/dev.koushamad.preen.helper`
+  shows the job running, submitted by `smd`, with the app as its parent bundle. Settings: "The helper is on."
+- T2, the helper's side only: Settings shows "Helper: Full Disk Access on", Trash folder yes, privacy database folder
+  yes. The app's grant covers the helper on this Mac; no separate grant was needed.
+- T3 passed for the Junk Files scan: System caches 325 MB (5 items, 3 of them blocked live stores), System crash
+  reports 48.9 MB (65 items), System logs 160 KB (7 items); nothing ticked. The same figures as `sudo preen root
+  scan` gave. The Overview scan was not looked at yet.
+- Not run yet: T4 to T16. The first install of this build had no engine in the bundle (the build wrote the window's
+  binary over it); found before the owner used it, fixed in `f77b98a`.
+
 Each changes something on the reference Mac and needs Kousha's yes, every time. Until run, a feature
 is "built, not run".
 
