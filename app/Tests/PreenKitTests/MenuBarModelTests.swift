@@ -65,7 +65,7 @@ private func menuOpen(_ menu: MenuBarModel, _ e: ScriptedEngine, reads: Int = 1)
         #expect(menu.engine == .starting)
         #expect(menu.memory == nil && menu.scan == nil)
         #expect(!menu.canFreeUp && !menu.canFullScan)
-        #expect(menu.statusSymbol == "sparkles")
+        #expect(menu.statusIcon == .brand)
         #expect(MenuBarText.starting == "Preen is starting.")
     }
 
@@ -78,7 +78,7 @@ private func menuOpen(_ menu: MenuBarModel, _ e: ScriptedEngine, reads: Int = 1)
         await app.start()
         guard case .stopped(let text) = menu.engine else { Issue.record("not stopped: \(menu.engine)"); return }
         #expect(text.contains("could not start"))
-        #expect(menu.statusSymbol == "exclamationmark.triangle" && !menu.canFreeUp)
+        #expect(menu.statusIcon == .warning(symbol: "exclamationmark.triangle") && !menu.canFreeUp)
     }
 
     @Test func aStoppedHelperOffersRestartAndRestartBringsItBack() async {
@@ -88,12 +88,12 @@ private func menuOpen(_ menu: MenuBarModel, _ e: ScriptedEngine, reads: Int = 1)
         e.exitEngine(EngineExit(status: 7))
         await waitUntil("the panel to notice") { menu.engine != .ready }
         #expect(menu.engine == .stopped(EngineText.stopped))
-        #expect(menu.statusSymbol == "exclamationmark.triangle")
+        #expect(menu.statusIcon == .warning(symbol: "exclamationmark.triangle"))
         #expect(!menu.canFreeUp && !menu.canFullScan)
         #expect(MenuBarText.restart == "Restart")
         await menu.restart()
         #expect(e.restarts == 1)
-        #expect(menu.engine == .ready && menu.statusSymbol == "sparkles")
+        #expect(menu.engine == .ready && menu.statusIcon == .brand)
     }
 
     @Test func aReadingThatFindsTheHelperGoneStopsThePanelToo() async {

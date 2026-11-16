@@ -116,7 +116,10 @@ struct PreenApp: App {
                                          set: { Shared.model.preferences.showInMenuBar = $0 })) {
             MenuBarHost()
         } label: {
-            Image(systemName: Shared.menu.statusSymbol)
+            switch Shared.menu.statusIcon {
+            case .brand: Image(nsImage: MenuBarGlyph.image)
+            case .warning(let symbol): Image(systemName: symbol)
+            }
         }
         .menuBarExtraStyle(.window)
         // The standard Settings window, opened with Command-comma.

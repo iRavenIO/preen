@@ -13,6 +13,14 @@ public enum MenuEngine: Equatable, Sendable {
     case ready
 }
 
+/// The picture of the item in the menu bar.
+public enum MenuStatusIcon: Equatable, Sendable {
+    /// Preen's mark, drawn by the app as a template image.
+    case brand
+    /// A system symbol, shown while the helper has stopped.
+    case warning(symbol: String)
+}
+
 public enum MenuFree: Equatable, Sendable {
     /// The button is there and works.
     case available
@@ -97,10 +105,11 @@ public final class MenuBarModel {
 
     // MARK: The item
 
-    /// The symbol of the item in the menu bar.
-    public var statusSymbol: String {
-        if case .stopped = engine { return "exclamationmark.triangle" }
-        return "sparkles"
+    /// What the item in the menu bar shows: Preen's own mark, or the warning
+    /// symbol while the helper has stopped.
+    public var statusIcon: MenuStatusIcon {
+        if case .stopped = engine { return .warning(symbol: "exclamationmark.triangle") }
+        return .brand
     }
 
     /// True while the item is on offer. The setting is the person's.

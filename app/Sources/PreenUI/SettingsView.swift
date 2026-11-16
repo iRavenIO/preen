@@ -35,11 +35,17 @@ public struct SettingsView: View {
             Text(SettingsText.developerModeDetail)
                 .font(Typo.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let version = app?.engineVersion, !version.isEmpty {
-                Divider().padding(.vertical, Gap.xs)
-                Text(SettingsText.about).font(Typo.captionStrong).foregroundStyle(.secondary)
-                Text(SettingsText.engineLine(version)).font(Typo.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+            Divider().padding(.vertical, Gap.xs)
+            Text(SettingsText.about).font(Typo.captionStrong).foregroundStyle(.secondary)
+            HStack(spacing: Gap.sm) {
+                BrandMark(side: 40, breathes: false)
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    Text("Preen").font(.headline)
+                    if let version = app?.engineVersion, !version.isEmpty {
+                        Text(SettingsText.engineLine(version)).font(Typo.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
             }
         }
         .padding(Gap.l)

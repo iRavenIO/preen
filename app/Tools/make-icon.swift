@@ -26,6 +26,7 @@ func render(_ px: Int) -> Data {
                            end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
 
     // A soft arc and three rising strokes, like a brush sweep.
+    // The same shape is drawn for the app in Sources/PreenUI/PreenMark.swift.
     let white = CGColor(red: 1, green: 1, blue: 1, alpha: 0.95)
     ctx.setStrokeColor(white)
     ctx.setLineCap(.round)

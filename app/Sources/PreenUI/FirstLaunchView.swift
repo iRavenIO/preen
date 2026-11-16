@@ -19,7 +19,7 @@ struct FirstLaunchView: View {
     var body: some View {
         Scroller(centered: true) {
             VStack(spacing: Gap.l) {
-                ModuleArt(moduleID: "cleanup", mainSymbol: "lock.shield.fill")
+                BrandMark(side: 96, breathes: false).padding(.vertical, Gap.m)
                 Text(FirstLaunchText.title).font(Typo.display)
                     .foregroundStyle(Palette.text)
                 VStack(spacing: Gap.m) {
