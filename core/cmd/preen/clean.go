@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -170,6 +171,9 @@ type jsonClean struct {
 	// measured around an --apply run. Both are left out in a dry run.
 	FreeBefore *int64 `json:"free_space_before,omitempty"`
 	FreeAfter  *int64 `json:"free_space_after,omitempty"`
+	// Files is the Files part of the plan, left out when it holds none of that
+	// module's items.
+	Files *jsonFilesPlan `json:"files,omitempty"`
 	// LeftOut counts the safe items that were not selected because they are
 	// partial or blocked, and NoAccess names the groups that could not be read.
 	LeftOut      int      `json:"left_out"`
@@ -205,6 +209,8 @@ func newCleanCmd(a *app) *cobra.Command {
 		modules                  []string
 		deletePermanently        bool
 		quit, keepSettings, yes  bool
+		ff                       filesFlags
+		confirmCount             int
 	)
 	cmd := &cobra.Command{
 		Use:   "clean [module...]",
@@ -275,7 +281,13 @@ func newCleanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sess, err := a.scanModules(cmd.Context(), e, append(modules, args...))
+			if cmd.Flags().Changed("confirm-count") && deletePermanently {
+				return usageErr("--confirm-count is for the files module; no flag stands for the count of a permanent delete, which is typed at a terminal")
+			}
+			if cmd.Flags().Changed("confirm-count") && !apply {
+				return usageErr("--confirm-count goes with --apply; a dry run needs no count")
+			}
+			sess, err := a.scanModulesWith(cmd.Context(), e, append(modules, args...), &ff, cmd)
 			if err != nil {
 				return err
 			}
@@ -341,11 +353,53 @@ func newCleanCmd(a *app) *cobra.Command {
 			if len(ids) > 0 {
 				quitApps, settingsApps := uninstallApps(sess, res.Uninstalls, keepSettings)
 				confirmed := a.confirm(sess.Item, ids, apply, quitApps)
-				p, err := e.Plan(plan.Request{Session: sess.ID(), Items: ids, Confirmed: confirmed, Removal: removal,
-					QuitApps: quitApps, SettingsApps: settingsApps})
+				req := plan.Request{Session: sess.ID(), Items: ids, Confirmed: confirmed, Removal: removal,
+					QuitApps: quitApps, SettingsApps: settingsApps}
+				p, err := e.Plan(req)
 				if err != nil {
+					if errors.Is(err, plan.ErrFilesTooMany) {
+						return usageErr("%v; name fewer items; nothing was run", err)
+					}
 					return fmt.Errorf("plan: %w", err)
 				}
+				// A large plan of Files items needs the person's count: typed at a
+				// terminal, or given with --confirm-count. The plan is made again with
+				// it, after the number was checked against the plan's own.
+				if p.Files != nil && p.Files.CountRequired {
+					if !apply {
+						out.Notes = append(out.Notes, fmt.Sprintf("A real run of this plan needs the number of items typed (%d), or --confirm-count %d.", p.Files.CountNeeded, p.Files.CountNeeded))
+					} else {
+						n := p.Files.CountNeeded
+						switch {
+						case cmd.Flags().Changed("confirm-count"):
+							if confirmCount != n {
+								fmt.Fprintf(a.stderr, "preen: --confirm-count %d is not the number of items the plan removes (%d); nothing was run\n", confirmCount, n)
+								return &exitCode{exitUsage, nil}
+							}
+						case a.isTerminal(a.stdin):
+							if !a.askFilesCount(p, n) {
+								if asJSON {
+									fmt.Fprintln(a.stderr, "Nothing was moved.")
+								} else {
+									fmt.Fprintln(a.stdout, "Nothing was moved.")
+								}
+								return &exitCode{exitDeclined, nil}
+							}
+						default:
+							fmt.Fprintf(a.stderr, "preen: this plan removes %d items; type that number at a terminal, or give --confirm-count %d with --apply; nothing was run\n", n, n)
+							return &exitCode{exitUsage, nil}
+						}
+						req.ConfirmedCount = &n
+						if p, err = e.Plan(req); err != nil {
+							return fmt.Errorf("plan: %w", err)
+						}
+						if p.Files == nil || !p.Files.CountRequired || p.Files.CountNeeded != n {
+							fmt.Fprintf(a.stderr, "preen: the plan changed while it was confirmed (it now removes a different number of items); nothing was run\n")
+							return &exitCode{exitUsage, nil}
+						}
+					}
+				}
+				out.Files = filesPlanOf(p)
 				out.Plan = p.ID
 				for _, r := range p.Rejected {
 					rule := ""
@@ -490,6 +544,8 @@ func newCleanCmd(a *app) *cobra.Command {
 	f.StringArrayVar(&exGroups, "except-group", nil, "leave out every item of this group (repeatable)")
 	f.StringArrayVar(&exRules, "except-rule", nil, "leave out every item of this rule (repeatable)")
 	f.StringArrayVar(&exItems, "except-item", nil, "leave out this item, by id or exact path (repeatable)")
+	f.IntVar(&confirmCount, "confirm-count", 0, "files: with --apply, the number of items a large plan removes (25 or more, or 10 GiB or more), when there is no terminal to type it at")
+	ff.add(cmd)
 	return cmd
 }
 
@@ -512,6 +568,13 @@ func unmatchedText(u plan.Unmatched) string {
 // refusedText words a whole-module selector that the applications module does
 // not have.
 func refusedText(r plan.Refusal) string {
+	if r.Module == scanner.FilesModule {
+		flag := "--" + r.Kind
+		if r.Name != "" {
+			flag += " " + r.Name
+		}
+		return fmt.Sprintf("%s selects nothing of the files module: %s; name each one with --item <id or path> (preen scan files prints them)", flag, r.Reason)
+	}
 	flag := "--" + r.Kind
 	if r.Name != "" {
 		flag += " " + r.Name
@@ -582,6 +645,9 @@ func (a *app) confirmPrompt(it scanner.Item) string {
 	}
 	if it.ViaFinder {
 		return fmt.Sprintf("Move %q (%s) to the Trash? %s [y/N] ", it.Path, formatSize(it.SizeOnDisk), confirmViaFinder)
+	}
+	if scanner.IsFiles(it) && it.Synced != "" {
+		return fmt.Sprintf("Move %q (%s) to the Trash? It is also removed from the cloud and your other devices. [y/N] ", it.Path, formatSize(it.SizeOnDisk))
 	}
 	return fmt.Sprintf("Move %q (%s) to the Trash? [y/N] ", it.Path, formatSize(it.SizeOnDisk))
 }
@@ -892,6 +958,9 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 		fmt.Fprintf(w, "%s: %s, %s freed\n", del, plural(s.Deleted, "item"), formatSize(s.FreedBytes))
 	}
 	fmt.Fprintf(w, "%s: %s, %s freed when the Trash is emptied\n", tr, plural(s.Trashed, "item"), formatSize(s.TrashedBytes))
+	if t := filesPlanLine(o.Files, apply); t != "" {
+		fmt.Fprintln(w, t)
+	}
 	fmt.Fprintf(w, "Skipped: %d\n", s.Skipped)
 	fmt.Fprintf(w, "Failed: %d\n", s.Failed)
 	fmt.Fprintln(w, "Rejected: "+fmt.Sprint(len(o.Rejections)))

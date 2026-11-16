@@ -70,6 +70,25 @@ type jsonItem struct {
 	// move, after the system asks for a password.
 	ViaFinder bool   `json:"via_finder,omitempty"`
 	Note      string `json:"note,omitempty"`
+
+	// The fields below are the files module's and are left out of every other
+	// item. They mean what they mean in the protocol's item; last_used is the date
+	// of last opening, and last_opened_source says where it comes from.
+	Kind             string     `json:"kind,omitempty"`
+	Package          bool       `json:"package,omitempty"`
+	LastOpenedSource string     `json:"last_opened_source,omitempty"`
+	Added            *time.Time `json:"added,omitempty"`
+	Modified         *time.Time `json:"modified,omitempty"`
+	SharesBlocks     string     `json:"shares_blocks,omitempty"`
+	HardLinks        int        `json:"hard_links,omitempty"`
+	Synced           string     `json:"synced,omitempty"`
+	Recent           bool       `json:"recent,omitempty"`
+	RecentDays       int        `json:"recent_days,omitempty"`
+	OpenBy           string     `json:"open_by,omitempty"`
+	OpenUnknown      bool       `json:"open_unknown,omitempty"`
+	Elsewhere        string     `json:"elsewhere,omitempty"`
+	Frees            *int64     `json:"frees,omitempty"`
+	FreesUnknown     bool       `json:"frees_unknown,omitempty"`
 }
 
 type jsonGroup struct {
@@ -125,6 +144,28 @@ func toJSONItem(it scanner.Item) jsonItem {
 	if !it.LastUsed.IsZero() {
 		t := it.LastUsed.UTC()
 		j.LastUsed = &t
+	}
+	if scanner.IsFiles(it) {
+		j.Kind, j.Package, j.LastOpenedSource = it.Kind, it.Package, it.LastUsedSource
+		j.SharesBlocks, j.HardLinks, j.Synced = it.SharesBlocks, it.HardLinks, it.Synced
+		j.Recent, j.OpenBy, j.OpenUnknown, j.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
+		if it.Recent {
+			j.RecentDays = it.RecentDays
+		}
+		if !it.Added.IsZero() {
+			t := it.Added.UTC()
+			j.Added = &t
+		}
+		if !it.Modified.IsZero() {
+			t := it.Modified.UTC()
+			j.Modified = &t
+		}
+		if it.FreesKnown {
+			n := it.Frees
+			j.Frees = &n
+		} else {
+			j.FreesUnknown = true
+		}
 	}
 	return j
 }
@@ -253,6 +294,7 @@ func (a *app) free() (*jsonFree, error) {
 func newScanCmd(a *app) *cobra.Command {
 	var asJSON bool
 	var modules []string
+	var ff filesFlags
 	cmd := &cobra.Command{
 		Use:   "scan [module...]",
 		Short: "Scan and print what could be cleaned",
@@ -266,7 +308,7 @@ func newScanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sess, err := a.scanModules(cmd.Context(), e, append(modules, args...))
+			sess, err := a.scanModulesWith(cmd.Context(), e, append(modules, args...), &ff, cmd)
 			if err != nil {
 				return err
 			}
@@ -308,6 +350,7 @@ func newScanCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
 	cmd.Flags().StringArrayVar(&modules, "module", nil, moduleFlagHelp)
+	ff.add(cmd)
 	return cmd
 }
 
@@ -347,7 +390,7 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 		for _, it := range byGroup[g.ID] {
 			sel := "[ ]"
 			switch {
-			case it.Partial || it.Blocked != "":
+			case it.Partial || it.Blocked != "" || scanner.IsFiles(it) && filesBlocked(it):
 				sel = "[-]"
 			case it.Preselected:
 				sel = "[x]"
@@ -366,7 +409,11 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 			if it.ToolRefuses {
 				line += "  the tool will not remove it"
 			}
-			if plan.IsAppItem(it) {
+			if scanner.IsFiles(it) {
+				if w := filesWords(it); len(w) > 0 {
+					line += "  " + strings.Join(w, "; ")
+				}
+			} else if plan.IsAppItem(it) {
 				if it.App != "" {
 					line += "  app: " + it.App
 				}
@@ -431,6 +478,10 @@ func (a *app) printNotes(notes []scanner.RuleNote) {
 	}
 	fmt.Fprintln(a.stdout, "Notes")
 	for _, n := range notes {
+		if text, ok := filesNoteText(n); ok {
+			fmt.Fprintf(a.stdout, "  %s  (%s)\n", text, n.RuleID)
+			continue
+		}
 		if n.Reason == scanner.ReasonOtherVolume {
 			fmt.Fprintf(a.stdout, "  Trash on %s is not covered in this version\n", n.Path)
 			continue

@@ -38,6 +38,10 @@ const (
 	codeStartupFailed    = "startup-failed"
 	codeChangeFailed     = "startup-change-failed"
 	codeCancelled        = "cancelled"
+	// Codes of the Files module: a plan of too many items, and a real run of a
+	// plan that needs the person's count without it.
+	codeTooMany       = "too-many-items"
+	codeCountMismatch = "count-mismatch"
 	// Codes of the choice to delete permanently.
 	codeRemovalMismatch = "removal-mismatch"
 	codeConfirmMismatch = "confirm-mismatch"
@@ -113,6 +117,18 @@ type request struct {
 	// keys of the rows of that app. The list is named by Snapshot.
 	App      string   `json:"app"`
 	Services []string `json:"services"`
+	// Folder, MinSize and RecentDays are the options of a scan of the files
+	// module: the folder to look in (absolute, inside the home; the home when
+	// absent), the least size on disk of a large file in bytes (50 MB when
+	// absent) and the window of the recent rule in days (7 when absent). They are
+	// refused for a scan that does not cover the module.
+	Folder     string `json:"folder"`
+	MinSize    int64  `json:"min_size"`
+	RecentDays int    `json:"recent_days"`
+	// ConfirmedCount is the number of Files items the person typed or was shown
+	// as removed. A plan request carries it, and a plan of 25 or more Files items,
+	// or of 10 GiB or more, cannot be run for real without the plan's own number.
+	ConfirmedCount *int `json:"confirmed_count"`
 }
 
 // groupRef names a group of a module.
@@ -227,6 +243,32 @@ type itemBody struct {
 	CanDeletePermanently bool `json:"can_delete_permanently,omitempty"`
 	// Unused is set on an app bundle not opened for six months (design 5.1).
 	Unused bool `json:"unused,omitempty"`
+
+	// The fields below belong to the files module and are left out of every other
+	// item (design part 7 section 4). last_used is the date of last opening, and
+	// LastOpenedSource says where it comes from: spotlight or modified. Frees is
+	// what removing the item alone gives back at once, present when it is known;
+	// FreesUnknown is set when it is not. SharesBlocks is none, some or all.
+	// HardLinks counts the other names. Synced is icloud or file-provider. Recent
+	// is set when the item changed within RecentDays of the scan. OpenBy names
+	// the app that has the item open, OpenUnknown says nobody can tell. Elsewhere
+	// names the module that offers this path in the same scan, which the item
+	// cannot be removed from here.
+	Kind             string  `json:"kind,omitempty"`
+	Package          bool    `json:"package,omitempty"`
+	LastOpenedSource string  `json:"last_opened_source,omitempty"`
+	Added            *string `json:"added,omitempty"`
+	Modified         *string `json:"modified,omitempty"`
+	SharesBlocks     string  `json:"shares_blocks,omitempty"`
+	HardLinks        int     `json:"hard_links,omitempty"`
+	Synced           string  `json:"synced,omitempty"`
+	Recent           bool    `json:"recent,omitempty"`
+	RecentDays       int     `json:"recent_days,omitempty"`
+	OpenBy           string  `json:"open_by,omitempty"`
+	OpenUnknown      bool    `json:"open_unknown,omitempty"`
+	Elsewhere        string  `json:"elsewhere,omitempty"`
+	Frees            *int64  `json:"frees,omitempty"`
+	FreesUnknown     bool    `json:"frees_unknown,omitempty"`
 }
 
 type itemEvent struct {
@@ -315,6 +357,22 @@ type appTotalBody struct {
 	TrashBytes  int64  `json:"trash_bytes"`
 }
 
+// filesBody is the Files part of a plan, for the confirmation: how many items
+// (names) and files the plan removes, their size on disk, what they free at once,
+// and whether that is "at least" because a figure was not known or the files that
+// share blocks cannot all be told. CountRequired says the plan needs the person's
+// typed count, which must be CountNeeded; the plan request carries it as
+// confirmed_count.
+type filesBody struct {
+	Items         int   `json:"items"`
+	Files         int   `json:"files"`
+	OnDisk        int64 `json:"on_disk"`
+	Frees         int64 `json:"frees"`
+	FreesAtLeast  bool  `json:"frees_at_least"`
+	CountRequired bool  `json:"count_required"`
+	CountNeeded   int   `json:"count_needed"`
+}
+
 // planReadyEvent: Removal, Totals and Apps are set only for a plan made for
 // "delete-permanently", the numbers the confirmation shows. The accepted
 // items say in Action which of them go for good and which go to the Trash.
@@ -339,6 +397,8 @@ type planReadyEvent struct {
 	// the permissions and settings of each app.
 	Quits    []quitBody     `json:"quits,omitempty"`
 	Settings []settingsBody `json:"settings,omitempty"`
+	// Files is set for a plan that holds items of the files module.
+	Files *filesBody `json:"files,omitempty"`
 }
 
 type resultEvent struct {
