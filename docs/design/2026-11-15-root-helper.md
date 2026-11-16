@@ -824,7 +824,10 @@ Run so far, on the reference Mac, build `f77b98a` (bundle version `00000166`), 2
 - T3 passed for the Junk Files scan: System caches 325 MB (5 items, 3 of them blocked live stores), System crash
   reports 48.9 MB (65 items), System logs 160 KB (7 items); nothing ticked. The same figures as `sudo preen root
   scan` gave. The Overview scan was not looked at yet.
-- Not run yet: T4 to T16. The first install of this build had no engine in the bundle (the build wrote the window's
+- A newer build over the approved one: 0.1.0 (bundle version `00000170`) was installed over `f77b98a`
+  (`00000166`) with the helper approved. Settings still says "The helper is on."; no new approval was asked for.
+  This is the first half of T10; installing an older build after it was not tried.
+- Not run yet: T4 to T9, the second half of T10, T11 to T16. The first install of this build had no engine in the bundle (the build wrote the window's
   binary over it); found before the owner used it, fixed in `f77b98a`.
 
 Each changes something on the reference Mac and needs Kousha's yes, every time. Until run, a feature
