@@ -23,6 +23,8 @@ points are listed here with where they came from.
   `ready: true` (step 16).
 - Grouping, Quick Look and Reveal in Finder in the list (the source check allows the Finder call
   only for the log today).
+- Large Files start screen: the home folder as the default folder (design 3.1); the footer shows no "frees" figure until the engine's per-clone total is cheap to mirror.
+- Large Files: Cmd-F does not focus the new search field.
 - Purgeable files overstate what they free; compressed files are untested.
 
 ## Window and menu bar

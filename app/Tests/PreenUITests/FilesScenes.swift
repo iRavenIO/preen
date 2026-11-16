@@ -1,0 +1,90 @@
+import Foundation
+@testable import PreenKit
+
+/// Made-up files for the pictures and the clicks of the Large Files screen. Nothing
+/// here reads a disk: every item is a value, and the engine is a script.
+extension Recorded {
+    static let filesHello = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: [
+        HelloModule(id: "cleanup", title: "Cleanup", summary: "Clear out caches, logs and leftovers that are safe to remove."),
+        HelloModule(id: "virtual-machines", title: "Virtual Machines"),
+        HelloModule(id: "files", title: "Files"),
+    ])
+
+    static func fileItem(_ id: String, _ name: String, mb: Int64, days: Double?, kind: String = "video",
+                         risk: String = "review", dir: String = "Movies", source: String = "spotlight",
+                         _ edit: (inout FilesFields) -> Void = { _ in }) -> ItemBody {
+        var f = FilesFields()
+        f.kind = kind; f.lastOpenedSource = source; f.sharesBlocks = "none"; f.frees = mb * 1_000_000
+        f.added = ago((days ?? 400) + 30); f.modified = ago((days ?? 400) + 5)
+        edit(&f)
+        return ItemBody(id: id, path: "\(home)/\(dir)/\(name)", rule: "files.large-old", module: "files", group: "large-old",
+                        title: name, risk: risk, remove: "trash", preselected: false, sizeOnDisk: mb * 1_000_000,
+                        nominalSize: mb * 1_000_000, lastUsed: days.map { ago($0) }, files: f)
+    }
+
+    /// The mix of the picture of the list: a normal file, one that is open, a locked one, one that another
+    /// module offers, an app library that asks first, one whose size freed is not known, and a synced one.
+    static func filesMix() -> [ItemBody] {
+        [
+            fileItem("film", "Holiday 2023.mov", mb: 4_200, days: 430),
+            fileItem("zip", "Project archive.zip", mb: 820, days: 760, kind: "archive", dir: "Documents"),
+            fileItem("open", "Interview raw.mov", mb: 1_800, days: 120) { $0.openBy = "Preview" },
+            fileItem("locked", "Backup 2022.tar", mb: 3_100, days: 900, kind: "archive", dir: "Documents") { $0.locked = "locked" },
+            fileItem("vm", "Windows 11.pvm", mb: 22_000, days: 200, kind: "vm", risk: "never-auto", dir: "Parallels") {
+                $0.package = true; $0.elsewhere = "virtual-machines" },
+            fileItem("lib", "Family.musiclibrary", mb: 5_500, days: 365, kind: "library", risk: "never-auto", dir: "Music") { $0.package = true },
+            fileItem("scans", "Tax scans.dmg", mb: 640, days: 540, kind: "disk-image", dir: "Downloads", source: "modified") {
+                $0.frees = nil; $0.freesUnknown = true },
+            fileItem("sync", "Design files.sketch", mb: 310, days: 610, kind: "document", risk: "never-auto", dir: "Documents") {
+                $0.synced = "icloud" },
+            fileItem("clone", "Camera roll copy.mov", mb: 950, days: 300) { $0.sharesBlocks = "all"; $0.frees = 0 },
+            fileItem("link", "Edit master.mov", mb: 700, days: 80) { $0.hardLinks = 1; $0.frees = 0 },
+        ]
+    }
+
+    static let filesNotes: [NoteBody] = [
+        NoteBody(rule: "files.large-old", path: "\(home)", reason: "hidden", detail: "14 hidden entries skipped"),
+        NoteBody(rule: "files.large-old", path: "\(home)/Documents", reason: "cloud-only-files",
+                 detail: "30 files, 45.5 GB, are kept in the cloud only and use no space on this Mac", bytes: 45_500_000_000),
+        NoteBody(rule: "files.large-old", path: "\(home)", reason: "build-folders",
+                 detail: "3 build folders offered by Developer, not here; size not measured"),
+    ]
+
+    static func filesScan(_ items: [ItemBody], notes: [NoteBody] = filesNotes) -> [ScreenEngine.Step] {
+        items.map { ScreenEngine.Step.event(.item(ItemEvent(requestID: "x", item: $0))) } + [
+            .event(.scanDone(ScanDoneEvent(requestID: "x", session: "s1", state: "finished", notes: notes,
+                groups: [GroupBody(id: "large-old", title: "Large and old files", items: items.count, size: 1)],
+                free: FreeBody(raw: 120_000_000_000, withPurgeable: 150_000_000_000))))
+        ]
+    }
+
+    static let openNote = "Programs of other users and of the system cannot be seen, so a file one of them has open may be in use."
+    static let spaceNote = "These go to the Trash. The space comes back when the Trash is emptied and, where local snapshots exist, when those end."
+
+    static func filesPlan(_ accepted: [String], rejected: [RejectedBody] = [], onDisk: Int64, frees: Int64, atLeast: Bool = false,
+                          countNeeded: Int? = nil, plan: String = "p1") -> ScreenEngine.Step {
+        .event(.planReady(PlanReadyEvent(requestID: "x", plan: plan,
+            accepted: accepted.map { AcceptedBody(item: $0, action: "trash") }, rejected: rejected,
+            files: FilesPlanBody(items: accepted.count, files: accepted.count + 8, onDisk: onDisk, frees: frees, freesAtLeast: atLeast,
+                                 countRequired: countNeeded != nil, countNeeded: countNeeded ?? 0,
+                                 openNote: openNote, spaceNote: spaceNote))))
+    }
+
+    static func filesRun(_ ids: [String], skipped: [String: (reason: String, detail: String)] = [:], dry: Bool = false) -> [ScreenEngine.Step] {
+        let moved = ids.filter { skipped[$0] == nil }
+        let results = ids.map { id -> ScreenEngine.Step in
+            let s = skipped[id]
+            return .event(.result(ResultEvent(requestID: "x", item: id, path: "\(home)/Movies/\(id)", state: s == nil ? "trashed" : "skipped",
+                                              reason: s?.reason ?? "", bytes: 1_000_000_000, dryRun: dry, trashedTo: s == nil ? "\(home)/.Trash/\(id)" : "",
+                                              detail: s?.detail ?? "")))
+        }
+        return results + [.event(.runDone(RunDoneEvent(requestID: "x",
+            summary: SummaryBody(trashed: moved.count, skipped: skipped.count, trashedBytes: Int64(moved.count) * 1_000_000_000, dryRun: dry),
+            freeBefore: FreeBody(raw: 120_000_000_000), freeAfter: FreeBody(raw: 120_000_000_000))))]
+    }
+
+    /// Thirty files of one folder, for the confirmation that needs the person's count.
+    static func filesMany() -> [ItemBody] {
+        (1...30).map { fileItem("r\($0)", String(format: "Render %02d.mov", $0), mb: 600 + Int64($0) * 10, days: 200 + Double($0)) }
+    }
+}

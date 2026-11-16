@@ -20,6 +20,8 @@ enum HelpText {
               text: "Finds caches, logs, old installers and other files that are safe to remove. Open a group to look at each item. Nothing is removed until you press Clean and say yes."),
         Entry(id: "applications", name: "Apps",
               text: "Lists your apps with their size and when you last opened them. Uninstall moves an app and its data to the Trash. Reset removes only its data and keeps the app."),
+        Entry(id: "files", name: "Large Files",
+              text: "Lists the big and old files in a folder you choose. Nothing is ticked: you pick each file, and what you pick goes to the Trash."),
         Entry(id: "memory", name: "Memory",
               text: "Shows how much memory is used and which apps use the most. You can ask an app to quit to free memory."),
         Entry(id: "startup", name: "Startup",

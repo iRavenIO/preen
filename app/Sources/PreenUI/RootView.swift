@@ -60,6 +60,7 @@ struct Sidebar: View {
         case AppModel.overviewID where app.hasOverview: app.overviewSelected
         case AppModel.memoryID where app.hasMemory: app.memorySelected
         case AppModel.startupID where app.hasStartup: app.startupSelected
+        case AppModel.filesID where app.hasFiles: app.filesSelected
         default: id == app.selectedModuleID && !app.memorySelected && !app.startupSelected
         }
     }
@@ -253,6 +254,8 @@ struct ModuleHost: View {
         } else if app.startupSelected, let startup = app.startup {
             StartupView(model: startup, backToOverview: app.hasOverview ? { app.backToOverview() } : nil,
                         showInApps: app.modules.contains { $0.id == "applications" } ? { app.selectedModuleID = "applications" } : nil)
+        } else if app.filesSelected, let files = app.files {
+            FilesView(model: files)
         } else if let m = app.selectedModule {
             ModuleView(model: m, backToOverview: app.hasOverview ? { app.backToOverview() } : nil).id(m.id)
         } else {

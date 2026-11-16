@@ -12,6 +12,7 @@ extension AppModel {
         if hasOverview { ids.append(Self.overviewID) }
         if hasMemory { ids.append(Self.memoryID) }
         if hasStartup { ids.append(Self.startupID) }
+        if hasFiles { ids.append(Self.filesID) }
         return ModuleNames.layout(available: ids).flatMap(\.ids)
     }
 
@@ -40,6 +41,13 @@ extension AppModel {
             }
         }
         if startup?.isRemovingBroken == true { running = true }
+        if let f = files {
+            switch f.state {
+            case .running: running = true
+            case .scanning: scanning = true
+            default: break
+            }
+        }
         if running { return "A clean is running. Stop it or wait until it ends to switch screens." }
         if scanning { return "A scan is running. Stop it or wait until it ends to switch screens." }
         return "A question is waiting. Answer it to switch screens."
@@ -72,6 +80,13 @@ extension AppModel {
             default: return false
             }
         }
+        if filesSelected, let f = files {
+            switch f.state {
+            case .start: return f.canScan
+            case .list, .done, .needsNewScan, .failed, .interrupted: return true
+            default: return false
+            }
+        }
         if memorySelected { return memory?.refreshAllowed == true }
         if startupSelected, let su = startup {
             return !su.busy && su.pending == nil && su.batchPending == nil && su.engineGone == nil
@@ -87,6 +102,10 @@ extension AppModel {
         if overviewSelected, let o = overview {
             o.startOver()
             await o.scan()
+        } else if filesSelected, let f = files {
+            // A folder is kept: Scan Again looks in it once more.
+            if f.state != .start { f.startOver() }
+            await f.scan()
         } else if memorySelected, let mem = memory {
             await mem.refresh()
         } else if startupSelected, let su = startup {
@@ -108,6 +127,12 @@ extension AppModel {
             }
         }
         if startupSelected, let su = startup { return su.isRemovingBroken }
+        if filesSelected, let f = files {
+            switch f.state {
+            case .scanning, .running: return !f.isStopping
+            default: return false
+            }
+        }
         if let m = shownModule {
             switch m.state {
             case .scanning, .running: return !m.isStopping
@@ -122,6 +147,7 @@ extension AppModel {
         guard canStop else { return }
         if overviewSelected, let o = overview { await o.cancel() }
         else if startupSelected, let su = startup { su.stopBatch() }
+        else if filesSelected, let f = files { await f.cancel() }
         else if let m = shownModule { await m.cancel() }
     }
 

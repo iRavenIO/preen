@@ -13,23 +13,24 @@ import Testing
     }
 
     @Test func anUnknownModuleKeepsTheEnginesName() {
-        #expect(ModuleNames.name(for: "files", fallback: "Files") == "Files")
-        #expect(ModuleNames.name(for: "files", fallback: "") == "files")
+        #expect(ModuleNames.name(for: "new-module", fallback: "New") == "New")
+        #expect(ModuleNames.name(for: "new-module", fallback: "") == "new-module")
+        #expect(ModuleNames.name(for: "files", fallback: "Files") == "Large Files")
     }
 
     @Test func theSidebarHasTheSectionsInOrder() {
-        let all = ["cleanup", "applications", "memory", "startup", "developer", "virtual-machines", "ai-models"]
+        let all = ["cleanup", "applications", "files", "memory", "startup", "developer", "virtual-machines", "ai-models"]
         let layout = ModuleNames.layout(available: all)
         #expect(layout.map(\.title) == ["Space", "Speed", "For Developers"])
-        #expect(layout[0].ids == ["cleanup", "applications"])
+        #expect(layout[0].ids == ["cleanup", "applications", "files"])
         #expect(layout[1].ids == ["memory", "startup"])
         #expect(layout[2].ids == ["developer", "virtual-machines", "ai-models"])
     }
 
     @Test func aSectionWithNoRowIsDroppedAndNoModuleIsLeftOut() {
-        let layout = ModuleNames.layout(available: ["developer", "cleanup", "files"])
+        let layout = ModuleNames.layout(available: ["developer", "cleanup", "new-module"])
         #expect(layout.map(\.title) == ["Space", "For Developers", "More"])
-        #expect(layout.flatMap(\.ids) == ["cleanup", "developer", "files"])
+        #expect(layout.flatMap(\.ids) == ["cleanup", "developer", "new-module"])
     }
 
     @Test func theOverviewWillStandFirstWithoutASection() {

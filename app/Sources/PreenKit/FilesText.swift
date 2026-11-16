@@ -1,0 +1,467 @@
+import Foundation
+
+/// The words of the Large Files screens, and the choices of its start screen.
+/// The engine decides every rule; these only word them. No engine code is
+/// ever shown: a reason or a note this table does not know gets a plain
+/// sentence of its own.
+public enum FilesText {
+    public static let moduleName = "Large Files"
+    public static let moduleLine = "Find big and old files in a folder you choose. Nothing is ticked: you pick what goes to the Trash."
+    public static let chooseFolder = "Choose Folder"
+    public static let changeFolder = "Change Folder"
+    public static let noFolder = "No folder chosen yet"
+    public static let scanNeedsFolder = "Choose a folder to look in."
+    public static let moveToTrash = "Move to Trash"
+    public static let notLookedAt = "Not Looked At"
+    public static let nothingFound = "Nothing found in this folder at this size. Try a smaller size, or another folder."
+    public static let filterNothing = "No file matches this filter."
+    public static let searchPrompt = "Search files"
+    public static let searchNothing = "No file matches this search."
+    public static let allowAccess = "Allow Access"
+
+    // MARK: Start choices
+
+    /// The least size of a file the scan looks for, in bytes (decimal, as Finder counts).
+    public enum SizeFloor: Int64, CaseIterable, Identifiable, Sendable {
+        case mb10 = 10_000_000, mb50 = 50_000_000, mb100 = 100_000_000, mb500 = 500_000_000
+        case gb1 = 1_000_000_000, gb5 = 5_000_000_000
+        public var id: Int64 { rawValue }
+        public var title: String {
+            switch self {
+            case .mb10: "10 MB"
+            case .mb50: "50 MB"
+            case .mb100: "100 MB"
+            case .mb500: "500 MB"
+            case .gb1: "1 GB"
+            case .gb5: "5 GB"
+            }
+        }
+    }
+
+    /// How long a file has not been opened to count as old.
+    public enum AgeChoice: Int, CaseIterable, Identifiable, Sendable {
+        case sixMonths = 6, oneYear = 12, twoYears = 24
+        public var id: Int { rawValue }
+        public var months: Int { rawValue }
+        public var title: String {
+            switch self {
+            case .sixMonths: "6 months"
+            case .oneYear: "1 year"
+            case .twoYears: "2 years"
+            }
+        }
+    }
+
+    /// The folders offered as quick choices. Each is only a suggestion: the
+    /// person clicks one, and the engine still checks it.
+    public static func quickFolders(home: String) -> [(name: String, path: String)] {
+        ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"].map { ($0, (home as NSString).appendingPathComponent($0)) }
+    }
+
+    /// A path with the home folder written as `~`, made safe to show and cut in the middle past `limit`
+    /// characters. Only a path that is the home or inside it (a `/` follows the home) gets the `~`:
+    /// a folder next to the home, such as `/Users/tom2` beside `/Users/tom`, keeps its own path.
+    public static func homePath(_ path: String, home: String, limit: Int = 240) -> String {
+        var p = path
+        if !home.isEmpty, home != "/" {
+            if path == home { p = "~" } else if path.hasPrefix(home + "/") { p = "~" + path.dropFirst(home.count) }
+        }
+        return DisplayText.path(p, limit: limit)
+    }
+
+    // MARK: A folder the engine refused
+
+    /// What is left of the engine's refusal once the person's own words are taken out: the
+    /// line's code ("scanner: files option: search folder refused:"), the folder that was
+    /// chosen and the home folder (a name in them must never be taken for a reason), and the
+    /// engine's remark in brackets (it may name a part of the path).
+    static func refusalCore(_ engineMessage: String, folder: String, home: String) -> String {
+        var m = engineMessage
+        if let r = m.range(of: "refused:") { m = String(m[r.upperBound...]) }
+        for p in [folder, home] where !p.isEmpty { m = m.replacingOccurrences(of: p, with: "") }
+        if let r = m.range(of: " (") { m = String(m[..<r.lowerBound]) }
+        return m.lowercased()
+    }
+
+    /// True when macOS did not let the engine read the folder.
+    public static func folderNeedsAccess(_ engineMessage: String, folder: String = "", home: String = "") -> Bool {
+        let m = refusalCore(engineMessage, folder: folder, home: home)
+        // "cannot be read" with the system's "not permitted" or "denied": the folder is there, and macOS keeps Preen out.
+        return m.contains("cannot be read") && (m.contains("permitted") || m.contains("denied"))
+    }
+
+    /// The engine's refusal of a folder as a sentence. The engine says it in a line that starts
+    /// with a code of its own ("scanner: files option: ..."); that is never shown. `folder` and
+    /// `home` are taken out of the line before its words are read.
+    public static func folderRefusal(_ engineMessage: String, folder: String = "", home: String = "") -> String {
+        let m = refusalCore(engineMessage, folder: folder, home: home)
+        if m.contains("not inside the home folder") { return "Preen only looks in folders inside your home folder. Choose another folder." }
+        if m.contains("does not exist") { return "That folder is not there any more. Choose another folder." }
+        if m.contains("not an absolute path") || m.contains("not a clean path") { return "Choose the folder with the Choose Folder button." }
+        if m.contains("is not a folder") { return "That is not a folder. Choose a folder." }
+        if folderNeedsAccess(engineMessage, folder: folder, home: home) {
+            return "macOS does not let Preen read that folder. Choose Allow Access, give Preen access, then scan again."
+        }
+        if m.contains("library or applications") || m.contains("hidden folder") || m.contains("node_modules") {
+            return "Preen does not look inside Library, Applications, hidden folders, apps or node_modules. Choose another folder."
+        }
+        if m.contains("inside a package") {
+            return "Preen does not look inside packages, app libraries or virtual machines. Choose another folder."
+        }
+        if m.contains("is a link") { return "That folder is reached through a link, which Preen never follows. Choose the real folder." }
+        if m.contains("another volume") || m.contains("same volume") || m.contains("another disk") {
+            return "That folder is on another disk than your home folder. Choose a folder on this Mac's own disk."
+        }
+        if m.contains("is refused") { return "Preen never looks in that folder, because it is protected. Choose another folder." }
+        return "Preen cannot look in that folder. Choose another folder."
+    }
+
+    // MARK: Filters and sorts
+
+    public static func filterTitle(_ f: FilesFilter) -> String {
+        switch f {
+        case .all: "All"
+        case .large: "Large"
+        case .old: "Old"
+        }
+    }
+
+    public static func sortTitle(_ s: FilesSort) -> String {
+        switch s {
+        case .size: "Size"
+        case .lastOpened: "Last Opened"
+        case .name: "Name"
+        }
+    }
+
+    /// What the chosen filter shows, in one line.
+    public static func filterCaption(_ f: FilesFilter, age: AgeChoice) -> String {
+        switch f {
+        case .all: "Everything the scan found."
+        case .large: "Files of 1 GB or more."
+        case .old: "Files not opened for \(age.title) or more."
+        }
+    }
+
+    // MARK: The kind of a file
+
+    public static func kindName(_ kind: String) -> String {
+        switch kind {
+        case "video": "Video"
+        case "audio": "Audio"
+        case "image": "Image"
+        case "archive": "Archive"
+        case "disk-image": "Disk image"
+        case "installer": "Installer"
+        case "document": "Document"
+        case "app": "App"
+        case "library": "App library"
+        case "vm": "Virtual machine"
+        case "package": "Package"
+        default: "File"
+        }
+    }
+
+    // MARK: A row
+
+    nonisolated(unsafe) private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        return f
+    }()
+
+    /// "8 months ago" from an RFC 3339 time; "just now" within a minute.
+    static func relative(_ iso: String?, now: Date) -> String {
+        guard let d = AppList.date(iso) else { return "" }
+        if now.timeIntervalSince(d) < 60 { return "just now" }
+        return relativeFormatter.localizedString(for: d, relativeTo: now)
+    }
+
+    static func count(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n.formatted()) \(many)" }
+
+    /// The way a row says when the file was last opened and where the date comes from.
+    public static func lastOpened(_ item: ItemBody, now: Date) -> String {
+        guard AppList.date(item.lastUsed) != nil else { return "Last opened not known" }
+        let when = relative(item.lastUsed, now: now)
+        if item.files.lastOpenedSource == "modified" { return "Changed \(when), no opening date known" }
+        return "Opened \(when)"
+    }
+
+    /// What removing one item gives back, in words. Never "0 B" for a size that is not known.
+    public static func frees(_ item: ItemBody) -> String {
+        let f = item.files
+        if f.freesUnknown || f.frees == nil { return "frees not known" }
+        let n = f.frees ?? 0
+        if n <= 0 {
+            if f.hardLinks > 0 { return "frees nothing: another name of this file stays" }
+            if f.sharesBlocks == "all" { return "frees nothing: shares its space with a copy" }
+            return "frees nothing"
+        }
+        if f.sharesBlocks == "some" || f.sharesBlocks == "all" { return "frees \(SizeText.format(n)), shares space with a copy" }
+        return "frees \(SizeText.format(n))"
+    }
+
+    /// A mark on a row: a short phrase, and how serious it is.
+    public struct Mark: Equatable, Sendable {
+        public enum Tier: Equatable, Sendable { case note, caution, locked }
+        public var text: String
+        public var symbol: String
+        public var tier: Tier
+    }
+
+    /// The marks of a row, in words. A row that cannot be ticked also gets its
+    /// reason from `unselectableReason`.
+    public static func marks(_ item: ItemBody) -> [Mark] {
+        let f = item.files
+        var out: [Mark] = []
+        if f.recent {
+            let days = f.recentDays > 0 ? f.recentDays : 7
+            out.append(Mark(text: "Changed in the last \(days) days", symbol: "clock.badge.exclamationmark", tier: .caution))
+        }
+        if !f.openBy.isEmpty {
+            out.append(Mark(text: "Open in \(DisplayText.safe(f.openBy))", symbol: "app.badge", tier: .caution))
+        } else if f.openUnknown {
+            out.append(Mark(text: "Cannot tell whether it is open", symbol: "questionmark.circle", tier: .caution))
+        }
+        switch f.locked {
+        case "locked": out.append(Mark(text: "Locked", symbol: "lock.fill", tier: .locked))
+        case "other-owner": out.append(Mark(text: "Belongs to someone else", symbol: "person.fill.xmark", tier: .locked))
+        default: break
+        }
+        switch f.synced {
+        case "icloud": out.append(Mark(text: "Synced with iCloud, asks first", symbol: "icloud.fill", tier: .caution))
+        case "file-provider": out.append(Mark(text: "Synced by a cloud service, asks first", symbol: "icloud.fill", tier: .caution))
+        case "unknown": out.append(Mark(text: "May be synced, asks first", symbol: "icloud", tier: .caution))
+        default:
+            if item.risk == "never-auto" {
+                let what = f.kind == "library" ? "App library" : (f.kind == "vm" ? "Virtual machine" : "Needs a yes of its own")
+                out.append(Mark(text: what == "Needs a yes of its own" ? what : "\(what), asks first", symbol: "hand.raised.fill", tier: .caution))
+            }
+        }
+        if !f.elsewhere.isEmpty {
+            out.append(Mark(text: "Offered in \(moduleLabel(f.elsewhere))", symbol: "arrow.triangle.branch", tier: .note))
+        }
+        if f.elsewhereInside {
+            out.append(Mark(text: "Holds an item another module offers", symbol: "shippingbox", tier: .note))
+        }
+        return out
+    }
+
+    /// The name the window shows for a module the engine names by id.
+    public static func moduleLabel(_ id: String) -> String { ModuleNames.name(for: id, fallback: id) }
+
+    /// Why a row cannot be ticked, or nil when it can. The engine decides again
+    /// when the plan is made.
+    public static func unselectableReason(_ item: ItemBody) -> String? {
+        let f = item.files
+        if !f.elsewhere.isEmpty { return "\(moduleLabel(f.elsewhere)) offers this one, so it stays here. Clean it there." }
+        if f.elsewhereInside { return "It holds something that another module offers, so it stays." }
+        switch f.locked {
+        case "locked": return "It is locked, so Preen cannot move it. Unlock it in Finder first."
+        case "other-owner": return "It belongs to someone else, so Preen cannot move it."
+        default: break
+        }
+        if !f.openBy.isEmpty { return "\(DisplayText.safe(f.openBy)) has it open. Close it there, then scan again." }
+        if f.openUnknown { return "Preen cannot tell whether an app has it open, so it stays. Scan again." }
+        if f.recent {
+            let days = f.recentDays > 0 ? f.recentDays : 7
+            return "It changed in the last \(days) days, so it stays for now."
+        }
+        if item.partial { return "Part of it could not be read, so it stays." }
+        return nil
+    }
+
+    // MARK: The confirmation
+
+    public static func confirmTitle(items: Int) -> String {
+        items == 1 ? "Move 1 item to the Trash?" : "Move \(items) items to the Trash?"
+    }
+
+    public static func onDiskLine(items: Int, files: Int, onDisk: Int64) -> String {
+        var s = "\(count(items, "item", "items")), \(SizeText.format(onDisk)) on disk"
+        if files > items { s += ", \(files.formatted()) files in all" }
+        return s
+    }
+
+    /// What the plan frees. "At least" when the engine says so; "not known" and never "0 B" when nothing is known.
+    public static func freesLine(frees: Int64, atLeast: Bool) -> String {
+        if atLeast && frees <= 0 { return "How much space this frees is not known" }
+        if frees <= 0 { return "This frees no space" }
+        return atLeast ? "Frees at least \(SizeText.format(frees))" : "Frees \(SizeText.format(frees))"
+    }
+
+    public static func countPrompt(_ needed: Int) -> String {
+        "This is a large clean. To go on, type the number of items: \(needed.formatted())."
+    }
+
+    public static let countFieldHint = "Number of items"
+    public static let countWrong = "That is not the number of items. Type the number shown above."
+    /// Shown by the count field after an entry that is not the number.
+    public static let countWrongEntry = "That is not the number of items. Type it with the digits 0 to 9, as shown above."
+
+    /// Under a list of the confirmation that is longer than the card shows at once.
+    public static func scrollLine(shown: Int, total: Int) -> String { "Showing \(shown) of \(total). Scroll for the rest." }
+
+    /// What the list shows while a search is typed.
+    public static func searchCaption(_ query: String) -> String { "Files with \u{201C}\(DisplayText.safe(query))\u{201D} in the name or the path." }
+
+    /// The line over the list of the confirmation when a filter or the search hides ticked items.
+    public static func hiddenLine(items: Int, hidden: Int) -> String? {
+        guard hidden > 0 else { return nil }
+        return "\(count(items, "item", "items")), including \(hidden.formatted()) not shown in the list behind"
+    }
+
+    public static let askIntro1 = "This one asks first. It stays unless you switch it on."
+    public static let askIntroMany = "These ask first. Each stays unless you switch it on."
+
+    /// What a yes does to one item that asks first.
+    public static func askGoes(_ item: ItemBody) -> String {
+        switch item.files.synced {
+        case "icloud", "file-provider":
+            return "Also removed from iCloud and your other devices. It goes to the Trash here."
+        case "unknown":
+            return "It may be synced, so it may also go from your other devices. It goes to the Trash here."
+        default:
+            return "Goes to the Trash. You can put it back."
+        }
+    }
+
+    public static let planChanged = "The plan was not what you were shown, so nothing was moved. Scan again."
+    public static let countNotSent = "Type the number of items first."
+    public static let scanTooOld = "This scan is too old to use. Scan again."
+
+    // MARK: Done
+
+    public static let doneSpaceNote = "The space comes back when the Trash is emptied and, where local snapshots exist, when those end."
+
+    // MARK: Notes of the scan (what was not looked at)
+
+    public struct NoteLine: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var title: String
+        public var text: String
+    }
+
+    private static func sentence(_ d: String) -> String { d.isEmpty ? "" : ResultText.sentence(fromDetail: d) }
+
+    public static func noteLine(_ n: NoteBody, index: Int) -> NoteLine {
+        let id = "\(index):\(n.reason):\(n.path)"
+        let detail = DisplayText.safe(n.detail)
+        let size = n.bytes > 0 ? " (\(SizeText.format(n.bytes)))" : ""
+        switch n.reason {
+        case "hidden":
+            return NoteLine(id: id, title: "Hidden items",
+                            text: "\(sentence(detail)) Hidden folders hold other programs' data, so Preen does not look in them.".trimmed)
+        case "cloud-only-files":
+            let lead = detail.isEmpty ? "Some files are stored only in iCloud\(size)." : sentence(detail)
+            return NoteLine(id: id, title: "Stored only in iCloud",
+                            text: "\(lead) They use no space on this Mac, so removing them frees nothing. Preen never opens them.")
+        case "cloud-only-folder":
+            return NoteLine(id: id, title: "Folder stored only in iCloud",
+                            text: "\(DisplayText.path(n.path, limit: 90)) is stored only in iCloud, so Preen did not open it.")
+        case "build-folders":
+            return NoteLine(id: id, title: "Build folders",
+                            text: "\(sentence(detail)) Look in Code and Builds for them.".trimmed)
+        case "photos-library":
+            return NoteLine(id: id, title: "Photos library",
+                            text: "Your Photos library was not looked at. Manage it in the Photos app.")
+        case "process-policy":
+            return NoteLine(id: id, title: "Files not looked at",
+                            text: "Preen could not make sure it would not download iCloud files, so it did not look at your files.")
+        case "folder-refused":
+            return NoteLine(id: id, title: "A folder was skipped",
+                            text: "\(DisplayText.path(n.path, limit: 90)) was skipped. \(sentence(detail))".trimmed)
+        case "walk-cap":
+            return NoteLine(id: id, title: "The scan stopped early",
+                            text: "This folder is very large, so Preen stopped looking after a limit. What it found is listed, but some files may be missing.")
+        default:
+            return NoteLine(id: id, title: "Not looked at", text: sentence(detail).isEmpty ? "Something was not looked at." : sentence(detail))
+        }
+    }
+
+    // MARK: Reasons
+
+    /// The reasons of a Files plan and run, in words. Each is added to the
+    /// shared table (`ResultText`), so a reason is never shown as its code.
+    /// The engine's own codes are listed in core/executor/files.go and
+    /// core/plan/files.go.
+    public static let reasonSentences: [String: String] = [
+        "file-open": "An app has it open, so it was left alone. Close it there and scan again.",
+        "open-unknown": "Preen cannot tell whether an app has it open, so it was left alone. Scan again.",
+        "recently-changed": "It changed in the last few days, so it was left alone for now.",
+        "offered-elsewhere": "Another module offers this one, so it was left alone here. Clean it there.",
+        "duplicate-path": "This file was listed twice, so it was moved once and the second was left alone.",
+        "locked": "It is locked or belongs to someone else, so Preen cannot move it.",
+        "cloud-only": "It is stored only in iCloud now, so Preen left it alone. Nothing was downloaded.",
+    ]
+
+    /// The codes this window words for the Files module, for the coverage test.
+    public static var reasonCodes: [String] { reasonSentences.keys.sorted() }
+
+    /// The same reasons as the confirmation words them: nothing has run yet, so an item "stays".
+    static let confirmSentences: [String: String] = [
+        "file-open": "An app has it open, so it stays. Close it there and scan again.",
+        "open-unknown": "Preen cannot tell whether an app has it open, so it stays. Scan again.",
+        "recently-changed": "It changed in the last few days, so it stays for now.",
+        "offered-elsewhere": "Another module offers this one, so it stays here. Clean it there.",
+        "duplicate-path": "This file is listed twice, so it moves once and the second stays.",
+        "locked": "It is locked or belongs to someone else, so it stays.",
+        "unknown-item": "It is not part of this scan any more, so it stays. Scan again.",
+        "partial": "Part of it could not be read, so it stays.",
+        "protected": "It is protected, so it stays.",
+        "ignored": "It is on the ignore list, so it stays.",
+        "policy": "The rules do not allow it to be moved to the Trash, so it stays.",
+        "not-in-scope": "It belongs to a part that this clean does not cover, so it stays.",
+    ]
+
+    /// The reason of an item the plan refused, for the confirmation: the present tense, and the engine's remark where it makes the words plainer.
+    public static func confirmReason(_ code: String, detail: String) -> String {
+        guard let base = confirmSentences[code] else { return OverviewText.rejectionText(reason: code, detail: detail) }
+        switch code {
+        case "file-open":
+            if detail.hasSuffix(" has it open"), detail.count < 120 {
+                return "\(DisplayText.safe(detail)), so it stays. Close the file there and scan again."
+            }
+        case "offered-elsewhere":
+            if detail.hasPrefix("offered in ") {
+                let id = String(detail.dropFirst("offered in ".count))
+                return "\(moduleLabel(id)) offers this one, so it stays here. Clean it there."
+            }
+        case "recently-changed":
+            if detail.hasPrefix("changed within the last "), detail.hasSuffix(" days") {
+                return "It \(DisplayText.safe(detail)), so it stays for now."
+            }
+        default: break
+        }
+        return base
+    }
+
+    /// The words for a reason of the Files module, with the engine's remark
+    /// where that makes it plainer. Nil for a reason that is not one of these.
+    public static func reason(_ code: String, detail: String) -> String? {
+        guard let base = reasonSentences[code] else { return nil }
+        switch code {
+        case "file-open":
+            // "Preview has it open".
+            if detail.hasSuffix(" has it open"), detail.count < 120 {
+                return "\(DisplayText.safe(detail)), so it was left alone. Close the file there and scan again."
+            }
+        case "offered-elsewhere":
+            // "offered in cleanup".
+            if detail.hasPrefix("offered in ") {
+                let id = String(detail.dropFirst("offered in ".count))
+                return "\(moduleLabel(id)) offers this one, so it was left alone here. Clean it there."
+            }
+        case "recently-changed":
+            if detail.hasPrefix("changed within the last "), detail.hasSuffix(" days") {
+                return "It \(DisplayText.safe(detail)), so it was left alone for now."
+            }
+        default: break
+        }
+        return base
+    }
+}
+
+extension String {
+    fileprivate var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}

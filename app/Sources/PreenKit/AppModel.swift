@@ -36,6 +36,10 @@ public final class AppModel {
     public private(set) var startup: StartupModel?
     /// The sidebar choice that stands for the Startup screen.
     public static let startupID = "startup"
+    /// The Large Files screen's model; nil unless the engine's hello lists the module `files`.
+    public private(set) var files: FilesModel?
+    /// The sidebar choice that stands for Large Files.
+    public static let filesID = filesModuleID
     /// The Overview's model; nil when the engine does not offer the `overview` capability.
     public private(set) var overview: OverviewModel?
     /// The sidebar choice that stands for the Overview.
@@ -78,9 +82,14 @@ public final class AppModel {
     public let preferences: Preferences
     @ObservationIgnored private var watcher: Task<Void, Never>?
 
+    /// The person's home folder, which the Large Files screen suggests folders in.
+    @ObservationIgnored private let home: String
+
     public init(client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
-                memoryTicker: any MemoryTicker = SystemTicker(), preferences: Preferences = Preferences()) {
+                memoryTicker: any MemoryTicker = SystemTicker(), preferences: Preferences = Preferences(),
+                home: String = NSHomeDirectory()) {
         self.client = client; self.now = now; self.memoryTicker = memoryTicker; self.preferences = preferences
+        self.home = home
     }
 
     public var selectedModule: ModuleModel? { modules.first { $0.id == selectedModuleID } }
@@ -111,11 +120,20 @@ public final class AppModel {
         // Never over a scan, a run, a question or a report: only when every module is at Start.
         if modules.contains(where: { $0.state != .start }) { return .none }
         if let o = overview, o.state != .start { return .none }
+        if let f = files, f.state != .start { return .none }
         return AccessGate.screen(access: access, locations: accessLocations, continued: continuedWithoutAccess)
     }
 
     /// True when any module is scanning, running or asking a question.
-    public var anyBusy: Bool { modules.contains { $0.isBusy } || overview?.isBusy == true || startup?.isRemovingBroken == true }
+    public var anyBusy: Bool {
+        modules.contains { $0.isBusy } || overview?.isBusy == true || startup?.isRemovingBroken == true || files?.isBusy == true
+    }
+
+    /// True when the sidebar shows Large Files: only when the engine lists the module.
+    public var hasFiles: Bool { files != nil }
+
+    /// True while the Large Files screen is the one chosen.
+    public var filesSelected: Bool { selectedModuleID == Self.filesID && files != nil }
 
     /// A real run (not a dry run) needs the person's word before the app quits.
     /// A dry run or a scan is stopped without asking.
@@ -128,6 +146,8 @@ public final class AppModel {
         if let o = overview, case .running(_, _, _, let dry) = o.state, !dry { real = true }
         // The Startup batch always changes real files.
         if startup?.isRemovingBroken == true { real = true }
+        // A Large Files clean moves the person's own files: the same word is asked first.
+        if let f = files, case .running(_, _, _, let dry) = f.state, !dry, f.isBusy, !f.isPreparingPlan { real = true }
         return real ? .askToStop : .quitNow
     }
 
@@ -165,12 +185,14 @@ public final class AppModel {
         quitting = true
         for m in modules { await m.cancel() }
         await overview?.cancel()
+        await files?.cancel()
         // The batch stops before its next row; the row being changed finishes.
         startup?.stopBatch()
         let end = ContinuousClock.now + limit
         while modules.contains(where: { if case .running = $0.state { true } else { false } })
                 || (overview.map { if case .running = $0.state { true } else { false } } ?? false)
-                || startup?.isRemovingBroken == true,
+                || startup?.isRemovingBroken == true
+                || (files.map { if case .running = $0.state { true } else { false } } ?? false),
               ContinuousClock.now < end {
             try? await Task.sleep(for: .milliseconds(25))
         }
@@ -192,9 +214,12 @@ public final class AppModel {
             engineVersion = h.version
             if !h.logPath.isEmpty { logPath = h.logPath }
             let offered = (h.modules ?? []).filter { !$0.id.isEmpty }
-            let list = offered.isEmpty
+            // Large Files has its own screen and model: it is no module of the generic window, and no step of the Overview.
+            let hasFilesModule = offered.contains { $0.id == filesModuleID }
+            let listed = offered.filter { $0.id != filesModuleID }
+            let list = listed.isEmpty
                 ? [HelloModule(id: "cleanup", title: "Cleanup", summary: "Clear out files that are safe to remove.")]
-                : offered
+                : listed
             modules = list.map {
                 ModuleModel(id: $0.id, title: $0.title.isEmpty ? $0.id : $0.title, summary: $0.summary,
                             groups: $0.groups, client: client, now: now, preferences: preferences,
@@ -211,6 +236,16 @@ public final class AppModel {
                 permissions = nil
             }
             capabilities = h.capabilities
+            if hasFilesModule {
+                let f = FilesModel(client: client, now: now, preferences: preferences, home: home)
+                f.logPath = logPath
+                f.onRestart = { [weak self] in await self?.restartEngine() }
+                f.canShowModule = { [weak self] id in self?.sidebarOrder.contains(id) == true && id != filesModuleID }
+                f.onShowModule = { [weak self] id in self?.chooseScreen(id) }
+                files = f
+            } else {
+                files = nil
+            }
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
             startup = h.capabilities.contains("startup") ? StartupModel(client: client, now: now) : nil
@@ -263,7 +298,7 @@ public final class AppModel {
         watcher?.cancel()
         watcher = nil
         await client.restart()
-        modules = []; memory = nil; startup = nil; overview = nil; permissions = nil
+        modules = []; memory = nil; startup = nil; overview = nil; permissions = nil; files = nil
         capabilities = []; engineVersion = ""
         access = .unknown; accessLocations = []
         overviewNotice = nil
@@ -283,7 +318,7 @@ public final class AppModel {
                     default: .unknown
                     }
                     accessLocations = s.locations
-                    if !s.logPath.isEmpty { logPath = s.logPath; for m in modules { m.logPath = s.logPath }; overview?.logPath = s.logPath }
+                    if !s.logPath.isEmpty { logPath = s.logPath; for m in modules { m.logPath = s.logPath }; overview?.logPath = s.logPath; files?.logPath = s.logPath }
                     return
                 }
             }
@@ -314,6 +349,7 @@ public final class AppModel {
         startup?.engineDidExit(e)
         permissions?.engineDidExit()
         await overview?.engineDidExit(e)
+        await files?.engineDidExit(e)
     }
 
     // MARK: Opening a screen from the Overview

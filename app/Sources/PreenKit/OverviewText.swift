@@ -503,6 +503,7 @@ public enum OverviewText {
 
     /// A plan's reason for leaving a storage item out, in words.
     public static func rejectionText(reason: String, detail: String) -> String {
+        if let f = FilesText.reason(reason, detail: detail) { return f }
         if let s = AppText.reason(reason, detail: detail, isBundle: false) { return s }
         // The plan's remark is its own short phrase: the sentence says it. A running owner is named.
         if reason == "owner-running" { return ResultText.text(reason: reason, detail: detail) }

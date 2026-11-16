@@ -8,8 +8,31 @@ struct MessageView: View {
         case failed(message: String, tail: [String])
         case interrupted(message: String, tail: [String], outcomes: [ItemOutcome], dryRun: Bool)
     }
-    let model: ModuleModel
+    /// What the message needs from the screen's model. A module and the Large Files screen both give it.
+    struct Context {
+        var logPath: String?
+        var engineStopped: Bool
+        var canRestart: Bool
+        var interruptedApps: [AppOutcome] = []
+        var restart: () async -> Void
+        var startOver: @MainActor () -> Void
+        var scanAgain: @MainActor () async -> Void
+    }
+    private let makeContext: @MainActor () -> Context
+    private var model: Context { makeContext() }
     let kind: Kind
+
+    init(model: ModuleModel, kind: Kind) {
+        self.kind = kind
+        self.makeContext = {
+            Context(logPath: model.logPath, engineStopped: model.engineStopped, canRestart: model.canRestart,
+                    interruptedApps: model.interruptedApps, restart: { await model.restart() },
+                    startOver: { model.startOver() }, scanAgain: { model.startOver(); await model.scan() })
+        }
+    }
+
+    init(context: @escaping @MainActor () -> Context, kind: Kind) { self.kind = kind; self.makeContext = context }
+
     @State private var showLog = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -103,7 +126,7 @@ struct MessageView: View {
             .recordFrame("message-restart")
     }
 
-    private func again() { Task { model.startOver(); await model.scan() } }
+    private func again() { Task { await model.scanAgain() } }
 
     private var heading: String {
         switch kind {

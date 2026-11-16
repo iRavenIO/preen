@@ -145,6 +145,21 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
         lock.withLock { resetsSent.append((services, dryRun)) }
         return open("permissions_reset")
     }
+    // Large Files: one script each ("scan" and "plan"), and a record of what was asked.
+    struct FilesScanAsk: Equatable { var folder: String?; var minSize: Int64; var recentDays: Int }
+    struct FilesPlanAsk: Equatable { var items: [String]; var confirmed: [String: Bool]; var count: Int? }
+    private var filesScans: [FilesScanAsk] = []
+    private var filesPlans: [FilesPlanAsk] = []
+    var filesScanRequests: [FilesScanAsk] { lock.withLock { filesScans } }
+    var filesPlanRequests: [FilesPlanAsk] { lock.withLock { filesPlans } }
+    func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall {
+        lock.withLock { filesScans.append(FilesScanAsk(folder: folder, minSize: minSize, recentDays: recentDays)) }
+        return open("scan")
+    }
+    func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall {
+        lock.withLock { filesPlans.append(FilesPlanAsk(items: items, confirmed: confirmed, count: confirmedCount)) }
+        return open("plan")
+    }
     func recentLog() async -> [String] { log }
     func stop() async {}
     func restart() async {}

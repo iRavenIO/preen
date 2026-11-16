@@ -25,7 +25,7 @@ enum CategorySymbol {
         "overview": CategoryStyle(symbol: "gauge.with.dots.needle.67percent", tint: Tint.violet, gradient: true),
         "cleanup": CategoryStyle(symbol: "sparkles", tint: Tint.pink),
         "applications": CategoryStyle(symbol: "square.grid.2x2.fill", tint: Tint.sky),
-        "files": CategoryStyle(symbol: "doc.on.doc.fill", tint: Tint.brown),
+        "files": CategoryStyle(symbol: "scalemass.fill", tint: Tint.brown),
         memoryKey: CategoryStyle(symbol: "memorychip.fill", tint: Tint.teal),
         startupKey: CategoryStyle(symbol: "power", tint: Tint.indigo),
         "developer": CategoryStyle(symbol: "hammer.fill", tint: Tint.orange),
@@ -69,6 +69,22 @@ enum CategorySymbol {
         "folder-sizes": CategoryStyle(symbol: "folder.fill", tint: Tint.sky),
     ]
 
+    /// The kinds of file of Large Files, by the engine's `kind`.
+    static let fileKinds: [String: CategoryStyle] = [
+        "video": CategoryStyle(symbol: "film.fill", tint: Tint.purple),
+        "audio": CategoryStyle(symbol: "music.note", tint: Tint.pink),
+        "image": CategoryStyle(symbol: "photo.fill", tint: Tint.teal),
+        "archive": CategoryStyle(symbol: "archivebox.fill", tint: Tint.brown),
+        "disk-image": CategoryStyle(symbol: "opticaldiscdrive.fill", tint: Tint.orange),
+        "installer": CategoryStyle(symbol: "shippingbox.fill", tint: Tint.amber),
+        "document": CategoryStyle(symbol: "doc.text.fill", tint: Tint.sky),
+        "app": CategoryStyle(symbol: "app.fill", tint: Tint.blue),
+        "library": CategoryStyle(symbol: "books.vertical.fill", tint: Tint.indigo),
+        "vm": CategoryStyle(symbol: "cube.fill", tint: Tint.violet),
+        "package": CategoryStyle(symbol: "shippingbox", tint: Tint.slate),
+        "other": CategoryStyle(symbol: "doc.fill", tint: Tint.slate),
+    ]
+
     /// Startup items by the engine's `kind`, and Memory rows without an icon.
     static let startupKinds: [String: CategoryStyle] = [
         "app-service": CategoryStyle(symbol: "person.crop.circle.fill", tint: Tint.blue),
@@ -106,6 +122,7 @@ enum CategorySymbol {
 
     static func module(_ id: String) -> CategoryStyle { modules[id] ?? fallback }
     static func group(_ id: String) -> CategoryStyle { groups[id] ?? fallback }
+    static func fileKind(_ kind: String) -> CategoryStyle { fileKinds[kind] ?? fileKinds["other"] ?? fallback }
     static func startup(kind: String) -> CategoryStyle { startupKinds[kind] ?? fallback }
     static func outcome(_ state: String) -> CategoryStyle { outcomes[state] ?? fallback }
     static func overviewCard(_ kind: String) -> CategoryStyle { overviewCards[kind] ?? fallback }
@@ -114,7 +131,7 @@ enum CategorySymbol {
     static var allSymbols: [String] {
         var s = Set<String>([fallback.symbol, memoryApp.symbol, memoryProcess.symbol,
                              needsNewScan.symbol, failed.symbol, interrupted.symbol])
-        for t in [modules, groups, startupKinds, outcomes, overviewCards] { for v in t.values { s.insert(v.symbol) } }
+        for t in [modules, groups, startupKinds, outcomes, overviewCards, fileKinds] { for v in t.values { s.insert(v.symbol) } }
         return s.sorted()
     }
 }

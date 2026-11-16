@@ -15,7 +15,7 @@ public enum ModuleNames {
     /// drawn only when the window offers it (the engine says it has the capability).
     public static let sections: [Section] = [
         Section(title: nil, ids: ["overview"]),
-        Section(title: "Space", ids: ["cleanup", "applications"]),
+        Section(title: "Space", ids: ["cleanup", "applications", "files"]),
         Section(title: "Speed", ids: ["memory", "startup"]),
         Section(title: "For Developers", ids: ["developer", "virtual-machines", "ai-models"]),
     ]
@@ -28,6 +28,7 @@ public enum ModuleNames {
         "overview": "Overview",
         "cleanup": "Junk Files",
         "applications": "Apps",
+        "files": "Large Files",
         "memory": "Memory",
         "startup": "Startup",
         "developer": "Code and Builds",
