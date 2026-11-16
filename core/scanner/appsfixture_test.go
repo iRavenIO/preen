@@ -41,6 +41,8 @@ func newAppsFix(t *testing.T) *appsFix {
 	t.Cleanup(apps.SetLastOpenedForTest(nil))
 	t.Cleanup(apps.SetRunningIDsForTest(nil))
 	t.Cleanup(apps.SetWritableForTest(nil))
+	t.Cleanup(apps.SetFileFlagsForTest(nil))
+	t.Cleanup(apps.SetVolumeForTest(nil))
 	rs, err := apps.Roots()
 	if err != nil {
 		t.Fatal(err)

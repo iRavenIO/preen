@@ -107,6 +107,11 @@ type App struct {
 
 	// System marks Apple's own apps from /System/Applications.
 	System bool
+	// MacOS is true for a bundle that macOS itself protects: under /System, or
+	// carrying the restricted flag (itself, a folder above it, or the link it
+	// was reached through), or on another volume than the Data volume. It is
+	// never offered for removal. See protectedByMacOS.
+	MacOS bool
 	// LastOpened is the date Spotlight gives, zero when unknown.
 	LastOpened time.Time
 
