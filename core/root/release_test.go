@@ -4,11 +4,13 @@ package root
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -183,11 +185,14 @@ var guardedRefs = map[string][]string{
 // is aclPreamble: the comment above import "C", as the go tool hands it to cgo.
 var cIncludes = map[string]bool{
 	"#include <sys/types.h>": true, "#include <sys/acl.h>": true, "#include <errno.h>": true,
+	"#include <bsm/audit.h>": true, "#include <membership.h>": true,
 }
 
 const aclPreamble = `#include <sys/types.h>
 #include <sys/acl.h>
 #include <errno.h>
+#include <bsm/audit.h>
+#include <membership.h>
 
 static int preen_clear_acl(int fd) {
 	acl_t empty = acl_init(0);
@@ -219,6 +224,32 @@ static int preen_acl_entries(int fd) {
 	}
 	return 0;
 }
+
+static int preen_audit_uid(unsigned int *out) {
+	au_id_t id = AU_DEFAUDITID;
+	if (getauid(&id) != 0) {
+		return -1;
+	}
+	if (id == AU_DEFAUDITID) {
+		return 1;
+	}
+	*out = (unsigned int)id;
+	return 0;
+}
+
+static int preen_check_membership(unsigned int uid, unsigned int gid, int *is_member) {
+	uuid_t user;
+	uuid_t group;
+	int r = mbr_uid_to_uuid((uid_t)uid, user);
+	if (r != 0) {
+		return r;
+	}
+	r = mbr_gid_to_uuid((gid_t)gid, group);
+	if (r != 0) {
+		return r;
+	}
+	return mbr_check_membership(user, group, is_member);
+}
 `
 
 // cPreambleProblems says what is wrong with the C code of acl.go. Its text must
@@ -239,7 +270,7 @@ func cPreambleProblems(pre string) []string {
 		case strings.HasPrefix(d, "define"), strings.HasPrefix(d, "undef"):
 			out = append(out, "the C code has a #define or #undef ("+t+"), which can rename one call to another")
 		case strings.HasPrefix(d, "include"), strings.HasPrefix(d, "import"):
-			out = append(out, "the C code includes more than the three headers ("+t+")")
+			out = append(out, "the C code includes more than the five headers ("+t+")")
 		default:
 			out = append(out, "the C code has a preprocessor line ("+t+")")
 		}
@@ -267,7 +298,8 @@ func funcName(fd *ast.FuncDecl) string {
 }
 
 // cAllowed are the only names of C that the Go side may use.
-var cAllowed = map[string]bool{"preen_clear_acl": true, "preen_acl_entries": true, "int": true}
+var cAllowed = map[string]bool{"preen_clear_acl": true, "preen_acl_entries": true, "int": true,
+	"preen_audit_uid": true, "preen_check_membership": true, "uint": true}
 
 // bannedMethods are method names that write, whatever they are called on.
 var bannedMethods = map[string]bool{
@@ -464,8 +496,8 @@ func problems(name string, src []byte) []string {
 				if id, ok := sel.X.(*ast.Ident); ok && imports[id.Name] == "os" && sel.Sel.Name == "LookupEnv" {
 					if len(x.Args) != 1 {
 						out = append(out, "LookupEnv with other than one argument")
-					} else if b, ok := x.Args[0].(*ast.BasicLit); !ok || b.Value != `"SUDO_UID"` {
-						out = append(out, "LookupEnv of something other than SUDO_UID")
+					} else if b, ok := x.Args[0].(*ast.BasicLit); !ok || (b.Value != `"SUDO_UID"` && b.Value != `"SUDO_USER"`) {
+						out = append(out, "LookupEnv of something other than SUDO_UID or SUDO_USER")
 					}
 				}
 			}
@@ -796,8 +828,10 @@ func TestGuardSeesEachBannedThing(t *testing.T) {
 		}
 	}
 	// The allowed shapes pass where they belong.
-	if p := problems(seamFile, []byte(`package p; import "os"; var _, _ = os.LookupEnv("SUDO_UID")`)); len(p) != 0 {
-		t.Errorf("SUDO_UID refused: %v", p)
+	for _, name := range []string{"SUDO_UID", "SUDO_USER"} {
+		if p := problems(seamFile, []byte(`package p; import "os"; var _, _ = os.LookupEnv("`+name+`")`)); len(p) != 0 {
+			t.Errorf("%s refused: %v", name, p)
+		}
 	}
 	for _, call := range []string{"RenameatxNp", "Fchown", "Fchmod", "Fstat"} {
 		if p := problems(handleFile, []byte(`package p; import "golang.org/x/sys/unix"; var _ = unix.`+call)); len(p) != 0 {
@@ -1344,7 +1378,7 @@ func TestTheGuardSeesWhatIsPlantedInACopyOfThePackage(t *testing.T) {
 		}, "#define"},
 		{"one more #include", func(t *testing.T, d string) {
 			replaceIn(t, d, aclFile, "#include <errno.h>\n", "#include <errno.h>\n#include <unistd.h>\n")
-		}, "more than the three headers"},
+		}, "more than the five headers"},
 		{"another preprocessor line", func(t *testing.T, d string) {
 			replaceIn(t, d, aclFile, "#include <errno.h>\n", "#include <errno.h>\n#pragma comment(lib, \"x\")\n")
 		}, "preprocessor line"},
@@ -1481,5 +1515,46 @@ func TestEveryGuardedNameIsStillUsed(t *testing.T) {
 		if !funcs[fn] {
 			t.Errorf("%s is named by the guard and is not a function of %s", fn, buildFile)
 		}
+	}
+}
+
+// A release build asks the system. Run as an ordinary user, the person and root's
+// log are refused before anything is looked at, and the real answers of the
+// group database, root's home and the audit user id are there.
+func TestReleaseRefusesAnOrdinaryUser(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the test needs an ordinary user")
+	}
+	if p, err := FromSudo(); !errors.Is(err, ErrNeedsRoot) || p.Valid() {
+		t.Errorf("FromSudo() = %+v, %v, want ErrNeedsRoot", p, err)
+	}
+	if st, err := OpenRootLog(); !errors.Is(err, ErrNeedsRoot) || st != nil {
+		t.Errorf("OpenRootLog() = %v, %v, want ErrNeedsRoot", st, err)
+	}
+	if IsRoot() {
+		t.Error("an ordinary user is root")
+	}
+}
+
+func TestReleaseSeamsAreTheRealOnes(t *testing.T) {
+	home, err := rootHome()
+	if err != nil || (home != "/var/root" && home != "/private/var/root") {
+		t.Errorf("rootHome() = %q, %v, want root's home from the user database", home, err)
+	}
+	u, err := user.Current()
+	if err != nil {
+		t.Skip("no current user")
+	}
+	uid, _ := strconv.ParseUint(u.Uid, 10, 32)
+	gid, _ := strconv.ParseUint(u.Gid, 10, 32)
+	if _, err := adminMember(uint32(uid), uint32(gid)); err != nil {
+		t.Errorf("adminMember for the current user: %v", err)
+	}
+	// Not a member of a group that does not exist: the call answers, it does not guess.
+	if ok, err := checkMembership(uint32(uid), 4000000); ok {
+		t.Errorf("member of a group that does not exist: %v", err)
+	}
+	if id, err := auditUID(); err == nil && id == 0 {
+		t.Error("the audit user id of a test run is root")
 	}
 }

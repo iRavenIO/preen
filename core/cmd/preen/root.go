@@ -29,6 +29,11 @@ func newRootCmd(a *app) *cobra.Command {
 			"  sudo preen root stop-daemon ID LABEL          stop one launch daemon of an app\n" +
 			"  sudo preen root disable-daemon LABEL          keep one launch daemon off, also after a restart\n" +
 			"  sudo preen root enable-daemon LABEL           switch that daemon on again and load it\n\n" +
+			"  sudo preen root scan [module...]              list what is in the system's own places (read only)\n" +
+			"  sudo preen root clean [module...]             move system items to your Trash (a dry run unless --apply)\n" +
+			"  sudo preen root moves                         list what was moved for you, and what can be done with it\n" +
+			"  sudo preen root restore ID                    put one move back where it came from (--apply to do it)\n" +
+			"  sudo preen root finish ID                     finish handing over a move that stopped (--apply to do it)\n\n" +
 			"Each has --dry-run: it makes every check, says what it would do, and changes nothing. A dry run\n" +
 			"needs no root.",
 		Args: noArgs,
@@ -37,7 +42,8 @@ func newRootCmd(a *app) *cobra.Command {
 			return &exitCode{exitUsage, nil}
 		},
 	}
-	cmd.AddCommand(a.newRootFreeCmd(), a.newRootRemoveCmd(), a.newRootStopCmd(), a.newRootDisableCmd(), a.newRootEnableCmd())
+	cmd.AddCommand(a.newRootFreeCmd(), a.newRootRemoveCmd(), a.newRootStopCmd(), a.newRootDisableCmd(), a.newRootEnableCmd(),
+		a.newRootScanCmd(), a.newRootCleanCmd(), a.newRootMovesCmd(), a.newRootRestoreCmd(), a.newRootFinishCmd())
 	return cmd
 }
 
@@ -63,7 +69,7 @@ func rootStart(dry bool) (rootengine.Logger, string, error) {
 	if dry {
 		return nil, "", nil
 	}
-	l, err := rootengine.OpenLog()
+	l, err := rootengine.OpenRootLog()
 	if err != nil {
 		return nil, "", fmt.Errorf("cannot open the operations log, so nothing was done: %w", err)
 	}

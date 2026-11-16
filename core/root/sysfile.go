@@ -172,7 +172,7 @@ func openTrash(p Person, sourceVolume uint64) (fd int, trashPath string, trashID
 	case err != nil:
 		unix.Close(fd)
 		return -1, "", identity{}, problemf(ReasonNoTrash, "the Trash cannot be looked at: %v", err)
-	case st.Uid != p.UID:
+	case st.Uid != p.UID():
 		unix.Close(fd)
 		return -1, "", identity{}, problemf(ReasonNoTrash, "the Trash %s is not owned by the person", trashPath)
 	case volumeID("trash", &st) != sourceVolume:
@@ -429,7 +429,7 @@ func move(ctx context.Context, t *target) (trashed string, h handed, pr *problem
 		return "", h, problemf(ReasonChanged, "the Trash is not the one that was checked")
 	}
 	return renameAndGive(fd, t.name, t.entry, tfd, nil, func(efd int) (int, error) {
-		return giveToPerson(efd, t.person.UID, t.person.GID)
+		return giveToPerson(efd, t.person.UID(), t.person.GID())
 	})
 }
 
@@ -480,7 +480,7 @@ func RemoveSystemFile(ctx context.Context, log Logger, id, path string, o Option
 	}
 	trashed, h, pr := move(ctx, t)
 	if trashed != "" {
-		r.res.TrashedTo = filepath.Join(person.Home, trashName, trashed)
+		r.res.TrashedTo = filepath.Join(person.Home(), trashName, trashed)
 	}
 	r.res.Left, r.res.GiveStopped = h.left, h.stopped
 	if pr != nil {

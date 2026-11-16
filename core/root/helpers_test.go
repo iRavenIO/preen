@@ -137,8 +137,8 @@ func newWorldAt(t *testing.T, sys, eng string) *world {
 	t.Cleanup(SetEffectiveUIDForTest(0))
 	t.Cleanup(SetRealUIDForTest(w.uid))
 	t.Cleanup(SetSudoUIDForTest(strconv.Itoa(int(w.uid)), true))
-	t.Cleanup(SetPersonLookupForTest(func(uid uint32) (Person, error) {
-		return Person{UID: uid, GID: w.gid, Home: personHome}, nil
+	t.Cleanup(SetPersonLookupForTest(func(uid uint32) (UserEntry, error) {
+		return UserEntry{UID: uid, GID: w.gid, Home: personHome}, nil
 	}))
 	t.Cleanup(SetGiveForTest(func(efd int, uid, gid uint32) (int, error) {
 		w.mu.Lock()

@@ -111,15 +111,65 @@ type Logger interface {
 	AppendRoot(records.RootRecord) error
 }
 
-// Person is the user the engine acts for.
-type Person struct {
+// UserEntry is what the user database says about one user id. It is not a
+// person: only a constructor of this package makes a Person from it, after the
+// checks of resolvePerson.
+type UserEntry struct {
 	UID uint32
 	GID uint32
+	// Name is the account name the user database gives for UID.
+	Name string
 	// Home is the logical home folder, "/Users/<name>".
 	Home string
-	// phys is Home below the system root: the same in a release build, a
+}
+
+// Person is the user the engine acts for. It is made by a constructor that
+// checks it against the user database (FromSudo for the command line; the
+// helper will have its own, R6, from the peer's audit token), never from a
+// request, and a Person that was not made by one is not Valid. Its fields are
+// not exported: a copy cannot be changed into another person, and no caller can
+// build one.
+type Person struct {
+	uid  uint32
+	gid  uint32
+	name string
+	home string
+	// source says where the user id came from: SourceSudo for the command line.
+	source string
+	// phys is home below the system root: the same in a release build, a
 	// folder of the fake system root in a test build.
 	phys string
+}
+
+// UID is the user id of the person.
+func (p Person) UID() uint32 { return p.uid }
+
+// GID is the primary group id of the person.
+func (p Person) GID() uint32 { return p.gid }
+
+// Name is the account name the user database gives for the user id.
+func (p Person) Name() string { return p.name }
+
+// Home is the logical home folder, "/Users/<name>".
+func (p Person) Home() string { return p.home }
+
+// Source says where the user id came from: SourceSudo for the command line.
+func (p Person) Source() string { return p.source }
+
+// The sources of a person. The helper will add its own.
+const (
+	// SourceSudo is the user that sudo ran the command line for.
+	SourceSudo = "sudo"
+	// SourceSelf is the user that started a dry run of a part 5 action without
+	// root.
+	SourceSelf = "self"
+)
+
+// Valid says whether the person was made by a constructor of this package: a
+// user id of at least 501, a home folder directly under /Users that was looked
+// at, and a source. A Person built by hand elsewhere is not valid.
+func (p Person) Valid() bool {
+	return p.uid >= minPersonUID && p.phys != "" && p.home != "" && p.source != ""
 }
 
 // The person must be an ordinary account: a user id of at least this, and a
@@ -193,13 +243,17 @@ func OpenLog() (*records.Store, error) {
 func IsRoot() bool { return effectiveUID() == 0 }
 
 // resolvePerson names the person the engine acts for. As root it is the user
-// that SUDO_UID names. Without root, which only a dry run may be, it is the
-// user that started the engine. The person must be a real user other than
-// root, with a home folder that is an absolute, clean path to an existing
-// folder.
+// that SUDO_UID names, and only when that is the user the session was started
+// for: the audit user id, set at login, which neither sudo nor the environment
+// can change, must equal SUDO_UID, and SUDO_USER must be that account's name
+// (so `sudo SUDO_UID=502 preen ...` from the session of another user is
+// refused). Without root, which only a dry run may be, it is the user that
+// started the engine. The person must be a real user other than root, with a
+// home folder that is an absolute, clean path to an existing folder.
 func resolvePerson() (Person, string) {
 	var uid uint32
-	if IsRoot() {
+	root := IsRoot()
+	if root {
 		raw, ok := sudoUID()
 		if !ok || raw == "" {
 			return Person{}, "sudo did not say who it acts for (SUDO_UID is not set)"
@@ -214,24 +268,36 @@ func resolvePerson() (Person, string) {
 			return Person{}, "SUDO_UID is not a user id"
 		}
 		uid = uint32(n)
+		aid, err := auditUID()
+		if err != nil {
+			return Person{}, fmt.Sprintf("the session has no login user to compare SUDO_UID with (%v)", err)
+		}
+		if aid != uid {
+			return Person{}, "SUDO_UID is not the user this session was started for"
+		}
 	} else {
 		uid = realUID()
 	}
 	if uid < minPersonUID {
 		return Person{}, fmt.Sprintf("user %d is not an ordinary account (the user id is below %d)", uid, minPersonUID)
 	}
-	p, err := lookupPerson(uid)
+	u, err := lookupPerson(uid)
 	if err != nil {
 		return Person{}, fmt.Sprintf("user %d cannot be looked up: %v", uid, err)
 	}
-	if p.UID != uid {
+	if u.UID != uid {
 		return Person{}, "the user database answered for another user"
 	}
-	if !filepath.IsAbs(p.Home) || filepath.Clean(p.Home) != p.Home ||
-		filepath.Dir(p.Home) != usersFolder || filepath.Base(p.Home) == "." || filepath.Base(p.Home) == "/" {
+	if root {
+		if name, ok := sudoUser(u.Name); !ok || name != u.Name {
+			return Person{}, fmt.Sprintf("SUDO_USER is not the account name of user %d", uid)
+		}
+	}
+	if !filepath.IsAbs(u.Home) || filepath.Clean(u.Home) != u.Home ||
+		filepath.Dir(u.Home) != usersFolder || filepath.Base(u.Home) == "." || filepath.Base(u.Home) == "/" {
 		return Person{}, fmt.Sprintf("the home folder of user %d is not directly under %s", uid, usersFolder)
 	}
-	phys, err := paths.SystemPath(p.Home)
+	phys, err := paths.SystemPath(u.Home)
 	if err != nil {
 		return Person{}, fmt.Sprintf("the home folder of user %d cannot be placed: %v", uid, err)
 	}
@@ -245,7 +311,10 @@ func resolvePerson() (Person, string) {
 	case st.Uid != uid:
 		return Person{}, fmt.Sprintf("the home folder of user %d is not owned by that user", uid)
 	}
-	p.phys = phys
+	p := Person{uid: u.UID, gid: u.GID, name: u.Name, home: u.Home, phys: phys, source: SourceSelf}
+	if root {
+		p.source = SourceSudo
+	}
 	return p, ""
 }
 
@@ -316,7 +385,7 @@ func (r *run) gate() (Person, bool, error) {
 		_, err := r.refuse(ReasonNoPerson, why)
 		return Person{}, false, err
 	}
-	r.res.Person = p.UID
+	r.res.Person = p.uid
 	return p, true, nil
 }
 

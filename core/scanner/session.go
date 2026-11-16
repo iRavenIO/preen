@@ -130,6 +130,14 @@ const (
 	// BlockedProtected is Preen's own app, or the app that holds the program
 	// that is running the engine.
 	BlockedProtected = "protected"
+	// BlockedOwnerUnexpected is set by the root scan on an item whose owner is
+	// not one its entry expects, or is another person's account. BlockedBy says
+	// whose it is. It is listed, and never offered for removal.
+	BlockedOwnerUnexpected = "owner-unexpected"
+	// BlockedNotAllowed is set by the root scan on an item that the lists of
+	// the root engine refuse to act on (the protected list, a second name, another
+	// device). BlockedBy says why.
+	BlockedNotAllowed = "not-allowed"
 )
 
 // PartSystem is the Part of an item that is a file of an app under /Library,
@@ -190,6 +198,11 @@ const (
 	// ReasonDuplicate means a listed thing leads to a path that another item
 	// already holds, so it is not offered a second time.
 	ReasonDuplicate = "duplicate"
+	// ReasonOtherUser is the one note of the root scan for an account of
+	// another person: the number of its items that are not shown. Its detail
+	// holds the numeric user id and the count, and nothing else: no path, no
+	// size, no account name.
+	ReasonOtherUser = "other-user"
 	// ReasonToolRefuses says the tool reports the item as not removable.
 	ReasonToolRefuses = "tool-refuses"
 	// ReasonNoRoots says no folder was named for a search. The note belongs to

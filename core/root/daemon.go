@@ -300,7 +300,7 @@ func (r *run) stop(ctx context.Context, t *target) (Result, error) {
 // not be written.
 func stopForRemoval(ctx context.Context, log Logger, t *target) (failed string, err error) {
 	r := newRun(log, ActionStopDaemon, t.id, t.logicalPath(), t.label)
-	r.res.Person = t.person.UID
+	r.res.Person = t.person.UID()
 	if ok, err := r.asked(); !ok {
 		return r.res.Detail, err
 	}

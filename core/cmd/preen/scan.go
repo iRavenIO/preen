@@ -429,6 +429,10 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 					line += "  quit " + it.BlockedBy + " to clean"
 				case scanner.BlockedOwnerUnknown:
 					line += "  cannot tell whether its app is running"
+				case scanner.BlockedOwnerUnexpected:
+					line += "  belongs to " + it.BlockedBy + ", which its entry does not expect"
+				case scanner.BlockedNotAllowed:
+					line += "  not allowed to be moved (" + it.BlockedBy + ")"
 				}
 			}
 			if it.Remove == catalogue.RemoveCommand && len(it.Command) > 0 {
@@ -550,6 +554,8 @@ func (a *app) noteText(n scanner.RuleNote) (string, bool) {
 		return "the list " + n.Detail + " is not supported, so nothing of it is listed", true
 	case scanner.ReasonToolRefuses:
 		return said("the tool will not remove it: " + n.Detail), true
+	case scanner.ReasonOtherUser:
+		return n.Detail, true
 	}
 	return "", false
 }

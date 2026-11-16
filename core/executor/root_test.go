@@ -366,8 +366,8 @@ func TestRootExecutorMovesThroughTheRealMover(t *testing.T) {
 	t.Cleanup(root.SetEffectiveUIDForTest(0))
 	t.Cleanup(root.SetRealUIDForTest(uid))
 	t.Cleanup(root.SetSudoUIDForTest(strconv.Itoa(int(uid)), true))
-	t.Cleanup(root.SetPersonLookupForTest(func(u uint32) (root.Person, error) {
-		return root.Person{UID: u, GID: gid, Home: "/Users/person"}, nil
+	t.Cleanup(root.SetPersonLookupForTest(func(u uint32) (root.UserEntry, error) {
+		return root.UserEntry{UID: u, GID: gid, Home: "/Users/person"}, nil
 	}))
 	store, err := records.Open(filepath.Join(eng, "root-records"))
 	if err != nil {

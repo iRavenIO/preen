@@ -60,6 +60,17 @@ const (
 	ActionDeletePermanently Action = "delete-permanently"
 )
 
+// The caps of one plan of the root engine (root helper design 11): at most this
+// many items and this many bytes on disk. Beyond either the whole plan is
+// refused, so that one wrong rule cannot move more than this in one click.
+const (
+	MaxRootItems       = 300
+	MaxRootBytes int64 = 64 << 30
+)
+
+// ErrRootTooLarge is the refusal of a root plan above the caps.
+var ErrRootTooLarge = errors.New("plan: too-large: one clean can move at most 300 items or 64 GB as administrator")
+
 // RootNeverDeletes is the detail of an item that a root engine refuses because
 // the only way out of a root engine is a move into the person's Trash.
 const RootNeverDeletes = "the root engine only moves an item to your Trash; it never deletes, runs a command or asks the Finder"
@@ -222,6 +233,10 @@ type Deps struct {
 	// a delete, a permanent delete, a command or a Finder recycle. Every root
 	// item goes to the person's Trash by the root mover, and nothing else.
 	RootEngine bool
+	// RootCheck is the root engine's path check, required with RootEngine: it
+	// answers whether the root engine may act on a path (paths.RootChecker.CheckAct).
+	// A root planner never uses NewChecker, which is the person's.
+	RootCheck func(path string) paths.RootVerdict
 	// Removable is the removability walk of a bundle that may be deleted
 	// permanently. Nil means RemovableBundle; tests replace it. Any error
 	// means the bundle keeps the Trash.
@@ -297,7 +312,9 @@ func New(d Deps) (*Planner, error) {
 		return nil, errors.New("plan: no ignore list reader")
 	case d.Owners == nil:
 		return nil, errors.New("plan: no owner check")
-	case d.NewChecker == nil:
+	case d.RootEngine && d.RootCheck == nil:
+		return nil, errors.New("plan: no root path check")
+	case d.NewChecker == nil && !d.RootEngine:
 		return nil, errors.New("plan: no path checker constructor")
 	case d.Now == nil:
 		return nil, errors.New("plan: no clock")
@@ -388,12 +405,21 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	}
 
 	// Anything that cannot be read stops the whole plan.
-	checker, err := p.d.NewChecker()
-	if err != nil {
-		return nil, fmt.Errorf("plan: path checker: %w", err)
-	}
-	if checker == nil {
-		return nil, errors.New("plan: path checker: none returned")
+	var checker *paths.Checker
+	if p.d.RootEngine {
+		// The root engine takes no quit, no settings and no count: it only moves
+		// plain items of scope root into the person's Trash.
+		if len(req.QuitApps) > 0 || len(req.SettingsApps) > 0 || req.ConfirmedCount != nil {
+			return nil, errors.New("plan: a root plan takes no quits, settings or count")
+		}
+	} else {
+		checker, err = p.d.NewChecker()
+		if err != nil {
+			return nil, fmt.Errorf("plan: path checker: %w", err)
+		}
+		if checker == nil {
+			return nil, errors.New("plan: path checker: none returned")
+		}
 	}
 	// Every module's list counts: an ignore is about a path, not a module.
 	ignored, err := p.d.Ignored()
@@ -459,6 +485,11 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		qs.fill(pl)
 	}
 	pl.filesPlan(req)
+	if p.d.RootEngine {
+		if err := rootCaps(pl); err != nil {
+			return nil, err
+		}
+	}
 
 	p.mu.Lock()
 	p.plans[pl.ID] = &stored{plan: clonePlan(pl)}
@@ -470,6 +501,11 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, confirmed bool, st *makeState) (Action, *Rejected) {
 	rej := func(r Reason, format string, args ...any) (Action, *Rejected) {
 		return "", &Rejected{ItemID: it.ID, Path: it.Path, Reason: r, Detail: fmt.Sprintf(format, args...)}
+	}
+	// The root planner has its own, short way (root.go in this package): none of
+	// the person's checks below is reachable from it.
+	if p.d.RootEngine {
+		return p.checkRoot(it, ignored, confirmed)
 	}
 
 	// A file of an app under /Library is never removed by this program: the
@@ -742,6 +778,10 @@ func clonePlan(p *Plan) *Plan {
 	c.Accepted = make([]Accepted, len(p.Accepted))
 	for i, a := range p.Accepted {
 		a.Item.Owners = append([]string(nil), a.Item.Owners...)
+		if a.Restore != nil {
+			r := *a.Restore
+			a.Restore = &r
+		}
 		a.Item.AppKeys = append([]string(nil), a.Item.AppKeys...)
 		if a.Item.Command != nil {
 			a.Item.Command = append([]string{}, a.Item.Command...)

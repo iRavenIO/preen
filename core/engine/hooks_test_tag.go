@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -385,6 +386,47 @@ func hookSeams(s *seams) {
 			return f()
 		}
 	}
+	if s.scanOwners == nil {
+		s.scanOwners = func() (scanner.OwnerCheck, error) { return hookCheck(), nil }
+	}
+	if s.planOwners == nil {
+		s.planOwners = func() (scanner.OwnerCheck, error) { return hookCheck(), nil }
+	}
+	if s.execOwners == nil {
+		s.execOwners = func(o []string) (bool, string, error) { return hookCheck().Running(o) }
+	}
+}
+
+var hookRootCat *catalogue.Catalogue // the catalogue of every root engine built from now on
+
+// SetRootCatalogueForTest sets the catalogue the root engine loads, for every
+// root engine built from now on: a test catalogue with entries of scope root,
+// since the built-in catalogue has none yet. It exists only in test builds. The
+// returned function puts the previous setting back.
+func SetRootCatalogueForTest(c *catalogue.Catalogue) (restore func()) {
+	hookMu.Lock()
+	prev := hookRootCat
+	hookRootCat = c
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookRootCat = prev
+		hookMu.Unlock()
+	}
+}
+
+// rootHookSeams fills the seams of a root engine that a test left empty: the
+// declared catalogue, the declared clock, and the declared running programs, so
+// that no test reads the real process list.
+func rootHookSeams(s *rootSeams) {
+	hookMu.Lock()
+	if s.cat == nil {
+		s.cat = hookRootCat
+	}
+	if s.now == nil && hookNow != nil {
+		s.now = hookNow
+	}
+	hookMu.Unlock()
 	if s.scanOwners == nil {
 		s.scanOwners = func() (scanner.OwnerCheck, error) { return hookCheck(), nil }
 	}

@@ -101,7 +101,7 @@ func TestRestorePutsTheItemBack(t *testing.T) {
 	if es := mw.staged(); len(es) != 0 {
 		t.Errorf("the staging folder holds %v", es)
 	}
-	mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:", "restore:done:")
+	mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:", "restore:moved:", "restore:done:")
 	var of []string
 	mw.store.ReadEntries(func(e records.Entry) error {
 		if e.Root != nil && e.Root.Action == ActionRestore {
@@ -109,7 +109,7 @@ func TestRestorePutsTheItemBack(t *testing.T) {
 		}
 		return nil
 	})
-	if len(of) != 2 || of[0] != res.ID || of[1] != res.ID {
+	if len(of) != 3 || of[0] != res.ID || of[1] != res.ID || of[2] != res.ID {
 		t.Errorf("the restore lines do not name the move: %v", of)
 	}
 }
@@ -253,7 +253,7 @@ func TestRestoreTwice(t *testing.T) {
 	}
 	// Even if the item is moved again and put in the Trash under the same name,
 	// the old id stays used.
-	mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:", "restore:done:", "restore:asked:", "restore:refused:already-restored")
+	mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:", "restore:moved:", "restore:done:", "restore:asked:", "restore:refused:already-restored")
 }
 
 func TestRestoreWithAMissingRecord(t *testing.T) {
@@ -297,7 +297,7 @@ func TestRestoreIsForTheSamePerson(t *testing.T) {
 	_, res := mw.movedFolder()
 	mw.m.person = func() (Person, string) {
 		pe, why := resolvePerson()
-		pe.UID++
+		pe.uid++
 		return pe, why
 	}
 	_, err := mw.restore(res.ID)
