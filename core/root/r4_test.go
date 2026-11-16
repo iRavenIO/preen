@@ -176,6 +176,30 @@ func TestOpenRootLogMakesItAtItsFixedPlace(t *testing.T) {
 	}
 }
 
+// On a Mac as it ships, root's home is 0750 and its Library and Application
+// Support are 0755: others cannot reach them through the home. Found on the
+// real Mac: the first sudo preen root scan was refused over the 0755.
+func TestOpenRootLogTakesTheFoldersAsTheMacShipsThem(t *testing.T) {
+	w := newWorld(t)
+	home, place := logChain(t, w)
+	for _, d := range []string{"Library", "Library/Application Support"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(filepath.Join(home, d), 0o755)
+	}
+	st, err := OpenRootLog()
+	if err != nil {
+		t.Fatalf("the folders of a real Mac are refused: %v", err)
+	}
+	if fi, err := os.Stat(place); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the log folder: %v %v", fi, err)
+	}
+	if st.Dir() != place {
+		t.Errorf("the log is in %s, want %s", st.Dir(), place)
+	}
+}
+
 // Every folder on the way is checked: its owner, its mode, and that it is not a
 // link. Mutation caught: the check looks at the last folder only.
 func TestOpenRootLogRefusesAWrongFolderAnywhereOnTheWay(t *testing.T) {
@@ -188,7 +212,7 @@ func TestOpenRootLogRefusesAWrongFolderAnywhereOnTheWay(t *testing.T) {
 		{"var writable by others", func(t *testing.T, w *world, _, _ string) { os.Chmod(filepath.Join(w.sys, "private/var"), 0o757) }},
 		{"home writable by the group", func(t *testing.T, w *world, home, _ string) { os.Chmod(home, 0o770) }},
 		{"home open to others", func(t *testing.T, w *world, home, _ string) { os.Chmod(home, 0o755) }},
-		{"Library open to others", func(t *testing.T, w *world, home, _ string) { os.Chmod(filepath.Join(home, "Library"), 0o705) }},
+		{"Library writable by others", func(t *testing.T, w *world, home, _ string) { os.Chmod(filepath.Join(home, "Library"), 0o757) }},
 		{"Application Support writable", func(t *testing.T, w *world, home, _ string) {
 			os.Chmod(filepath.Join(home, "Library/Application Support"), 0o777)
 		}},
