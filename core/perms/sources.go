@@ -28,6 +28,9 @@ type Source struct {
 	Detail string
 	// Version is the layout version of a privacy database, 0 for the others.
 	Version int64
+	// Place says where the person's privacy database was read: legacy or
+	// container. It is empty for every other source.
+	Place string
 	// MayBeBehind is true when changes of the last minutes may be missing.
 	MayBeBehind bool
 	// Skipped counts entries that were left out because they have no usable id
@@ -50,7 +53,7 @@ func (r TCCResult) Source() Source {
 		name = SourceSystemTCC
 	}
 	s := Source{Name: name, State: r.State, Reason: r.Reason, Detail: r.Detail, Version: r.Version,
-		MayBeBehind: r.MayBeBehind, Skipped: r.Skipped}
+		Place: r.Place, MayBeBehind: r.MayBeBehind, Skipped: r.Skipped}
 	if r.State == StateOK && r.MayBeBehind {
 		s.Note = "The list may be a few minutes behind"
 	}
@@ -138,6 +141,11 @@ func ReadLocation(ctx context.Context) ListResult {
 func ReadNotifications(ctx context.Context) ListResult {
 	if err := ctx.Err(); err != nil {
 		return ListResult{Source: unknownSource(SourceNotifications, ReasonCancelled)}
+	}
+	// From macOS 27 the file is no longer where the settings live; reading it
+	// would show old settings as if they were current.
+	if macOSMajor() >= firstContainerMajor {
+		return ListResult{Source: unknownSource(SourceNotifications, ReasonMoved)}
 	}
 	p, err := paths.Expand("~/Library/Preferences/com.apple.ncprefs.plist")
 	if err != nil {

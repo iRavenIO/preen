@@ -28,10 +28,11 @@ const runnerFile = "run_release.go"
 var rules = relguard.Rules{
 	AllowedImports: map[string]bool{
 		"C": true, "unsafe": true,
-		"context": true, "errors": true, "fmt": true, "io": true, "io/fs": true, "os": true,
+		"bytes": true, "context": true, "errors": true, "fmt": true, "io": true, "io/fs": true, "os": true,
 		"path/filepath": true, "regexp": true, "slices": true, "sort": true, "strconv": true, "strings": true,
 		"sync": true, "time": true, "unicode": true, "unicode/utf8": true, "crypto/rand": true, "encoding/hex": true,
 		relguard.UnixPkg:                            true,
+		"gitlab.com/koushamad/preen/core/access":    true,
 		"gitlab.com/koushamad/preen/core/apps":      true,
 		"gitlab.com/koushamad/preen/core/catalogue": true,
 		"gitlab.com/koushamad/preen/core/fsx":       true,
@@ -48,7 +49,7 @@ var rules = relguard.Rules{
 
 // cgoFiles are the only files that may import C and unsafe. Package relguard
 // bans both; here each is allowed in these two files and nowhere else.
-var cgoFiles = map[string]bool{"sqlite.go": true, "plists.go": true}
+var cgoFiles = map[string]bool{"sqlite.go": true, "plists.go": true, "tccproc.go": true}
 
 // dataFiles hold the words of the design's vocabulary: a row says how it is
 // removed. They call nothing that removes.
@@ -272,16 +273,20 @@ var allowedC = map[string]bool{
 	"CFArrayGetCount": true, "CFArrayGetValueAtIndex": true, "CFBooleanGetTypeID": true, "CFBooleanGetValue": true,
 	"CFSTR": true,
 	// The C library: memory and one search.
-	"malloc": true, "calloc": true, "free": true, "memchr": true,
+	"malloc": true, "calloc": true, "free": true, "memchr": true, "memset": true, "memcpy": true, "strnlen": true,
+	// libproc: the processes of one user, one process's path and parent, its open files.
+	"proc_listpids": true, "proc_pidinfo": true, "proc_pidpath": true, "proc_pidfdinfo": true,
 	// The package's own C functions.
 	"preen_open": true, "preen_defend": true, "preen_copy_string": true, "preen_free_ids": true, "preen_entries": true,
+	"preen_pids": true, "preen_proc": true, "preen_fds": true,
 }
 
 // allowedGoC are the names Go takes from C.
 var allowedGoC = map[string]bool{
 	"sqlite3": true, "sqlite3_stmt": true, "CString": true, "GoString": true, "GoStringN": true, "free": true,
-	"char": true, "int": true, "long": true, "UInt8": true, "schar": true,
+	"char": true, "int": true, "uint": true, "long": true, "UInt8": true, "schar": true,
 	"preen_open": true, "preen_defend": true, "preen_entries": true, "preen_free_ids": true,
+	"preen_pids": true, "preen_proc": true, "preen_fds": true,
 	"sqlite3_close": true, "sqlite3_interrupt": true, "sqlite3_extended_errcode": true, "sqlite3_prepare_v2": true,
 	"sqlite3_column_count": true, "sqlite3_step": true, "sqlite3_finalize": true, "sqlite3_column_type": true,
 	"sqlite3_column_int64": true, "sqlite3_column_bytes": true, "sqlite3_column_text": true,
