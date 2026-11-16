@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if stop {
             let alert = NSAlert()
             alert.messageText = "Stop after the current item and quit?"
-            alert.informativeText = "A clean is running. Preen finishes the item it is on, stops, and then quits. Items already removed stay removed."
+            alert.informativeText = Shared.model.quitAlertText
             alert.addButton(withTitle: "Stop and Quit")
             alert.addButton(withTitle: "Keep Running")
             // Escape answers the safe choice: Keep Running.

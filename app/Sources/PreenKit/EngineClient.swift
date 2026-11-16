@@ -229,6 +229,45 @@ public actor EngineClient {
         return try open(.overviewExecute(plan: plan, dryRun: dryRun, startupCount: startupCount))
     }
 
+    // MARK: Quit to uninstall and permissions
+
+    /// These go out only when the engine's hello listed the capability.
+    private func require(_ capability: String) throws {
+        try requireHello()
+        guard helloInfo?.capabilities.contains(capability) == true else {
+            throw EngineError.engine(code: "unsupported", message: "This engine does not offer this.")
+        }
+    }
+
+    public func planApps(session: String, items: [String], confirmed: [String: Bool], removal: Removal,
+                         quitApps: [String], settingsApps: [String]) async throws -> EngineCall {
+        try require(quitToUninstallCapability)
+        return try open(.planApps(session: session, items: items, confirmed: confirmed, removal: removal,
+                                  quitApps: quitApps, settingsApps: settingsApps))
+    }
+
+    public func executeApps(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?,
+                            quitApps: [String], settingsApps: [String]) async throws -> EngineCall {
+        try require(quitToUninstallCapability)
+        return try open(.executeApps(plan: plan, dryRun: dryRun, removal: removal, confirmedPermanent: confirmedPermanent,
+                                     quitApps: quitApps, settingsApps: settingsApps))
+    }
+
+    public func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall {
+        try require(quitToUninstallCapability)
+        return try open(.quitDecision(plan: plan, appKey: appKey, pending: pending, decision: decision))
+    }
+
+    public func permissions() async throws -> EngineCall {
+        try require(permissionsCapability)
+        return try open(.permissions)
+    }
+
+    public func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall {
+        try require(permissionsCapability)
+        return try open(.permissionsReset(snapshot: snapshot, app: app, services: services, dryRun: dryRun))
+    }
+
     /// Closes stdin so the engine finishes its work and exits, and waits for
     /// it. After the grace period the engine is terminated.
     public func stop() async {

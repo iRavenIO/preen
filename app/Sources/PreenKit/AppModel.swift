@@ -27,6 +27,8 @@ public final class AppModel {
     public private(set) var capabilities: [String] = []
     /// The Memory screen's model; nil when the engine does not offer memory.
     public private(set) var memory: MemoryModel?
+    /// The permissions of the apps; nil when the engine does not offer `permissions`.
+    public private(set) var permissions: PermissionsModel?
     /// The sidebar choice that stands for the Memory screen. It is no module
     /// of the engine, so it never clashes with one.
     public static let memoryID = "memory"
@@ -129,6 +131,13 @@ public final class AppModel {
         return real ? .askToStop : .quitNow
     }
 
+    /// The name of the app a run is waiting on: it stayed open after the
+    /// request to quit and the person has not answered yet.
+    public var waitingQuestionApp: String? { modules.lazy.compactMap { $0.uninstallRun.card?.name }.first }
+
+    /// What the question "Stop after the current item and quit?" says under its title.
+    public var quitAlertText: String { UninstallText.quitAlertText(waiting: waitingQuestionApp) }
+
     /// Records that a quit was accepted. Later quits then see `.alreadyQuitting`.
     public func beginQuit() { quitRequested = true }
 
@@ -182,6 +191,15 @@ public final class AppModel {
                             supportsPermanentDelete: h.capabilities.contains("delete-permanently"))
             }
             for m in modules { m.logPath = logPath; m.onRestart = { [weak self] in await self?.restartEngine() } }
+            let canQuit = h.capabilities.contains(quitToUninstallCapability)
+            for m in modules { m.supportsQuitToUninstall = canQuit }
+            if h.capabilities.contains(permissionsCapability) {
+                let p = PermissionsModel(client: client, now: now)
+                permissions = p
+                modules.first { $0.isApplications }?.permissions = p
+            } else {
+                permissions = nil
+            }
             capabilities = h.capabilities
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
@@ -235,7 +253,7 @@ public final class AppModel {
         watcher?.cancel()
         watcher = nil
         await client.restart()
-        modules = []; memory = nil; startup = nil; overview = nil
+        modules = []; memory = nil; startup = nil; overview = nil; permissions = nil
         capabilities = []; engineVersion = ""
         access = .unknown; accessLocations = []
         overviewNotice = nil
@@ -284,6 +302,7 @@ public final class AppModel {
         for m in modules { await m.engineDidExit(e) }
         memory?.engineDidExit(e)
         startup?.engineDidExit(e)
+        permissions?.engineDidExit()
         await overview?.engineDidExit(e)
     }
 

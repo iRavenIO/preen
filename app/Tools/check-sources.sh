@@ -82,6 +82,35 @@ $procs" ;;
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.activateFileViewerSelecting\(\[PreenKit\.operationsLogURL\(' | grep -v '^$' || true) ;;
 	*/PreenUI/FirstLaunchView.swift)
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*if let url=URL\(string:settingsURL\)\{NSWorkspace\.shared\.open\(url\)\}$' | grep -v '^$' || true) ;;
+	*/PreenUI/PrivacySettings.swift)
+		# The table of pane keys: one open call, on a value made from the table.
+		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.open\(url\)$' | grep -v '^$' || true)
+		wsn=$(printf '%s' "$joined" | grep -o 'NSWorkspace' | wc -l | tr -d ' ')
+		[ "$wsn" -le 1 ] || say "NSWorkspace appears $wsn times in $f, expected once"
+		# Every address in the file is a System Settings address, and none is built by interpolation.
+		lits=$(grep -oiE '"[a-z][a-z0-9+.-]*:[^"]*"' "$f" | grep -viE '^"x-apple\.systempreferences:' || true)
+		[ -z "$lits" ] || say "an address that is not a System Settings page in $f:
+$lits"
+		built=$(grep -nE 'x-apple\.systempreferences:[^"]*\\\(' "$f" || true)
+		[ -z "$built" ] || say "an address built from a value in $f:
+$built"
+		urls=$(printf '%s\n' "$lines" | grep -n 'URL(string:' | grep -vE '^[0-9]+:[[:space:]]*guard let url=URL\(string:address\(for:key\)\)else' | grep -v '^$' || true)
+		[ -z "$urls" ] || say "a URL made from something other than the table in $f:
+$urls"
+		# No other way to make an address: any URL, NSURL or URLComponents
+		# token outside that one line is refused, so is a string put together
+		# with +, and so is a multi-line literal.
+		anyurl=$(printf '%s\n' "$lines" | grep -nE '(^|[^[:alnum:]_])(NS)?URL(Components)?([^[:alnum:]_]|$)' | grep -vE '^[0-9]+:[[:space:]]*guard let url=URL\(string:address\(for:key\)\)else' | grep -v '^$' || true)
+		[ -z "$anyurl" ] || say "a URL type used other than on the one line that reads the table in $f:
+$anyurl"
+		cat=$(grep -nE '\+' "$f" | grep -vE '^[0-9]+:[[:space:]]*//' || true)
+		[ -z "$cat" ] || say "a + in code in $f, so a string may be joined from parts:
+$cat"
+		addr=$(grep -cE '^[[:space:]]*static func address\(for key: String\) -> String \{ table\[key\] \?\? fallback \}[[:space:]]*$' "$f" || true)
+		[ "$addr" -eq 1 ] || say "address(for:) in $f is not exactly a read of the table"
+		multi=$(grep -n '"""' "$f" || true)
+		[ -z "$multi" ] || say "a multi-line string literal in $f:
+$multi" ;;
 	*) bad=$ws ;;
 	esac
 	[ -z "$bad" ] || say "NSWorkspace used for something other than the known calls in $f:

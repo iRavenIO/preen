@@ -29,6 +29,27 @@ public protocol EngineService: Sendable {
     func planOverview(session: String, items: [String], confirmed: [String: Bool],
                       startup: OverviewStartupRequest?) async throws -> EngineCall
     func executeOverview(plan: String, dryRun: Bool, startupCount: Int?) async throws -> EngineCall
+    /// The quit to uninstall and the permissions. Only an engine that lists the
+    /// capabilities takes them; the real client refuses them otherwise. A
+    /// stand-in that does not implement them refuses too.
+    func planApps(session: String, items: [String], confirmed: [String: Bool], removal: Removal,
+                  quitApps: [String], settingsApps: [String]) async throws -> EngineCall
+    func executeApps(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?,
+                     quitApps: [String], settingsApps: [String]) async throws -> EngineCall
+    func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall
+    func permissions() async throws -> EngineCall
+    func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall
+}
+
+extension EngineService {
+    private var unsupported: EngineError { .engine(code: "unsupported", message: "This engine does not offer this.") }
+    public func planApps(session: String, items: [String], confirmed: [String: Bool], removal: Removal,
+                         quitApps: [String], settingsApps: [String]) async throws -> EngineCall { throw unsupported }
+    public func executeApps(plan: String, dryRun: Bool, removal: Removal, confirmedPermanent: Int?,
+                            quitApps: [String], settingsApps: [String]) async throws -> EngineCall { throw unsupported }
+    public func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall { throw unsupported }
+    public func permissions() async throws -> EngineCall { throw unsupported }
+    public func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

@@ -43,6 +43,49 @@ import Testing
         #expect(await client.exitStatus == nil)
     }
 
+    /// The requests of the quit to uninstall and of the permissions go out only
+    /// when the hello listed their capability; without it nothing is written.
+    @Test func theQuitAndPermissionsRequestsGoOutOnlyWithTheirCapability() async throws {
+        let cases: [(caps: String, quit: Bool, perms: Bool)] = [
+            ("[]", false, false), (#"["quit-to-uninstall"]"#, true, false),
+            (#"["permissions"]"#, false, true), (#"["quit-to-uninstall","permissions"]"#, true, true),
+        ]
+        for c in cases {
+            let log = #"printf '%s\n' "$line" >> "$0.log""#
+            let arms = """
+            hello) printf '{"type":"hello","request_id":"%s","protocol":1,"version":"fake","capabilities":\(c.caps)}\n' "$id"; \(log);;
+            plan) \(log);;
+            execute) \(log);;
+            quit_decision) \(log);;
+            permissions) \(log);;
+            permissions_reset) \(log);;
+            """
+            let fake = try FakeEngine(arms: arms)
+            defer { fake.cleanup() }
+            let client = fake.client()
+            try await hello(client)
+            func unsupported(_ op: () async throws -> EngineCall) async -> Bool {
+                do { _ = try await op(); return false } catch EngineError.engine(let code, _) { return code == "unsupported" } catch { return false }
+            }
+            let q1 = await unsupported { try await client.planApps(session: "s", items: ["a"], confirmed: [:], removal: .trash, quitApps: ["k"], settingsApps: []) }
+            let q2 = await unsupported { try await client.executeApps(plan: "p", dryRun: true, removal: .trash, confirmedPermanent: nil, quitApps: ["k"], settingsApps: []) }
+            let q3 = await unsupported { try await client.quitDecision(plan: "p", appKey: "k", pending: 1, decision: .skip) }
+            let p1 = await unsupported { try await client.permissions() }
+            let p2 = await unsupported { try await client.permissionsReset(snapshot: "s", app: "a1", services: ["kTCCServiceCamera"], dryRun: true) }
+            #expect([q1, q2, q3].allSatisfy { $0 == !c.quit }, "quit requests with \(c.caps)")
+            #expect([p1, p2].allSatisfy { $0 == !c.perms }, "permissions requests with \(c.caps)")
+            try await stop(client)
+            let written = try String(contentsOf: fake.script.appendingPathExtension("log"), encoding: .utf8)
+                .split(separator: "\n").map(String.init)
+            let types = written.compactMap { l -> String? in
+                guard let r = l.range(of: #""type":""#) else { return nil }
+                return String(l[r.upperBound...].prefix { $0 != "\"" })
+            }
+            let want = ["hello"] + (c.quit ? ["plan", "execute", "quit_decision"] : []) + (c.perms ? ["permissions", "permissions_reset"] : [])
+            #expect(types == want, "what reached the engine with \(c.caps): \(types)")
+        }
+    }
+
     @Test func launchFailureIsTyped() async {
         let client = EngineClient(executable: URL(fileURLWithPath: "/nonexistent/preen"))
         do { try await hello(client); Issue.record("should throw") } catch EngineError.launchFailed {} catch {

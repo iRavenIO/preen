@@ -42,6 +42,7 @@ public enum ResultText {
         "changed-app": "This app is not the one the scan saw, so it was left alone. Scan again.",
         "quit-refused": "Preen does not quit this app, so it was left alone.",
         "this-session": "It is part of what runs Preen or this session, so it was left alone.",
+        "reset-left": "macOS took the request, but the permission is still listed.",
         "job-not-stopped": "Its background job could not be stopped, so nothing of it was moved.",
         // Tools
         "command-failed": "The tool's command failed. Part of the item may already be gone. Scan again to see what is left.",
@@ -69,9 +70,16 @@ public enum ResultText {
     /// "Mail is running" or "quit Xcode (running)". Nil when the remark has neither shape.
     static func ownerName(_ detail: String) -> String? {
         var d = detail
-        if d.hasPrefix("quit "), let r = d.range(of: " (") { d = String(d[d.index(d.startIndex, offsetBy: 5)..<r.lowerBound]) }
-        else if d.hasSuffix(" is running") { d = String(d.dropLast(" is running".count)) }
-        else { return nil }
+        if d.hasPrefix("quit ") {
+            let rest = String(d.dropFirst("quit ".count))
+            // The engine writes "quit NAME to clean (WHO is running)": the name may hold brackets itself.
+            if let r = rest.range(of: " to clean (") { d = String(rest[..<r.lowerBound]) }
+            else if let r = rest.range(of: " (") { d = String(rest[..<r.lowerBound]) }
+            else { return nil }
+        } else if d.hasSuffix(" is running") {
+            d = String(d.dropLast(" is running".count))
+            if d.hasSuffix(" to clean") { d = String(d.dropLast(" to clean".count)) }
+        } else { return nil }
         return d.isEmpty ? nil : d
     }
 

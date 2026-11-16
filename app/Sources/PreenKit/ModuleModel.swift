@@ -130,6 +130,23 @@ public final class ModuleModel {
     /// What the engine said about the last change to the folders, or why one
     /// could not be made. Nil when there is nothing to say.
     public private(set) var searchFolderMessage: String?
+    /// True when the engine offers `quit-to-uninstall`: a running app can be
+    /// ticked for an uninstall, and an uninstall carries its permissions and
+    /// settings. Without it nothing here is sent.
+    public internal(set) var supportsQuitToUninstall = false
+    /// The permissions of the apps, for the applications module when the
+    /// engine offers `permissions`.
+    public var permissions: PermissionsModel?
+    /// The apps whose "Permissions and Settings" tick the person turned off.
+    public private(set) var settingsOff: Set<String> = []
+    /// What the run shows while it quits apps: progress, the question about an
+    /// app that stayed open, and the Force Quit confirmation.
+    public private(set) var uninstallRun = UninstallRun()
+    @ObservationIgnored private var forceShownAt: Date?
+    @ObservationIgnored private var runQuits: [UninstallQuitEvent] = []
+    @ObservationIgnored private var runSettings: [SettingsDoneEvent] = []
+    /// Touched when the Force Quit confirmation is armed, so the view redraws.
+    public private(set) var forceArmingTick = 0
 
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored let now: @Sendable () -> Date
@@ -180,6 +197,9 @@ public final class ModuleModel {
         var viaPermanentSheet = false
         /// The keys of apps whose bundle the person answered No to.
         var declined: Set<String> = []
+        /// The two lists the plan was made with. The run states them again.
+        var quitApps: [String] = []
+        var settingsApps: [String] = []
     }
 
     public init(id: String, title: String, summary: String = "", groups: [HelloModuleGroup] = [],
@@ -446,6 +466,7 @@ public final class ModuleModel {
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
         pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
+        settingsOff = []; uninstallRun = UninstallRun(); forceShownAt = nil; runQuits = []; runSettings = []
         appFilter = .all; appSort = .size; expandedApps = []; appQuery = ""; reviewQuery = ""; reviewSort = .size
         derived.scanPublishes = 0
         lastEventAt = nil; scanLooksStalled = false
@@ -769,6 +790,7 @@ public final class ModuleModel {
         let dry = runDry
         let removalAsked = runRemoval
         let freeBefore = free
+        let quitList = plannedQuitApps(), settingsList = plannedSettingsApps()
         state = .running(done: 0, total: ids.count, current: "", dryRun: dry)
         cancelRequested = false
         executeSent = false
@@ -778,7 +800,11 @@ public final class ModuleModel {
 
         let plan: PlanReadyEvent
         do {
-            let planCall = try await client.plan(session: session, items: ids, confirmed: yes, removal: removalAsked)
+            // Without the new lists the request is the one it always was.
+            let planCall = (quitList.isEmpty && settingsList.isEmpty)
+                ? try await client.plan(session: session, items: ids, confirmed: yes, removal: removalAsked)
+                : try await client.planApps(session: session, items: ids, confirmed: yes, removal: removalAsked,
+                                            quitApps: quitList, settingsApps: settingsList)
             guard g == generation else { return }
             var got: PlanReadyEvent?
             for try await ev in planCall.events {
@@ -807,6 +833,12 @@ public final class ModuleModel {
                 await fail(message: "Preen's helper made a plan that deletes permanently although the Trash was asked for. Nothing was removed.", generation: g)
                 return
             }
+            // The plan may name only the apps it was asked about.
+            guard Set(got.quits.map(\.appKey)).isSubset(of: Set(quitList)),
+                  Set(got.settings.map(\.appKey)).isSubset(of: Set(settingsList)) else {
+                await fail(message: "Preen's helper made a plan for apps that were not asked for. Nothing was removed.", generation: g)
+                return
+            }
             plan = got
         } catch {
             // Nothing was sent to run, so nothing can have been removed.
@@ -830,6 +862,8 @@ public final class ModuleModel {
                                 freeBefore: freeBefore, returnTo: planReturnState, declined: declinedApps)
         ready.removal = removalAsked
         ready.confirmedPermanent = plan.permanentItems
+        ready.quitApps = quitList
+        ready.settingsApps = settingsList
         // An app is never moved on the strength of a tick alone: the person
         // first reads what goes to the Trash and what stays behind. The
         // applications module always asks; any other module asks only when
@@ -839,7 +873,9 @@ public final class ModuleModel {
             pending = ready
             planShownAt = now()
             let preview = AppPlan.preview(items: items, requested: ids, accepted: plan.accepted.map(\.item),
-                                          rejected: plan.rejected, dryRun: dry, declined: ready.declined, plan: plan)
+                                          rejected: plan.rejected, dryRun: dry, declined: ready.declined, plan: plan,
+                                          quitApps: quitList, settingsApps: settingsList,
+                                          uninstallCapable: supportsQuitToUninstall)
             // A permanent plan with no row for an app that runs cannot be read: it is not shown and nothing runs.
             if preview.planUnreadable {
                 pending = nil; planShownAt = nil
@@ -933,11 +969,22 @@ public final class ModuleModel {
         state = .running(done: 0, total: total, current: "", dryRun: dry)
         executeSent = true
         runOutcomes = []
+        runQuits = []; runSettings = []
+        uninstallRun = UninstallRun()
+        forceShownAt = nil
+        if !dry {
+            uninstallRun.asking = plan.quits.filter { !$0.ask.isEmpty && $0.refused == nil && ready.quitApps.contains($0.appKey) }
+                .map { .init(appKey: $0.appKey, text: UninstallText.asking($0.name)) }
+        }
         var runID: String?
         do {
             // A real permanent run sends the engine's own count; a dry run needs none.
-            let runCall = try await client.execute(plan: plan.plan, dryRun: dry, removal: ready.removal,
-                                                   confirmedPermanent: (!dry && ready.removal == .deletePermanently) ? ready.confirmedPermanent : nil)
+            let count = (!dry && ready.removal == .deletePermanently) ? ready.confirmedPermanent : nil
+            // The run states the two lists of its plan again, exactly; with none it is the run it always was.
+            let runCall = (ready.quitApps.isEmpty && ready.settingsApps.isEmpty)
+                ? try await client.execute(plan: plan.plan, dryRun: dry, removal: ready.removal, confirmedPermanent: count)
+                : try await client.executeApps(plan: plan.plan, dryRun: dry, removal: ready.removal, confirmedPermanent: count,
+                                               quitApps: ready.quitApps, settingsApps: ready.settingsApps)
             guard g == generation else { return }
             runID = runCall.id
             currentCallID = runCall.id
@@ -955,6 +1002,11 @@ public final class ModuleModel {
                                                    bytes: r.bytes, trashedTo: r.trashedTo, detail: r.detail,
                                                    label: byID[r.item]?.label ?? "", action: r.action))
                     state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
+                case .appQuit(let q): noteQuit(q)
+                case .quitPending(let p): notePending(p)
+                case .settingsDone(let x):
+                    runSettings.append(x)
+                    uninstallRun.steps.append(UninstallText.progressLine(x))
                 case .runDone(let d):
                     let s = d.summary
                     if s.dryRun != dry {
@@ -970,6 +1022,9 @@ public final class ModuleModel {
                     report.deletedPermanently = s.deletedPermanently
                     report.deletedPermanentlyBytes = s.deletedPermanentlyBytes
                     report.leftByChoice = leftOff
+                    report.quits = s.quits
+                    report.settings = s.settings
+                    uninstallRun = UninstallRun(); forceShownAt = nil
                     // A real run ends the choice: the next one starts at the Trash.
                     if !dry { removal = .trash }
                     state = .done(report)
@@ -1015,7 +1070,7 @@ public final class ModuleModel {
         guard ready.viaSheet else { return [] }
         return AppPlan.outcomes(items: items, requested: ready.requested, accepted: ready.plan.accepted.map(\.item),
                                 rejected: ready.plan.rejected, results: results, dryRun: ready.dry,
-                                declined: ready.declined, plan: ready.plan)
+                                declined: ready.declined, plan: ready.plan, quits: runQuits, settings: runSettings)
     }
 
     private static func dryRunMismatch(sent dry: Bool) -> String {
@@ -1025,6 +1080,140 @@ public final class ModuleModel {
 
     private static func text(_ e: ErrorEvent) -> String {
         e.message.isEmpty ? "Preen's helper reported an error." : e.message
+    }
+
+    // MARK: Quit to uninstall
+
+    /// The apps that are open, ticked for an uninstall, and so will be asked to quit.
+    func plannedQuitApps() -> [String] {
+        guard supportsQuitToUninstall, isApplications else { return [] }
+        return appRows.filter { isRunning($0) && (($0.bundle.map { selected.contains($0.id) }) ?? false) }.map(\.id)
+    }
+
+    /// The apps ticked for an uninstall whose permissions and settings go with them.
+    func plannedSettingsApps() -> [String] {
+        guard supportsQuitToUninstall, isApplications else { return [] }
+        return appRows.filter { r in (r.bundle.map { selected.contains($0.id) } ?? false) && !settingsOff.contains(r.id) }.map(\.id)
+    }
+
+    /// Turns the "Permissions and Settings" tick of one app of the confirmation
+    /// on or off. The plan names what will be reset, so it is made again with
+    /// the new choice; nothing runs.
+    public func setSettings(_ on: Bool, appKey: String) async {
+        guard supportsQuitToUninstall, case .confirmPlan(let preview) = state, let ready = pending,
+              preview.apps.first(where: { $0.id == appKey })?.settingsTickable == true else { return }
+        if on { settingsOff.remove(appKey) } else { settingsOff.insert(appKey) }
+        pending = nil; planShownAt = nil
+        planReturnState = ready.returnTo
+        state = ready.returnTo
+        await runPlan()
+    }
+
+    private func noteQuit(_ q: UninstallQuitEvent) {
+        runQuits.append(q)
+        uninstallRun.asking.removeAll { $0.appKey == q.appKey }
+        uninstallRun.steps.append(UninstallText.progressLine(q))
+        if uninstallRun.card?.appKey == q.appKey { uninstallRun.card = nil }
+        if uninstallRun.forceDialog?.appKey == q.appKey { uninstallRun.forceDialog = nil; forceShownAt = nil }
+        uninstallRun.answering = nil
+    }
+
+    private func notePending(_ p: QuitPendingEvent) {
+        let card = PendingQuitCard(p, now: now())
+        uninstallRun.card = card
+        uninstallRun.answering = nil
+        uninstallRun.notice = nil
+        uninstallRun.asking.removeAll { $0.appKey == p.appKey }
+        // A Force Quit confirmation is about one question. A new one closes it.
+        if let d = uninstallRun.forceDialog, d.pending != card.pending { uninstallRun.forceDialog = nil; forceShownAt = nil }
+    }
+
+    /// Try Again or Skip for the app that stayed open. Force Quit has its own
+    /// confirmation and is never sent from here.
+    public func answerQuit(_ a: QuitAnswer) async {
+        guard a != .force, let card = uninstallRun.card, uninstallRun.answering == nil else { return }
+        if a == .tryAgain && !card.tryAgainLeft { return }
+        await sendDecision(card, a)
+    }
+
+    /// Opens the Force Quit confirmation for the question on the card.
+    public func askToForceQuit() {
+        guard let card = uninstallRun.card, card.forceOK, uninstallRun.answering == nil, uninstallRun.forceDialog == nil else { return }
+        uninstallRun.forceDialog = ForceDialog(plan: card.plan, appKey: card.appKey, name: card.name, pending: card.pending)
+        forceShownAt = now()
+    }
+
+    /// The person's no: nothing is sent and the question stays.
+    public func cancelForceQuit() { uninstallRun.forceDialog = nil; forceShownAt = nil }
+
+    /// The view calls this when the arming time is over.
+    public func refreshForceArming() { forceArmingTick += 1 }
+
+    /// True once the Force Quit confirmation has been on screen for the arming time.
+    public var canConfirmForceQuit: Bool {
+        _ = forceArmingTick
+        guard uninstallRun.forceDialog != nil, let t = forceShownAt else { return false }
+        return now().timeIntervalSince(t) >= Self.armAfter
+    }
+
+    /// The person's yes to Force Quit. Only its own button calls it. It is sent
+    /// only while the question it was opened for is still the one on the card.
+    public func confirmForceQuit() async {
+        guard canConfirmForceQuit, let d = uninstallRun.forceDialog, let card = uninstallRun.card,
+              card.pending == d.pending, card.appKey == d.appKey, card.forceOK, uninstallRun.answering == nil else { return }
+        uninstallRun.forceDialog = nil; forceShownAt = nil
+        await sendDecision(card, .force)
+    }
+
+    private func sendDecision(_ card: PendingQuitCard, _ a: QuitAnswer) async {
+        uninstallRun.answering = a
+        uninstallRun.notice = nil
+        // What comes back belongs to the run it was sent in. A later run has its own card and notice.
+        let g = generation
+        var taken = false
+        var failure: String?
+        do {
+            let call = try await client.quitDecision(plan: card.plan, appKey: card.appKey, pending: card.pending, decision: a)
+            for try await ev in call.events {
+                switch ev {
+                case .quitDecided: taken = true
+                case .error(let e): if g == generation { refusedAnswer(e.code, card: card) }
+                default: break
+                }
+            }
+        } catch {
+            failure = "Preen's helper could not take the answer."
+        }
+        guard g == generation else { return }
+        if let failure { uninstallRun.notice = failure }
+        let same = uninstallRun.card?.pending == card.pending
+        if taken, same {
+            // The run goes on; its next event says what happened.
+            uninstallRun.card = nil
+            let text: String
+            switch a {
+            case .tryAgain: text = UninstallText.tryingAgain(card.name)
+            case .force: text = UninstallText.forcing(card.name)
+            case .skip: text = UninstallText.skipping(card.name)
+            }
+            // Only this app's line changes; the lines of other apps stay.
+            uninstallRun.asking.removeAll { $0.appKey == card.appKey }
+            uninstallRun.asking.append(.init(appKey: card.appKey, text: text))
+        }
+        if uninstallRun.answering == a { uninstallRun.answering = nil }
+    }
+
+    /// The engine did not take an answer. The card is corrected from what it
+    /// said and the answer is never sent again as something else.
+    private func refusedAnswer(_ code: String, card: PendingQuitCard) {
+        uninstallRun.notice = UninstallText.decisionError(code)
+        guard uninstallRun.card?.pending == card.pending else { return }
+        switch code {
+        case "no-pending-quit": uninstallRun.card = nil; uninstallRun.forceDialog = nil; forceShownAt = nil
+        case "force-not-allowed": uninstallRun.card?.forceOK = false
+        case "try-again-used": uninstallRun.card?.tryAgainLeft = false
+        default: break
+        }
     }
 
     // MARK: Search folders
@@ -1190,6 +1379,7 @@ public final class ModuleModel {
         generation += 1
         pendingConfirmations = []
         cleanPrompt = nil; cleanPromptShownAt = nil
+        uninstallRun = UninstallRun(); forceShownAt = nil
         if !runDry { removal = .trash }
         state = .failed(message: message, logTail: tail)
     }
@@ -1202,6 +1392,7 @@ public final class ModuleModel {
         let mine = generation
         pendingConfirmations = []
         cleanPrompt = nil; cleanPromptShownAt = nil
+        uninstallRun = UninstallRun(); forceShownAt = nil
         if !dryRun { removal = .trash }
         let text = dryRun
             ? "\(message) The dry run was interrupted and is not resumed. Nothing was removed. Preen's log shows what happened."

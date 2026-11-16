@@ -10,7 +10,24 @@ extension ModuleModel {
         public var enabled: Bool
         /// Why the tick is off, in words, when it is.
         public var reason: String?
+        /// True when the app is open and the tick may be used because Preen
+        /// will ask it to quit first.
+        public var opensFirst = false
     }
+
+    /// True when the app is open now: the engine blocks its bundle for that reason.
+    public func isRunning(_ row: AppRow) -> Bool { row.bundle?.blocked == "owner-running" }
+
+    /// True for a part of an app that is open when the app is ticked for an uninstall
+    /// that will ask it to quit first: the part is then moved with the app.
+    public func asksAppToQuitFirst(_ item: ItemBody) -> Bool {
+        guard supportsQuitToUninstall, item.blocked == "owner-running", !item.appKey.isEmpty,
+              let row = appRows.first(where: { $0.id == item.appKey }), let b = row.bundle else { return false }
+        return selected.contains(b.id)
+    }
+
+    /// What the row of an app that is open says when it may be ticked.
+    public static let opensFirstNote = "Open now. Preen will ask it to quit first."
 
     /// The installed apps of the scan, one row each.
     public var appRows: [AppRow] { derivedLists.apps(items).rows }
@@ -42,6 +59,16 @@ extension ModuleModel {
     public func uninstallTick(_ row: AppRow) -> UninstallTick {
         let on = row.bundle.map { selected.contains($0.id) } ?? false
         let state: TickState = on ? .on : .off
+        // An app that is open can be ticked when the engine can ask it to quit.
+        // The plan still decides: it may refuse, and then says why.
+        if supportsQuitToUninstall, isRunning(row), let b = row.bundle, !b.partial, b.risk != "never-auto" {
+            if let held = defaultParts(of: row).first(where: { !canSelect($0) && $0.blocked != "owner-running" }) {
+                let why = unselectableReason(held) ?? "Cannot be cleaned right now"
+                return UninstallTick(state: state, enabled: false,
+                                     reason: "\(AppText.part(held.part)): \(why). The app stays until it can be moved with its data")
+            }
+            return UninstallTick(state: state, enabled: true, reason: Self.opensFirstNote, opensFirst: true)
+        }
         if let why = AppText.uninstallBlocked(bundle: row.bundle) {
             return UninstallTick(state: state, enabled: false, reason: why)
         }

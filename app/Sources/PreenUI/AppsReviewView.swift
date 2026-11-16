@@ -25,7 +25,9 @@ struct AppsReviewView: View {
         let leftoverNames = listing.leftoverNames
         VStack(spacing: 0) {
             header
-            if listing.entriesEmpty && (others.isEmpty || model.appFilter != .all) {
+            if model.appFilter == .permissions, let perms = model.permissions {
+                PermissionsView(model: perms)
+            } else if listing.entriesEmpty && (others.isEmpty || model.appFilter != .all) {
                 Text(emptyText).font(Typo.lead).foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center).padding(Gap.xl)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -56,9 +58,14 @@ struct AppsReviewView: View {
                 }
             }
             Divider().overlay(Palette.hairline)
-            footer
+            // The permissions list has nothing to select or clean: it keeps only the way back.
+            if model.appFilter == .permissions, model.permissions != nil { backBar } else { footer }
         }
         .testMark("apps-review-instance", instance)
+        .disabled(model.permissions?.reset != nil)
+        .overlay {
+            if let perms = model.permissions, let r = perms.reset { ResetPermissionsDialog(model: perms, state: r) }
+        }
     }
 
     private var emptyText: String {
@@ -66,6 +73,7 @@ struct AppsReviewView: View {
         case .all: "No apps were found."
         case .unused: "No app has been left unopened for six months. An app whose last opening is unknown is not counted."
         case .leftovers: "Nothing was left behind by deleted apps."
+        case .permissions: "No permissions were read."
         }
     }
 
@@ -84,15 +92,17 @@ struct AppsReviewView: View {
                 .font(Typo.body).foregroundStyle(Palette.secondary)
             HStack(spacing: Gap.s) {
                 SegmentedGroup {
-                    ForEach(AppFilter.allCases) { f in
+                    ForEach(AppFilter.allCases.filter { $0 != .permissions || model.permissions != nil }) { f in
                         ChipChoice(title: f.title, chosen: model.appFilter == f) { model.appFilter = f }
                     }
                 }
                 Spacer(minLength: Gap.m)
-                Text("Sort by").font(Typo.caption).foregroundStyle(Palette.secondary)
-                SegmentedGroup {
-                    ForEach(AppSort.allCases) { s in
-                        ChipChoice(title: s.rawValue, chosen: model.appSort == s) { model.appSort = s }
+                if model.appFilter != .permissions {
+                    Text("Sort by").font(Typo.caption).foregroundStyle(Palette.secondary)
+                    SegmentedGroup {
+                        ForEach(AppSort.allCases) { s in
+                            ChipChoice(title: s.rawValue, chosen: model.appSort == s) { model.appSort = s }
+                        }
                     }
                 }
             }
@@ -141,6 +151,17 @@ struct AppsReviewView: View {
         let prefix = AppText.visible(n.path) + ": "
         if !n.path.isEmpty, line.hasPrefix(prefix) { line = String(line.dropFirst(prefix.count)) }
         return ResultText.sentence(fromDetail: line)
+    }
+
+    private var backBar: some View {
+        HStack {
+            Spacer()
+            Button("Back") { model.closeReview() }.buttonStyle(PillButtonStyle(prominent: false))
+                .keyboardShortcut(searchFocused ? nil : KeyboardShortcut.cancelAction)
+                .recordFrame("apps-back")
+        }
+        .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
+        .background(Color.black.opacity(0.12))
     }
 
     private var footer: some View {
@@ -223,7 +244,13 @@ struct AppRowView: View {
                         .foregroundStyle(Palette.text).lineLimit(1)
                     Text(AppDates.lastOpened(row.lastOpened, now: renderNow ?? Date()))
                         .font(Typo.caption).foregroundStyle(Palette.secondary)
-                    if let why = tick.reason {
+                    if tick.opensFirst {
+                        HStack(spacing: Gap.s) {
+                            StatusChip(text: "Open", symbol: "circle.fill", tint: Palette.info)
+                            Text("Preen will ask it to quit first.").font(Typo.caption).foregroundStyle(Palette.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    } else if let why = tick.reason {
                         ReasonLine(text: why, tier: row.bundle?.blocked.isEmpty ?? true ? .note : .caution)
                     }
                     if reset {
@@ -275,6 +302,7 @@ struct AppRowView: View {
                 VStack(alignment: .leading, spacing: Gap.xs) {
                     Divider().overlay(Palette.hairline).padding(.bottom, Gap.xs)
                     ForEach(row.items, id: \.id) { AppPartRow(model: model, item: $0) }
+                    if let perms = model.permissions { AppPermissionsSection(model: model, row: row, permissions: perms) }
                 }
                 .padding(.leading, TickBox.target + Gap.m + Gap.m).padding(.trailing, Gap.m).padding(.bottom, Gap.cozy)
                 .transition(reduceMotion ? .opacity : .reveal)
@@ -345,8 +373,10 @@ struct AppPartRow: View {
                 Text(item.shownPath).font(Typo.path).foregroundStyle(Palette.tertiary)
                     .lineLimit(1).truncationMode(.middle)
                     .help(item.shownPath)
-                ForEach(AppText.remarks(item), id: \.self) { r in
-                    ReasonLine(text: r, tier: RemarkTier.of(r, item: item))
+                ForEach(model.asksAppToQuitFirst(item)
+                        ? ["Preen will ask the app to quit first."]
+                        : AppText.remarks(item), id: \.self) { r in
+                    ReasonLine(text: r, tier: model.asksAppToQuitFirst(item) ? .note : RemarkTier.of(r, item: item))
                 }
                 if AppText.isSystem(item) { SystemFileNote(item: item) }
                 if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
