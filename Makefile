@@ -1,7 +1,15 @@
-VERSION := $(shell git describe --tags --always --dirty)
+# VERSION and BUILD_NUMBER can be given on the command line, so the Makefile
+# also works in a git archive export that has no .git.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+BUILD_NUMBER ?= $(shell printf '%08d' $$(git rev-list --count HEAD 2>/dev/null || echo 0))
+SIGN_ID ?= -
 LDFLAGS := -X main.version=$(VERSION)
 
-.PHONY: build test vet clean app app-test app-check screens
+# A real identity gets the hardened runtime and a timestamp. Ad hoc gets neither.
+SIGN_OPTS := $(if $(filter -,$(SIGN_ID)),,--options runtime --timestamp)
+SIGN := codesign --force $(SIGN_OPTS) -s "$(SIGN_ID)"
+
+.PHONY: build helper swift-app test vet clean app app-test app-check screens
 
 APP := build/Preen.app
 
@@ -11,6 +19,24 @@ build:
 	cd core && CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o ../build/preen-amd64 ./cmd/preen
 	lipo -create -output build/preen build/preen-arm64 build/preen-amd64
 	rm -f build/preen-arm64 build/preen-amd64
+
+# The root helper: one binary per architecture, the Info.plist embedded in
+# __TEXT,__info_plist, joined with lipo.
+helper:
+	mkdir -p build
+	sed 's/@BUILD_NUMBER@/$(BUILD_NUMBER)/' app/Bundle/helper-Info.plist.in > build/helper-Info.plist
+	cd core && CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-X main.build=$(BUILD_NUMBER) -linkmode external -extldflags '-sectcreate __TEXT __info_plist $(CURDIR)/build/helper-Info.plist'" -o ../build/preen-helper-arm64 ./cmd/preen-helper
+	cd core && CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "-X main.build=$(BUILD_NUMBER) -linkmode external -extldflags '-sectcreate __TEXT __info_plist $(CURDIR)/build/helper-Info.plist'" -o ../build/preen-helper-amd64 ./cmd/preen-helper
+	lipo -create -output build/preen-helper build/preen-helper-arm64 build/preen-helper-amd64
+	rm -f build/preen-helper-arm64 build/preen-helper-amd64
+
+# The two-architecture form of swift build does not work with the command line
+# tools: build each architecture and join them.
+swift-app:
+	mkdir -p build
+	cd app && swift build -c release --arch arm64
+	cd app && swift build -c release --arch x86_64
+	lipo -create -output build/Preen app/.build/arm64-apple-macosx/release/Preen app/.build/x86_64-apple-macosx/release/Preen
 
 test:
 	cd core && go test -count=1 ./...
@@ -25,12 +51,13 @@ vet:
 	cd app && swift build
 	app/Tools/check-sources.sh
 
-app: build
-	cd app && swift build -c release --arch arm64 --arch x86_64
+app: build helper swift-app
 	rm -rf $(APP)
-	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers $(APP)/Contents/Resources
-	cp app/.build/apple/Products/Release/Preen $(APP)/Contents/MacOS/Preen
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers $(APP)/Contents/Resources $(APP)/Contents/Library/LaunchDaemons
+	cp build/Preen $(APP)/Contents/MacOS/Preen
+	cp build/preen-helper $(APP)/Contents/MacOS/preen-helper
 	cp build/preen $(APP)/Contents/Helpers/preen
+	cp app/Bundle/dev.koushamad.preen.helper.plist $(APP)/Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist
 	swift app/Tools/make-icon.swift $(APP)/Contents/Resources/Preen.icns
 	printf '%s\n' \
 		'<?xml version="1.0" encoding="UTF-8"?>' \
@@ -43,11 +70,13 @@ app: build
 		'<key>CFBundlePackageType</key><string>APPL</string>' \
 		'<key>CFBundleIconFile</key><string>Preen</string>' \
 		'<key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
-		'<key>CFBundleVersion</key><string>$(VERSION)</string>' \
+		'<key>CFBundleVersion</key><string>$(BUILD_NUMBER)</string>' \
 		'<key>LSMinimumSystemVersion</key><string>14.0</string>' \
 		'<key>NSHighResolutionCapable</key><true/>' \
 		'</dict></plist>' > $(APP)/Contents/Info.plist
-	codesign --force --deep -s - $(APP)
+	$(SIGN) -i dev.koushamad.preen.engine $(APP)/Contents/Helpers/preen
+	$(SIGN) -i dev.koushamad.preen.helper $(APP)/Contents/MacOS/preen-helper
+	$(SIGN) -i dev.koushamad.preen $(APP)
 	codesign --verify --deep --strict $(APP)
 
 app-test:
@@ -58,6 +87,7 @@ screens:
 
 app-check:
 	app/Tools/check-bundle.sh $(APP)
+	app/Tools/check-requirements.sh $(APP)
 
 clean:
 	rm -rf build app/.build

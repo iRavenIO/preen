@@ -1105,8 +1105,9 @@ administrator, and a helper below the floor answers `hello` only.
 | Every request may carry `id` (at most 64 plain characters). Events and the reply carry it back | The app matches events to requests |
 | `cancel` takes exactly one of `session`, `run` (a plan id) or `request` (the `id` of the request in flight), from the connection that made it | A scan has no session id until it ends; the item events carry it |
 | `execute` takes `confirm`: the digest from `plan_ready` (required when `dry_run` is false) | Section 11, and the digest of R4 |
-| `restore` and `finish` (new, same fields: `record`, `dry_run`, `confirm` = the record when real); `moves` (new, no fields) lists what root moved | The Done screen needs the ids; a stopped hand-over is finished by the engine's Finish |
-| `startup`, `startup_change`, `free`, `read` are decoded and checked, then answered `unsupported` | The root engine has no such calls yet (todo list) |
+| `restore` and `finish` (new, same fields: `record`, `dry_run`, `confirm` = the record when real); `moves` (new, no fields) lists what root moved. A real one with an id that is unknown or another person's writes no line | The Done screen needs the ids; a stopped hand-over is finished by the engine's Finish |
+| `startup`, `startup_change`, `read` are decoded and checked, then answered `unsupported` | The root engine has no such calls yet (todo list) |
+| `free` (no fields) runs `RootEngine.Free` and is answered `free_done`: `state`, `reason`, `detail`, `exit`, `before`, `after`, the fields of the engine protocol's `free_done`, with the request's `id` where that has `request_id` | It takes the one slot of a scan or run (`busy`), and a refusal or a failed command is still `free_done` |
 | Error codes added: `confirm-mismatch`, `unknown-move`, `scan-not-finished`, `unsupported`, `cancelled`, `failed` | Cases the engine already distinguishes |
 
 **Bounds.** A message at most 64 KiB, one JSON object, no duplicate key, no NUL byte, valid UTF-8; every string at
@@ -1121,9 +1122,11 @@ The handler takes the one slot for the whole call and gives it back once, deferr
 taken and given up inside its call, so a run has one `Begin` and one end, tied to the request of the connection.
 
 **The floor.** `helper-floor` in root's log folder (0600, opened by handle with no link, owner, one name, no access
-for others), holding the highest build that ran, only raised. `helper.ForgetFloor(dir)` removes it; the command line
-calls it under `sudo` (`sudo preen root forget-helper-floor`, to be added to `cmd/preen`). The requirement's build
-clause is the floor.
+for others), holding the highest build that ran, only raised, written over the old text and then cut to length, never emptied
+first. The code is the pure Go package `core/helper/floor`
+(`core/helper` uses it), so the command line does not link the XPC listener. `sudo preen root forget-helper-floor` removes
+the file in root's log folder as `root.OpenRootLog` finds it; it needs root unless `--dry-run`, and says what it
+removed or that there was no floor. The requirement's build clause is the floor.
 
 **The requirement string.** `AppRequirement(team, floor)`, a pure function with goldens: the app's identifier,
 Apple's chain for Developer ID (the two certificate fields), the helper's own team, and the floor as the least
@@ -1133,9 +1136,14 @@ Apple's chain for Developer ID (the two certificate fields), the helper's own te
 **The program.** It exits unless its parent is launchd (pid 1) and its effective user is root; sets umask 077 and an
 empty environment; opens root's log through `engine.NewRoot` (which also settles a log a dead helper left); applies
 the floor; listens; exits 10 seconds after the last connection and the last job, or after the `exit` op (300 ms
-later, so the reply leaves). It identifies the peer by `xpc_connection_get_euid`. The person comes from
-`root.FromPeer(uid)`, which core/root must add (see the todo list); until then every request that needs a person is
-`no-person`.
+later, so the reply leaves). It refuses to start with a build that is 0 or not 8 digits, and with a requirement
+string that `SecRequirementCreateWithString` does not parse (exit 1, with the reason on stderr). The `exit` op is
+`busy` while a job goes on. The idle exit first stops new jobs, then looks once more at what holds the helper; on
+SIGTERM the job is cancelled and waited for (at most 15 seconds). A peer is counted as holding the helper only from
+its first message that the system delivers: the system checks each message against the requirement, drops that of
+a peer that fails and sends the listener an error event, which cancels the peer. It identifies the peer by `xpc_connection_get_euid`. The person comes from
+`root.FromPeer(uid)`: the same checks as `FromSudo` from the user id on (one shared function), needs root,
+and never reads `SUDO_UID`, `SUDO_USER` or the audit user id (a source guard test pins that). Its source is `helper`.
 
 ### Hand test T16: the real XPC path (OWNER, built, not run)
 
@@ -1151,3 +1159,31 @@ After T1 (install) and T6 (swap), with the helper `ready`:
 5. Close the window, wait 20 seconds: `pgrep -x preen-helper` is empty.
 6. `sudo /Applications/Preen.app/Contents/MacOS/preen-helper` from a shell prints "runs only when launchd starts it"
    and exits with status 2.
+
+## R8, as built
+
+Files: `Makefile`, `app/Bundle/dev.koushamad.preen.helper.plist`, `app/Bundle/helper-Info.plist.in`,
+`app/Tools/check-bundle.sh`, `app/Tools/check-requirements.sh`, `docs/research/tools/install.sh`.
+
+- **Build number.** `BUILD_NUMBER` is the commit count padded to 8 digits; `VERSION` is as before. Both can be
+  given on the command line, so `make app` works in a `git archive` export with no `.git`. It is the app's
+  `CFBundleVersion` and the helper's embedded `CFBundleVersion` and `-X main.build`.
+- **Helper.** `make helper` builds `core/cmd/preen-helper` for arm64 and amd64 with cgo external linking and
+  `-sectcreate __TEXT __info_plist`, then joins them with `lipo`. The embedded plist is made from
+  `helper-Info.plist.in`. `launchctl plist __TEXT,__info_plist <binary>` reads it back (in the old text form,
+  which `plutil` cannot parse, so the check reads it with `sed`).
+- **App.** `make swift-app` builds each architecture on its own and joins them. `make app` lays out the bundle
+  of 12.1 and signs inner code first: `Helpers/preen` as `dev.koushamad.preen.engine`, `MacOS/preen-helper` as
+  `dev.koushamad.preen.helper`, then the app as `dev.koushamad.preen`. `SIGN_ID` defaults to `-`; a real
+  identity adds `--options runtime --timestamp`. No `--deep` when signing, no entitlements.
+- **Engine identifier.** Nothing in `app/Sources` or `core/` checks the engine's signing identifier. The only
+  signature reads are the helper's own team read in `core/helper/xpc_darwin.c`. The app finds the engine by
+  path (`Contents/Helpers/preen`).
+- **Checks.** `check-bundle.sh [app] [build]` covers 12.4. `check-requirements.sh [app] [build]` covers 13.3:
+  the signed app accepted; the engine, an ad hoc copy, and the app with the floor one above its build refused;
+  the helper accepted under its own requirement and the app refused under it. Both compare the team and never
+  print it. With an ad hoc build the requirement check says "not signed with a team: skipped". `make app-check`
+  runs both.
+- **Install.** `docs/research/tools/install.sh` exports HEAD, runs `make app` with the identity found at run
+  time, runs both checks, then replaces `/Applications/Preen.app` as before.
+- **Not run:** `install.sh`, any registration with launchd, notarization.
