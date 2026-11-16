@@ -663,7 +663,7 @@ For vendor folders such as `/Library/Application Support/org.pqrs`: an entry of 
 to an app when every receipt that lists anything inside the entry also lists that app's bundle path, no receipt that
 lists another installed app lists it, and the receipts are read from `/private/var/db/receipts` (read only, already
 in the allow-list). This needs a new shape `receipt` for that one place and a reader of the receipt's file list
-(`.bom`). Not in 0.2.0, Opus review, its own hand test.
+(`.bom`). Not in 0.2.0, an independent review, its own hand test.
 
 #### 6.4.5 Shapes in `core/catalogue/root.go`
 
@@ -806,34 +806,34 @@ These rows move into foundation section 17 when the work is built.
 
 ## 9. Build steps, reviews and what ships in 0.2.0
 
-One owner per package; work on one package runs one step after another. "Opus" means an independent Opus review
+One owner per package; work on one package runs one step after another. "Review: yes" means an independent review
 before the commit, fixes first. Every step that touches root, the reader, a reset, a startup change, the relay or the
-engine client is Opus.
+engine client is reviewed.
 
 | Step | What | Packages and files | Review | 0.2.0 |
 |---|---|---|---|---|
-| A1 | Person database locator (4.2), new reasons, `place`; Notifications on macOS 27 (4.5) | `core/perms` | Opus | yes |
-| A2 | The grant model (4.1), path-client `tool` state, leftover group (4.6), protocol fields (4.9) | `core/perms`, `core/engine`, `core/serve` | Opus | yes |
-| A3 | Window: Leftover permissions, Command line tools, path-client guidance, pane keys | `app/Sources/PreenUI/PermissionsView*.swift`, `PrivacySettings.swift`, `PreenKit` model | Opus (pane URLs) | yes |
-| A4 | Reset Leftover Permissions (4.7.2) | `core/perms`, `core/engine`, `core/serve`, `core/cmd/preen/permissions.go`, app | Opus | only if H-A2 passes |
-| A5 | Helper `read privacy-system` (4.4) | `core/root` (reader call), `core/helper`, `core/serve` | Opus | only if H-A1 needs it |
-| A6 | Root `reset-permission` (4.7.4, the uninstall design's U12) | `core/root`, `core/helper`, `core/serve`, app | Opus | only if H3 needs it |
-| B1 | `codesig` (5.3) | new `core/codesig` | Opus | yes |
-| B2 | `startup.SystemRows` (5.2), signed by, the agent `gui/<uid>` form | `core/startup` | Opus | yes |
-| B3 | Root snapshot and change: `root.StartupSnapshot`, `root.StartupChange` over the built actions, remove rules of 5.6, the new bootout form | `core/root` | Opus | yes |
-| B4 | Helper ops `startup`, `startup_change` with `confirm` | `core/helper` | Opus | yes |
-| B5 | Relay and the grants join (5.4, 5.7) | `core/serve`, `core/engine` | Opus | yes |
+| A1 | Person database locator (4.2), new reasons, `place`; Notifications on macOS 27 (4.5) | `core/perms` | yes | yes |
+| A2 | The grant model (4.1), path-client `tool` state, leftover group (4.6), protocol fields (4.9) | `core/perms`, `core/engine`, `core/serve` | yes | yes |
+| A3 | Window: Leftover permissions, Command line tools, path-client guidance, pane keys | `app/Sources/PreenUI/PermissionsView*.swift`, `PrivacySettings.swift`, `PreenKit` model | yes (pane URLs) | yes |
+| A4 | Reset Leftover Permissions (4.7.2) | `core/perms`, `core/engine`, `core/serve`, `core/cmd/preen/permissions.go`, app | yes | only if H-A2 passes |
+| A5 | Helper `read privacy-system` (4.4) | `core/root` (reader call), `core/helper`, `core/serve` | yes | only if H-A1 needs it |
+| A6 | Root `reset-permission` (4.7.4, the uninstall design's U12) | `core/root`, `core/helper`, `core/serve`, app | yes | only if H3 needs it |
+| B1 | `codesig` (5.3) | new `core/codesig` | yes | yes |
+| B2 | `startup.SystemRows` (5.2), signed by, the agent `gui/<uid>` form | `core/startup` | yes | yes |
+| B3 | Root snapshot and change: `root.StartupSnapshot`, `root.StartupChange` over the built actions, remove rules of 5.6, the new bootout form | `core/root` | yes | yes |
+| B4 | Helper ops `startup`, `startup_change` with `confirm` | `core/helper` | yes | yes |
+| B5 | Relay and the grants join (5.4, 5.7) | `core/serve`, `core/engine` | yes | yes |
 | B6 | Window: root rows, chips, signed by, grants line, confirmations | `app/Sources/PreenUI/StartupView*.swift`, `PreenKit` | no | yes |
-| B7 | Background items through `sfltool dumpbtm` (5.5) | `core/root`, `core/helper`, `core/serve`, app | Opus | later, after H-B2 |
-| C1 | Apps macOS protects (6.7), `macos` reason | `core/apps`, `core/scanner` (reason only) | Opus | yes |
-| C2 | Protected rows (6.4.3), `tie` load rules (6.4.5), entries (6.4.1) | `core/paths`, `core/catalogue` | Opus | yes |
-| C3 | Root scanner for the Applications module: bundles and id-tied parts | `core/scanner` (`RootScanner`), `core/apps` (index as root) | Opus | yes |
-| C4 | Root planner and executor: app grouping, stops first, bundle, files after (6.3); bundle signing facts in `pre`; signature check after Restore (6.8) | `core/plan`, `core/executor`, `core/root` | Opus | yes |
-| C5 | Person side: the split by 6.2, settings step before `Q`, root processes in the quit phase (6.5), the app row link by path and identity | `core/plan`, `core/executor`, `core/memory` (running set), `core/serve`, `core/engine` | Opus | yes |
-| C6 | Window: the one confirmation of 6.10, `macos` and `system-extension` texts, Show in Finder, App Management text | `app/Sources/PreenUI/Uninstall*.swift`, `ConfirmationView*.swift`, `app/Tools/check-sources.sh` and its test | Opus (source check) | yes |
-| C7 | Receipt rule (6.4.4) | `core/paths`, `core/catalogue`, `core/scanner`, new `core/receipts` | Opus | later |
-| C8 | Apple App Store apps (open point 2) | `core/catalogue`, `core/apps`, `core/plan` | Opus | later |
-| C9 | Remove Preen (6.9) | `core/perms`, `core/serve`, app | Opus | later |
+| B7 | Background items through `sfltool dumpbtm` (5.5) | `core/root`, `core/helper`, `core/serve`, app | yes | later, after H-B2 |
+| C1 | Apps macOS protects (6.7), `macos` reason | `core/apps`, `core/scanner` (reason only) | yes | yes |
+| C2 | Protected rows (6.4.3), `tie` load rules (6.4.5), entries (6.4.1) | `core/paths`, `core/catalogue` | yes | yes |
+| C3 | Root scanner for the Applications module: bundles and id-tied parts | `core/scanner` (`RootScanner`), `core/apps` (index as root) | yes | yes |
+| C4 | Root planner and executor: app grouping, stops first, bundle, files after (6.3); bundle signing facts in `pre`; signature check after Restore (6.8) | `core/plan`, `core/executor`, `core/root` | yes | yes |
+| C5 | Person side: the split by 6.2, settings step before `Q`, root processes in the quit phase (6.5), the app row link by path and identity | `core/plan`, `core/executor`, `core/memory` (running set), `core/serve`, `core/engine` | yes | yes |
+| C6 | Window: the one confirmation of 6.10, `macos` and `system-extension` texts, Show in Finder, App Management text | `app/Sources/PreenUI/Uninstall*.swift`, `ConfirmationView*.swift`, `app/Tools/check-sources.sh` and its test | yes (source check) | yes |
+| C7 | Receipt rule (6.4.4) | `core/paths`, `core/catalogue`, `core/scanner`, new `core/receipts` | yes | later |
+| C8 | Apple App Store apps (open point 2) | `core/catalogue`, `core/apps`, `core/plan` | yes | later |
+| C9 | Remove Preen (6.9) | `core/perms`, `core/serve`, app | yes | later |
 | D1 | Papers: README, foundation 17, todo list, this document's status | `docs/`, `README.md` | no | yes |
 
 What 0.2.0 holds: A1 to A3, B1 to B6, C1 to C6, D1, each "built, run" only after its hand tests. A4, A5, A6 join
