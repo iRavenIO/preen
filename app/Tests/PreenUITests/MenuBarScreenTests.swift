@@ -1,0 +1,108 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import PreenKit
+@testable import PreenUI
+
+/// Draws the panel at its own width, twice as sharp as the window's pictures, and
+/// writes it to PREEN_SCREENS_DIR when that is set.
+@MainActor
+private func menuDraw(_ view: some View, width: CGFloat, scheme: ColorScheme) throws -> Data {
+    let framed = view.frame(width: width).fixedSize(horizontal: false, vertical: true).preferredColorScheme(scheme)
+    let r = ImageRenderer(content: framed)
+    r.scale = 2
+    let cg = try #require(r.cgImage, "no image")
+    return try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+}
+
+@MainActor
+private func menuSnapshot(_ name: String, _ view: some View, width: CGFloat = MenuBarPanel.width,
+                          scheme: ColorScheme = .dark) async throws {
+    var last = try menuDraw(view, width: width, scheme: scheme)
+    var run = 1
+    for _ in 0..<30 {
+        try await Task.sleep(for: .milliseconds(20))
+        let next = try menuDraw(view, width: width, scheme: scheme)
+        let same = next == last
+        run = same ? run + 1 : 1
+        last = next
+        if run >= 3 { break }
+    }
+    #expect(last.count > 5_000, "\(name) looks empty (\(last.count) bytes)")
+    if let dir = ProcessInfo.processInfo.environment["PREEN_SCREENS_DIR"], !dir.isEmpty {
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try last.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+}
+
+/// Pictures of the panel under the menu bar item, one for each state. They are
+/// off-screen: the item itself in the menu bar cannot be drawn here.
+@Suite(.serialized) @MainActor
+struct MenuBarScreenTests {
+    @Test func beforeTheHelperHasAnswered() async throws {
+        let (_, menu) = try await menuBarScene(ScreenEngine(), start: false)
+        #expect(menu.engine == .starting)
+        try await menuSnapshot("menu-01-starting", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func theHelperHasStopped() async throws {
+        let (app, menu) = try await menuBarScene(ScreenEngine())
+        app.memory?.engineDidExit(EngineExit(status: 1))
+        #expect(menu.engine == .stopped(EngineText.stopped))
+        try await menuSnapshot("menu-02-stopped", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func memoryNormalAndNoScanYet() async throws {
+        let (_, menu) = try await menuBarScene(ScreenEngine())
+        #expect(menu.memory?.pressureWord == "Normal" && menu.scan?.title == "No scan yet")
+        try await menuSnapshot("menu-03-normal-no-scan", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func memoryRaisedWithAFreshScan() async throws {
+        let (_, menu) = try await menuBarScene(ScreenEngine(), pressure: "warning", scanned: true, age: 240)
+        #expect(menu.memory?.pressureWord == "Raised" && menu.scan?.old == false)
+        try await menuSnapshot("menu-04-raised-fresh-scan", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func memoryHighWithAnOldScan() async throws {
+        let (_, menu) = try await menuBarScene(ScreenEngine(), pressure: "critical", scanned: true, age: 3 * 3600)
+        #expect(menu.memory?.pressureWord == "High" && menu.scan?.old == true)
+        try await menuSnapshot("menu-05-high-old-scan", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func afterFreeUp() async throws {
+        let e = ScreenEngine()
+        e.script("free", [Recorded.freeDone("done")])
+        let (_, menu) = try await menuBarScene(e, scanned: true, age: 60)
+        await menu.freeUp()
+        guard case .done = menu.free else { Issue.record("not done: \(menu.free)"); return }
+        try await menuSnapshot("menu-06-freed", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func freeUpNeedsTheHelper() async throws {
+        let e = ScreenEngine()
+        e.script("free", [Recorded.freeDone("refused", reason: "needs-root", detail: "needs root")])
+        let (_, menu) = try await menuBarScene(e)
+        await menu.freeUp()
+        #expect(menu.free == .needsHelper)
+        try await menuSnapshot("menu-07-needs-helper", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func aScanIsRunningSoFreeUpWaits() async throws {
+        let e = ScreenEngine()
+        e.script("overview_scan", Recorded.ovScanningSteps())
+        let (app, menu) = try await menuBarScene(e)
+        let t = Task { await app.overview?.scan() }
+        try await waitUntil("the scan runs") { if case .scanning = app.overview?.state { true } else { false } }
+        #expect(menu.free == .waiting(MenuBarText.waits) && menu.scan?.title == "A scan is running")
+        try await menuSnapshot("menu-08-scan-running", menuBarView(menu, MenuActionLog()))
+        e.finishHeld(); await t.value
+    }
+
+    @Test func theSettingInTheSettingsWindow() async throws {
+        let (app, _) = try await menuBarScene(ScreenEngine(), start: false)
+        // The Settings window follows the system's look; it is drawn in the light one here.
+        let view = SettingsView(preferences: app.preferences, app: app).background(Color(white: 0.93))
+        try await menuSnapshot("menu-09-settings", view, width: 420, scheme: .light)
+    }
+}

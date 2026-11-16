@@ -68,6 +68,18 @@ public final class Preferences {
         didSet { if lastScreen != oldValue { store.set(lastScreen, forKey: Self.lastScreenKey) } }
     }
 
+    /// The one key under which the menu bar item is kept. It stores the
+    /// opposite of the setting, so a store that holds nothing means "shown":
+    /// the item is on until the person turns it off.
+    public static let menuBarHiddenKey = "menuBarItemHidden"
+
+    /// Shows Preen's item in the menu bar. On by default. With it on, closing
+    /// the window leaves Preen running in the menu bar; with it off, closing
+    /// the last window quits, as before.
+    public var showInMenuBar: Bool {
+        didSet { if showInMenuBar != oldValue { store.set(!showInMenuBar, forKey: Self.menuBarHiddenKey) } }
+    }
+
     @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
 
     /// Calls `change` at once, on the main actor, whenever developer mode changes.
@@ -87,6 +99,7 @@ public final class Preferences {
         self.store = store
         developerMode = store.bool(forKey: Self.developerModeKey)
         lastScreen = store.string(forKey: Self.lastScreenKey)
+        showInMenuBar = !store.bool(forKey: Self.menuBarHiddenKey)
     }
 
     /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.

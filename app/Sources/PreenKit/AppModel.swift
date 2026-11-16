@@ -149,6 +149,16 @@ public final class AppModel {
         return true
     }
 
+    /// What closing the last window does. With Preen in the menu bar the app
+    /// keeps running (the window comes back from the menu). Without it, the
+    /// run rule above decides, as it always did. A quit that was accepted
+    /// always ends the app.
+    public var quitsWhenWindowCloses: Bool {
+        if quitRequested { return true }
+        if preferences.showInMenuBar { return false }
+        return closingLastWindowQuits
+    }
+
     /// Asks every real run to stop after its current item, then waits until
     /// none is running any more (the engine answered or exited), at most `limit`.
     public func stopForQuit(limit: Duration = .seconds(120)) async {

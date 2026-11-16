@@ -1,0 +1,315 @@
+import Foundation
+import Observation
+
+/// Where a button of the menu bar panel leads.
+public enum MenuTarget: Equatable, Sendable {
+    case overview, memory, cleanup, settings
+}
+
+/// What the panel can say about Preen's helper, the program that does the work.
+public enum MenuEngine: Equatable, Sendable {
+    case starting
+    case stopped(String)
+    case ready
+}
+
+public enum MenuFree: Equatable, Sendable {
+    /// The button is there and works.
+    case available
+    /// The button is dimmed, and the sentence says why.
+    case waiting(String)
+    case freeing
+    /// Done. The line is shown for ten seconds.
+    case done(String)
+    /// Preen's helper is needed; the button leads to Settings.
+    case needsHelper
+    case failed(String)
+}
+
+public struct MenuMemoryLine: Equatable, Sendable {
+    /// "normal", "warning" or "critical", or "" when unknown.
+    public var pressure: String
+    public var pressureWord: String
+    public var usage: String
+    public var swap: String?
+    /// Used memory as a share of installed memory, 0 to 1.
+    public var fraction: Double
+}
+
+public struct MenuDiskLine: Equatable, Sendable {
+    public var headline: String
+    public var detail: String?
+    /// False when no scan has read the free space yet.
+    public var known: Bool
+}
+
+public struct MenuScanLine: Equatable, Sendable {
+    public var title: String
+    public var detail: String?
+    public var old: Bool
+}
+
+/// Whether the app shows in the Dock, by what is on screen. With Preen in the
+/// menu bar and no window open, the Dock icon goes; any window brings it back.
+public enum ActivationRule {
+    public enum Policy: Equatable, Sendable { case regular, accessory }
+
+    public static func policy(menuBarShown: Bool, windows: Int) -> Policy {
+        menuBarShown && windows == 0 ? .accessory : .regular
+    }
+}
+
+/// What the menu bar panel shows and does. It reads the window's models and
+/// asks the engine for memory readings only while the panel is open. It has
+/// one action that changes anything, Free Up, and sends it by the Memory
+/// screen's own path. Full Scan only reads. Nothing here plans, cleans,
+/// uninstalls, quits an app or changes a startup item.
+@MainActor
+@Observable
+public final class MenuBarModel {
+    /// How often the panel reads memory while it is open.
+    public static let refreshEvery: Duration = .seconds(2)
+    /// How long the line after a Free Up stays.
+    public static let freeShownFor: TimeInterval = 10
+
+    public private(set) var reading: MemoryStats?
+    public private(set) var readFailure: String?
+    public private(set) var visible = false
+    /// Touched by every reading and every change of the time-bound lines, so a view redraws.
+    public private(set) var tick = 0
+    @ObservationIgnored private var clientGone = false
+    private var freeing = false
+    private var freeResult: MenuFree?
+    @ObservationIgnored private var freeAt: Date?
+
+    @ObservationIgnored private let app: AppModel
+    @ObservationIgnored private let client: any EngineService
+    @ObservationIgnored private let ticker: any MemoryTicker
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var readInFlight = false
+
+    public init(app: AppModel, client: any EngineService, ticker: any MemoryTicker = SystemTicker(),
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.app = app; self.client = client; self.ticker = ticker; self.now = now
+    }
+
+    // MARK: The item
+
+    /// The symbol of the item in the menu bar.
+    public var statusSymbol: String {
+        if case .stopped = engine { return "exclamationmark.triangle" }
+        return "sparkles"
+    }
+
+    /// True while the item is on offer. The setting is the person's.
+    public var shown: Bool { app.preferences.showInMenuBar }
+
+    // MARK: What state Preen is in
+
+    public var engine: MenuEngine {
+        switch app.state {
+        case .launching: return .starting
+        case .failed(let m): return .stopped(DisplayText.safe(m))
+        case .ready: break
+        }
+        if clientGone || app.memory?.engineGone != nil || app.overview?.engineStopped == true {
+            return .stopped(EngineText.stopped)
+        }
+        return .ready
+    }
+
+    /// Starts Preen's helper again. The window's models are made again with it.
+    public func restart() async {
+        clientGone = false
+        reading = nil
+        readFailure = nil
+        await app.restartEngine()
+        tick += 1
+    }
+
+    // MARK: Memory
+
+    /// False when the engine does not offer memory: the row is then left out.
+    public var hasMemory: Bool { app.hasMemory }
+
+    public var memory: MenuMemoryLine? {
+        _ = tick
+        guard let s = reading else { return nil }
+        let fraction = s.installed == 0 ? 0 : min(1, Double(s.used) / Double(s.installed))
+        return MenuMemoryLine(pressure: s.pressure, pressureWord: MenuBarText.pressure(s.pressure),
+                              usage: MenuBarText.usage(used: s.used, installed: s.installed),
+                              swap: MenuBarText.swap(s.swapUsed), fraction: fraction)
+    }
+
+    // MARK: Disk
+
+    /// The free space, as the last Overview scan read it. The engine has no
+    /// request for free space alone yet, so before a scan there is no figure.
+    public var disk: MenuDiskLine {
+        guard let o = app.overview, o.scanFinishedAt != nil else {
+            return MenuDiskLine(headline: MenuBarText.diskUnknown, detail: nil, known: false)
+        }
+        let detail = [MenuBarText.purgeable(raw: o.free.raw, withPurgeable: o.free.withPurgeable), MenuBarText.diskAsOf]
+            .compactMap { $0 }.joined(separator: "\n")
+        return MenuDiskLine(headline: MenuBarText.diskFree(o.free.raw), detail: detail, known: true)
+    }
+
+    // MARK: The last Overview
+
+    /// What the last Overview found. Nil when the engine has no Overview.
+    public var scan: MenuScanLine? {
+        _ = tick
+        guard let o = app.overview else { return nil }
+        if case .scanning = o.state { return MenuScanLine(title: MenuBarText.scanRunning, detail: MenuBarText.scanRunningDetail, old: false) }
+        guard let at = o.scanFinishedAt else {
+            return MenuScanLine(title: MenuBarText.noScan, detail: MenuBarText.noScanDetail, old: false)
+        }
+        let when = MenuBarText.ago(now().timeIntervalSince(at))
+        let title: String
+        if let r = o.summary?.storage.ready {
+            title = r.items == 0 ? MenuBarText.nothingFound : MenuBarText.found(r.size, about: r.about)
+        } else {
+            title = MenuBarText.scanTitle
+        }
+        if o.isScanExpired {
+            return MenuScanLine(title: title, detail: "\(when). \(MenuBarText.oldScan)", old: true)
+        }
+        return MenuScanLine(title: title, detail: when, old: false)
+    }
+
+    // MARK: Free Up
+
+    /// The state of the Free Up button and the line under it.
+    public var free: MenuFree {
+        _ = tick
+        if freeing { return .freeing }
+        if let r = freeResult {
+            // The "done" line goes after ten seconds; the others stay until the panel opens again.
+            let gone: Bool
+            if case .done = r, let t = freeAt { gone = now().timeIntervalSince(t) >= Self.freeShownFor } else { gone = false }
+            if !gone { return r }
+        }
+        if app.anyBusy { return .waiting(MenuBarText.waits) }
+        return .available
+    }
+
+    /// True when pressing Free Up sends the request.
+    public var canFreeUp: Bool {
+        guard engine == .ready, let m = app.memory else { return false }
+        return !freeing && m.activity == .idle && m.dialog == nil && m.engineGone == nil && !app.anyBusy
+    }
+
+    /// Sends the one request the panel can make that changes anything: the
+    /// Memory screen's Free Up, by the same call. No question comes first, as
+    /// on the Memory screen: it empties a cache that macOS fills again, and
+    /// removes no file of the person's.
+    public func freeUp() async {
+        guard canFreeUp, let m = app.memory else { return }
+        freeing = true
+        freeResult = nil
+        await m.freeUp()
+        freeing = false
+        freeAt = now()
+        if let o = m.freeOutcome {
+            switch o.kind {
+            case .done: freeResult = .done(MenuBarText.freed(before: o.before, after: o.after))
+            case .needsAdmin: freeResult = .needsHelper
+            case .notEmptied: freeResult = .failed(MenuBarText.notFreed(o.text))
+            }
+        } else if let n = m.notice {
+            freeResult = .failed(MenuBarText.notFreed(n))
+        } else {
+            freeResult = .failed(MenuBarText.notFreed(""))
+        }
+        tick += 1
+        scheduleExpiry()
+        await refresh()
+    }
+
+    private func scheduleExpiry() {
+        expiry?.cancel()
+        let ticker = self.ticker
+        expiry = Task { [weak self] in
+            do { try await ticker.sleep(.seconds(Self.freeShownFor)) } catch { return }
+            self?.tick += 1
+        }
+    }
+
+    // MARK: Opening the window
+
+    /// Chooses the screen the window will show. It changes nothing but the
+    /// choice, and only while the sidebar may switch.
+    public func choose(_ target: MenuTarget) {
+        switch target {
+        case .overview: app.chooseScreen(AppModel.overviewID)
+        case .memory: app.chooseScreen(AppModel.memoryID)
+        case .cleanup: if !app.chooseScreen("cleanup") { app.chooseScreen(AppModel.overviewID) }
+        case .settings: break
+        }
+    }
+
+    /// True when Full Scan is offered: the helper runs and offers the Overview.
+    public var canFullScan: Bool { engine == .ready && app.hasOverview }
+
+    /// Full Scan: shows the Overview and starts its scan. A scan removes
+    /// nothing. While a scan or a run is going it only shows the Overview.
+    public func fullScan() async {
+        choose(.overview)
+        guard let o = app.overview, !app.anyBusy, engine == .ready else { return }
+        await o.scan()
+    }
+
+    // MARK: Reading while the panel is open
+
+    /// The panel opened: read now, then every two seconds.
+    public func panelAppeared() {
+        // Opening the panel again drops a line that was left over (a refusal, a failure).
+        if !visible, !freeing, let r = freeResult {
+            if case .done = r {} else { freeResult = nil }
+        }
+        visible = true
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refresh()
+                do { try await self.ticker.sleep(Self.refreshEvery) } catch { return }
+            }
+        }
+    }
+
+    /// The panel closed: no more requests.
+    public func panelDisappeared() {
+        visible = false
+        loop?.cancel()
+        loop = nil
+    }
+
+    /// One reading. Never two at once, never while the panel is shut or a
+    /// Free Up is on its way.
+    public func refresh() async {
+        guard visible, !readInFlight, !freeing, app.state == .ready, app.hasMemory, !clientGone else { return }
+        readInFlight = true
+        defer { readInFlight = false }
+        do {
+            let call = try await client.memory()
+            for try await ev in call.events {
+                switch ev {
+                case .memory(let m):
+                    reading = m.stats
+                    readFailure = nil
+                    tick += 1
+                case .error(let e):
+                    readFailure = DisplayText.safe(e.message)
+                default: break
+                }
+            }
+        } catch {
+            if let e = error as? EngineError, case .engineExited = e { clientGone = true }
+            else { readFailure = DisplayText.safe("\(error.localizedDescription)") }
+            tick += 1
+        }
+    }
+}
