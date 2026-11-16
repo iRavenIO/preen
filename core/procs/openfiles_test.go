@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestOpenMatchNamesTheLowestPidAndFallsBack(t *testing.T) {
 func TestOpenIncompleteListAnswersUnknownForWhatItDidNotFind(t *testing.T) {
 	l := OpenList{Incomplete: true, Why: "x", Files: []OpenFile{fileAt(3, "App", "/f", 1, 1)}}
 	got := l.Match([]OpenTarget{{Paths: []string{"/f"}}, {Paths: []string{"/g"}, Dev: 1, Ino: 2}})
-	want := []OpenState{{By: "App"}, {Unknown: true}}
+	want := []OpenState{{By: "App"}, {Unknown: true, Why: "x"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -128,7 +129,7 @@ func TestOpenCollectCountsFailuresAndKeepsTheRest(t *testing.T) {
 	}
 	names := map[int]string{1: "/Applications/One.app/Contents/MacOS/one", 4: "/usr/bin/four"}
 	l := collect([]int{1, 2, 3, 4}, ofPID, func(pid int) string { return names[pid] })
-	if !l.Incomplete || l.Why != "not permitted" || len(l.Files) != 2 || l.Files[0].Name != "One" || l.Files[1].Name != "four" {
+	if !l.Incomplete || l.Why != "not permitted (refused by: process 2)" || len(l.Files) != 2 || l.Files[0].Name != "One" || l.Files[1].Name != "four" {
 		t.Errorf("%+v", l)
 	}
 	l = collect([]int{1, 3}, ofPID, func(int) string { return "/x/n" })
@@ -162,6 +163,72 @@ func TestOpenCollectSystemProgramsMayRefuseDescriptors(t *testing.T) {
 	other := func(pid int) ([]OpenFile, error) { return nil, errors.New("boom") }
 	if l := collect([]int{1}, other, exe); !l.Incomplete {
 		t.Errorf("%+v", l)
+	}
+}
+
+// Review finding 1: the exception covers only programs that are not inside an
+// .app bundle and lie under the system's program places. The apps that hold the
+// person's documents are never excepted, wherever the bundle lies.
+func TestSystemProgramExceptionNeverCoversAnApp(t *testing.T) {
+	for exe, want := range map[string]bool{
+		"/System/Library/CoreServices/lsd":                                     true,
+		"/System/Library/Frameworks/QuickLook.framework/Versions/A/quicklookd": true,
+		"/usr/libexec/dmd":   true,
+		"/usr/sbin/cfprefsd": true,
+		"/usr/bin/mdworker":  true,
+		"/sbin/launchd":      true,
+		"/bin/sh":            true,
+		"/Library/Apple/System/Library/PrivateFrameworks/x/agent":                                    true,
+		"/System/Applications/Preview.app/Contents/MacOS/Preview":                                    false,
+		"/System/Applications/TextEdit.app/Contents/MacOS/TextEdit":                                  false,
+		"/System/Applications/QuickTime Player.app/Contents/MacOS/QuickTime Player":                  false,
+		"/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari": false,
+		"/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder":                              false,
+		"/usr/libexec/Some.app/Contents/MacOS/x":                                                     false,
+		"/Applications/Pages.app/Contents/MacOS/Pages":                                               false,
+		"/System/Volumes/Preboot/Cryptexes/OS/usr/libexec/agent":                                     false,
+		"/System/Cryptexes/App/usr/bin/tool":                                                         false,
+		"/Users/p/bin/tool":                                                                          false,
+		"":                                                                                           false,
+	} {
+		if got := systemProgram(exe); got != want {
+			t.Errorf("systemProgram(%q) = %v, want %v", exe, got, want)
+		}
+	}
+}
+
+// Review finding 1: Preview holds a document and refuses one descriptor. The look
+// is incomplete, an item nobody was seen to hold is Unknown, and Why names the
+// program, so a real run shows which ones refuse.
+func TestOpenListWithAnAppRefusingIsIncompleteAndNamesIt(t *testing.T) {
+	refused := func(pid int) ([]OpenFile, error) {
+		return []OpenFile{fileAt(pid, "", "/f", 1, uint64(pid))}, &fdRefusals{pid: pid, n: 1, err: syscall.EPERM}
+	}
+	exes := map[int]string{
+		1: "/System/Applications/Preview.app/Contents/MacOS/Preview",
+		2: "/System/Library/CoreServices/lsd",
+		3: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit",
+		4: "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari",
+	}
+	l := collect([]int{1, 2, 3, 4}, refused, func(pid int) string { return exes[pid] })
+	if !l.Incomplete || l.SystemRefused != 1 || !reflect.DeepEqual(l.SystemRefusedBy, []string{"lsd"}) {
+		t.Fatalf("%+v", l)
+	}
+	for _, name := range []string{"Preview", "TextEdit", "Safari"} {
+		if !strings.Contains(l.Why, name) {
+			t.Errorf("Why %q does not name %s", l.Why, name)
+		}
+	}
+	if strings.Contains(l.Why, "lsd") {
+		t.Errorf("Why %q names a program that did not make the look incomplete", l.Why)
+	}
+	st := l.Match([]OpenTarget{{Paths: []string{"/nowhere"}}, {Paths: []string{"/f"}}})
+	if !st[0].Unknown || st[0].By != "" || !strings.Contains(st[0].Why, "Preview") {
+		t.Errorf("an item nobody holds: %+v", st[0])
+	}
+	// A file that was seen open is open, with no doubt.
+	if st[1].Unknown || st[1].By == "" {
+		t.Errorf("an open file: %+v", st[1])
 	}
 }
 

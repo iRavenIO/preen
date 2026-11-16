@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -159,6 +160,8 @@ func filesWords(it scanner.Item) []string {
 		w = append(w, plural(it.HardLinks, "other name")+" for the same file")
 	}
 	switch it.Synced {
+	case scanner.SyncedUnknown:
+		w = append(w, "cannot tell whether it is synced to the cloud: treated as synced, so it needs its own yes")
 	case scanner.SyncedICloud:
 		w = append(w, "in iCloud: removing it also removes it from your other devices")
 	case scanner.SyncedFileProvider:
@@ -173,7 +176,16 @@ func filesWords(it scanner.Item) []string {
 	case it.OpenUnknown:
 		w = append(w, "cannot tell whether an app has it open")
 	}
-	if it.Elsewhere != "" {
+	switch it.Locked {
+	case scanner.LockedFlag:
+		w = append(w, "locked: not offered for removal")
+	case scanner.LockedOwner:
+		w = append(w, "belongs to another user: not offered for removal")
+	}
+	switch {
+	case it.Elsewhere != "" && it.ElsewhereInside:
+		w = append(w, "holds an item that "+it.Elsewhere+" offers: not offered here")
+	case it.Elsewhere != "":
 		w = append(w, "offered in "+it.Elsewhere)
 	}
 	return w
@@ -182,7 +194,7 @@ func filesWords(it scanner.Item) []string {
 // filesBlocked says whether a files row is one the plan will refuse for what the
 // scan saw, so that the list marks it [-].
 func filesBlocked(it scanner.Item) bool {
-	return it.Recent || it.OpenBy != "" || it.OpenUnknown || it.Elsewhere != ""
+	return it.Recent || it.OpenBy != "" || it.OpenUnknown || it.Elsewhere != "" || it.Locked != ""
 }
 
 // filesNoteText words the notes of the files module. It returns false for any
@@ -199,9 +211,9 @@ func filesNoteText(n scanner.RuleNote) (string, bool) {
 	case scanner.ReasonCloudFiles:
 		return fmt.Sprintf("%s: %s (%s)", where, d, formatSize(n.Bytes)), true
 	case scanner.ReasonBuildFolders:
-		return fmt.Sprintf("%s: %s, %s on disk; see Developer", where, d, formatSize(n.Bytes)), true
+		return fmt.Sprintf("%s: %s; see Developer", where, d), true
 	case scanner.ReasonPhotosLibrary:
-		return fmt.Sprintf("%s: a Photos library, %s; %s", where, formatSize(n.Bytes), d), true
+		return fmt.Sprintf("%s: a Photos library; %s", where, d), true
 	case scanner.ReasonCloudFolder:
 		return fmt.Sprintf("%s: %s", where, d), true
 	case scanner.ReasonOtherDevice:
@@ -233,13 +245,14 @@ func filesNoteText(n scanner.RuleNote) (string, bool) {
 
 // jsonFilesPlan is the Files part of a plan, for --json.
 type jsonFilesPlan struct {
-	Items         int   `json:"items"`
-	Files         int   `json:"files"`
-	OnDisk        int64 `json:"on_disk"`
-	Frees         int64 `json:"frees"`
-	FreesAtLeast  bool  `json:"frees_at_least"`
-	CountRequired bool  `json:"count_required"`
-	CountNeeded   int   `json:"count_needed,omitempty"`
+	Items         int    `json:"items"`
+	Files         int    `json:"files"`
+	OnDisk        int64  `json:"on_disk"`
+	Frees         int64  `json:"frees"`
+	FreesAtLeast  bool   `json:"frees_at_least"`
+	CountRequired bool   `json:"count_required"`
+	CountNeeded   int    `json:"count_needed,omitempty"`
+	OpenNote      string `json:"open_note,omitempty"`
 }
 
 func filesPlanOf(p *plan.Plan) *jsonFilesPlan {
@@ -248,20 +261,36 @@ func filesPlanOf(p *plan.Plan) *jsonFilesPlan {
 		return nil
 	}
 	return &jsonFilesPlan{Items: f.Items, Files: f.Files, OnDisk: f.OnDisk, Frees: f.Frees, FreesAtLeast: f.FreesAtLeast,
-		CountRequired: f.CountRequired, CountNeeded: f.CountNeeded}
+		CountRequired: f.CountRequired, CountNeeded: f.CountNeeded, OpenNote: f.OpenNote}
 }
 
-// filesPlanLine says what the Files items of a plan are and what they free.
+// freesWords says what a selection frees for a sentence: "not known" when the
+// figure is 0 only because nothing could be said, never "at least 0 B".
+func freesWords(frees int64, atLeast bool) string {
+	switch {
+	case atLeast && frees == 0:
+		return "not known"
+	case atLeast:
+		return "at least " + formatSize(frees)
+	}
+	return formatSize(frees)
+}
+
+// filesSpaceSentence says where the files go and when the space comes back.
+const filesSpaceSentence = "The space comes back when the Trash is emptied and, where local snapshots exist, when those end"
+
+// filesPlanLine says what the Files items of a plan are and what they free, and
+// that the look at open files cannot see other users' and the system's programs.
 func filesPlanLine(f *jsonFilesPlan, apply bool) string {
 	if f == nil {
 		return ""
 	}
-	atLeast := ""
-	if f.FreesAtLeast {
-		atLeast = "at least "
+	t := fmt.Sprintf("Files: %s, %s on disk; what they free once the Trash is emptied: %s",
+		plural(f.Items, "item"), formatSize(f.OnDisk), freesWords(f.Frees, f.FreesAtLeast))
+	if f.OpenNote != "" {
+		t += "\n       " + f.OpenNote
 	}
-	return fmt.Sprintf("Files: %s, %s on disk; once the Trash is emptied they free %s%s",
-		plural(f.Items, "item"), formatSize(f.OnDisk), atLeast, formatSize(f.Frees))
+	return t
 }
 
 // askFilesCount shows what a large plan of Files items will do and asks for the
@@ -272,10 +301,6 @@ func filesPlanLine(f *jsonFilesPlan, apply bool) string {
 func (a *app) askFilesCount(p *plan.Plan, n int) bool {
 	w := a.stderr
 	f := p.Files
-	atLeast := ""
-	if f != nil && f.FreesAtLeast {
-		atLeast = "at least "
-	}
 	fmt.Fprintln(w)
 	for _, ac := range p.Accepted {
 		if !scanner.IsFiles(ac.Item) {
@@ -294,15 +319,58 @@ func (a *app) askFilesCount(p *plan.Plan, n int) bool {
 		}
 	}
 	var onDisk, frees int64
+	atLeast := false
 	if f != nil {
-		onDisk, frees = f.OnDisk, f.Frees
+		onDisk, frees, atLeast = f.OnDisk, f.Frees, f.FreesAtLeast
+		if f.OpenNote != "" {
+			fmt.Fprintln(w, f.OpenNote)
+		}
 	}
-	fmt.Fprintf(w, "These %s, %s on disk, go to the Trash. The space comes back when the Trash is emptied (%s%s).\nType %d to move them, anything else to stop: ",
-		plural(n, "item"), formatSize(onDisk), atLeast, formatSize(frees), n)
+	fmt.Fprintf(w, "These %s, %s on disk, go to the Trash. %s (frees: %s).\nType %d to move them, anything else to stop: ",
+		plural(n, "item"), formatSize(onDisk), filesSpaceSentence, freesWords(frees, atLeast), n)
 	if a.flushInput != nil {
 		a.flushInput(a.stdin)
 	}
 	line, _ := a.reader().ReadString('\n')
 	fmt.Fprintln(w)
 	return strings.TrimSpace(line) == strconv.Itoa(n)
+}
+
+// acceptedDiff compares the items two plans accept, by item id. It returns the
+// paths that the second accepts and the first did not, and the other way round,
+// each sorted. Equal counts prove nothing: one item may swap with another.
+func acceptedDiff(first, second *plan.Plan) (added, dropped []string) {
+	in := func(p *plan.Plan) map[string]string {
+		m := map[string]string{}
+		for _, a := range p.Accepted {
+			m[a.Item.ID] = a.Item.Path
+		}
+		return m
+	}
+	a, b := in(first), in(second)
+	for id, path := range b {
+		if _, ok := a[id]; !ok {
+			added = append(added, path)
+		}
+	}
+	for id, path := range a {
+		if _, ok := b[id]; !ok {
+			dropped = append(dropped, path)
+		}
+	}
+	sort.Strings(added)
+	sort.Strings(dropped)
+	return added, dropped
+}
+
+// diffWords says which items a plan gained and lost between two goes.
+func diffWords(added, dropped []string) string {
+	var out string
+	for _, p := range added {
+		out += "\n  now included: " + visible(p)
+	}
+	for _, p := range dropped {
+		out += "\n  no longer included: " + visible(p)
+	}
+	return out
 }

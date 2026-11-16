@@ -71,11 +71,15 @@ func (f *filesRun) itemFor(rel string, pkg bool) scanner.Item {
 		f.t.Fatal(err)
 	}
 	mtime := time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))
+	added, _, aerr := dir.AddedTime(filepath.Base(p))
+	if aerr != nil {
+		f.t.Fatal(aerr)
+	}
 	it := scanner.Item{
 		ID: "id-" + rel, Path: p, Module: "files", Group: "large-old", RuleID: "files.large-old", Title: filepath.Base(p),
 		Risk: catalogue.RiskReview, Remove: catalogue.RemoveTrash, Identity: id,
 		SizeOnDisk: st.Blocks * 512, NominalSize: st.Size,
-		FilesFields: scanner.FilesFields{Kind: "other", Modified: mtime, Newest: mtime, RecentDays: 7, Package: pkg},
+		FilesFields: scanner.FilesFields{Kind: "other", Modified: mtime, Added: added, Newest: mtime, RecentDays: 7, Package: pkg},
 	}
 	if pkg {
 		u, err := dir.Measure(context.Background(), filepath.Base(p), nil)
@@ -256,6 +260,9 @@ func TestFilesItemChangedLatelyIsRefused(t *testing.T) {
 	// The date added from the scan counts too.
 	b := f.file("b.bin", "x")
 	b.Added = f.h.now.Add(-time.Hour)
+	prevAdded := addedFiles
+	addedFiles = func(*fsx.Dir, string) (time.Time, bool, error) { return b.Added, true, nil } // the scan's date, as read now
+	defer func() { addedFiles = prevAdded }()
 	res, _, _ = f.run(false, b)
 	want(t, only(t, res), Skipped, ReasonRecentlyChanged)
 	// The window runs from the clock: the same file a month later is old.
@@ -265,27 +272,146 @@ func TestFilesItemChangedLatelyIsRefused(t *testing.T) {
 	want(t, only(t, res), Trashed, "")
 }
 
-// The open files are asked right before the move, with a fresh look, and an item
-// that became open after the plan is refused.
+// The open files are asked at the run, in one pass for all its Files items, and
+// an item that became open after the plan is refused.
 func TestFilesItemOpenAfterThePlanIsRefused(t *testing.T) {
 	f := newFilesRun(t)
 	a, b := f.file("a.bin", "x"), f.file("b.bin", "y")
-	n := 0
 	f.open = func(ts []scanner.OpenTarget) []scanner.OpenState {
-		n++
-		if strings.HasSuffix(ts[0].Paths[0], "b.bin") {
-			return []scanner.OpenState{{By: "Pages"}}
+		out := make([]scanner.OpenState, len(ts))
+		for i, t := range ts {
+			if strings.HasSuffix(t.Paths[0], "b.bin") {
+				out[i] = scanner.OpenState{By: "Pages"}
+			}
 		}
-		return []scanner.OpenState{{}}
+		return out
 	}
 	res, sum, _ := f.run(false, a, b)
-	if n != 2 || len(res) != 2 || sum.Trashed != 1 || sum.Skipped != 1 {
-		t.Fatalf("asks %d, results %+v, summary %+v", n, res, sum)
+	if len(f.asks) != 1 || len(f.asks[0]) != 2 || len(res) != 2 || sum.Trashed != 1 || sum.Skipped != 1 {
+		t.Fatalf("asks %d, results %+v, summary %+v", len(f.asks), res, sum)
 	}
 	want(t, res[0], Trashed, "")
 	want(t, res[1], Skipped, ReasonFileOpen)
 	if res[1].Detail != "Pages has it open" || !exists(b.Path) || exists(a.Path) {
 		t.Errorf("%+v", res[1])
+	}
+}
+
+// One pass over the open files serves every Files item of a run, and a new one
+// is taken only when the last is older than the refresh time, for the items still
+// to go. Never one pass per item.
+func TestFilesRunTakesOneLookForAllItemsAndRefreshesAtMostEveryFewSeconds(t *testing.T) {
+	f := newFilesRun(t)
+	var items []scanner.Item
+	for i := 0; i < 30; i++ {
+		items = append(items, f.file("many"+string(rune('a'+i%26))+string(rune('a'+i/26))+".bin", "x"))
+	}
+	res, sum, err := f.run(false, items...)
+	if err != nil || sum.Trashed != 30 || len(res) != 30 {
+		t.Fatalf("%v %+v", err, sum)
+	}
+	if len(f.asks) != 1 || len(f.asks[0]) != 30 {
+		t.Fatalf("%d looks, the first for %d targets: want one look for all 30", len(f.asks), len(f.asks[0]))
+	}
+
+	// A clock that moves ten seconds with each item: the look is old by the next
+	// item, so a new one is taken each time, for the items that are left.
+	f.asks = nil
+	now := time.Now()
+	prevClock, prevRefresh := openClock, openRefresh
+	openClock = func() time.Time { now = now.Add(10 * time.Second); return now }
+	openRefresh = 15 * time.Second
+	defer func() { openClock, openRefresh = prevClock, prevRefresh }()
+	items = nil
+	for i := 0; i < 6; i++ {
+		items = append(items, f.file("slow"+string(rune('a'+i))+".bin", "x"))
+	}
+	f.run(false, items...)
+	// The clock gives 10, 20, 30 ... seconds. The look of item 1 serves item 2
+	// (10 s old), is renewed for item 3 (20 s old), serves item 4, is renewed for
+	// item 5, serves item 6. Each look asks only about the items still to go.
+	sizes := []int{}
+	for _, ask := range f.asks {
+		sizes = append(sizes, len(ask))
+	}
+	if len(sizes) != 3 || sizes[0] != 6 || sizes[1] != 4 || sizes[2] != 2 {
+		t.Errorf("looks asked about %v items, want [6 4 2]", sizes)
+	}
+}
+
+// The state of the first look is used for the items it covered, so an item's
+// open state is not asked again within the refresh time.
+func TestFilesRunUsesTheLookForEachItemOnce(t *testing.T) {
+	f := newFilesRun(t)
+	a, b := f.file("a.bin", "x"), f.file("b.bin", "y")
+	f.run(true, a, b)
+	if len(f.asks) != 1 {
+		t.Errorf("%d looks for two items in one second", len(f.asks))
+	}
+}
+
+// What could not be read is said in the detail, with the programs that refused.
+func TestFilesItemOpenUnknownCarriesWhy(t *testing.T) {
+	f := newFilesRun(t)
+	it := f.file("a.bin", "x")
+	f.open = func(ts []scanner.OpenTarget) []scanner.OpenState {
+		return []scanner.OpenState{{Unknown: true, Why: "denied (refused by: Preview)"}}
+	}
+	res, _, _ := f.run(false, it)
+	r := only(t, res)
+	want(t, r, Skipped, ReasonOpenUnknown)
+	if !strings.Contains(r.Detail, "Preview") {
+		t.Errorf("detail %q", r.Detail)
+	}
+}
+
+// A file that was moved out and made again since the scan has a new date added;
+// it is refused as changed. The date is read through the parent's handle.
+func TestFilesItemWithAnotherDateAddedIsRefused(t *testing.T) {
+	f := newFilesRun(t)
+	it := f.file("a.bin", "x")
+	res, _, _ := f.run(true, it)
+	want(t, only(t, res), Trashed, "")
+	prev := addedFiles
+	addedFiles = func(dir *fsx.Dir, name string) (time.Time, bool, error) {
+		t, ok, err := dir.AddedTime(name)
+		return t.Add(time.Second), ok, err
+	}
+	defer func() { addedFiles = prev }()
+	res, _, _ = f.run(false, it)
+	want(t, only(t, res), Skipped, ReasonChanged)
+	if !exists(it.Path) {
+		t.Error("the file was moved")
+	}
+	// A date that cannot be read is not the date seen: refused, never guessed.
+	addedFiles = func(*fsx.Dir, string) (time.Time, bool, error) { return time.Time{}, false, unix.EIO }
+	res, _, _ = f.run(false, it)
+	want(t, only(t, res), Skipped, ReasonChanged)
+}
+
+// A file with the locked flag, or owned by another user, is not moved.
+func TestFilesItemLockedOrOwnedByAnotherIsRefused(t *testing.T) {
+	f := newFilesRun(t)
+	it := f.file("locked.bin", "x")
+	if err := unix.Chflags(it.Path, unix.UF_IMMUTABLE); err != nil {
+		t.Skipf("cannot set the locked flag here: %v", err)
+	}
+	defer unix.Chflags(it.Path, 0)
+	res, _, _ := f.run(false, it)
+	want(t, only(t, res), Skipped, ReasonLocked)
+	if !exists(it.Path) || len(f.asks) != 0 {
+		t.Errorf("exists %v, lookups %d", exists(it.Path), len(f.asks))
+	}
+	unix.Chflags(it.Path, 0)
+
+	other := f.file("other.bin", "x")
+	prev := currentUID
+	currentUID = func() uint32 { return uint32(os.Geteuid()) + 1 }
+	defer func() { currentUID = prev }()
+	res, _, _ = f.run(false, other)
+	want(t, only(t, res), Skipped, ReasonLocked)
+	if !exists(other.Path) {
+		t.Error("the file of another user was moved")
 	}
 }
 

@@ -3,6 +3,8 @@ package scanner
 import (
 	"context"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // The Files module (design part 7). Its items come from the file walk of
@@ -32,6 +34,17 @@ const (
 const (
 	SyncedICloud       = "icloud"
 	SyncedFileProvider = "file-provider"
+	// SyncedUnknown: whether the item is in a sync root could not be read, so it
+	// is treated as synced (never-auto).
+	SyncedUnknown = "unknown"
+)
+
+// Values of FilesFields.Locked.
+const (
+	// LockedFlag: the file or package has the locked flag (uchg or schg).
+	LockedFlag = "locked"
+	// LockedOwner: another user owns it.
+	LockedOwner = "other-owner"
 )
 
 // FilesFields are the fields of an item that only the Files module sets.
@@ -55,9 +68,14 @@ type FilesFields struct {
 	SharesBlocks string
 	// HardLinks counts the other names the file has.
 	HardLinks int
-	// Synced is empty, icloud or file-provider: the item lies in a sync root,
-	// so removing it reaches the cloud and every other device.
+	// Synced is empty, icloud, file-provider or unknown: the item lies in a sync
+	// root, so removing it reaches the cloud and every other device. Unknown
+	// means it could not be read, and counts as synced.
 	Synced string
+	// Locked is empty, locked or other-owner: such an item is listed and cannot
+	// be selected, because moving it to the Trash would fail or need rights Preen
+	// does not use.
+	Locked string
 	// Recent is set when something changed within RecentDays of the scan. The
 	// plan and the executor ask again with the clock of their own.
 	Recent     bool
@@ -67,9 +85,12 @@ type FilesFields struct {
 	// full, so nobody can say.
 	OpenBy      string
 	OpenUnknown bool
-	// Elsewhere is the module that offers this path in the same session; the
-	// item is shown and cannot be removed here.
-	Elsewhere string
+	// Elsewhere is the module that offers this path, in the same session or by
+	// the catalogue's claim; the item is shown and cannot be removed here.
+	// ElsewhereInside says it is not the path itself but an item of that module
+	// inside this package that makes it so.
+	Elsewhere       string
+	ElsewhereInside bool
 	// Frees is what removing the item alone gives back at once, FreesKnown
 	// whether that is known. FreesSolo is the same figure for the file as if
 	// it had no other hard links: totals need it when every name is removed.
@@ -79,6 +100,19 @@ type FilesFields struct {
 	// CloneRefs how many files share it (0 when not known).
 	CloneID   uint64
 	CloneRefs uint32
+}
+
+// LockedWhy says why an item cannot be moved to the Trash by this user from what
+// lstat saw: it has the locked flag (uchg, schg), or another user owns it. It
+// returns "" when neither holds. uid is the user the program runs for.
+func LockedWhy(flags uint32, owner, uid uint32) string {
+	if flags&(unix.UF_IMMUTABLE|unix.SF_IMMUTABLE) != 0 {
+		return LockedFlag
+	}
+	if owner != uid {
+		return LockedOwner
+	}
+	return ""
 }
 
 // IsFiles reports whether the item belongs to the Files module.
@@ -115,6 +149,10 @@ type FilesOptions struct {
 	RecentDays int
 }
 
+// defaultMinSize is the least size when a scan names none. A variable so that a
+// test of the step mode, which takes no options, can use small files.
+var defaultMinSize int64 = DefaultMinSize
+
 // minSizeFloor is the least a scan may ask for. A variable so that a test can
 // use small files.
 var minSizeFloor int64 = MinMinSize
@@ -122,7 +160,7 @@ var minSizeFloor int64 = MinMinSize
 // withDefaults fills the zero fields and checks the ranges.
 func (o FilesOptions) withDefaults() (FilesOptions, error) {
 	if o.MinSize == 0 {
-		o.MinSize = DefaultMinSize
+		o.MinSize = defaultMinSize
 	}
 	if o.RecentDays == 0 {
 		o.RecentDays = DefaultRecentDays
@@ -152,6 +190,8 @@ type OpenTarget struct {
 type OpenState struct {
 	By      string
 	Unknown bool
+	// Why says, with Unknown, what could not be read and which programs refused.
+	Why string
 }
 
 // OpenLookup answers, from one look at the open files of the person's own

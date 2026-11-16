@@ -87,6 +87,8 @@ type jsonItem struct {
 	OpenBy           string     `json:"open_by,omitempty"`
 	OpenUnknown      bool       `json:"open_unknown,omitempty"`
 	Elsewhere        string     `json:"elsewhere,omitempty"`
+	ElsewhereInside  bool       `json:"elsewhere_inside,omitempty"`
+	Locked           string     `json:"locked,omitempty"`
 	Frees            *int64     `json:"frees,omitempty"`
 	FreesUnknown     bool       `json:"frees_unknown,omitempty"`
 }
@@ -149,6 +151,7 @@ func toJSONItem(it scanner.Item) jsonItem {
 		j.Kind, j.Package, j.LastOpenedSource = it.Kind, it.Package, it.LastUsedSource
 		j.SharesBlocks, j.HardLinks, j.Synced = it.SharesBlocks, it.HardLinks, it.Synced
 		j.Recent, j.OpenBy, j.OpenUnknown, j.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
+		j.ElsewhereInside, j.Locked = it.ElsewhereInside, it.Locked
 		if it.Recent {
 			j.RecentDays = it.RecentDays
 		}

@@ -28,7 +28,8 @@
     "on_disk": 10006528,
     "frees": 10006528,
     "frees_at_least": false,
-    "count_required": false
+    "count_required": false,
+    "open_note": "Programs of other users and of the system cannot be seen, so a file one of them has open may be in use."
   },
   "left_out": 0,
   "left_out_bytes": 0,

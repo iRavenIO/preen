@@ -127,7 +127,7 @@ type request struct {
 	RecentDays int    `json:"recent_days"`
 	// ConfirmedCount is the number of Files items the person typed or was shown
 	// as removed. A plan request carries it, and a plan of 25 or more Files items,
-	// or of 10 GiB or more, cannot be run for real without the plan's own number.
+	// or of 10 GB or more, cannot be run for real without the plan's own number.
 	ConfirmedCount *int `json:"confirmed_count"`
 }
 
@@ -249,11 +249,14 @@ type itemBody struct {
 	// LastOpenedSource says where it comes from: spotlight or modified. Frees is
 	// what removing the item alone gives back at once, present when it is known;
 	// FreesUnknown is set when it is not. SharesBlocks is none, some or all.
-	// HardLinks counts the other names. Synced is icloud or file-provider. Recent
+	// HardLinks counts the other names. Synced is icloud, file-provider or unknown
+	// (it could not be read, and counts as synced). Locked is locked (the locked
+	// flag) or other-owner: such an item is listed and cannot be selected. Recent
 	// is set when the item changed within RecentDays of the scan. OpenBy names
 	// the app that has the item open, OpenUnknown says nobody can tell. Elsewhere
-	// names the module that offers this path in the same scan, which the item
-	// cannot be removed from here.
+	// names the module that offers this path in the same scan or owns it by the
+	// catalogue's claim, which the item cannot be removed from here;
+	// ElsewhereInside says an item of that module lies inside this package.
 	Kind             string  `json:"kind,omitempty"`
 	Package          bool    `json:"package,omitempty"`
 	LastOpenedSource string  `json:"last_opened_source,omitempty"`
@@ -262,11 +265,13 @@ type itemBody struct {
 	SharesBlocks     string  `json:"shares_blocks,omitempty"`
 	HardLinks        int     `json:"hard_links,omitempty"`
 	Synced           string  `json:"synced,omitempty"`
+	Locked           string  `json:"locked,omitempty"`
 	Recent           bool    `json:"recent,omitempty"`
 	RecentDays       int     `json:"recent_days,omitempty"`
 	OpenBy           string  `json:"open_by,omitempty"`
 	OpenUnknown      bool    `json:"open_unknown,omitempty"`
 	Elsewhere        string  `json:"elsewhere,omitempty"`
+	ElsewhereInside  bool    `json:"elsewhere_inside,omitempty"`
 	Frees            *int64  `json:"frees,omitempty"`
 	FreesUnknown     bool    `json:"frees_unknown,omitempty"`
 }
@@ -371,6 +376,14 @@ type filesBody struct {
 	FreesAtLeast  bool  `json:"frees_at_least"`
 	CountRequired bool  `json:"count_required"`
 	CountNeeded   int   `json:"count_needed"`
+	// OpenNote is the sentence the confirmation says once: programs of other users
+	// and of the system cannot be seen, so a file one of them has open may be in
+	// use. Show it with the totals.
+	OpenNote string `json:"open_note"`
+	// SpaceNote says when the space comes back: when the Trash is emptied and,
+	// where local snapshots exist, when those end. When FreesAtLeast is set and
+	// Frees is 0, the figure is not known: say "not known", never "at least 0 B".
+	SpaceNote string `json:"space_note"`
 }
 
 // planReadyEvent: Removal, Totals and Apps are set only for a plan made for

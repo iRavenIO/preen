@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -29,7 +30,35 @@ const (
 	ReasonCloudOnly = "cloud-only"
 	// ReasonOfferedElsewhere ends an item that another module offers.
 	ReasonOfferedElsewhere = "offered-elsewhere"
+	// ReasonLocked ends an item with the locked flag or another owner.
+	ReasonLocked = "locked"
 )
+
+// openRefresh is how long one look at the open files serves the items of a run.
+// A look is one full pass over the person's processes, which takes seconds, so
+// a run makes one for all its Files items and takes another only when the last
+// is older than this. A file opened within the last few seconds before its move
+// may therefore be missed; the move is a rename, and the app keeps its handle.
+var openRefresh = 3 * time.Second
+
+// openClock is the clock that openRefresh is measured on: the real one. A
+// variable for tests.
+var openClock = time.Now
+
+// filesOpen is what a run keeps of its looks at the open files.
+type filesOpen struct {
+	at     time.Time
+	states map[string]scanner.OpenState // by item id, from the last look
+	done   map[string]bool              // items that have been rechecked
+}
+
+// addedFiles reads the date added of an item through its parent's handle. Tests
+// replace it.
+var addedFiles = func(dir *fsx.Dir, name string) (time.Time, bool, error) { return dir.AddedTime(name) }
+
+// currentUID is the user the run acts for. A variable so that a test can make a
+// file belong to someone else.
+var currentUID = func() uint32 { return uint32(os.Geteuid()) }
 
 // lstatFiles looks at the item through the handle of its parent. Tests replace it
 // to stand in for a cloud-only flag, which a test cannot make.
@@ -67,6 +96,21 @@ func (r *run) filesRecheck(ctx context.Context, dir *fsx.Dir, name string, it sc
 	if st.Flags&unix.SF_DATALESS != 0 {
 		return end(r.skip(it, ReasonCloudOnly))
 	}
+	if scanner.LockedWhy(st.Flags, st.Uid, currentUID()) != "" {
+		return end(r.skip(it, ReasonLocked))
+	}
+	// The date added is read again, through the parent's handle: a file that was
+	// moved out and made again since the scan has a new one, and is not the file
+	// the person saw.
+	added, haveAdded, aerr := addedFiles(dir, name)
+	switch {
+	case aerr != nil && errors.Is(aerr, unix.ENOENT):
+		return end(r.skip(it, ReasonGone))
+	case aerr != nil:
+		return end(r.skip(it, ReasonChanged))
+	case haveAdded != !it.Added.IsZero() || haveAdded && !added.Equal(it.Added):
+		return end(r.skip(it, ReasonChanged))
+	}
 	mtime := time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))
 	if it.Package {
 		use, err := dir.Measure(ctx, name, paths.ProtectedName)
@@ -97,16 +141,55 @@ func (r *run) filesRecheck(ctx context.Context, dir *fsx.Dir, name string, it sc
 	if r.e.d.OpenBy == nil {
 		return end(r.skip(it, ReasonOpenUnknown))
 	}
-	got := r.e.d.OpenBy(ctx, []scanner.OpenTarget{plan.FilesOpenTarget(it, plan.Homes{Plain: r.plain, Resolved: r.home})})
+	o := r.openState(ctx, it)
 	switch {
-	case len(got) != 1:
-		return end(r.skip(it, ReasonOpenUnknown))
-	case got[0].By != "":
+	case o.By != "":
 		res := r.skip(it, ReasonFileOpen)
-		res.Detail = got[0].By + " has it open"
+		res.Detail = o.By + " has it open"
 		return end(res)
-	case got[0].Unknown:
-		return end(r.skip(it, ReasonOpenUnknown))
+	case o.Unknown:
+		res := r.skip(it, ReasonOpenUnknown)
+		res.Detail = o.Why
+		return end(res)
 	}
 	return nil
+}
+
+// openState answers whether a process of the person has the item open. One look
+// at the open files serves all the Files items of the run: the first call asks
+// for every Files item of the plan that has not been rechecked yet, in one
+// pass, and the answers are used until they are older than openRefresh. After
+// that the next call takes a new pass, again for all the items still to go.
+func (r *run) openState(ctx context.Context, it scanner.Item) scanner.OpenState {
+	f := r.filesOpen
+	if f == nil {
+		f = &filesOpen{states: map[string]scanner.OpenState{}, done: map[string]bool{}}
+		r.filesOpen = f
+	}
+	f.done[it.ID] = true
+	if st, ok := f.states[it.ID]; ok && openClock().Sub(f.at) < openRefresh {
+		return st
+	}
+	h := plan.Homes{Plain: r.plain, Resolved: r.home}
+	ids := []string{it.ID}
+	targets := []scanner.OpenTarget{plan.FilesOpenTarget(it, h)}
+	if r.pl != nil {
+		for _, a := range r.pl.Accepted {
+			if a.Item.ID != it.ID && scanner.IsFiles(a.Item) && !f.done[a.Item.ID] {
+				ids = append(ids, a.Item.ID)
+				targets = append(targets, plan.FilesOpenTarget(a.Item, h))
+			}
+		}
+	}
+	got := r.e.d.OpenBy(ctx, targets)
+	f.at = openClock()
+	f.states = make(map[string]scanner.OpenState, len(ids))
+	for i, id := range ids {
+		if i < len(got) {
+			f.states[id] = got[i]
+		} else {
+			f.states[id] = scanner.OpenState{Unknown: true}
+		}
+	}
+	return f.states[it.ID]
 }

@@ -587,3 +587,46 @@ func TestApplyProcessPoliciesIgnoresTheOrigBit(t *testing.T) {
 		t.Fatalf("a set ORIG bit failed the read-back: %v", err)
 	}
 }
+
+// AddedTime reads through the folder's handle what the bulk listing returns, and
+// does not follow a link.
+func TestAddedTimeMatchesTheListingAndDoesNotFollowLinks(t *testing.T) {
+	dir := realDir(t)
+	write(t, filepath.Join(dir, "a.bin"), 100)
+	write(t, filepath.Join(dir, "sub", "x"), 1)
+	if err := os.Symlink("a.bin", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	m := detailMap(t, dir)
+	d := openRoot(t, dir)
+	for _, name := range []string{"a.bin", "sub", "link"} {
+		got, have, err := d.AddedTime(name)
+		if err != nil || !have {
+			t.Fatalf("%s: %v %v", name, have, err)
+		}
+		if !got.Equal(m[name].Added) {
+			t.Errorf("%s: added %v, the listing says %v", name, got, m[name].Added)
+		}
+	}
+	// Replace the file with a new one of the same name: a new date added.
+	old, _, _ := d.AddedTime("a.bin")
+	time.Sleep(20 * time.Millisecond)
+	if err := os.Remove(filepath.Join(dir, "a.bin")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "a.bin"), 100)
+	if now, _, _ := d.AddedTime("a.bin"); !now.After(old) {
+		t.Errorf("a file made again was added at %v, not after %v", now, old)
+	}
+	if _, _, err := d.AddedTime("missing"); !os.IsNotExist(err) && !errorsIsENOENT(err) {
+		t.Errorf("a missing name gave %v", err)
+	}
+	if _, _, err := d.AddedTime("a/b"); err == nil {
+		t.Error("a name with a slash must be refused")
+	}
+}
+
+func errorsIsENOENT(err error) bool {
+	pe, ok := err.(*os.PathError)
+	return ok && pe.Err == unix.ENOENT
+}

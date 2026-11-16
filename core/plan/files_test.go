@@ -33,7 +33,7 @@ func newFilesEnv(t *testing.T) *filesEnv {
 		f.asked = append(f.asked, ts)
 		return f.open(ts)
 	}
-	f.p.d.PackageName = func(name string) bool { return strings.HasSuffix(name, ".app") || strings.HasSuffix(name, ".pvm") }
+	f.p.d.PackageName = func(name, _ string) bool { return strings.HasSuffix(name, ".app") || strings.HasSuffix(name, ".pvm") }
 	f.p.session = func(string) (source, bool) {
 		return fakeSession{items: f.items, state: scanner.Finished, ended: t0}, true
 	}
@@ -325,7 +325,8 @@ func TestFilesPlanHoldsAtMost500Items(t *testing.T) {
 	}
 }
 
-// 25 accepted items, or 10 GiB on disk, need the person's count.
+// 25 accepted items, or 10 GB (decimal, as Preen prints sizes) on disk, need the
+// person's count.
 func TestFilesPlanNeedsTheCountAtTheEdges(t *testing.T) {
 	make := func(n int, size int64) *Plan {
 		f := newFilesEnv(t)
@@ -349,9 +350,10 @@ func TestFilesPlanNeedsTheCountAtTheEdges(t *testing.T) {
 	}{
 		{"24 small items", 24, 1 << 20, false},
 		{"25 small items", 25, 1 << 20, true},
-		{"one item just under 10 GiB", 1, 10<<30 - 1, false},
-		{"one item of 10 GiB", 1, 10 << 30, true},
-		{"two items adding up to 10 GiB", 2, 5 << 30, true},
+		{"one item just under 10 GB", 1, 10_000_000_000 - 1, false},
+		{"one item of 10 GB", 1, 10_000_000_000, true},
+		{"two items adding up to 10 GB", 2, 5_000_000_000, true},
+		{"one item of 10 GiB is over 10 GB", 1, 10 << 30, true},
 	} {
 		pl := make(c.n, c.size)
 		if pl.Files == nil || pl.Files.CountRequired != c.need {
@@ -452,5 +454,105 @@ func TestFilesPlanRefusesAPartialPackage(t *testing.T) {
 	f.file("a", "Stuff/Thing.app", func(it *scanner.Item) { it.Package, it.Partial = true, true })
 	if pl := f.one(t, "a"); len(pl.Rejected) != 1 || pl.Rejected[0].Reason != ReasonPartial {
 		t.Errorf("%+v", pl)
+	}
+}
+
+// Review finding 2: a folder with the package bit or one the system calls a
+// package is refused as a parent, through the one function that says so, which
+// is asked with the full path.
+func TestFilesPlanRefusesAFileInsideAPackageTheNameDoesNotShow(t *testing.T) {
+	f := newFilesEnv(t)
+	var asked []string
+	f.p.d.PackageName = func(name, full string) bool {
+		asked = append(asked, full)
+		return name == "Novel"
+	}
+	f.file("a", "Writing/Novel/part1.bin")
+	pl := f.one(t, "a")
+	if len(pl.Accepted) != 0 || len(pl.Rejected) != 1 || pl.Rejected[0].Reason != ReasonProtected {
+		t.Fatalf("%+v", pl)
+	}
+	want := f.home + "/Writing/Novel"
+	found := false
+	for _, a := range asked {
+		found = found || a == want
+	}
+	if !found {
+		t.Errorf("asked about %v, want the full path %s among them", asked, want)
+	}
+	f.file("b", "Writing/Plain/part1.bin")
+	if pl := f.one(t, "b"); len(pl.Accepted) != 1 {
+		t.Errorf("a plain folder: %+v", pl)
+	}
+}
+
+// Review note 9: the open-file target holds the data volume's form of the path.
+func TestFilesPlanAsksWithTheDataVolumeForm(t *testing.T) {
+	f := newFilesEnv(t)
+	f.file("pkg", "Stuff/Thing.app", func(it *scanner.Item) { it.Package = true })
+	f.one(t, "pkg")
+	if len(f.asked) != 1 {
+		t.Fatalf("%+v", f.asked)
+	}
+	var data bool
+	for _, p := range f.asked[0][0].Paths {
+		data = data || strings.HasPrefix(p, scanner.DataVolume+"/")
+	}
+	if !data {
+		t.Errorf("paths %v", f.asked[0][0].Paths)
+	}
+}
+
+// Review note 9: a locked file, or one owned by another user, is refused with the
+// reason, and listed as a refusal rather than failing at the move.
+func TestFilesPlanRefusesLockedAndForeignFiles(t *testing.T) {
+	f := newFilesEnv(t)
+	for locked, detail := range map[string]string{scanner.LockedFlag: "locked flag", scanner.LockedOwner: "another user"} {
+		l := locked
+		f.file("a", "a.bin", func(it *scanner.Item) { it.Locked = l })
+		pl := f.one(t, "a")
+		if len(pl.Accepted) != 0 || len(pl.Rejected) != 1 || pl.Rejected[0].Reason != ReasonLocked || !strings.Contains(pl.Rejected[0].Detail, detail) {
+			t.Errorf("%s: %+v", locked, pl)
+		}
+	}
+}
+
+// Review finding 1: the reason that the look could not be completed names the
+// programs that refused.
+func TestFilesPlanOpenUnknownDetailCarriesWhy(t *testing.T) {
+	f := newFilesEnv(t)
+	f.file("a", "a.bin")
+	f.open = func(ts []scanner.OpenTarget) []scanner.OpenState {
+		out := make([]scanner.OpenState, len(ts))
+		out[0] = scanner.OpenState{Unknown: true, Why: "denied (refused by: Preview)"}
+		return out
+	}
+	pl := f.one(t, "a")
+	if len(pl.Rejected) != 1 || !strings.Contains(pl.Rejected[0].Detail, "refused by: Preview") {
+		t.Errorf("%+v", pl.Rejected)
+	}
+}
+
+// Review finding 4: the plan says once that other users' and the system's
+// programs cannot be seen, and when the space comes back.
+func TestFilesPlanCarriesTheOpenNoteAndTheSpaceNote(t *testing.T) {
+	f := newFilesEnv(t)
+	f.file("a", "a.bin")
+	pl := f.one(t, "a")
+	if pl.Files == nil || pl.Files.OpenNote != OpenNote || !strings.Contains(OpenNote, "other users") || !strings.Contains(OpenNote, "system") {
+		t.Errorf("%+v", pl.Files)
+	}
+	if !strings.Contains(pl.Files.SpaceNote, "snapshots") || !strings.Contains(pl.Files.SpaceNote, "Trash is emptied") {
+		t.Errorf("space note %q", pl.Files.SpaceNote)
+	}
+}
+
+// Review note 9: an item held by another module inside a package says so.
+func TestFilesPlanRefusesAPackageThatHoldsAnotherModulesItem(t *testing.T) {
+	f := newFilesEnv(t)
+	f.file("a", "Stuff/Pack.bundle", func(it *scanner.Item) { it.Package, it.Elsewhere, it.ElsewhereInside = true, "cleanup", true })
+	pl := f.one(t, "a")
+	if len(pl.Rejected) != 1 || pl.Rejected[0].Reason != ReasonOfferedElsewhere || !strings.Contains(pl.Rejected[0].Detail, "holds an item that cleanup offers") {
+		t.Errorf("%+v", pl.Rejected)
 	}
 }

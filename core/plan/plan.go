@@ -177,7 +177,7 @@ type Request struct {
 	QuitApps     []string
 	SettingsApps []string
 	// ConfirmedCount is the number of Files items the person typed or was shown
-	// as removed. A plan that needs it (25 or more Files items, or 10 GiB or more
+	// as removed. A plan that needs it (25 or more Files items, or 10 GB or more
 	// on disk) cannot be run for real without the number of its accepted items.
 	ConfirmedCount *int
 }
@@ -230,11 +230,12 @@ type Deps struct {
 	// OpenBy says which of the person's processes have a Files item open (see
 	// scanner.OpenLookup). It is asked once for a plan. Without it no Files item
 	// is accepted: nobody can say that nothing has it open. PackageName says
-	// whether a folder name is a package, an app library or a virtual machine; a
-	// Files item inside one is refused. Nil skips that test, which only repeats
-	// what the scan does.
+	// whether the folder called name, at the full path full, is a package, an app
+	// library or a virtual machine (package pkgdir: by its name, its package bit
+	// or the system); a Files item inside one is refused. Nil skips that test,
+	// which only repeats what the scan does.
 	OpenBy      scanner.OpenLookup
-	PackageName func(name string) bool
+	PackageName func(name, full string) bool
 
 	// The seams of quit_apps and settings_apps. All are optional and fail
 	// closed: without QuitSet an app in quit_apps is refused, without Jobs no

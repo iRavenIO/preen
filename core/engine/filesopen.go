@@ -19,7 +19,7 @@ func procsOpen(_ context.Context, targets []scanner.OpenTarget) []scanner.OpenSt
 	out := make([]scanner.OpenState, len(targets))
 	for i := range out {
 		if i < len(got) {
-			out[i] = scanner.OpenState{By: got[i].By, Unknown: got[i].Unknown}
+			out[i] = scanner.OpenState{By: got[i].By, Unknown: got[i].Unknown, Why: got[i].Why}
 		} else {
 			out[i].Unknown = true
 		}

@@ -101,6 +101,9 @@ type OpenTarget struct {
 type OpenState struct {
 	By      string
 	Unknown bool
+	// Why says, when Unknown is set, what could not be read and which programs
+	// refused to say what they have open.
+	Why string
 }
 
 // OpenFile is one open file of one process of the person.
@@ -119,17 +122,21 @@ type OpenFile struct {
 // them, could not be read for a reason other than the process having ended.
 //
 // The system refuses to describe some descriptors of its own programs (the
-// agents under /System and /usr, such as the one that makes thumbnails). Those
-// are counted in SystemRefused and do not make the list incomplete: such a
-// program holds a file for a moment and never edits one of the person's
-// documents, and a list that was always incomplete would refuse every item.
-// A descriptor of any other program that the system refuses does make the list
-// incomplete.
+// agents under /System/Library, /usr/libexec and the like, such as the one that
+// makes thumbnails). Those are counted in SystemRefused, their names are kept in
+// SystemRefusedBy, and they do not make the list incomplete: such a program
+// holds a file for a moment and never edits one of the person's documents, and
+// a list that was always incomplete would refuse every item. A program inside
+// an .app bundle never counts as one of those (Preview, TextEdit and Safari
+// hold the person's documents), and neither does any other program. A
+// descriptor of any of them that the system refuses makes the list incomplete,
+// and Why names the programs that refused.
 type OpenList struct {
-	Files         []OpenFile
-	Incomplete    bool
-	Why           string
-	SystemRefused int
+	Files           []OpenFile
+	Incomplete      bool
+	Why             string
+	SystemRefused   int
+	SystemRefusedBy []string
 }
 
 // openList takes one pass over the open files of the person's processes. It is a
@@ -162,6 +169,9 @@ func (l OpenList) Match(targets []OpenTarget) []OpenState {
 			continue
 		}
 		out[i] = OpenState{Unknown: l.Incomplete}
+		if l.Incomplete {
+			out[i].Why = l.Why
+		}
 	}
 	return out
 }
@@ -283,11 +293,32 @@ var exePath = func(pid int) string {
 	return string(buf[:n])
 }
 
-// systemProgram says whether a program is one of the system's own: it lies
-// under /System, /usr, /bin, /sbin or /Library/Apple. A program whose path is
-// not known is not.
+// systemProgramDirs are the places of the system's own programs that have no
+// window: the agents and tools of macOS.
+var systemProgramDirs = []string{"/System/Library/", "/usr/libexec/", "/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/", "/Library/Apple/"}
+
+// insideApp says whether a program lies inside an .app bundle.
+func insideApp(exe string) bool {
+	parts := strings.Split(filepath.Clean(exe), "/")
+	for _, c := range parts[:len(parts)-1] {
+		if len(c) > len(".app") && strings.EqualFold(c[len(c)-len(".app"):], ".app") {
+			return true
+		}
+	}
+	return false
+}
+
+// systemProgram says whether a program is one of the system's own agents or
+// tools: it lies under /System/Library, /usr/libexec, /usr/sbin, /usr/bin,
+// /sbin, /bin or /Library/Apple, and not inside an .app bundle. A program inside
+// an .app is never one, wherever the bundle lies, because the apps that hold
+// the person's documents (Preview, TextEdit, QuickTime Player, Safari) are
+// under /System too. A program whose path is not known is not.
 func systemProgram(exe string) bool {
-	for _, p := range []string{"/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"} {
+	if exe == "" || insideApp(exe) {
+		return false
+	}
+	for _, p := range systemProgramDirs {
 		if strings.HasPrefix(exe, p) {
 			return true
 		}
@@ -297,14 +328,18 @@ func systemProgram(exe string) bool {
 
 // collect takes the open files of the given processes. A process whose open
 // files cannot be read makes the list incomplete, except that descriptors the
-// system refuses to describe in one of its own programs are only counted.
+// system refuses to describe in one of its own programs are only counted. Why
+// names the programs that made the list incomplete.
 func collect(pids []int, ofPID func(int) ([]OpenFile, error), exe func(int) string) OpenList {
 	var l OpenList
-	incomplete := func(err error) {
-		if !l.Incomplete {
-			l.Why = err.Error()
+	var bad, sys []string
+	addName := func(list *[]string, n string) {
+		for _, x := range *list {
+			if x == n {
+				return
+			}
 		}
-		l.Incomplete = true
+		*list = append(*list, n)
 	}
 	for _, pid := range pids {
 		files, err := ofPID(pid)
@@ -312,20 +347,33 @@ func collect(pids []int, ofPID func(int) ([]OpenFile, error), exe func(int) stri
 		if err != nil || len(files) > 0 {
 			path = exe(pid)
 		}
+		name := displayName(path)
 		var refused *fdRefusals
 		switch {
 		case err == nil:
 		case errors.As(err, &refused) && systemProgram(path):
 			l.SystemRefused += refused.n
+			addName(&sys, name)
 		default:
-			incomplete(err)
+			if !l.Incomplete {
+				l.Why = err.Error()
+			}
+			l.Incomplete = true
+			if name == "" {
+				name = fmt.Sprintf("process %d", pid)
+			}
+			addName(&bad, name)
 		}
-		name := displayName(path)
 		for _, f := range files {
-			f.Name = name
+			f.Name = displayName(path)
 			l.Files = append(l.Files, f)
 		}
 	}
+	if len(bad) > 0 {
+		l.Why += " (refused by: " + strings.Join(bad, ", ") + ")"
+	}
+	sort.Strings(sys)
+	l.SystemRefusedBy = sys
 	return l
 }
 

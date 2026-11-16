@@ -1,12 +1,12 @@
-Large and old files [large-old]: 4 items, 40.0 MB (selected: 0 items, 0 B)
+Large and old files [large-old]: 3 items, 30.0 MB (selected: 0 items, 0 B)
   rules: files.large-old
   [ ]    10.0 MB  last used DATE  review  $HOME/Movies/clip.mov  video; last used by modified date
   [ ]    10.0 MB  last used DATE  review  $HOME/Movies/film.mov  video; last used by modified date
-  [ ]    10.0 MB  last used DATE  never-auto  $HOME/Parallels/Win.pvm  vm; package, one item; last used by modified date
+  [-]    10.0 MB  last used DATE  never-auto  $HOME/Parallels/Win.pvm  vm; package, one item; last used by modified date; offered in virtual-machines
   [ ]    10.0 MB  last used DATE  review  $HOME/Stuff/Thing.app  app; package, one item; last used by modified date
 
 Notes
-  $HOME: 1 build folder offered by Developer, not here, 10.0 MB on disk; see Developer  (files.large-old)
+  $HOME: 1 build folder offered by Developer, not here; size not measured; see Developer  (files.large-old)
   $HOME: 1 hidden entry skipped  (files.large-old)
 
 Free space: 100.0 GB, 120.0 GB including purgeable

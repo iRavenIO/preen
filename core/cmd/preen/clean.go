@@ -370,13 +370,14 @@ func newCleanCmd(a *app) *cobra.Command {
 						out.Notes = append(out.Notes, fmt.Sprintf("A real run of this plan needs the number of items typed (%d), or --confirm-count %d.", p.Files.CountNeeded, p.Files.CountNeeded))
 					} else {
 						n := p.Files.CountNeeded
+						terminal := a.isTerminal(a.stdin)
 						switch {
-						case cmd.Flags().Changed("confirm-count"):
-							if confirmCount != n {
-								fmt.Fprintf(a.stderr, "preen: --confirm-count %d is not the number of items the plan removes (%d); nothing was run\n", confirmCount, n)
-								return &exitCode{exitUsage, nil}
-							}
-						case a.isTerminal(a.stdin):
+						case terminal && cmd.Flags().Changed("confirm-count"):
+							// At a terminal the count is typed: a flag must not stand in for the
+							// person reading the list.
+							fmt.Fprintln(a.stderr, "preen: at a terminal the number of items is typed, so --confirm-count is refused there; leave it out; nothing was run")
+							return &exitCode{exitUsage, nil}
+						case terminal:
 							if !a.askFilesCount(p, n) {
 								if asJSON {
 									fmt.Fprintln(a.stderr, "Nothing was moved.")
@@ -385,16 +386,24 @@ func newCleanCmd(a *app) *cobra.Command {
 								}
 								return &exitCode{exitDeclined, nil}
 							}
+						case cmd.Flags().Changed("confirm-count"):
+							if confirmCount != n {
+								fmt.Fprintf(a.stderr, "preen: --confirm-count %d is not the number of items the plan removes (%d); nothing was run\n", confirmCount, n)
+								return &exitCode{exitUsage, nil}
+							}
 						default:
 							fmt.Fprintf(a.stderr, "preen: this plan removes %d items; type that number at a terminal, or give --confirm-count %d with --apply; nothing was run\n", n, n)
 							return &exitCode{exitUsage, nil}
 						}
+						first := p
 						req.ConfirmedCount = &n
 						if p, err = e.Plan(req); err != nil {
 							return fmt.Errorf("plan: %w", err)
 						}
-						if p.Files == nil || !p.Files.CountRequired || p.Files.CountNeeded != n {
-							fmt.Fprintf(a.stderr, "preen: the plan changed while it was confirmed (it now removes a different number of items); nothing was run\n")
+						// The second plan must accept exactly what the first accepted, and
+						// what the person was shown: a count that is equal is not enough.
+						if added, dropped := acceptedDiff(first, p); len(added)+len(dropped) > 0 || p.Files == nil || !p.Files.CountRequired || p.Files.CountNeeded != n {
+							fmt.Fprintf(a.stderr, "preen: the plan changed while it was confirmed; nothing was run%s\n", diffWords(added, dropped))
 							return &exitCode{exitUsage, nil}
 						}
 					}
@@ -544,7 +553,7 @@ func newCleanCmd(a *app) *cobra.Command {
 	f.StringArrayVar(&exGroups, "except-group", nil, "leave out every item of this group (repeatable)")
 	f.StringArrayVar(&exRules, "except-rule", nil, "leave out every item of this rule (repeatable)")
 	f.StringArrayVar(&exItems, "except-item", nil, "leave out this item, by id or exact path (repeatable)")
-	f.IntVar(&confirmCount, "confirm-count", 0, "files: with --apply, the number of items a large plan removes (25 or more, or 10 GiB or more), when there is no terminal to type it at")
+	f.IntVar(&confirmCount, "confirm-count", 0, "files: with --apply, the number of items a large plan removes (25 or more, or 10 GB or more), when there is no terminal to type it at")
 	ff.add(cmd)
 	return cmd
 }

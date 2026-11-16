@@ -157,6 +157,22 @@ type ovSession struct {
 	at       time.Time
 }
 
+// OverviewModules lists the modules the Overview has a step for: every ready
+// module in catalogue order except Files. Files is never a step of the Overview,
+// also when it is ready: it walks the person's whole home and offers their own
+// documents, one by one, with checks of their own, and the Overview's plan has no
+// scope for it (design part 7 section 17).
+func (e *Engine) OverviewModules() []string {
+	var mods []string
+	for _, m := range e.cat.Modules() {
+		if m.ID == scanner.FilesModule {
+			continue
+		}
+		mods = append(mods, m.ID)
+	}
+	return mods
+}
+
 // pruneOverview drops the Overview sessions and plans older than twice the
 // scan TTL. A plan that old is long expired, and so is its session.
 func (e *Engine) pruneOverview() {
@@ -184,10 +200,7 @@ func (e *Engine) pruneOverview() {
 // Overview; the result then has Cancelled set and the error is ctx.Err().
 func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks OverviewHooks) (*OverviewResult, error) {
 	e.pruneOverview()
-	var mods []string
-	for _, m := range e.cat.Modules() {
-		mods = append(mods, m.ID)
-	}
+	mods := e.OverviewModules()
 	ids := append(append([]string{}, mods...), overview.StepMemory, overview.StepStartup)
 	known := map[string]bool{}
 	for _, id := range ids {

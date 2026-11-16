@@ -20,10 +20,11 @@ const (
 	// MaxFilesItems is the most Files items one plan holds.
 	MaxFilesItems = 500
 	// CountAboveItems and CountAboveBytes are the size from which a plan needs
-	// the person's typed count: 25 or more accepted items, or 10 GiB or more on
-	// disk.
+	// the person's typed count: 25 or more accepted items, or 10 GB or more on
+	// disk. Sizes are decimal, as every size Preen prints is: 10 GB is
+	// 10,000,000,000 bytes.
 	CountAboveItems = 25
-	CountAboveBytes = 10 << 30
+	CountAboveBytes = 10_000_000_000
 )
 
 // Reasons of Files items.
@@ -36,8 +37,12 @@ const (
 	// ReasonRecentlyChanged: the item, or something inside it, changed within the
 	// window of the scan (1 to 90 days; 7 by default).
 	ReasonRecentlyChanged Reason = "recently-changed"
-	// ReasonOfferedElsewhere: another module offers this path in the same scan.
+	// ReasonOfferedElsewhere: another module offers this path, in the same scan or
+	// by the catalogue's claim, or an item of another module lies inside this package.
 	ReasonOfferedElsewhere Reason = "offered-elsewhere"
+	// ReasonLocked: the item has the locked flag (uchg, schg) or belongs to another
+	// user; moving it to the Trash would fail or need rights Preen does not use.
+	ReasonLocked Reason = "locked"
 	// ReasonDuplicatePath: two items of the request are one path. One path is one
 	// item, and the second is left out.
 	ReasonDuplicatePath Reason = "duplicate-path"
@@ -61,7 +66,22 @@ type FilesPlan struct {
 	FreesAtLeast  bool
 	CountRequired bool
 	CountNeeded   int // the number the count must equal; 0 when none is required
+	// OpenNote is the sentence the confirmation says once: the look at open files
+	// sees the person's own programs only.
+	OpenNote string
+	// SpaceNote is the sentence that says when the space comes back.
+	SpaceNote string
 }
+
+// SpaceNote is the sentence of the confirmation about the space (design part 7
+// section 9): the files go to the Trash, and the space comes back when it is
+// emptied and, where Time Machine keeps local snapshots, when those end.
+const SpaceNote = "These go to the Trash. The space comes back when the Trash is emptied and, where local snapshots exist, when those end."
+
+// OpenNote is the sentence that the confirmation of a Files plan carries (design
+// part 7 section 10, rule 1). The look at the open files cannot see the
+// programs of other users or of the system.
+const OpenNote = "Programs of other users and of the system cannot be seen, so a file one of them has open may be in use."
 
 // IsFilesItem reports whether the item belongs to the Files module.
 func IsFilesItem(it scanner.Item) bool { return scanner.IsFiles(it) }
@@ -104,13 +124,14 @@ func (p *Planner) filesLookup(items []scanner.Item, h Homes) *filesState {
 }
 
 // FilesOpenTarget is the question "who has this item open" for a Files item,
-// with its path in the two forms of the home.
+// with its path in every form a process may report it in (see
+// scanner.OpenTargetOf).
 func FilesOpenTarget(it scanner.Item, h Homes) scanner.OpenTarget {
-	t := scanner.OpenTarget{Paths: []string{it.Path}, Dev: it.Identity.Dev, Ino: it.Identity.Ino, Tree: it.Package}
+	resolved := ""
 	if h.Plain != "" && h.Resolved != "" && h.Plain != h.Resolved && strings.HasPrefix(it.Path, h.Plain+"/") {
-		t.Paths = append(t.Paths, h.Resolved+it.Path[len(h.Plain):])
+		resolved = h.Resolved + it.Path[len(h.Plain):]
 	}
-	return t
+	return scanner.OpenTargetOf(it, resolved)
 }
 
 // filesPolicy says why an item of the Files module may not be removed the way
@@ -132,12 +153,15 @@ func filesPolicy(it scanner.Item, act Action) string {
 // filesPathOK says whether a path may be a Files item: below the home, not in
 // Library or Applications at its top, with no hidden part, and not inside a
 // package, an app library or a virtual machine (the package itself may be the
-// item). isPackage may be nil, which skips the last test.
-func filesPathOK(path string, h Homes, isPackage func(name string) bool) string {
+// item). isPackage is asked with the name and the full path of each folder on
+// the way; it may be nil, which skips the last test.
+func filesPathOK(path string, h Homes, isPackage func(name, full string) bool) string {
 	var rel []string
+	var base string
 	for _, home := range []string{h.Plain, h.Resolved} {
 		if home != "" && len(path) > len(home)+1 && path[:len(home)+1] == home+"/" {
 			rel = strings.Split(path[len(home)+1:], "/")
+			base = home
 			break
 		}
 	}
@@ -152,7 +176,7 @@ func filesPathOK(path string, h Homes, isPackage func(name string) bool) string 
 			return "Files never offers a hidden folder or file"
 		case i == 0 && (strings.EqualFold(c, "Library") || strings.EqualFold(c, "Applications")):
 			return "Library and Applications are other modules' ground"
-		case i < len(rel)-1 && (strings.EqualFold(c, "node_modules") || isPackage != nil && isPackage(c)):
+		case i < len(rel)-1 && (strings.EqualFold(c, "node_modules") || isPackage != nil && isPackage(c, base+"/"+strings.Join(rel[:i+1], "/"))):
 			return "Files never offers a file inside a package or a build folder"
 		}
 	}
@@ -168,7 +192,10 @@ func (p *Planner) filesChecks(it scanner.Item, st *makeState, fs *filesState) (R
 	}
 	fs.paths[key] = true
 	if it.Elsewhere != "" {
-		return ReasonOfferedElsewhere, "offered in " + it.Elsewhere + " in the same scan"
+		if it.ElsewhereInside {
+			return ReasonOfferedElsewhere, "holds an item that " + it.Elsewhere + " offers"
+		}
+		return ReasonOfferedElsewhere, "offered in " + it.Elsewhere
 	}
 	h, err := st.homeForms()
 	if err != nil {
@@ -176,6 +203,12 @@ func (p *Planner) filesChecks(it scanner.Item, st *makeState, fs *filesState) (R
 	}
 	if why := filesPathOK(it.Path, h, p.d.PackageName); why != "" {
 		return ReasonProtected, why
+	}
+	if it.Locked != "" {
+		if it.Locked == scanner.LockedOwner {
+			return ReasonLocked, "another user owns it"
+		}
+		return ReasonLocked, "it has the locked flag"
 	}
 	// Recently changed: the newest change the scan saw, against today's clock.
 	if scanner.RecentWithin(it.Newest, p.d.Now(), it.RecentDays) {
@@ -186,7 +219,11 @@ func (p *Planner) filesChecks(it scanner.Item, st *makeState, fs *filesState) (R
 	case o.By != "":
 		return ReasonFileOpen, o.By + " has it open"
 	case o.Unknown:
-		return ReasonOpenUnknown, "the open files of your apps could not be read in full, so Preen cannot tell that nothing has it open"
+		d := "the open files of your apps could not be read in full, so Preen cannot tell that nothing has it open"
+		if o.Why != "" {
+			d += ": " + o.Why
+		}
+		return ReasonOpenUnknown, d
 	}
 	return "", ""
 }
@@ -212,7 +249,7 @@ func (pl *Plan) filesPlan(req Request) {
 		return
 	}
 	t := scanner.FilesTotals(items)
-	fp := &FilesPlan{Items: t.Items, Files: t.Files, OnDisk: t.OnDisk, Frees: t.Frees, FreesAtLeast: t.AtLeast}
+	fp := &FilesPlan{Items: t.Items, Files: t.Files, OnDisk: t.OnDisk, Frees: t.Frees, FreesAtLeast: t.AtLeast, OpenNote: OpenNote, SpaceNote: SpaceNote}
 	if t.Items >= CountAboveItems || t.OnDisk >= CountAboveBytes {
 		fp.CountRequired, fp.CountNeeded = true, t.Items
 	}

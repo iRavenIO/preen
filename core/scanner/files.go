@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/pkgdir"
 )
 
 // ErrFilesOption is wrapped by the error of an option of the Files scan that is
@@ -31,7 +33,16 @@ var (
 	maxFilesDepth   = 64
 	// maxPackageEntries bounds the look inside one package.
 	maxPackageEntries = 200000
+	// maxFilesPerFolder bounds the files looked at in one folder, and
+	// maxFilesCandidates the large files kept for the list: past it the largest
+	// stay. Both say so in a note when they are reached.
+	maxFilesPerFolder  = 200000
+	maxFilesCandidates = 50000
 )
+
+// currentUID is the user the scan runs for. A variable so that a test can make
+// a file belong to someone else.
+var currentUID = func() uint32 { return uint32(os.Geteuid()) }
 
 // listFilesDir lists a folder with the bulk attributes. It is a variable so that
 // a test can stand in for what a file system with cloud files, sync roots and
@@ -78,9 +89,11 @@ type filesWalk struct {
 	cloudFiles int
 	cloudBytes int64
 	buildN     int
-	buildBytes int64
 
-	cands []Item
+	cands        []Item
+	candsDrop    int            // large files left out of the list because it was full
+	folderCapped map[string]int // folder -> files not looked at, past the per-folder limit
+	claims       map[string]string
 }
 
 // scanFiles offers the large files of the picked folder (design part 7
@@ -109,7 +122,7 @@ func (r *run) scanFiles() error {
 	if !ok {
 		return nil
 	}
-	w := &filesWalk{r: r, opts: opts, unreadable: map[string]int{}, home: len(rel) == 0}
+	w := &filesWalk{r: r, opts: opts, unreadable: map[string]int{}, folderCapped: map[string]int{}, home: len(rel) == 0}
 	for _, e := range r.cat.Entries() {
 		if e.Found != nil {
 			w.found = append(w.found, e)
@@ -158,8 +171,8 @@ func (r *run) filesFolder(folder string) ([]string, bool) {
 	if !catalogue.FoundRootOK(rel) {
 		return refuse("not a folder Files looks into")
 	}
-	for _, c := range rel {
-		if strings.HasPrefix(c, ".") || r.cat.IsPackageName(c) || r.cat.IsAppLibraryName(c) || r.cat.IsVMName(c) {
+	for i, c := range rel {
+		if strings.HasPrefix(c, ".") || pkgdir.Is(r.cat, c, r.resolvedPathOf(r.relPath(rel[:i+1]))) {
 			return refuse("inside a hidden folder, a package, an app library or a virtual machine")
 		}
 	}
@@ -168,13 +181,23 @@ func (r *run) filesFolder(folder string) ([]string, bool) {
 
 // syncedAbove says whether the picked folder lies inside a sync root: one of
 // its parents is the root of a File Provider folder (iCloud Desktop and
-// Documents, say). It lists each parent once, down the chain.
+// Documents, say). It lists each parent once, down the chain. When it cannot
+// be read (a parent cannot be opened or listed, or the system did not return
+// the flags that say it) the answer is SyncedUnknown, and the folder is treated
+// as synced: removing a file there may reach every device, so a wrong "no" is
+// worse than a wrong "yes".
 func (r *run) syncedAbove(rel []string) (string, error) {
+	synced := ""
+	unknown := func() string {
+		if synced != "" {
+			return synced
+		}
+		return SyncedUnknown
+	}
 	cur, err := fsx.OpenRoot(r.resolvedHome)
 	if err != nil {
-		return "", nil
+		return unknown(), nil
 	}
-	synced := ""
 	for i, c := range rel {
 		if err := r.ctx.Err(); err != nil {
 			cur.Close()
@@ -183,7 +206,7 @@ func (r *run) syncedAbove(rel []string) (string, error) {
 		list, lerr := listFilesDir(cur)
 		if lerr != nil {
 			cur.Close()
-			return synced, nil
+			return unknown(), nil
 		}
 		var found *fsx.Detail
 		for j := range list {
@@ -192,7 +215,11 @@ func (r *run) syncedAbove(rel []string) (string, error) {
 				break
 			}
 		}
-		if found != nil && found.SyncRoot() && synced == "" {
+		if found == nil || !found.HaveExt {
+			cur.Close()
+			return unknown(), nil
+		}
+		if found.SyncRoot() && synced == "" {
 			synced = syncKind(rel[:i+1])
 		}
 		if i == len(rel)-1 {
@@ -201,7 +228,7 @@ func (r *run) syncedAbove(rel []string) (string, error) {
 		next, oerr := cur.OpenDir(c)
 		cur.Close()
 		if oerr != nil {
-			return synced, nil
+			return unknown(), nil
 		}
 		cur = next
 	}
@@ -235,6 +262,14 @@ func (w *filesWalk) walk(dir *fsx.Dir, rel []string, depth int, synced string) e
 	for i, d := range list {
 		names[i] = d.Name
 	}
+	// The folder's own path is needed to ask whether a subfolder is a package (its
+	// bit, the system). When it cannot be read, no subfolder is entered: a package
+	// must never be walked into because a question could not be asked.
+	dpath, perr := dir.Path()
+	if perr != nil {
+		dpath = ""
+	}
+	files := 0
 	for _, d := range list {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -250,11 +285,15 @@ func (w *filesWalk) walk(dir *fsx.Dir, rel []string, depth int, synced string) e
 		crel := append(append([]string(nil), rel...), d.Name)
 		switch d.Type {
 		case unix.S_IFREG:
+			if files++; files > maxFilesPerFolder {
+				w.folderCapped[r.relPath(rel)]++
+				continue
+			}
 			if err := w.file(dir, d, crel, synced); err != nil {
 				return err
 			}
 		case unix.S_IFDIR:
-			if err := w.folder(dir, d, names, crel, depth, synced); err != nil {
+			if err := w.folder(dir, d, dpath, names, crel, depth, synced); err != nil {
 				return err
 			}
 		}
@@ -265,7 +304,7 @@ func (w *filesWalk) walk(dir *fsx.Dir, rel []string, depth int, synced string) e
 
 // folder decides what the walk does with one folder: skip it with a note,
 // offer it as a package, or enter it.
-func (w *filesWalk) folder(dir *fsx.Dir, d fsx.Detail, siblings, crel []string, depth int, synced string) error {
+func (w *filesWalk) folder(dir *fsx.Dir, d fsx.Detail, dpath string, siblings, crel []string, depth int, synced string) error {
 	r := w.r
 	name := d.Name
 	full := r.relPath(crel)
@@ -283,15 +322,11 @@ func (w *filesWalk) folder(dir *fsx.Dir, d fsx.Detail, siblings, crel []string, 
 		return nil
 	}
 	// A Photos library is looked after by Photos alone.
+	// Its size is not measured: walking it in full for a line of a note would
+	// cost more than the note is worth.
 	if paths.ProtectedName(name) {
-		var size int64
-		if u, err := dir.Measure(r.ctx, name, nil); err == nil {
-			size = u.OnDisk
-		} else if cerr := r.ctx.Err(); cerr != nil {
-			return cerr
-		}
 		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonPhotosLibrary,
-			Detail: "manage it in Photos", Bytes: size})
+			Detail: "manage it in Photos; size not measured"})
 		return nil
 	}
 	build, err := w.isBuildFolder(dir, name, siblings, crel)
@@ -301,15 +336,27 @@ func (w *filesWalk) folder(dir *fsx.Dir, d fsx.Detail, siblings, crel []string, 
 	if build {
 		return nil
 	}
-	if r.cat.IsPackageName(name) || r.cat.IsAppLibraryName(name) || r.cat.IsVMName(name) {
+	// One function says what a package is, for the walk, the plan and the check of
+	// the picked folder: the name's ending, the package bit, or the system.
+	if dpath == "" && !pkgdir.ByName(r.cat, name) {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonUnreadable,
+			Detail: "its place could not be read, so Files cannot tell whether it is a package"})
+		return nil
+	}
+	if pkgdir.Is(r.cat, name, filepath.Join(dpath, name)) {
 		return w.packageItem(dir, d, crel, synced)
 	}
 	if depth+1 >= maxFilesDepth {
 		w.depthHit = true
 		return nil
 	}
-	if d.SyncRoot() && synced == "" {
-		synced = syncKind(crel)
+	if synced == "" {
+		switch {
+		case !d.HaveExt:
+			synced = SyncedUnknown // the system did not say whether it is a sync root
+		case d.SyncRoot():
+			synced = syncKind(crel)
+		}
 	}
 	sub, err := dir.OpenDir(name)
 	if err != nil {
@@ -326,8 +373,8 @@ func (w *filesWalk) folder(dir *fsx.Dir, d fsx.Detail, siblings, crel []string, 
 
 // isBuildFolder reports whether the folder is one that Developer offers: a
 // found_in_roots name with its marker beside it or inside it, or a
-// node_modules folder. Such a folder is measured, counted in one note, and
-// never entered.
+// node_modules folder. Such a folder is counted in one note, not measured
+// (node_modules can hold a million files), and never entered.
 func (w *filesWalk) isBuildFolder(dir *fsx.Dir, name string, siblings, crel []string) (bool, error) {
 	r := w.r
 	hit := name == "node_modules"
@@ -348,19 +395,10 @@ func (w *filesWalk) isBuildFolder(dir *fsx.Dir, name string, siblings, crel []st
 			break
 		}
 	}
-	if !hit {
-		return false, nil
+	if hit {
+		w.buildN++
 	}
-	w.buildN++
-	u, err := dir.Measure(r.ctx, name, nil)
-	if err != nil {
-		if cerr := r.ctx.Err(); cerr != nil {
-			return true, cerr
-		}
-		return true, nil
-	}
-	w.buildBytes += u.OnDisk
-	return true, nil
+	return hit, nil
 }
 
 // file considers one regular file.
@@ -380,9 +418,40 @@ func (w *filesWalk) file(dir *fsx.Dir, d fsx.Detail, crel []string, synced strin
 	}
 	it, ok := w.r.fileItem(w, dir, d, crel, synced)
 	if ok {
-		w.cands = append(w.cands, it)
+		w.addCand(it)
 	}
 	return nil
+}
+
+// addCand keeps a candidate. The list is bounded: when it holds twice the limit
+// the smallest are dropped, so that the largest stay, and the note says that
+// some were left out.
+func (w *filesWalk) addCand(it Item) {
+	w.cands = append(w.cands, it)
+	if len(w.cands) >= 2*maxFilesCandidates {
+		w.trimCands()
+	}
+}
+
+// sortCands puts the candidates largest first, by path among equals.
+func (w *filesWalk) sortCands() {
+	sort.SliceStable(w.cands, func(i, j int) bool {
+		a, b := w.cands[i], w.cands[j]
+		if a.SizeOnDisk != b.SizeOnDisk {
+			return a.SizeOnDisk > b.SizeOnDisk
+		}
+		return a.Path < b.Path
+	})
+}
+
+// trimCands drops all but the largest maxFilesCandidates candidates.
+func (w *filesWalk) trimCands() {
+	if len(w.cands) <= maxFilesCandidates {
+		return
+	}
+	w.sortCands()
+	w.candsDrop += len(w.cands) - maxFilesCandidates
+	w.cands = append([]Item(nil), w.cands[:maxFilesCandidates]...)
 }
 
 // packageItem offers a package, an app library or a virtual machine bundle as
@@ -408,7 +477,7 @@ func (w *filesWalk) packageItem(dir *fsx.Dir, d fsx.Detail, crel []string, synce
 	}
 	it, ok := r.packageItem(w, dir, d, crel, use, synced)
 	if ok {
-		w.cands = append(w.cands, it)
+		w.addCand(it)
 	}
 	return nil
 }
@@ -419,11 +488,12 @@ func (r *run) fileItem(w *filesWalk, dir *fsx.Dir, d fsx.Detail, crel []string, 
 	if !r.checker.Check(full).Allowed {
 		return Item{}, false
 	}
-	id, _, err := dir.Lstat(d.Name)
+	id, st, err := dir.Lstat(d.Name)
 	if err != nil || id.Type != unix.S_IFREG || id.Ino != d.Ino || id.Dev != w.dev {
 		return Item{}, false // gone or swapped since the listing
 	}
 	it := r.baseFilesItem(w, d.Name, full, crel, id, synced)
+	it.Locked = LockedWhy(st.Flags, st.Uid, currentUID())
 	it.SizeOnDisk, it.NominalSize = d.Alloc, d.Size
 	it.Modified, it.Added = d.Mtime, d.Added
 	it.Newest = newestOf(d.Mtime, id.Birth, d.Added)
@@ -460,11 +530,12 @@ func (r *run) packageItem(w *filesWalk, dir *fsx.Dir, d fsx.Detail, crel []strin
 	if !r.checker.Check(full).Allowed {
 		return Item{}, false
 	}
-	id, _, err := dir.Lstat(d.Name)
+	id, st, err := dir.Lstat(d.Name)
 	if err != nil || id.Type != unix.S_IFDIR || id.Ino != d.Ino || id.Dev != w.dev {
 		return Item{}, false
 	}
 	it := r.baseFilesItem(w, d.Name, full, crel, id, synced)
+	it.Locked = LockedWhy(st.Flags, st.Uid, currentUID())
 	it.Package = true
 	it.SizeOnDisk, it.NominalSize = use.OnDisk, use.Nominal
 	it.Partial = use.Partial
@@ -618,7 +689,7 @@ func (w *filesWalk) finish() {
 			plural(w.cloudFiles, "file is", "files are")), w.cloudBytes)
 	}
 	if w.buildN > 0 {
-		note(ReasonBuildFolders, fmt.Sprintf("%s offered by Developer, not here", plural(w.buildN, "build folder", "build folders")), w.buildBytes)
+		note(ReasonBuildFolders, fmt.Sprintf("%s offered by Developer, not here; size not measured", plural(w.buildN, "build folder", "build folders")), 0)
 	}
 	folders := make([]string, 0, len(w.unreadable))
 	for f := range w.unreadable {
@@ -632,6 +703,20 @@ func (w *filesWalk) finish() {
 	if w.capHit {
 		note(ReasonWalkCap, fmt.Sprintf("stopped after %d folders", maxFilesFolders), 0)
 	}
+	cappedFolders := make([]string, 0, len(w.folderCapped))
+	for f := range w.folderCapped {
+		cappedFolders = append(cappedFolders, f)
+	}
+	sort.Strings(cappedFolders)
+	for _, f := range cappedFolders {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: f, Reason: ReasonWalkCap,
+			Detail: fmt.Sprintf("%s of this folder were not looked at; Files looks at %d files of one folder", plural(w.folderCapped[f], "file", "files"), maxFilesPerFolder)})
+	}
+	w.trimCands()
+	if w.candsDrop > 0 {
+		note(ReasonWalkCap, fmt.Sprintf("%s were left out of the list; the largest %d are listed. Raise the least size or pick a smaller folder",
+			plural(w.candsDrop, "large file", "large files"), maxFilesCandidates), 0)
+	}
 	if w.depthHit {
 		note(ReasonDepthLimit, fmt.Sprintf("folders deeper than %d levels were not looked at", maxFilesDepth), 0)
 	}
@@ -641,13 +726,7 @@ func (w *filesWalk) finish() {
 
 	w.lookOpen()
 	w.markElsewhere()
-	sort.SliceStable(w.cands, func(i, j int) bool {
-		a, b := w.cands[i], w.cands[j]
-		if a.SizeOnDisk != b.SizeOnDisk {
-			return a.SizeOnDisk > b.SizeOnDisk
-		}
-		return a.Path < b.Path
-	})
+	w.sortCands()
 	for _, it := range w.cands {
 		if r.ctx.Err() != nil {
 			return
@@ -699,13 +778,31 @@ func (w *filesWalk) lookOpen() {
 	}
 }
 
+// DataVolume is the prefix under which the system also shows the files of the
+// home on a Mac with a sealed system volume: a process may report a file as
+// /System/Volumes/Data/Users/... where the person sees /Users/....
+const DataVolume = "/System/Volumes/Data"
+
 // OpenTargetOf is the question "who has this item open" for a Files item. The
 // resolved path is the item's path with the home's links resolved; it may equal
-// the item's own path.
+// the item's own path. A process reports the real path, so the target holds
+// every form a path may be reported in: plain, resolved, and each with the
+// data volume's prefix.
 func OpenTargetOf(it Item, resolved string) OpenTarget {
-	t := OpenTarget{Paths: []string{it.Path}, Dev: it.Identity.Dev, Ino: it.Identity.Ino, Tree: it.Package}
-	if resolved != "" && resolved != it.Path {
-		t.Paths = append(t.Paths, resolved)
+	t := OpenTarget{Dev: it.Identity.Dev, Ino: it.Identity.Ino, Tree: it.Package}
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			t.Paths = append(t.Paths, p)
+		}
+	}
+	add(it.Path)
+	add(resolved)
+	for _, p := range []string{it.Path, resolved} {
+		if p != "" && !strings.HasPrefix(p, DataVolume+"/") {
+			add(DataVolume + p)
+		}
 	}
 	return t
 }
@@ -718,8 +815,18 @@ func (r *run) resolvedPathOf(p string) string {
 	return p
 }
 
-// markElsewhere sets Elsewhere on every candidate whose path, or a folder
-// above it, is an item of another module in this session.
+// markElsewhere sets Elsewhere on every candidate that another module offers or
+// owns:
+//
+//   - its path, or a folder above it, is an item of another module in this
+//     session;
+//   - the catalogue claims its path, or a folder above it, for another module
+//     (a virtual machine folder, say), whether or not that module is scanned: a
+//     scan of Files alone has no other module, and the item is still that
+//     module's. A claim that holds only for files of a certain age (installers
+//     in Downloads) is not a claim here, since the age is that module's to judge;
+//   - for a package, an item of another module lies inside it. The package is
+//     then shown as holding another module's item and is not offered.
 func (w *filesWalk) markElsewhere() {
 	r := w.r
 	by := map[string]string{}
@@ -728,17 +835,58 @@ func (w *filesWalk) markElsewhere() {
 			by[strings.ToLower(it.Path)] = it.Module
 		}
 	}
-	if len(by) == 0 {
-		return
-	}
 	for i := range w.cands {
-		p := strings.ToLower(w.cands[i].Path)
-		for p != "" && p != "/" && p != "." {
+		c := &w.cands[i]
+		if m := w.claimModule(c.Path); m != "" {
+			c.Elsewhere = m
+		}
+		if len(by) == 0 {
+			continue
+		}
+		p := strings.ToLower(c.Path)
+		for c.Elsewhere == "" && p != "" && p != "/" && p != "." {
 			if m, ok := by[p]; ok {
-				w.cands[i].Elsewhere = m
+				c.Elsewhere = m
 				break
 			}
 			p = filepath.Dir(p)
 		}
+		if c.Elsewhere == "" && c.Package {
+			prefix := strings.ToLower(c.Path) + "/"
+			for other, m := range by {
+				if strings.HasPrefix(other, prefix) {
+					c.Elsewhere, c.ElsewhereInside = m, true
+					break
+				}
+			}
+		}
 	}
+}
+
+// claimModule gives the module that the catalogue says owns the path, or a
+// folder above it, when that is not Files or Applications and the claim does not
+// depend on age. Answers for a folder are kept, since many files share them.
+func (w *filesWalk) claimModule(path string) string {
+	r := w.r
+	rel, ok := r.homeRel(path)
+	if !ok {
+		return ""
+	}
+	if w.claims == nil {
+		w.claims = map[string]string{}
+	}
+	for n := 1; n <= len(rel); n++ {
+		key := strings.Join(rel[:n], "/")
+		m, seen := w.claims[key]
+		if !seen {
+			if c, ok := r.cat.Claim(rel[:n]); ok && c.Module != FilesModule && c.Module != appsModule && c.MinAgeDays == 0 {
+				m = c.Module
+			}
+			w.claims[key] = m
+		}
+		if m != "" {
+			return m
+		}
+	}
+	return ""
 }

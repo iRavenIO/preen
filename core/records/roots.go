@@ -13,6 +13,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/pkgdir"
 )
 
 // ErrRoot marks a search folder that is refused. The error says why.
@@ -96,18 +97,6 @@ var deviceOf = func(p string) (uint64, error) {
 	return uint64(uint32(st.Dev)), nil
 }
 
-// hasPackageBit says whether the folder's Finder info carries the package bit
-// (kHasBundle, 0x2000 in the Finder flags at byte 8). It is a variable for the
-// same reason as deviceOf.
-var hasPackageBit = func(p string) bool {
-	buf := make([]byte, 32)
-	n, err := unix.Getxattr(p, "com.apple.FinderInfo", buf)
-	if err != nil || n < 10 {
-		return false
-	}
-	return (uint16(buf[8])<<8|uint16(buf[9]))&0x2000 != 0
-}
-
 var (
 	filesCatOnce sync.Once
 	filesCat     *catalogue.Catalogue
@@ -119,8 +108,9 @@ var (
 // three more things (design part 7 sections 3.1 and 3.2): a folder on another
 // device than the home (a disk image or a network share mounted inside it), a
 // path with a package, app library or virtual machine in it (by the endings of
-// the catalogue's file-kinds table, or by the package bit of the folder), and a
-// hidden folder (a name that starts with a dot) anywhere below the home.
+// the catalogue's file-kinds table, by the package bit of the folder,
+// or because the system says so: package pkgdir), and a hidden folder (a name
+// that starts with a dot) anywhere below the home.
 func CheckFilesFolder(p string) error {
 	if err := checkRoot(p); err != nil {
 		return err
@@ -153,7 +143,7 @@ func CheckFilesFolder(p string) error {
 		if strings.HasPrefix(c, ".") {
 			return refuseRoot("%s is in a hidden folder", p)
 		}
-		if filesCat.IsPackageName(c) || filesCat.IsAppLibraryName(c) || filesCat.IsVMName(c) || hasPackageBit(cur) {
+		if pkgdir.Is(filesCat, c, cur) {
 			return refuseRoot("%s is inside a package, an app library or a virtual machine (%s)", p, c)
 		}
 	}
