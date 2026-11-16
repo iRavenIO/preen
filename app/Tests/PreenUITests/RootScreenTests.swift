@@ -132,4 +132,59 @@ struct RootScreenTests {
         .environment(\.staticFullHeight, true)
         try await snapshot("root-08-overview-confirm-root-part", view)
     }
+
+    // MARK: Restore
+
+    private func done(clock: TestClock = TestClock()) async -> (ScreenEngine, AppModel, ModuleModel) {
+        let (e, app, m, c) = await confirming()
+        e.script("execute", [
+            .event(.result(ResultEvent(requestID: "x", item: "a1", path: Recorded.home + "/Library/Caches/com.example.Browser",
+                                       state: "deleted", bytes: 1_840_000_000, dryRun: false))),
+            Recorded.rootResult("r1", "trashed"), Recorded.rootResult("r2", "trashed"), Recorded.rootResult("r3", "trashed"),
+            Recorded.rootResult("r4", "trashed"),
+            .event(.runDone(RunDoneEvent(requestID: "x", summary: SummaryBody(deleted: 1, trashed: 4, freedBytes: 1_840_000_000, trashedBytes: 621_000_000),
+                freeBefore: FreeBody(raw: 48_200_000_000), freeAfter: FreeBody(raw: 50_700_000_000),
+                administrator: RootRunPart(trashed: 4, trashedBytes: 621_000_000)))),
+        ])
+        await m.confirmPlan()
+        _ = c
+        return (e, app, m)
+    }
+
+    @Test func theDoneScreenOffersRestoreOnWhatTheHelperMoved() async throws {
+        let (_, app, m) = await done()
+        guard case .done(let report) = m.state else { Issue.record("state \(m.state)"); return }
+        #expect(report.results.filter { app.restores.canOffer($0) }.isEmpty, "no button while the helper is not ready")
+        app.restores.helperReady = true
+        #expect(report.results.filter { app.restores.canOffer($0) }.map(\.itemID) == ["r1", "r2", "r3", "r4"])
+        try await snapshot("root-09-done-restore-button", window(app), tall: true)
+    }
+
+    @Test func theRestoreQuestionWithItsStepsAndTheRealRestoreAfterTheYes() async throws {
+        let (e, app, m) = await done()
+        app.restores.helperReady = true
+        e.scriptEach("root_restore", [
+            [.event(.rootRestoreDone(RootRestoreDoneEvent(record: "m-r1", dryRun: true, state: "would", restorable: true,
+                steps: ["Move com.example.Updater out of your Trash", "Give it back to the system"])))],
+            [.event(.rootRestoreDone(RootRestoreDoneEvent(record: "m-r1", dryRun: false, state: "done")))],
+        ])
+        guard case .done(let report) = m.state, let o = report.results.first(where: { $0.itemID == "r1" }) else { Issue.record("state \(m.state)"); return }
+        await app.restores.begin(o)
+        guard let q = app.restores.question else { Issue.record("no question"); return }
+        #expect(q.title == "Put com.example.Updater back in /Library/Caches?")
+        #expect(e.restoreRequests.map(\.dryRun) == [true])
+        let view = ZStack {
+            DoneView(model: m, report: report).disabled(true)
+            RestoreQuestionView(restores: app.restores, question: q, stepsOpen: true)
+        }
+        .environment(\.renderNow, Recorded.now)
+        .environment(\.staticRender, true)
+        .environment(\.staticFullHeight, true)
+        try await snapshot("root-10-restore-question", view)
+        await app.restores.confirm()
+        #expect(e.restoreRequests.map(\.dryRun) == [true, false])
+        #expect(app.restores.outcome(for: "m-r1") == .putBack)
+        #expect(!app.restores.canOffer(o))
+        try await snapshot("root-11-done-after-restore", window(app), tall: true)
+    }
 }

@@ -81,6 +81,8 @@ public final class AppModel {
     /// The window's settings, handed to every module.
     public let preferences: Preferences
     @ObservationIgnored private var watcher: Task<Void, Never>?
+    /// Puts back what the root helper moved: one for every Done screen. It follows the helper's state.
+    public let restores: RootRestoreModel
     /// Called after each engine hello with the capabilities it listed, before any screen can
     /// send a request. The root relay starts here.
     @ObservationIgnored public var onEngineReady: (@Sendable ([String]) async -> Void)?
@@ -93,6 +95,7 @@ public final class AppModel {
                 home: String = NSHomeDirectory()) {
         self.client = client; self.now = now; self.memoryTicker = memoryTicker; self.preferences = preferences
         self.home = home
+        self.restores = RootRestoreModel(client: client)
     }
 
     public var selectedModule: ModuleModel? { modules.first { $0.id == selectedModuleID } }
@@ -228,6 +231,7 @@ public final class AppModel {
                             groups: $0.groups, client: client, now: now, preferences: preferences,
                             supportsPermanentDelete: h.capabilities.contains("delete-permanently"))
             }
+            for m in modules { m.restores = restores }
             for m in modules { m.logPath = logPath; m.onRestart = { [weak self] in await self?.restartEngine() } }
             let canQuit = h.capabilities.contains(quitToUninstallCapability)
             for m in modules { m.supportsQuitToUninstall = canQuit }
@@ -258,6 +262,7 @@ public final class AppModel {
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath
+                o.restores = restores
                 o.onRestart = { [weak self] in await self?.restartEngine() }
                 o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
                 startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }

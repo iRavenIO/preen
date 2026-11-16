@@ -17,6 +17,8 @@ struct DoneContext {
     var spaceNote: String? = nil
     /// False for a screen whose clean never deletes (Large Files is Trash only): the Deleted counter is not shown.
     var showsDeleted = true
+    /// Puts back what the helper moved. Nil where there is none.
+    var restores: RootRestoreModel? = nil
 }
 
 struct DoneView: View {
@@ -27,10 +29,15 @@ struct DoneView: View {
 
     init(model: ModuleModel, report: DoneReport) {
         self.report = report
+        // What the helper moved can be put back from its row, so that list is open when there is any.
+        if report.results.contains(where: { $0.isSystem && $0.state == "trashed" && $0.restore?.available == true }) {
+            _open = State(initialValue: ["failed", "left-alone", "trashed"])
+        }
         self.makeContext = {
             DoneContext(notice: model.notice, logPath: model.logPath, engineStopped: model.engineStopped,
                         canRestart: model.canRestart, restart: { await model.restart() },
-                        scanAgain: { model.startOver(); await model.scan() }, done: { model.startOver() })
+                        scanAgain: { model.startOver(); await model.scan() }, done: { model.startOver() },
+                        restores: model.restores)
         }
     }
 
@@ -81,6 +88,9 @@ struct DoneView: View {
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
             .background(Color.black.opacity(0.12))
+        }
+        .overlay {
+            if let r = ctx.restores, let q = r.question { RestoreQuestionView(restores: r, question: q) }
         }
     }
 
@@ -196,6 +206,7 @@ struct DoneView: View {
                             Text(o.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                                 .lineLimit(1).truncationMode(.middle)
                             if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier(for: g.state)) }
+                            RestoreRow(restores: ctx.restores, outcome: o)
                         }
                     }
                     if g.items.count > Metrics.maxListedOutcomes {

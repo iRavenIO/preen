@@ -154,6 +154,8 @@ public struct OverviewReport: Equatable, Sendable {
     public var skippedStorage: [ItemOutcome] { storage.results.filter { $0.state == "skipped" } }
     /// Items that failed, listed under "Failed".
     public var failedStorage: [ItemOutcome] { storage.results.filter { $0.state == "failed" } }
+    /// The system items the helper moved: each can be put back.
+    public var systemMoved: [ItemOutcome] { storage.results.filter { $0.isSystem && $0.state == "trashed" } }
     /// Startup rows the run did not change: refused, or not reached. Listed under "Left alone".
     public var startupLeftAlone: [OverviewStartupOutcome] { startup.filter { $0.state == "refused" || $0.state == "not-run" } }
     /// Startup rows that were removed, would be, or failed. Listed under "Startup items".
@@ -240,6 +242,8 @@ public final class OverviewModel {
     public private(set) var scanFinishedAt: Date?
     /// The engine's summary, as it came with the scan.
     public private(set) var summary: OverviewSummary?
+    /// Puts back what the helper moved, from the Done screen. Nil where there is none: no Restore is offered.
+    @ObservationIgnored public var restores: RootRestoreModel?
     /// What the helper found as system items: worth a look, never ready to clean. Nil when it took no part.
     public private(set) var systemSummary: OverviewSystem?
     /// The startup list the Overview took.
