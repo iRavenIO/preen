@@ -72,6 +72,32 @@ public final class AppModel {
     /// True while the Help sheet is open.
     public var helpShown = false
 
+    /// True in the real app: the first-run setup is there, in place of the first-launch screen. Tests leave it off.
+    public var setupAvailable = false
+    /// The helper the setup installs and watches. Nil where there is none: the setup then has one step.
+    public var helper: HelperModel?
+    /// The person asked for the setup again (Settings, Help menu).
+    public private(set) var setupAskedAgain = false
+    /// The person skipped the helper step. Kept in memory only: the step can still be done.
+    public private(set) var helperStepSkipped = false
+
+    /// True while the setup is on screen: the first time, until the person closes it, and when asked for again.
+    public var setupShown: Bool { setupAvailable && (!preferences.setupDone || setupAskedAgain) }
+
+    /// Shows the setup again, from Settings or the Help menu.
+    public func showSetup() { if setupAvailable { setupAskedAgain = true } }
+    /// Closes the setup. It is not shown again by itself.
+    public func closeSetup() { preferences.setupDone = true; setupAskedAgain = false }
+    /// Skips the helper step for now.
+    public func skipHelperStep() { helperStepSkipped = true }
+
+    /// The rows of the setup, from the access state and the helper's state now.
+    public var setupRows: [SetupStepRow] {
+        var rows = [SetupRules.accessRow(access)]
+        if let helper { rows.append(SetupRules.helperRow(helper.state, skipped: helperStepSkipped)) }
+        return rows
+    }
+
     /// The person chose to go on without Full Disk Access. Kept in memory only.
     public private(set) var continuedWithoutAccess = false
 
@@ -123,6 +149,8 @@ public final class AppModel {
 
     /// The screen the access state calls for. The view only reads it.
     public var accessScreen: AccessScreen {
+        // With the setup in the app, it takes the place of this screen.
+        if setupAvailable { return .none }
         // Never over a scan, a run, a question or a report: only when every module is at Start.
         if modules.contains(where: { $0.state != .start }) { return .none }
         if let o = overview, o.state != .start { return .none }

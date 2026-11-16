@@ -17,6 +17,7 @@ public struct SettingsView: View {
     @Bindable var preferences: Preferences
     let app: AppModel?
     let helper: HelperModel?
+    @Environment(\.openWindow) private var openWindow
 
     /// `app` is only read, for the engine version. `helper` adds the section of the
     /// administrator helper; without it the section is not shown.
@@ -40,6 +41,15 @@ public struct SettingsView: View {
             Divider().padding(.vertical, Gap.xs)
             if let helper {
                 HelperSettingsView(helper: helper)
+                Divider().padding(.vertical, Gap.xs)
+            }
+            if let app, app.setupAvailable {
+                Button(SetupText.showAgain) {
+                    app.showSetup()
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .accessibilityLabel(SetupText.showAgain)
                 Divider().padding(.vertical, Gap.xs)
             }
             Text(SettingsText.about).font(Typo.captionStrong).foregroundStyle(.secondary)
