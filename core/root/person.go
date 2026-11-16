@@ -110,9 +110,10 @@ func rootLogPlace() (place string, homeDepth int, err error) {
 // named by root's home in the user database, never by the environment or by
 // the user that is running the engine. Every folder from the system root down
 // to it must belong to root and must not be written by the group or others, no
-// folder may be a link, and from root's home down no folder may be open to
-// others at all; the log folder itself must be closed to the group too (mode
-// 0700). A folder that is missing is made (0700) by the records package below
+// folder may be a link, and root's home must not be open to others at all, so
+// that nothing below it can be reached by them (the folders between the home
+// and the log folder are 0755 on a Mac as it ships); the log folder itself
+// must be closed to the group and to others (mode 0700). A folder that is missing is made (0700) by the records package below
 // a parent that was checked, and the whole way is checked again after it.
 // Anything else refuses.
 func OpenRootLog() (*records.Store, error) {
@@ -170,7 +171,11 @@ func checkLogPlace(place string, homeDepth int, whole bool) error {
 				return fmt.Errorf("%w: %s belongs to user %d, not to root", ErrLogPlace, name, st.Uid)
 			case mode&0o022 != 0:
 				return fmt.Errorf("%w: %s can be written by the group or others (mode %o)", ErrLogPlace, name, mode)
-			case i >= homeDepth && mode&0o007 != 0:
+			case i == homeDepth && mode&0o007 != 0:
+				// Root's home shuts others out of everything below it. The
+				// folders between it and the log folder are 0755 on a Mac as
+				// it ships (Library/Application Support), which is fine as
+				// long as nobody but root can write to them (checked above).
 				return fmt.Errorf("%w: %s is open to others (mode %o)", ErrLogPlace, name, mode)
 			case i == len(names) && mode&0o077 != 0:
 				return fmt.Errorf("%w: %s is open to the group or others (mode %o); it must be 0700", ErrLogPlace, name, mode)
