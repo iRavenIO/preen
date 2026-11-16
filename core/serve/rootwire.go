@@ -1,0 +1,555 @@
+package serve
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// The shapes of what the helper sends, as the app passes them to serve in
+// root_event and root_reply. Each is decoded strictly: an unknown field, a
+// wrong type, a field of the wrong size or a value outside its list is
+// refused, and nothing of the message is passed on as it came. What the window
+// gets is built from these structs, field by field.
+
+const (
+	// maxHelperMsg is the most bytes one event or reply of the helper may have.
+	maxHelperMsg = 512 << 10
+	// maxHelperStr is the longest string of a message (a path of the Mac).
+	maxHelperStr = 4096
+	// maxHelperID is the longest id of the helper.
+	maxHelperID = 64
+	// maxHelperList is the most entries of any list in a message.
+	maxHelperList = 5000
+)
+
+// hwHead is what every message of the helper has: the id of the request it
+// answers when there was one, and its type.
+type hwHead struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+type hwItem struct {
+	hwHead
+	Session     string `json:"session"`
+	Item        string `json:"item"`
+	Path        string `json:"path"`
+	Rule        string `json:"rule"`
+	Module      string `json:"module"`
+	Group       string `json:"group"`
+	Title       string `json:"title"`
+	Risk        string `json:"risk"`
+	Size        int64  `json:"size"`
+	Nominal     int64  `json:"nominal_size"`
+	Partial     bool   `json:"partial"`
+	Blocked     string `json:"blocked"`
+	BlockedBy   string `json:"blocked_by"`
+	App         string `json:"app"`
+	AppName     string `json:"app_name"`
+	LastUsed    string `json:"last_used"`
+	Preselected bool   `json:"preselected"`
+}
+
+type hwGroup struct {
+	hwHead
+	Session string `json:"session"`
+	Group   string `json:"group"`
+	Items   int    `json:"items"`
+	Size    int64  `json:"size"`
+	State   string `json:"state"`
+}
+
+type hwNote struct {
+	Rule   string `json:"rule"`
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
+	Bytes  int64  `json:"bytes"`
+}
+
+type hwScanDone struct {
+	hwHead
+	Session string   `json:"session"`
+	Items   int      `json:"items"`
+	Bytes   int64    `json:"bytes"`
+	Notes   []hwNote `json:"notes"`
+}
+
+type hwRestore struct {
+	Available  bool   `json:"available"`
+	Entries    int    `json:"entries"`
+	Bytes      int64  `json:"bytes"`
+	Why        string `json:"why"`
+	Attributes bool   `json:"attributes"`
+}
+
+type hwAccepted struct {
+	Item    string     `json:"item"`
+	Path    string     `json:"path"`
+	Title   string     `json:"title"`
+	Size    int64      `json:"size"`
+	Restore *hwRestore `json:"restore"`
+}
+
+type hwRefused struct {
+	Item   string `json:"item"`
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
+}
+
+// hwLine is a line of a run (a result event) and of a dry run (inside
+// plan_ready). Record is the id of the helper's own line in root's log for the
+// move, when the helper gives one.
+type hwLine struct {
+	Item    string     `json:"item"`
+	Path    string     `json:"path"`
+	State   string     `json:"state"`
+	Reason  string     `json:"reason"`
+	Detail  string     `json:"detail"`
+	Bytes   int64      `json:"bytes"`
+	DryRun  bool       `json:"dry_run"`
+	To      string     `json:"trashed_to"`
+	Restore *hwRestore `json:"restore"`
+	Record  string     `json:"record"`
+}
+
+type hwResult struct {
+	hwHead
+	hwLine
+}
+
+type hwPlanReady struct {
+	hwHead
+	Plan     string       `json:"plan"`
+	Items    int          `json:"items"`
+	Bytes    int64        `json:"bytes"`
+	Digest   string       `json:"digest"`
+	Expires  string       `json:"expires"`
+	Accepted []hwAccepted `json:"accepted"`
+	Refused  []hwRefused  `json:"refused"`
+	Dry      []hwLine     `json:"dry"`
+}
+
+type hwRunDone struct {
+	hwHead
+	Plan         string `json:"plan"`
+	DryRun       bool   `json:"dry_run"`
+	Trashed      int    `json:"trashed"`
+	Skipped      int    `json:"skipped"`
+	Failed       int    `json:"failed"`
+	TrashedBytes int64  `json:"trashed_bytes"`
+	Changed      int    `json:"changed"`
+	Cancelled    bool   `json:"cancelled"`
+}
+
+type hwStats struct {
+	Installed  uint64 `json:"installed"`
+	App        uint64 `json:"app"`
+	Wired      uint64 `json:"wired"`
+	Compressed uint64 `json:"compressed"`
+	Cached     uint64 `json:"cached"`
+	Free       uint64 `json:"free"`
+	Used       uint64 `json:"used"`
+	SwapUsed   uint64 `json:"swap_used"`
+	SwapTotal  uint64 `json:"swap_total"`
+	Pressure   string `json:"pressure"`
+	PageSize   uint64 `json:"page_size"`
+}
+
+// hwFreeDone has the field names of serve's own free_done, plus the helper's
+// id and type.
+type hwFreeDone struct {
+	hwHead
+	State  string   `json:"state"`
+	Reason string   `json:"reason"`
+	Detail string   `json:"detail"`
+	Exit   int      `json:"exit"`
+	Before *hwStats `json:"before"`
+	After  *hwStats `json:"after"`
+}
+
+type hwMove struct {
+	Record     string `json:"record"`
+	Time       string `json:"time"`
+	Path       string `json:"path"`
+	TrashedTo  string `json:"trashed_to"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason"`
+	Detail     string `json:"detail"`
+	Entries    int    `json:"entries"`
+	CanRestore bool   `json:"can_restore"`
+	CanFinish  bool   `json:"can_finish"`
+}
+
+type hwMoves struct {
+	hwHead
+	Moves []hwMove `json:"moves"`
+}
+
+type hwMoveDone struct {
+	hwHead
+	Record     string   `json:"record"`
+	DryRun     bool     `json:"dry_run"`
+	State      string   `json:"state"`
+	Reason     string   `json:"reason"`
+	Detail     string   `json:"detail"`
+	Path       string   `json:"path"`
+	TrashedTo  string   `json:"trashed_to"`
+	Entries    int      `json:"entries"`
+	Restorable bool     `json:"restorable"`
+	Left       int      `json:"left"`
+	Steps      []string `json:"steps"`
+}
+
+type hwError struct {
+	hwHead
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// goNames matches the Go names that a decoding error carries; they are not what
+// a reader of the error should be shown.
+var goNames = regexp.MustCompile(`Go struct field [A-Za-z0-9]+\.`)
+
+// strictDecode decodes raw into v and refuses an unknown field, a wrong type,
+// more than one value and a message over maxHelperMsg.
+func strictDecode(raw []byte, v any) error {
+	if len(raw) == 0 {
+		return errors.New("the message is empty")
+	}
+	if len(raw) > maxHelperMsg {
+		return fmt.Errorf("the message is over %d bytes", maxHelperMsg)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return errors.New(goNames.ReplaceAllString(err.Error(), "field "))
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("data after the message")
+	}
+	return nil
+}
+
+// typeOf reads the type of a message without looking at the rest.
+func typeOf(raw []byte) (string, error) {
+	if len(raw) == 0 || len(raw) > maxHelperMsg {
+		return "", fmt.Errorf("a message is 1 to %d bytes", maxHelperMsg)
+	}
+	var h struct {
+		Type *string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return "", errors.New("the message is not a JSON object")
+	}
+	if h.Type == nil || *h.Type == "" {
+		return "", errors.New("the message has no type")
+	}
+	return *h.Type, nil
+}
+
+func plainStr(name, s string, max int) error {
+	if len(s) > max {
+		return fmt.Errorf("%s is over %d bytes", name, max)
+	}
+	if strings.IndexByte(s, 0) >= 0 {
+		return fmt.Errorf("%s holds a NUL byte", name)
+	}
+	return nil
+}
+
+func plainID(name, s string, required bool) error {
+	if err := plainStr(name, s, maxHelperID); err != nil {
+		return err
+	}
+	if s == "" {
+		if required {
+			return fmt.Errorf("%s is missing", name)
+		}
+		return nil
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c >= 0x7f || c == '"' || c == '\\' {
+			return fmt.Errorf("%s has a character an id does not have", name)
+		}
+	}
+	return nil
+}
+
+func plainReq(name, s string, max int) error {
+	if s == "" {
+		return fmt.Errorf("%s is missing", name)
+	}
+	return plainStr(name, s, max)
+}
+
+func nonNeg(name string, n int64) error {
+	if n < 0 {
+		return fmt.Errorf("%s is negative", name)
+	}
+	return nil
+}
+
+// firstErr returns the first error of a list of checks.
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (m *hwHead) check() error {
+	return firstErr(plainID("id", m.ID, false), plainStr("type", m.Type, 32))
+}
+
+func (m *hwItem) check() error {
+	return firstErr(m.hwHead.check(),
+		plainID("session", m.Session, true), plainID("item", m.Item, true),
+		plainReq("path", m.Path, maxHelperStr), plainReq("rule", m.Rule, maxHelperStr),
+		plainReq("module", m.Module, 64), plainReq("group", m.Group, 64), plainReq("title", m.Title, maxHelperStr),
+		plainStr("blocked", m.Blocked, 64), plainStr("blocked_by", m.BlockedBy, maxHelperStr),
+		plainStr("app", m.App, maxHelperStr), plainStr("app_name", m.AppName, maxHelperStr),
+		plainStr("last_used", m.LastUsed, 64),
+		nonNeg("size", m.Size), nonNeg("nominal_size", m.Nominal),
+		func() error {
+			switch m.Risk {
+			case "safe", "review", "never-auto":
+				return nil
+			}
+			return fmt.Errorf("risk %q is not safe, review or never-auto", m.Risk)
+		}(),
+		func() error {
+			if m.LastUsed == "" {
+				return nil
+			}
+			if _, err := time.Parse(time.RFC3339, m.LastUsed); err != nil {
+				return errors.New("last_used is not a date")
+			}
+			return nil
+		}())
+}
+
+func groupStateOK(s string) bool { return s == "ok" || s == "empty" || s == "no-access" }
+
+func (m *hwGroup) check() error {
+	if !groupStateOK(m.State) {
+		return fmt.Errorf("group state %q is not ok, empty or no-access", m.State)
+	}
+	return firstErr(m.hwHead.check(), plainID("session", m.Session, true), plainReq("group", m.Group, 64),
+		nonNeg("items", int64(m.Items)), nonNeg("size", m.Size))
+}
+
+func (m *hwScanDone) check() error {
+	if len(m.Notes) > maxHelperList {
+		return errors.New("too many notes")
+	}
+	for _, n := range m.Notes {
+		if err := firstErr(plainStr("note rule", n.Rule, maxHelperStr), plainStr("note path", n.Path, maxHelperStr),
+			plainReq("note reason", n.Reason, 256), plainStr("note detail", n.Detail, maxHelperStr), nonNeg("note bytes", n.Bytes)); err != nil {
+			return err
+		}
+	}
+	return firstErr(m.hwHead.check(), plainID("session", m.Session, true), nonNeg("items", int64(m.Items)), nonNeg("bytes", m.Bytes))
+}
+
+func (r *hwRestore) check() error {
+	if r == nil {
+		return nil
+	}
+	return firstErr(nonNeg("entries", int64(r.Entries)), nonNeg("restore bytes", r.Bytes), plainStr("restore why", r.Why, maxHelperStr))
+}
+
+func lineStateOK(s string) bool { return s == "trashed" || s == "skipped" || s == "failed" }
+
+func (l *hwLine) check() error {
+	if !lineStateOK(l.State) {
+		return fmt.Errorf("state %q is not trashed, skipped or failed", l.State)
+	}
+	return firstErr(plainID("item", l.Item, true), plainReq("path", l.Path, maxHelperStr),
+		plainStr("reason", l.Reason, 256), plainStr("detail", l.Detail, maxHelperStr),
+		plainStr("trashed_to", l.To, maxHelperStr), plainID("record", l.Record, false),
+		nonNeg("bytes", l.Bytes), l.Restore.check())
+}
+
+func (m *hwResult) check() error { return firstErr(m.hwHead.check(), m.hwLine.check()) }
+
+func (m *hwPlanReady) check() error {
+	if len(m.Accepted) > maxHelperList || len(m.Refused) > maxHelperList || len(m.Dry) > maxHelperList {
+		return errors.New("too many entries")
+	}
+	if _, err := time.Parse(time.RFC3339, m.Expires); err != nil {
+		return errors.New("expires is not a date")
+	}
+	for i := range m.Accepted {
+		a := &m.Accepted[i]
+		if err := firstErr(plainID("item", a.Item, true), plainStr("path", a.Path, maxHelperStr),
+			plainStr("title", a.Title, maxHelperStr), nonNeg("size", a.Size), a.Restore.check()); err != nil {
+			return err
+		}
+	}
+	for i := range m.Refused {
+		r := &m.Refused[i]
+		if err := firstErr(plainID("item", r.Item, true), plainStr("path", r.Path, maxHelperStr),
+			plainReq("reason", r.Reason, 256), plainStr("detail", r.Detail, maxHelperStr)); err != nil {
+			return err
+		}
+	}
+	for i := range m.Dry {
+		if err := m.Dry[i].check(); err != nil {
+			return err
+		}
+	}
+	// The digest is 64 hex characters; it stays inside serve.
+	if len(m.Digest) != 64 || strings.Trim(m.Digest, "0123456789abcdef") != "" {
+		return errors.New("digest is not 64 hex characters")
+	}
+	return firstErr(m.hwHead.check(), plainID("plan", m.Plan, true), nonNeg("items", int64(m.Items)), nonNeg("bytes", m.Bytes))
+}
+
+func (m *hwRunDone) check() error {
+	return firstErr(m.hwHead.check(), plainID("plan", m.Plan, true), nonNeg("trashed", int64(m.Trashed)),
+		nonNeg("skipped", int64(m.Skipped)), nonNeg("failed", int64(m.Failed)), nonNeg("trashed_bytes", m.TrashedBytes),
+		nonNeg("changed", int64(m.Changed)))
+}
+
+func (s *hwStats) check() error {
+	if s == nil {
+		return nil
+	}
+	return plainStr("pressure", s.Pressure, 32)
+}
+
+func (m *hwFreeDone) check() error {
+	switch m.State {
+	case "done", "refused", "failed":
+	default:
+		return fmt.Errorf("free state %q is not done, refused or failed", m.State)
+	}
+	return firstErr(m.hwHead.check(), plainStr("reason", m.Reason, 256), plainStr("detail", m.Detail, maxHelperStr),
+		m.Before.check(), m.After.check())
+}
+
+func (m *hwMoves) check() error {
+	if len(m.Moves) > maxHelperList {
+		return errors.New("too many moves")
+	}
+	for _, v := range m.Moves {
+		if err := firstErr(plainID("record", v.Record, true), plainReq("time", v.Time, 64), plainReq("path", v.Path, maxHelperStr),
+			plainStr("trashed_to", v.TrashedTo, maxHelperStr), plainStr("status", v.Status, 64), plainStr("reason", v.Reason, 256),
+			plainStr("detail", v.Detail, maxHelperStr), nonNeg("entries", int64(v.Entries))); err != nil {
+			return err
+		}
+		if _, err := time.Parse(time.RFC3339, v.Time); err != nil {
+			return errors.New("a move time is not a date")
+		}
+	}
+	return m.hwHead.check()
+}
+
+func (m *hwMoveDone) check() error {
+	if len(m.Steps) > 64 {
+		return errors.New("too many steps")
+	}
+	for _, st := range m.Steps {
+		if err := plainStr("step", st, maxHelperStr); err != nil {
+			return err
+		}
+	}
+	return firstErr(m.hwHead.check(), plainID("record", m.Record, true), plainReq("state", m.State, 64),
+		plainStr("reason", m.Reason, 256), plainStr("detail", m.Detail, maxHelperStr), plainStr("path", m.Path, maxHelperStr),
+		plainStr("trashed_to", m.TrashedTo, maxHelperStr), nonNeg("entries", int64(m.Entries)), nonNeg("left", int64(m.Left)))
+}
+
+func (m *hwError) check() error {
+	return firstErr(m.hwHead.check(), plainReq("code", m.Code, 64), plainStr("message", m.Message, maxHelperStr))
+}
+
+// helperMsg is a decoded message of the helper in one of the known shapes.
+type helperMsg struct {
+	typ string
+	v   any // *hwItem, *hwGroup, *hwScanDone, *hwResult, ...
+}
+
+// decodeHelper decodes one message of the helper. The type picks the shape;
+// a type that no op sends is refused.
+func decodeHelper(raw []byte) (helperMsg, error) {
+	typ, err := typeOf(raw)
+	if err != nil {
+		return helperMsg{}, err
+	}
+	var v interface {
+		check() error
+	}
+	switch typ {
+	case "item":
+		v = new(hwItem)
+	case "group":
+		v = new(hwGroup)
+	case "scan_done":
+		v = new(hwScanDone)
+	case "plan_ready":
+		v = new(hwPlanReady)
+	case "result":
+		v = new(hwResult)
+	case "run_done":
+		v = new(hwRunDone)
+	case "free_done":
+		v = new(hwFreeDone)
+	case "moves":
+		v = new(hwMoves)
+	case "restore_done", "finish_done":
+		v = new(hwMoveDone)
+	case "error":
+		v = new(hwError)
+	case "ok":
+		v = new(hwHead)
+	default:
+		return helperMsg{}, fmt.Errorf("the type %q is not one the helper sends", typ)
+	}
+	if err := strictDecode(raw, v); err != nil {
+		return helperMsg{}, err
+	}
+	if err := v.check(); err != nil {
+		return helperMsg{}, err
+	}
+	return helperMsg{typ: typ, v: v}, nil
+}
+
+// id is the id the message carries, which the app sets to the call.
+func (m helperMsg) id() string {
+	switch v := m.v.(type) {
+	case *hwItem:
+		return v.ID
+	case *hwGroup:
+		return v.ID
+	case *hwScanDone:
+		return v.ID
+	case *hwResult:
+		return v.ID
+	case *hwPlanReady:
+		return v.ID
+	case *hwRunDone:
+		return v.ID
+	case *hwFreeDone:
+		return v.ID
+	case *hwMoves:
+		return v.ID
+	case *hwMoveDone:
+		return v.ID
+	case *hwError:
+		return v.ID
+	case *hwHead:
+		return v.ID
+	}
+	return ""
+}

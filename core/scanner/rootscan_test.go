@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -236,5 +237,51 @@ func TestRootScanRefusesAPatternBelowTheHome(t *testing.T) {
 	r := &rootRun{sc: sc, ctx: context.Background()}
 	if err := r.scanPattern(catalogue.Entry{ID: "x"}, p); err == nil {
 		t.Error("a pattern below the home was scanned")
+	}
+}
+
+// min_age_days is honoured by the root scan as by the person's scanner: the
+// entry's own change time, which for a folder is the folder's own (the person's
+// scanner reads the same time). A log that was changed within the age is not
+// offered; an older one is.
+func TestRootScanHonoursMinAgeDays(t *testing.T) {
+	yaml := `- id: sys.logs
+  module: cleanup
+  group: syslogs
+  title: Logs
+  scope: root
+  paths: ["/Library/Logs/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  min_age_days: 7
+`
+	sys, sc := rootWorldScan(t, yaml, nil)
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	sc.Now = func() time.Time { return now }
+	age := func(name string, days float64) {
+		t.Helper()
+		at := now.Add(-time.Duration(days * 24 * float64(time.Hour)))
+		if err := os.Chtimes(filepath.Join(sys, "Library/Logs", name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"old.log", "fresh.log", "edge.log"} {
+		mkfile(t, filepath.Join(sys, "Library/Logs", f), 10)
+	}
+	mkfile(t, filepath.Join(sys, "Library/Logs/OldDir/x"), 10)
+	mkfile(t, filepath.Join(sys, "Library/Logs/FreshDir/x"), 10)
+	age("old.log", 30)
+	age("fresh.log", 1)
+	age("edge.log", 7) // exactly the age: not older than the cutoff, as for the person's scanner
+	age("OldDir", 30)
+	age("FreshDir", 2)
+	got := byPathOf(rootScan(t, sc))
+	if len(got) != 2 || got["/Library/Logs/old.log"].RuleID == "" || got["/Library/Logs/OldDir"].RuleID == "" {
+		var names []string
+		for p := range got {
+			names = append(names, p)
+		}
+		t.Errorf("offered %v, want old.log and OldDir only", names)
 	}
 }

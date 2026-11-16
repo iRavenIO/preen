@@ -1,0 +1,7 @@
+{"build":"00000100","request_id":"hs","state":"ready","type":"helper_state"}
+{"call":"c1","op":"free","request_id":"f1","type":"root_call"}
+{"after":{"app":1,"cached":1,"compressed":1,"free":4,"installed":16,"page_size":16384,"pressure":"normal","swap_total":0,"swap_used":0,"used":9,"wired":1},"before":{"app":1,"cached":4,"compressed":1,"free":1,"installed":16,"page_size":16384,"pressure":"normal","swap_total":0,"swap_used":0,"used":9,"wired":1},"exit":0,"request_id":"f1","state":"done","type":"free_done"}
+{"call":"c2","op":"free","request_id":"f2","type":"root_call"}
+{"code":"free-failed","message":"the helper could not free memory: the helper is busy with another job","request_id":"f2","type":"error"}
+{"call":"c3","op":"free","request_id":"f3","type":"root_call"}
+{"code":"free-failed","message":"the helper could not free memory: the helper did not answer","request_id":"f3","type":"error"}

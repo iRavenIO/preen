@@ -1,0 +1,11 @@
+# A scan with the helper ready: the root part is relayed, its items get ids of
+# serve's own, and scan_done waits for the helper's reply.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","modules":["cleanup"],"$until":"root_call"}
+{"type":"root_event","request_id":"e1","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"h1","path":"/Library/Caches/com.example.a","rule":"cleanup.system-caches","module":"cleanup","group":"system-caches","title":"System caches","risk":"review","size":8192,"nominal_size":100,"preselected":false},"$until":"item"}
+{"type":"root_event","request_id":"e2","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"h2","path":"/Library/Logs/old.log","rule":"cleanup.system-logs.library","module":"cleanup","group":"system-logs","title":"System logs","risk":"review","size":4096,"nominal_size":50,"preselected":false},"$until":"item"}
+{"type":"root_event","request_id":"e3","call":"c1","event":{"id":"c1","type":"group","session":"R1","group":"system-caches","items":1,"size":8192,"state":"ok"},"$until":"quiet"}
+{"type":"root_event","request_id":"e4","call":"c1","event":{"id":"c1","type":"group","session":"R1","group":"system-logs","items":1,"size":4096,"state":"ok"},"$until":"quiet"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"scan_done","session":"R1","items":2,"bytes":12288,"notes":[{"rule":"cleanup.system-logs.library","path":"/Library/Logs/x","reason":"unreadable"}]},"$until":"quiet"}
+{"$gate":true,"$until":"scan_done"}

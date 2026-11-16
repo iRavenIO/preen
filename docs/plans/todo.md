@@ -17,7 +17,6 @@ points are listed here with where they came from.
 - Prune sessions, plans and the per-person maps (`owners`, the session registry, the planner's plans) in a long-running helper. (Review of R4, finding 10.)
 - Restore: write a marker file in root's restore folder before the rename and clear it after the `moved` line, so that a `moved` line that cannot be written (or a crash right after the rename) refuses a second Restore of the same id as "may have been put back: look at the place"; also stop Restore before anything if the `asked` line cannot be written, with a test. (Review of R4, finding 8.)
 - Finish: when the `post` record already exists, reuse it after checking it against the `pre` record instead of refusing with EEXIST, so the move stays restorable. (Review of R4, finding 9.)
-- Run time: do not skip a log file for growth alone when the entry is a log place (compare identity and kind, allow the bytes to differ within the entry's rule); print "Nothing was changed by the refusal" only for a refusal, and say what was changed after a failure that came after a rename. (Review of R4, finding 10.)
 - R5, not built yet: root-owned apps in `/Applications` and the four folders of part 5 as `scope: root` entries.
 - R5, not built yet: the root snapshot of `/Library/LaunchDaemons` and `/Library/LaunchAgents` (all users) in Startup.
 - R5, not built yet: memory of root and system processes.
@@ -29,6 +28,16 @@ points are listed here with where they came from.
   lives only seconds is unaffected, so this is low. (Review of R4, point 10.)
 - The helper links `overview`, `disk`, `perms` and `owner` as well (through `engine`); the link check lists only what
   must never be linked.
+- The helper's table of sessions and plans (256 entries) is shared by all users: cap it per user id. (Review of R5 to
+  R7, point 9.)
+- The Overview does not take the root groups yet: it runs its own engine path. Bring the relay into the Overview
+  scan, its one plan and its run. (R9.)
+- `finish` of a stopped hand-over has no request in `preen serve`, and the window has no button for it. (R9.)
+- `helper_state` `none` does not end open relay calls; they wait for their timers. (Review of R9, notes.)
+- A `free` done by the helper leaves no line in the person's log; root's log has it. (Review of R9, notes.)
+- `min_age_days` on a folder reads the folder's own modification time, so a service that writes into an existing
+  file inside a log folder does not make the folder look fresh. Block a place that a process holds open, with the
+  name of the process. (Review of R5 to R7, point 7.)
 - "Watching and protecting" (Endpoint Security): starts only after Apple grants the entitlement.
 
 ## Files

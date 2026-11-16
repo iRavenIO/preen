@@ -79,6 +79,14 @@ type Record struct {
 	Exit   *int     `json:"exit,omitempty"`
 	Stderr string   `json:"stderr,omitempty"`
 	Detail string   `json:"detail,omitempty"`
+
+	// By is "administrator" for a line of an item that the root helper moved
+	// for the person: the person's engine writes it from what the helper
+	// reported. RootLine is the id of the helper's own line in root's log for
+	// that move, when the helper gave one. Both are left out for every other
+	// line.
+	By       string `json:"by,omitempty"`
+	RootLine string `json:"root_line,omitempty"`
 }
 
 // Store reads and writes the records in one folder. It is safe for use

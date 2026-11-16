@@ -19,11 +19,15 @@ func TestBuiltinCatalogueHasExactlyTheSystemRootEntries(t *testing.T) {
 		group  string
 		paths  string
 		owners string
+		minAge int
 	}{
-		"cleanup.system-caches":        {"system-caches", "/Library/Caches/*", "[any]"},
-		"cleanup.system-logs.library":  {"system-logs", "/Library/Logs/*", "[any]"},
-		"cleanup.system-logs.var-log":  {"system-logs", "/private/var/log/*.log /private/var/log/*.log.* /private/var/log/*.gz /private/var/log/*.bz2", "[root _mdnsresponder]"},
-		"cleanup.system-crash-reports": {"system-crash-reports", "/Library/Logs/DiagnosticReports/*", "[any]"},
+		// Live stores of system accounts are not offered: root only (review point 8).
+		"cleanup.system-caches":       {"system-caches", "/Library/Caches/*", "[root]", 0},
+		"cleanup.system-logs.library": {"system-logs", "/Library/Logs/*", "[root]", 7},
+		// Rotated files as they are; a plain log only when it was quiet for 7 days (point 7).
+		"cleanup.system-logs.var-log":       {"system-logs", "/private/var/log/*.log.* /private/var/log/*.gz /private/var/log/*.bz2", "[root _mdnsresponder]", 0},
+		"cleanup.system-logs.var-log-plain": {"system-logs", "/private/var/log/*.log", "[root _mdnsresponder]", 7},
+		"cleanup.system-crash-reports":      {"system-crash-reports", "/Library/Logs/DiagnosticReports/*", "[any]", 0},
 	}
 	got := c.RootEntries()
 	if len(got) != len(want) {
@@ -53,8 +57,12 @@ func TestBuiltinCatalogueHasExactlyTheSystemRootEntries(t *testing.T) {
 			t.Errorf("%s owners %v, want %s", e.ID, e.ExpectedOwners, w.owners)
 		case strings.Join(ps, " ") != strings.Join(wp, " "):
 			t.Errorf("%s paths %v", e.ID, ps)
+		case e.MinAgeDays != w.minAge:
+			t.Errorf("%s min_age_days %d, want %d", e.ID, e.MinAgeDays, w.minAge)
 		case e.Title == "":
 			t.Errorf("%s has no title", e.ID)
+		case w.minAge > 0 && !strings.Contains(e.Title, "left alone"):
+			t.Errorf("%s: the title does not say that a log a service is writing is left alone: %q", e.ID, e.Title)
 		}
 		if _, ok := c.RootEntry(e.ID); !ok {
 			t.Errorf("RootEntry does not find %s", e.ID)
@@ -88,7 +96,7 @@ func TestBuiltinPersonAccessorsNeverReturnTheSystemEntries(t *testing.T) {
 			t.Errorf("Module returned %s", e.ID)
 		}
 	}
-	for _, id := range []string{"cleanup.system-caches", "cleanup.system-logs.library", "cleanup.system-logs.var-log", "cleanup.system-crash-reports"} {
+	for _, id := range []string{"cleanup.system-caches", "cleanup.system-logs.library", "cleanup.system-logs.var-log", "cleanup.system-logs.var-log-plain", "cleanup.system-crash-reports"} {
 		if _, ok := c.Entry(id); ok {
 			t.Errorf("Entry found %s", id)
 		}
@@ -137,8 +145,12 @@ func TestSystemEntriesMatchTheirTrees(t *testing.T) {
 			other: []string{"/Library/Logs", "/Library/Logs/Vendor/a.log", "/Library/Caches/a.log", "/Library/Logs/DiagnosticReports/a.ips"},
 		},
 		"cleanup.system-logs.var-log": {
-			match: []string{"/private/var/log/system.log", "/private/var/log/system.log.0.gz", "/private/var/log/wifi.log.1", "/private/var/log/old.gz", "/private/var/log/old.bz2"},
-			other: []string{"/private/var/log", "/private/var/log/asl/x.log", "/private/var/log/DiagnosticMessages/x.gz", "/private/var/log/notes.txt", "/private/var/db/x.log", "/private/var/folders/x.log", "/private/var/log/a/b.log"},
+			match: []string{"/private/var/log/system.log.0", "/private/var/log/system.log.0.gz", "/private/var/log/wifi.log.1", "/private/var/log/old.gz", "/private/var/log/old.bz2"},
+			other: []string{"/private/var/log", "/private/var/log/system.log", "/private/var/log/asl/x.log", "/private/var/log/DiagnosticMessages/x.gz", "/private/var/log/notes.txt", "/private/var/db/x.log", "/private/var/folders/x.log", "/private/var/log/a/b.log"},
+		},
+		"cleanup.system-logs.var-log-plain": {
+			match: []string{"/private/var/log/system.log", "/private/var/log/wifi.log", "/private/var/log/install.log"},
+			other: []string{"/private/var/log", "/private/var/log/system.log.0", "/private/var/log/old.gz", "/private/var/log/asl/x.log", "/private/var/log/a/b.log", "/private/var/db/x.log"},
 		},
 		"cleanup.system-crash-reports": {
 			match: []string{"/Library/Logs/DiagnosticReports/app.ips", "/Library/Logs/DiagnosticReports/Retired"},

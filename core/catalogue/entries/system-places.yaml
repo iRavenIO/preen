@@ -1,6 +1,13 @@
 # The Cleanup groups that live outside every home. They are scope root: only the
 # root engine reads them, they remove by moving to the person's Trash, and none
 # of them is ticked in advance.
+#
+# What a service still uses is left alone (review of R5 to R7). A file a service
+# holds open keeps being written after it is renamed into the Trash, so logs are
+# offered only when they are rotated, or when nothing changed them for 7 days.
+# Folders that system accounts own (the live stores of running services) are
+# not offered: expected owners are root only. The person's own items are the
+# person's engine's.
 - id: cleanup.system-caches
   module: cleanup
   group: system-caches
@@ -9,27 +16,39 @@
   paths: ["/Library/Caches/*"]
   risk: review
   remove: trash
-  expected_owners: [any]
+  expected_owners: [root]
 
 - id: cleanup.system-logs.library
   module: cleanup
   group: system-logs
-  title: System logs
+  title: System logs, not changed for 7 days (a log a service is writing is left alone)
   scope: root
   paths: ["/Library/Logs/*"]
   risk: review
   remove: trash
-  expected_owners: [any]
+  expected_owners: [root]
+  min_age_days: 7
 
 - id: cleanup.system-logs.var-log
   module: cleanup
   group: system-logs
-  title: Log files of the system
+  title: Rotated log files of the system
   scope: root
-  paths: ["/private/var/log/*.log", "/private/var/log/*.log.*", "/private/var/log/*.gz", "/private/var/log/*.bz2"]
+  paths: ["/private/var/log/*.log.*", "/private/var/log/*.gz", "/private/var/log/*.bz2"]
   risk: review
   remove: trash
   expected_owners: [root, _mdnsresponder]
+
+- id: cleanup.system-logs.var-log-plain
+  module: cleanup
+  group: system-logs
+  title: Log files of the system, not changed for 7 days (a log a service is writing is left alone)
+  scope: root
+  paths: ["/private/var/log/*.log"]
+  risk: review
+  remove: trash
+  expected_owners: [root, _mdnsresponder]
+  min_age_days: 7
 
 - id: cleanup.system-crash-reports
   module: cleanup
