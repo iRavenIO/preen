@@ -190,6 +190,12 @@ type Deps struct {
 	// of this run (apps.BuildFor), which an incomplete index makes an error.
 	InstalledNow func(id string) (bool, error)
 
+	// OpenBy says which of the person's processes have a Files item open, from a
+	// fresh look at their open files on every call (see scanner.OpenLookup). A
+	// Files item is skipped when it is missing: nobody can say that nothing has
+	// the item open.
+	OpenBy scanner.OpenLookup
+
 	// The seams of the quit to uninstall and of the settings of an app (see
 	// uninstall.go). The engine fills them with SystemApps, SystemJobs and
 	// SystemPerms, the operations log and its decision channel; a test fills
@@ -345,6 +351,13 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	sum := Summary{DryRun: dryRun}
 	if p == nil {
 		return sum, errors.New("executor: no plan")
+	}
+	// A plan that needs the person's count is not run for real without it, whatever
+	// the engine asked before.
+	if !dryRun {
+		if err := plan.CheckCount(p); err != nil {
+			return sum, fmt.Errorf("executor: %w", err)
+		}
 	}
 	var plain, home string
 	var checker *paths.Checker
@@ -521,6 +534,10 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	// No item claims to be a kind it may not be (a bundle under another rule,
 	// a preference file that is not a part or a leftover).
 	if plan.KindGuard(it) != "" {
+		return r.fail(it, ReasonPolicy)
+	}
+	// An item of Files goes to the Trash and nowhere else, whatever the plan says.
+	if scanner.IsFiles(it) && !filesGuard(a) {
 		return r.fail(it, ReasonPolicy)
 	}
 	// An app that stayed running, or may not be quit, loses none of its items.
@@ -735,6 +752,15 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	}
 	if id.Dev != parentDevice(self) {
 		return r.skip(it, ReasonOtherDevice)
+	}
+
+	// An item of Files: unchanged since the scan, still local, not changed lately
+	// and open in no process. The open files are the slow question, so it is
+	// asked here and nothing slow follows.
+	if scanner.IsFiles(it) {
+		if res := r.filesRecheck(ctx, dir, name, it); res != nil {
+			return *res
+		}
 	}
 
 	// The slow checks come first, so that only the synced write of the asked

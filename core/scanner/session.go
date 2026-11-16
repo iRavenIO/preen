@@ -91,6 +91,10 @@ type Item struct {
 	// than six calendar months before the scan (apps.Unused). It is the rule
 	// only: whether the app is worth suggesting is decided elsewhere.
 	Unused bool
+
+	// The fields below are set by the Files module only (design part 7
+	// section 4); the other modules leave them empty.
+	FilesFields
 }
 
 // NoteViaFinder is the Note of a bundle that goes through the Finder.
@@ -234,6 +238,27 @@ const (
 	// ReasonSystemHeld says files of apps under /Library were not offered. The
 	// note's path is the folder, Detail gives the count and the cause.
 	ReasonSystemHeld = "system-held"
+
+	// Reasons of the Files module (design part 7 section 3).
+	//
+	// ReasonHidden counts the hidden entries (a name that starts with a dot)
+	// the walk did not look at. ReasonCloudFiles counts the files kept in the
+	// cloud only: they use no space here, are never read and are not offered;
+	// Bytes is their logical size. ReasonBuildFolders counts the build folders
+	// that the Developer module offers and their size on disk. ReasonPhotosLibrary
+	// names a Photos library, which only Photos manages; Bytes is its size.
+	// ReasonCloudFolder names a folder kept in the cloud only, which is not
+	// listed because listing it may download it. ReasonProcessPolicy says the
+	// process policies that keep a scan from downloading cloud files or
+	// changing access times could not be set, so the Files scan did not run.
+	// ReasonSkippedFolder says the picked folder was refused by the scan itself.
+	ReasonHidden        = "hidden"
+	ReasonCloudFiles    = "cloud-only-files"
+	ReasonBuildFolders  = "build-folders"
+	ReasonPhotosLibrary = "photos-library"
+	ReasonCloudFolder   = "cloud-only-folder"
+	ReasonProcessPolicy = "process-policy"
+	ReasonSkippedFolder = "folder-refused"
 )
 
 // RuleNote tells why a rule offered nothing for a place, so that the absence
@@ -433,7 +458,9 @@ func (s *Session) Groups() []GroupSummary {
 	}
 	for _, it := range s.items {
 		g := byGroup[it.Group]
-		if g == nil {
+		if g == nil || it.Elsewhere != "" {
+			// An item that another module offers in this session is shown but
+			// counted there, so a total counts a path once.
 			continue
 		}
 		g.Items++

@@ -49,13 +49,21 @@ func (u Unmatched) String() string { return fmt.Sprintf("%s %q", u.Kind, u.Name)
 // installed app (or every part of one rule) at once.
 const RefusedInstalledApps = "installed apps are selected one app at a time"
 
+// RefusedFiles is the reason given when a selector would take the items of the
+// Files module as a whole: there is no select-all across the module, and nothing
+// in it is ticked for the person.
+const RefusedFiles = "the items of Files are named one by one"
+
 // Refusal is a selector that exists but is not allowed to pick items: the
-// applications module has no whole-module selector. It is not a typing mistake
-// like an Unmatched name, and a caller can tell the two apart.
+// applications module and the Files module have no whole-module selector. It is
+// not a typing mistake like an Unmatched name, and a caller can tell the two
+// apart. Module names the Files module for its refusals and is empty for the
+// applications module's.
 type Refusal struct {
 	Kind   string // "all", "group" or "rule"
 	Name   string // empty for "all"
 	Reason string
+	Module string
 }
 
 func (r Refusal) String() string {
@@ -223,6 +231,29 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 	subRules := byField("rule", sel.ExceptRules, rules, true)
 	subNamed := byName(sel.ExceptNamed, true)
 
+	// The whole-module selectors of the Files module pick nothing, either: no
+	// select-all, no group, no rule. Each is reported, so that the caller stops
+	// with a pointer to --item, and the items are taken by id or exact path only.
+	filesScanned := false
+	for _, m := range s.Modules() {
+		filesScanned = filesScanned || m == scanner.FilesModule
+	}
+	if filesScanned {
+		if sel.All {
+			res.Refused = append(res.Refused, Refusal{Kind: "all", Reason: RefusedFiles, Module: scanner.FilesModule})
+		}
+		for _, g := range sel.Groups {
+			if isFilesGroup(g) {
+				res.Refused = append(res.Refused, Refusal{Kind: "group", Name: g, Reason: RefusedFiles, Module: scanner.FilesModule})
+			}
+		}
+		for _, r := range sel.Rules {
+			if strings.HasPrefix(r, "files.") {
+				res.Refused = append(res.Refused, Refusal{Kind: "rule", Name: r, Reason: RefusedFiles, Module: scanner.FilesModule})
+			}
+		}
+	}
+
 	// The whole-module selectors of the applications module pick nothing.
 	hasApps := groups[scanner.GroupInstalledApps] || groups[scanner.GroupLeftovers]
 	if sel.All && hasApps {
@@ -298,9 +329,13 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 
 	for _, it := range items {
 		app := IsAppItem(it) || it.Group == scanner.GroupInstalledApps || it.Group == scanner.GroupLeftovers
-		// Nothing of the applications module is ticked for the person.
-		in := it.Preselected && !sel.None && !app
+		// Nothing of the applications module is ticked for the person, and nothing
+		// of Files is picked but by its id or its path.
+		fileItem := scanner.IsFiles(it)
+		in := it.Preselected && !sel.None && !app && !fileItem
 		switch {
+		case fileItem:
+			in = addNamed[it.ID]
 		case !app:
 			if sel.All || addGroups[it.Group] || addRules[it.RuleID] || addNamed[it.ID] {
 				in = true
@@ -345,6 +380,15 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 	sort.Strings(res.Conflicts)
 	res.IDs, res.Unmatched = ids, unmatched
 	return res
+}
+
+// isFilesGroup says whether the id is a group of the Files module.
+func isFilesGroup(id string) bool {
+	switch id {
+	case scanner.GroupLargeOld, "downloads", "duplicates", "folder-sizes":
+		return true
+	}
+	return false
 }
 
 // appDefault says whether an item of an app picked by --app (withBundle) or by

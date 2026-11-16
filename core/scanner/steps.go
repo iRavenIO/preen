@@ -138,7 +138,7 @@ func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item),
 		}
 		seen[st.Module] = true
 		es := sc.Catalogue.Module(st.Module)
-		if len(es) == 0 && !sc.isAppsModule(st.Module) {
+		if len(es) == 0 && !sc.isAppsModule(st.Module) && !sc.isFilesModule(st.Module) {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownModule, st.Module)
 		}
 		list = append(list, st)
@@ -170,6 +170,10 @@ func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item),
 	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, stage: stage, unowned: map[string]bool{}, cat: sc.Catalogue, scanned: scanned,
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},
 		modelDigests: map[string][]string{}}
+	if scanned[FilesModule] {
+		sess.addGroup(GroupLargeOld, RuleLargeOld)
+		r.filesOpts, _ = FilesOptions{}.withDefaults()
+	}
 
 	if hooks.Session != nil {
 		hooks.Session(sess)

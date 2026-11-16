@@ -52,6 +52,10 @@ var (
 // For a bundle the answer only says "may be": the plan decides with the
 // bundle verdict and the removability walk.
 func PermanentAllowed(it scanner.Item, entry func(ruleID string) (catalogue.Entry, bool)) bool {
+	// Nothing in Files is ever deleted, whatever its entry says or lacks.
+	if IsFilesItem(it) {
+		return false
+	}
 	if it.Remove != catalogue.RemoveTrash || it.Risk != catalogue.RiskReview || KindGuard(it) != "" {
 		return false
 	}

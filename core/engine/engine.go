@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,10 @@ var (
 	// taken, so the plan is spent and nothing was quit.
 	ErrQuitMismatch     = executor.ErrQuitMismatch
 	ErrSettingsMismatch = executor.ErrSettingsMismatch
+	// ErrCountMismatch means a real run of a plan of Files items that needs the
+	// person's count came without it, or with another number than the plan's.
+	// The plan is spent.
+	ErrCountMismatch = plan.ErrCountMismatch
 )
 
 // ExecuteOptions say what the caller believes about the plan it runs.
@@ -115,6 +120,10 @@ type seams struct {
 	// installedNow answers the executor's question about a leftover's ids. Nil
 	// means a fresh index of the apps of this run.
 	installedNow func(id string) (bool, error)
+	// openBy answers which of the person's processes have a Files item open.
+	// Nil means the real lookup; a test build fills it (see hooks_test_tag.go),
+	// so that no test reads the real process list.
+	openBy scanner.OpenLookup
 	// memTake and startTake read the memory and the startup list for the
 	// Overview's two last steps. Nil means the real ones.
 	memTake   func(ctx context.Context) (*memory.Snapshot, error)
@@ -169,6 +178,8 @@ type Engine struct {
 	pend         pendingSet
 	// policyErr is set when the process I/O policies could not be set at start.
 	policyErr error
+	// openBy is the lookup of open files that the Files scan, plan and run ask.
+	openBy scanner.OpenLookup
 	// planRead holds what the plan being made read once for all its apps. It is
 	// used under planMu only.
 	planRead planRead
@@ -274,7 +285,15 @@ func build(o Options, s seams) (*Engine, error) {
 	if e.perms == nil {
 		e.perms = executor.SystemPerms()
 	}
-	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots, Apps: apps.Build, EngineExe: engineExe}
+	e.openBy = s.openBy
+	if e.openBy == nil {
+		e.openBy = procsOpen
+	}
+	e.scanner = &scanner.Scanner{Catalogue: cat, Now: e.now, Owners: scanOwners, List: s.list, Roots: store.Roots, Apps: apps.Build, EngineExe: engineExe,
+		// The Files scan does not run when the process policies are not in force,
+		// and asks the lookup of open files once for all its items.
+		Policy: func() error { return e.policyErr },
+		Open:   e.openBy}
 	e.planner, err = plan.New(plan.Deps{
 		Sessions:   e.sessions,
 		Ignored:    store.AllIgnored,
@@ -300,6 +319,12 @@ func build(o Options, s seams) (*Engine, error) {
 		ProtectedApp: e.protectedApp,
 		Jobs:         e.planJobs,
 		Settings:     e.planSettings,
+		// Files: the open files are looked up once for a plan, and a Files item
+		// inside a package, an app library or a virtual machine is refused.
+		OpenBy: e.openBy,
+		PackageName: func(name string) bool {
+			return cat.IsPackageName(name) || cat.IsAppLibraryName(name) || cat.IsVMName(name)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
@@ -343,12 +368,25 @@ func (e *Engine) Scan(ctx context.Context, modules []string, emit func(scanner.I
 // ScanStaged is Scan with a hook that is told when a module reaches a stage of
 // its scan (see scanner.Scanner.Stage). A nil hook is the same as Scan.
 func (e *Engine) ScanStaged(ctx context.Context, modules []string, emit func(scanner.Item), stage func(module, stage string)) (*scanner.Session, error) {
+	return e.ScanWith(ctx, modules, scanner.ScanOptions{}, emit, stage)
+}
+
+// ScanWith is ScanStaged with the options of the scan: the folder, the least
+// size and the recent window of the Files module. A folder is vetted first, as a
+// search folder is, with the stricter check of the Files module; one that is
+// refused is an error that wraps scanner.ErrFilesOption, and nothing is scanned.
+func (e *Engine) ScanWith(ctx context.Context, modules []string, opts scanner.ScanOptions, emit func(scanner.Item), stage func(module, stage string)) (*scanner.Session, error) {
 	set := map[string]bool{}
 	for _, m := range modules {
 		if err := refuseNotReady(e.cat, m); err != nil {
 			return nil, err
 		}
 		set[m] = true
+	}
+	if set[scanner.FilesModule] && opts.Files.Folder != "" {
+		if err := records.CheckFilesFolder(opts.Files.Folder); err != nil {
+			return nil, fmt.Errorf("%w: %v", scanner.ErrFilesOption, strings.TrimPrefix(err.Error(), "records: "))
+		}
 	}
 	e.mu.Lock()
 	if e.busy {
@@ -373,7 +411,7 @@ func (e *Engine) ScanStaged(ctx context.Context, modules []string, emit func(sca
 		e.mu.Unlock()
 	}()
 
-	sess, err := e.scanner.ScanStaged(ctx, modules, emit, stage)
+	sess, err := e.scanner.ScanWith(ctx, modules, opts, emit, stage)
 	if sess != nil {
 		e.sessions.Add(sess)
 	}
@@ -504,6 +542,14 @@ func (e *Engine) reserve(planID string, dryRun bool, opts ExecuteOptions) (*plan
 		e.mu.Unlock()
 		return nil, nil, err
 	}
+	// A plan of Files items that needs the person's count does not run for real
+	// without it. A dry run needs none.
+	if !dryRun {
+		if err := plan.CheckCount(p); err != nil {
+			e.mu.Unlock()
+			return nil, nil, err
+		}
+	}
 	if err := executor.CheckRestated(p, executor.Restated{QuitApps: opts.QuitApps, SettingsApps: opts.SettingsApps}); err != nil {
 		e.mu.Unlock()
 		return nil, nil, err
@@ -558,6 +604,7 @@ func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan
 		Jobs:         e.jobs,
 		Perms:        e.perms,
 		Ledger:       e.store,
+		OpenBy:       e.openBy,
 		ProtectedApp: e.protectedApp,
 		Decide:       decider{e: e, opts: opts},
 		DecisionWait: e.decisionWait,

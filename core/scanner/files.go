@@ -1,0 +1,744 @@
+package scanner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/paths"
+)
+
+// ErrFilesOption is wrapped by the error of an option of the Files scan that is
+// out of range or names a folder the scan refuses.
+var ErrFilesOption = errors.New("scanner: files option")
+
+func errFilesOption(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrFilesOption, fmt.Sprintf(format, args...))
+}
+
+// Limits of the file walk (design part 7 section 3.4). Variables so that a
+// test can lower them.
+var (
+	maxFilesFolders = 500000
+	maxFilesDepth   = 64
+	// maxPackageEntries bounds the look inside one package.
+	maxPackageEntries = 200000
+)
+
+// listFilesDir lists a folder with the bulk attributes. It is a variable so that
+// a test can stand in for what a file system with cloud files, sync roots and
+// clones would say, none of which a test can make.
+var listFilesDir = func(d *fsx.Dir) ([]fsx.Detail, error) { return d.ListDetail() }
+
+// isFilesModule reports whether m is the Files module and the catalogue can
+// feed it: it describes the module and has a file-kinds table.
+func (sc *Scanner) isFilesModule(m string) bool {
+	if m != FilesModule {
+		return false
+	}
+	for _, d := range sc.Catalogue.AllModules() {
+		if d.ID == FilesModule {
+			return sc.Catalogue.FileKind("x.mp4") != catalogue.KindOther
+		}
+	}
+	return false
+}
+
+// ScanWith is ScanStaged with the options of the scan: the folder, the least
+// size and the recent window of the Files module. Options of a module that is
+// not scanned are not looked at, and are not checked either.
+func (sc *Scanner) ScanWith(ctx context.Context, modules []string, opts ScanOptions, emit func(Item), stage func(module, stage string)) (*Session, error) {
+	return sc.scanStaged(ctx, modules, opts, emit, stage)
+}
+
+// filesWalk is the state of one Files scan.
+type filesWalk struct {
+	r    *run
+	opts FilesOptions
+	root string // the picked folder as the person sees it
+	dev  uint64
+	home bool // the walk starts at the home folder
+
+	folders  int
+	depthHit bool
+	capHit   bool
+
+	found []catalogue.Entry // the entries that look for build folders
+
+	hidden     int
+	unreadable map[string]int // folder -> entries that could not be read
+	cloudFiles int
+	cloudBytes int64
+	buildN     int
+	buildBytes int64
+
+	cands []Item
+}
+
+// scanFiles offers the large files of the picked folder (design part 7
+// sections 3 to 5). Every place it does not enter says so in a note.
+func (r *run) scanFiles() error {
+	if !r.scanned[FilesModule] {
+		return nil
+	}
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	// The process policies that keep the scan from downloading cloud-only files
+	// are the second wall behind the flag check. Without them nothing is read.
+	if r.sc.Policy != nil {
+		if err := r.sc.Policy(); err != nil {
+			r.addNote(RuleNote{RuleID: RuleLargeOld, Reason: ReasonProcessPolicy,
+				Detail: shorten("the Files scan did not run, because the settings that keep it from downloading cloud files could not be set: " + err.Error())})
+			return nil
+		}
+	}
+	opts, err := r.filesOpts.withDefaults()
+	if err != nil {
+		return err
+	}
+	rel, ok := r.filesFolder(opts.Folder)
+	if !ok {
+		return nil
+	}
+	w := &filesWalk{r: r, opts: opts, unreadable: map[string]int{}, home: len(rel) == 0}
+	for _, e := range r.cat.Entries() {
+		if e.Found != nil {
+			w.found = append(w.found, e)
+		}
+	}
+	w.root = r.relPath(rel)
+	dir, dev, ok := r.openFolderFor([]string{RuleLargeOld}, rel, true)
+	if !ok {
+		return nil
+	}
+	defer dir.Close()
+	w.dev = dev
+
+	synced := ""
+	if len(rel) > 0 {
+		synced, err = r.syncedAbove(rel)
+		if err != nil {
+			return err
+		}
+	}
+	if err := w.walk(dir, rel, 0, synced); err != nil {
+		return err
+	}
+	w.finish()
+	return r.ctx.Err()
+}
+
+// filesFolder turns the picked folder into its components below the home, or
+// says why the scan refuses it. The engine has already vetted the folder; the
+// scan looks again, because it is the scan that opens it.
+func (r *run) filesFolder(folder string) ([]string, bool) {
+	refuse := func(why string) ([]string, bool) {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: folder, Reason: ReasonSkippedFolder, Detail: why})
+		return nil, false
+	}
+	if folder == "" || r.isHome(folder) {
+		return nil, true
+	}
+	if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
+		return refuse("not an absolute clean path")
+	}
+	rel, inside := r.homeRel(folder)
+	if !inside {
+		return refuse("outside the home folder")
+	}
+	if !catalogue.FoundRootOK(rel) {
+		return refuse("not a folder Files looks into")
+	}
+	for _, c := range rel {
+		if strings.HasPrefix(c, ".") || r.cat.IsPackageName(c) || r.cat.IsAppLibraryName(c) || r.cat.IsVMName(c) {
+			return refuse("inside a hidden folder, a package, an app library or a virtual machine")
+		}
+	}
+	return rel, true
+}
+
+// syncedAbove says whether the picked folder lies inside a sync root: one of
+// its parents is the root of a File Provider folder (iCloud Desktop and
+// Documents, say). It lists each parent once, down the chain.
+func (r *run) syncedAbove(rel []string) (string, error) {
+	cur, err := fsx.OpenRoot(r.resolvedHome)
+	if err != nil {
+		return "", nil
+	}
+	synced := ""
+	for i, c := range rel {
+		if err := r.ctx.Err(); err != nil {
+			cur.Close()
+			return "", err
+		}
+		list, lerr := listFilesDir(cur)
+		if lerr != nil {
+			cur.Close()
+			return synced, nil
+		}
+		var found *fsx.Detail
+		for j := range list {
+			if list[j].Name == c {
+				found = &list[j]
+				break
+			}
+		}
+		if found != nil && found.SyncRoot() && synced == "" {
+			synced = syncKind(rel[:i+1])
+		}
+		if i == len(rel)-1 {
+			break
+		}
+		next, oerr := cur.OpenDir(c)
+		cur.Close()
+		if oerr != nil {
+			return synced, nil
+		}
+		cur = next
+	}
+	cur.Close()
+	return synced, nil
+}
+
+// syncKind names the provider of a sync root. The only roots inside the home,
+// outside Library, are the ones iCloud makes for Desktop and Documents.
+func syncKind(rel []string) string {
+	if len(rel) == 1 && (rel[0] == "Desktop" || rel[0] == "Documents") {
+		return SyncedICloud
+	}
+	return SyncedFileProvider
+}
+
+// walk lists one folder and offers what is in it. rel is the folder's path
+// below the home and depth its level below the picked folder.
+func (w *filesWalk) walk(dir *fsx.Dir, rel []string, depth int, synced string) error {
+	r := w.r
+	if w.folders++; w.folders > maxFilesFolders {
+		w.capHit = true
+		return nil
+	}
+	list, err := listFilesDir(dir)
+	if err != nil {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: r.relPath(rel), Reason: openReason(err)})
+		return nil
+	}
+	names := make([]string, len(list))
+	for i, d := range list {
+		names[i] = d.Name
+	}
+	for _, d := range list {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		if d.Unreadable {
+			w.unreadable[r.relPath(rel)]++
+			continue
+		}
+		if strings.HasPrefix(d.Name, ".") {
+			w.hidden++
+			continue
+		}
+		crel := append(append([]string(nil), rel...), d.Name)
+		switch d.Type {
+		case unix.S_IFREG:
+			if err := w.file(dir, d, crel, synced); err != nil {
+				return err
+			}
+		case unix.S_IFDIR:
+			if err := w.folder(dir, d, names, crel, depth, synced); err != nil {
+				return err
+			}
+		}
+		// A link, a pipe, a socket or a device is not an item.
+	}
+	return nil
+}
+
+// folder decides what the walk does with one folder: skip it with a note,
+// offer it as a package, or enter it.
+func (w *filesWalk) folder(dir *fsx.Dir, d fsx.Detail, siblings, crel []string, depth int, synced string) error {
+	r := w.r
+	name := d.Name
+	full := r.relPath(crel)
+	// ~/Library and ~/Applications are other modules' ground.
+	if w.home && len(crel) == 1 && (strings.EqualFold(name, "Library") || strings.EqualFold(name, "Applications")) {
+		return nil
+	}
+	if d.Dev != w.dev {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonOtherDevice})
+		return nil
+	}
+	if d.Dataless() {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonCloudFolder,
+			Detail: "kept in the cloud only; listing it could download it"})
+		return nil
+	}
+	// A Photos library is looked after by Photos alone.
+	if paths.ProtectedName(name) {
+		var size int64
+		if u, err := dir.Measure(r.ctx, name, nil); err == nil {
+			size = u.OnDisk
+		} else if cerr := r.ctx.Err(); cerr != nil {
+			return cerr
+		}
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonPhotosLibrary,
+			Detail: "manage it in Photos", Bytes: size})
+		return nil
+	}
+	build, err := w.isBuildFolder(dir, name, siblings, crel)
+	if err != nil {
+		return err
+	}
+	if build {
+		return nil
+	}
+	if r.cat.IsPackageName(name) || r.cat.IsAppLibraryName(name) || r.cat.IsVMName(name) {
+		return w.packageItem(dir, d, crel, synced)
+	}
+	if depth+1 >= maxFilesDepth {
+		w.depthHit = true
+		return nil
+	}
+	if d.SyncRoot() && synced == "" {
+		synced = syncKind(crel)
+	}
+	sub, err := dir.OpenDir(name)
+	if err != nil {
+		if errors.Is(err, fsx.ErrLink) {
+			return nil
+		}
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: openReason(err)})
+		return nil
+	}
+	err = w.walk(sub, crel, depth+1, synced)
+	sub.Close()
+	return err
+}
+
+// isBuildFolder reports whether the folder is one that Developer offers: a
+// found_in_roots name with its marker beside it or inside it, or a
+// node_modules folder. Such a folder is measured, counted in one note, and
+// never entered.
+func (w *filesWalk) isBuildFolder(dir *fsx.Dir, name string, siblings, crel []string) (bool, error) {
+	r := w.r
+	hit := name == "node_modules"
+	if !hit {
+		for _, e := range w.found {
+			if !e.Found.MatchName(name) {
+				continue
+			}
+			if _, ok := r.markerTime(dir, name, siblings, e); !ok {
+				continue
+			}
+			// A project that is itself called build has a marker or a repository
+			// at its top: that is a project, not output.
+			if r.looksLikeProject(dir, name, e) {
+				continue
+			}
+			hit = true
+			break
+		}
+	}
+	if !hit {
+		return false, nil
+	}
+	w.buildN++
+	u, err := dir.Measure(r.ctx, name, nil)
+	if err != nil {
+		if cerr := r.ctx.Err(); cerr != nil {
+			return true, cerr
+		}
+		return true, nil
+	}
+	w.buildBytes += u.OnDisk
+	return true, nil
+}
+
+// file considers one regular file.
+func (w *filesWalk) file(dir *fsx.Dir, d fsx.Detail, crel []string, synced string) error {
+	if d.Dataless() {
+		// Never read, never hashed, never an item, and it frees nothing here.
+		w.cloudFiles++
+		w.cloudBytes += d.Size
+		return nil
+	}
+	if !d.HaveFile {
+		w.unreadable[w.r.relPath(crel[:len(crel)-1])]++
+		return nil
+	}
+	if d.Alloc < w.opts.MinSize {
+		return nil
+	}
+	it, ok := w.r.fileItem(w, dir, d, crel, synced)
+	if ok {
+		w.cands = append(w.cands, it)
+	}
+	return nil
+}
+
+// packageItem offers a package, an app library or a virtual machine bundle as
+// one item.
+func (w *filesWalk) packageItem(dir *fsx.Dir, d fsx.Detail, crel []string, synced string) error {
+	r := w.r
+	name := d.Name
+	full := r.relPath(crel)
+	use, err := dir.Measure(r.ctx, name, paths.ProtectedName)
+	if err != nil {
+		if cerr := r.ctx.Err(); cerr != nil {
+			return cerr
+		}
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonUnreadable})
+		return nil
+	}
+	if use.Refused {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: full, Reason: ReasonProtected})
+		return nil
+	}
+	if use.OnDisk < w.opts.MinSize {
+		return nil
+	}
+	it, ok := r.packageItem(w, dir, d, crel, use, synced)
+	if ok {
+		w.cands = append(w.cands, it)
+	}
+	return nil
+}
+
+// fileItem builds the item of one large file, or says it is not to be offered.
+func (r *run) fileItem(w *filesWalk, dir *fsx.Dir, d fsx.Detail, crel []string, synced string) (Item, bool) {
+	full := r.relPath(crel)
+	if !r.checker.Check(full).Allowed {
+		return Item{}, false
+	}
+	id, _, err := dir.Lstat(d.Name)
+	if err != nil || id.Type != unix.S_IFREG || id.Ino != d.Ino || id.Dev != w.dev {
+		return Item{}, false // gone or swapped since the listing
+	}
+	it := r.baseFilesItem(w, d.Name, full, crel, id, synced)
+	it.SizeOnDisk, it.NominalSize = d.Alloc, d.Size
+	it.Modified, it.Added = d.Mtime, d.Added
+	it.Newest = newestOf(d.Mtime, id.Birth, d.Added)
+	it.LastUsed, it.LastUsedSource = d.Mtime, LastOpenedModified
+	if p, perr := dir.Path(); perr == nil {
+		if t, ok := lastUsedLookup(filepath.Join(p, d.Name)); ok {
+			it.LastUsed, it.LastUsedSource = t, LastOpenedSpotlight
+		}
+	}
+	it.Frees, it.FreesKnown = d.Frees()
+	solo := d
+	solo.Nlink = 1
+	it.FreesSolo, it.FreesSoloKnown = solo.Frees()
+	it.HardLinks = max(int(d.Nlink)-1, 0)
+	switch d.SharesBlocks() {
+	case fsx.SharesNone:
+		it.SharesBlocks = SharesNone
+	case fsx.SharesSome:
+		it.SharesBlocks = SharesSome
+	case fsx.SharesAll:
+		it.SharesBlocks = SharesAll
+	}
+	if d.HaveClone && d.CloneID != 0 && d.SharesBlocks() != fsx.SharesNone {
+		it.CloneID = d.CloneID
+	}
+	r.markRecent(&it)
+	return it, true
+}
+
+// packageItem builds the item of a package, an app library or a virtual
+// machine bundle.
+func (r *run) packageItem(w *filesWalk, dir *fsx.Dir, d fsx.Detail, crel []string, use fsx.Usage, synced string) (Item, bool) {
+	full := r.relPath(crel)
+	if !r.checker.Check(full).Allowed {
+		return Item{}, false
+	}
+	id, _, err := dir.Lstat(d.Name)
+	if err != nil || id.Type != unix.S_IFDIR || id.Ino != d.Ino || id.Dev != w.dev {
+		return Item{}, false
+	}
+	it := r.baseFilesItem(w, d.Name, full, crel, id, synced)
+	it.Package = true
+	it.SizeOnDisk, it.NominalSize = use.OnDisk, use.Nominal
+	it.Partial = use.Partial
+	newest := use.Newest
+	if d.Mtime.After(newest) {
+		newest = d.Mtime
+	}
+	it.Modified, it.Added = newest, d.Added
+	it.Newest = newestOf(newest, id.Birth, d.Added)
+	// A package is last opened when something inside it last changed; the
+	// bounded walk already made that date.
+	it.LastUsed, it.LastUsedSource = newest, LastOpenedModified
+	it.Frees, it.FreesKnown, it.Partial = r.packageFrees(dir, d.Name, it.Partial)
+	it.FreesSolo, it.FreesSoloKnown = it.Frees, it.FreesKnown
+	if titles := r.cat.HoldsNeverAuto("~/" + strings.Join(crel, "/")); len(titles) > 0 {
+		it.Risk = catalogue.RiskNeverAuto
+		it.Holds = titles[0]
+	}
+	r.markRecent(&it)
+	return it, true
+}
+
+// baseFilesItem sets what every Files item has in common.
+func (r *run) baseFilesItem(w *filesWalk, name, full string, crel []string, id fsx.Identity, synced string) Item {
+	it := Item{
+		ID: newID(), Session: r.sess.id, Path: full,
+		RuleID: RuleLargeOld, Module: FilesModule, Group: GroupLargeOld, Title: name,
+		Risk: catalogue.RiskReview, Remove: catalogue.RemoveTrash,
+		Identity: id,
+	}
+	it.Kind = r.cat.FileKind(name)
+	// A package is a folder that Finder shows as one file; a disk image or a
+	// virtual disk of the same family is a plain file.
+	it.Package = id.Type == unix.S_IFDIR
+	it.Synced = synced
+	it.RecentDays = w.opts.RecentDays
+	if synced != "" || r.cat.IsAppLibraryName(name) || r.cat.IsVMName(name) {
+		it.Risk = catalogue.RiskNeverAuto
+	}
+	return it
+}
+
+// markRecent sets Recent from the item's newest change and the scan's clock.
+func (r *run) markRecent(it *Item) {
+	it.Recent = RecentWithin(it.Newest, r.now, it.RecentDays)
+}
+
+// RecentWithin reports whether a change at t is within days (1 to 90) before
+// now. A date in the future, or one that is not known, counts as recent: the
+// answer errs on the side of keeping the file.
+func RecentWithin(t, now time.Time, days int) bool {
+	if days < MinRecentDays {
+		days = DefaultRecentDays
+	}
+	if days > MaxRecentDays {
+		days = MaxRecentDays
+	}
+	if t.IsZero() {
+		return true
+	}
+	return now.Sub(t) < time.Duration(days)*24*time.Hour
+}
+
+func newestOf(ts ...time.Time) time.Time {
+	var out time.Time
+	for _, t := range ts {
+		if t.After(out) {
+			out = t
+		}
+	}
+	return out
+}
+
+// packageFrees adds up what removing every file of the package frees, and says
+// whether that is known: it is not when any file's figure is unknown or any
+// file has other hard links. It also marks the package partial when something
+// inside could not be read.
+func (r *run) packageFrees(dir *fsx.Dir, name string, partial bool) (n int64, known, outPartial bool) {
+	root, err := dir.OpenDir(name)
+	if err != nil {
+		return 0, false, true
+	}
+	defer root.Close()
+	known = true
+	entries := 0
+	var walk func(d *fsx.Dir, depth int)
+	walk = func(d *fsx.Dir, depth int) {
+		if r.ctx.Err() != nil || !known && partial {
+			return
+		}
+		list, err := listFilesDir(d)
+		if err != nil {
+			known, partial = false, true
+			return
+		}
+		for _, e := range list {
+			if entries++; entries > maxPackageEntries || r.ctx.Err() != nil {
+				known, partial = false, true
+				return
+			}
+			switch {
+			case e.Unreadable:
+				known, partial = false, true
+			case e.Type == unix.S_IFDIR:
+				if depth+1 >= maxFilesDepth {
+					known, partial = false, true
+					continue
+				}
+				sub, err := d.OpenDir(e.Name)
+				if err != nil {
+					known, partial = false, true
+					continue
+				}
+				walk(sub, depth+1)
+				sub.Close()
+			case e.Type == unix.S_IFREG:
+				if e.Nlink > 1 && !e.Dataless() {
+					known = false // a name with other links frees nothing alone
+					continue
+				}
+				f, ok := e.Frees()
+				if !ok {
+					known = false
+					continue
+				}
+				n += f
+			}
+		}
+	}
+	walk(root, 0)
+	if !known {
+		n = 0
+	}
+	return n, known, partial
+}
+
+// finish ends the walk: the open files are looked up once for every
+// candidate, the candidates are marked as other modules' where they are, the
+// notes are written and the items go to the session, largest first.
+func (w *filesWalk) finish() {
+	r := w.r
+	root := w.root
+	note := func(reason, detail string, bytes int64) {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: root, Reason: reason, Detail: detail, Bytes: bytes})
+	}
+	if w.hidden > 0 {
+		note(ReasonHidden, fmt.Sprintf("%s skipped", plural(w.hidden, "hidden entry", "hidden entries")), 0)
+	}
+	if w.cloudFiles > 0 {
+		note(ReasonCloudFiles, fmt.Sprintf("%s kept in the cloud only; they use no space on this Mac, so removing them frees nothing",
+			plural(w.cloudFiles, "file is", "files are")), w.cloudBytes)
+	}
+	if w.buildN > 0 {
+		note(ReasonBuildFolders, fmt.Sprintf("%s offered by Developer, not here", plural(w.buildN, "build folder", "build folders")), w.buildBytes)
+	}
+	folders := make([]string, 0, len(w.unreadable))
+	for f := range w.unreadable {
+		folders = append(folders, f)
+	}
+	sort.Strings(folders)
+	for _, f := range folders {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: f, Reason: ReasonUnreadable,
+			Detail: plural(w.unreadable[f], "entry", "entries") + " could not be read"})
+	}
+	if w.capHit {
+		note(ReasonWalkCap, fmt.Sprintf("stopped after %d folders", maxFilesFolders), 0)
+	}
+	if w.depthHit {
+		note(ReasonDepthLimit, fmt.Sprintf("folders deeper than %d levels were not looked at", maxFilesDepth), 0)
+	}
+	for _, v := range r.volumes() {
+		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: v, Reason: ReasonOtherVolume})
+	}
+
+	w.lookOpen()
+	w.markElsewhere()
+	sort.SliceStable(w.cands, func(i, j int) bool {
+		a, b := w.cands[i], w.cands[j]
+		if a.SizeOnDisk != b.SizeOnDisk {
+			return a.SizeOnDisk > b.SizeOnDisk
+		}
+		return a.Path < b.Path
+	})
+	for _, it := range w.cands {
+		if r.ctx.Err() != nil {
+			return
+		}
+		r.offerItem(it)
+	}
+}
+
+// volumes lists the other mounted volumes, which this part does not look at.
+func (r *run) volumes() []string {
+	if r.sc.Volumes != nil {
+		return r.sc.Volumes()
+	}
+	return defaultVolumes()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// lookOpen asks, once, which candidates a process of the person has open. With
+// no lookup, nobody can say, and every candidate shows that.
+func (w *filesWalk) lookOpen() {
+	r := w.r
+	if len(w.cands) == 0 {
+		return
+	}
+	if r.sc.Open == nil {
+		for i := range w.cands {
+			w.cands[i].OpenUnknown = true
+		}
+		return
+	}
+	targets := make([]OpenTarget, len(w.cands))
+	for i, it := range w.cands {
+		targets[i] = OpenTargetOf(it, r.resolvedPathOf(it.Path))
+	}
+	states := r.sc.Open(r.ctx, targets)
+	for i := range w.cands {
+		if i >= len(states) {
+			w.cands[i].OpenUnknown = true
+			continue
+		}
+		w.cands[i].OpenBy = states[i].By
+		w.cands[i].OpenUnknown = states[i].Unknown && states[i].By == ""
+	}
+}
+
+// OpenTargetOf is the question "who has this item open" for a Files item. The
+// resolved path is the item's path with the home's links resolved; it may equal
+// the item's own path.
+func OpenTargetOf(it Item, resolved string) OpenTarget {
+	t := OpenTarget{Paths: []string{it.Path}, Dev: it.Identity.Dev, Ino: it.Identity.Ino, Tree: it.Package}
+	if resolved != "" && resolved != it.Path {
+		t.Paths = append(t.Paths, resolved)
+	}
+	return t
+}
+
+// resolvedPathOf gives a path of the home in its resolved form.
+func (r *run) resolvedPathOf(p string) string {
+	if rel, ok := r.homeRel(p); ok {
+		return filepath.Join(append([]string{r.resolvedHome}, rel...)...)
+	}
+	return p
+}
+
+// markElsewhere sets Elsewhere on every candidate whose path, or a folder
+// above it, is an item of another module in this session.
+func (w *filesWalk) markElsewhere() {
+	r := w.r
+	by := map[string]string{}
+	for _, it := range r.sess.Items() {
+		if it.Module != FilesModule {
+			by[strings.ToLower(it.Path)] = it.Module
+		}
+	}
+	if len(by) == 0 {
+		return
+	}
+	for i := range w.cands {
+		p := strings.ToLower(w.cands[i].Path)
+		for p != "" && p != "/" && p != "." {
+			if m, ok := by[p]; ok {
+				w.cands[i].Elsewhere = m
+				break
+			}
+			p = filepath.Dir(p)
+		}
+	}
+}

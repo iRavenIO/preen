@@ -73,6 +73,14 @@ type Scanner struct {
 	// when matching starts and when measuring starts. It is called on the
 	// goroutine that scans. ScanStaged takes a hook for one scan instead.
 	Stage func(module, stage string)
+	// Policy reports whether the process I/O policies that keep a scan from
+	// downloading cloud-only files and changing access times are in force. The
+	// Files module does not run when it returns an error. With no Policy the
+	// scan trusts the caller.
+	Policy func() error
+	// Open answers which of the person's processes have a Files item open (see
+	// OpenLookup). With none, every Files item shows that nobody can say.
+	Open OpenLookup
 }
 
 // Stages of the applications module's scan, as passed to the stage hook.
@@ -110,6 +118,10 @@ func (sc *Scanner) Scan(ctx context.Context, modules []string, emit func(Item)) 
 // ScanStaged is Scan with a hook for this scan that is called as the stages
 // of a module begin. With a nil hook the Stage field of the scanner is used.
 func (sc *Scanner) ScanStaged(ctx context.Context, modules []string, emit func(Item), stage func(module, stage string)) (*Session, error) {
+	return sc.scanStaged(ctx, modules, ScanOptions{}, emit, stage)
+}
+
+func (sc *Scanner) scanStaged(ctx context.Context, modules []string, opts ScanOptions, emit func(Item), stage func(module, stage string)) (*Session, error) {
 	if stage == nil {
 		stage = sc.Stage
 	}
@@ -128,13 +140,20 @@ func (sc *Scanner) ScanStaged(ctx context.Context, modules []string, emit func(I
 		}
 		seen[m] = true
 		es := sc.Catalogue.Module(m)
-		if len(es) == 0 && !sc.isAppsModule(m) {
+		if len(es) == 0 && !sc.isAppsModule(m) && !sc.isFilesModule(m) {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownModule, m)
 		}
 		mods = append(mods, m)
 		entries = append(entries, es...)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	var filesOpts FilesOptions
+	if seen[FilesModule] {
+		var err error
+		if filesOpts, err = opts.Files.withDefaults(); err != nil {
+			return nil, err
+		}
+	}
 
 	sess := newSession(mods, entries)
 	scanned := map[string]bool{}
@@ -146,9 +165,12 @@ func (sc *Scanner) ScanStaged(ctx context.Context, modules []string, emit func(I
 		sess.addGroup(GroupInstalledApps, RulePart, apps.RuleBundle)
 		sess.addGroup(GroupLeftovers, RuleLeftover)
 	}
+	if scanned[FilesModule] {
+		sess.addGroup(GroupLargeOld, RuleLargeOld)
+	}
 	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, stage: stage, cat: sc.Catalogue, scanned: scanned,
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},
-		modelDigests: map[string][]string{}}
+		modelDigests: map[string][]string{}, filesOpts: filesOpts}
 	err := r.scan(entries)
 	state := Finished
 	switch {
@@ -194,6 +216,7 @@ type run struct {
 	lists        map[listKey]*listResult // one run of each list per scan
 	wg           sync.WaitGroup          // the list runs
 	modelDigests map[string][]string     // item path -> blob digests of an Ollama model
+	filesOpts    FilesOptions            // the options of the Files module, with defaults filled in
 
 	// unowned holds the modules of a step-mode scan whose step ended skipped,
 	// failed or timed out. The app source does not leave paths to them.
@@ -272,6 +295,11 @@ func (r *run) scanSet(entries []catalogue.Entry, module string) error {
 	}
 	if module == "" || module == appsModule {
 		if err := r.scanApps(); err != nil {
+			return err
+		}
+	}
+	if module == "" || module == FilesModule {
+		if err := r.scanFiles(); err != nil {
 			return err
 		}
 	}

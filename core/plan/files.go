@@ -1,0 +1,249 @@
+package plan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/scanner"
+)
+
+// The rules of the Files module's plans (design part 7 sections 9 and 10).
+// Everything the module offers is the person's own, so a plan of it is short,
+// is confirmed twice when it is large, and refuses what may be in use or may
+// have changed.
+
+// Limits of a plan of Files items.
+const (
+	// MaxFilesItems is the most Files items one plan holds.
+	MaxFilesItems = 500
+	// CountAboveItems and CountAboveBytes are the size from which a plan needs
+	// the person's typed count: 25 or more accepted items, or 10 GiB or more on
+	// disk.
+	CountAboveItems = 25
+	CountAboveBytes = 10 << 30
+)
+
+// Reasons of Files items.
+const (
+	// ReasonFileOpen: a process of the person has the item open, or a file inside
+	// it. Detail names the app. ReasonOpenUnknown: the open files of the person's
+	// processes could not be read in full, so nobody can say.
+	ReasonFileOpen    Reason = "file-open"
+	ReasonOpenUnknown Reason = "open-unknown"
+	// ReasonRecentlyChanged: the item, or something inside it, changed within the
+	// window of the scan (1 to 90 days; 7 by default).
+	ReasonRecentlyChanged Reason = "recently-changed"
+	// ReasonOfferedElsewhere: another module offers this path in the same scan.
+	ReasonOfferedElsewhere Reason = "offered-elsewhere"
+	// ReasonDuplicatePath: two items of the request are one path. One path is one
+	// item, and the second is left out.
+	ReasonDuplicatePath Reason = "duplicate-path"
+)
+
+// Whole-request refusals of Files plans.
+var (
+	// ErrFilesTooMany: a plan of Files items holds at most MaxFilesItems.
+	ErrFilesTooMany = errors.New("plan: a plan of Files items holds at most 500 items")
+	// ErrCountMismatch: a plan that needs the person's count came without it, or
+	// with another number than the accepted items. Nothing is run.
+	ErrCountMismatch = errors.New("plan: the confirmed count is not the number of Files items the plan removes")
+)
+
+// FilesPlan says what the Files items of a plan are, for the confirmation: how
+// many, their size on disk, what they free at once (see scanner.FilesTotals),
+// and whether the plan needs the person's typed count before a real run.
+type FilesPlan struct {
+	Items, Files  int
+	OnDisk, Frees int64
+	FreesAtLeast  bool
+	CountRequired bool
+	CountNeeded   int // the number the count must equal; 0 when none is required
+}
+
+// IsFilesItem reports whether the item belongs to the Files module.
+func IsFilesItem(it scanner.Item) bool { return scanner.IsFiles(it) }
+
+// filesState is what one Make shares between its Files items: the open files
+// looked up once, and the paths already seen.
+type filesState struct {
+	open  map[string]scanner.OpenState
+	paths map[string]bool
+}
+
+// filesLookup asks, once and for every Files item of the request, which of the
+// person's processes have it open. Without a lookup nobody can say, and every
+// item answers unknown.
+func (p *Planner) filesLookup(items []scanner.Item, h Homes) *filesState {
+	st := &filesState{open: map[string]scanner.OpenState{}, paths: map[string]bool{}}
+	var ids []string
+	var targets []scanner.OpenTarget
+	for _, it := range items {
+		if IsFilesItem(it) {
+			ids = append(ids, it.ID)
+			targets = append(targets, FilesOpenTarget(it, h))
+		}
+	}
+	if len(ids) == 0 {
+		return st
+	}
+	var got []scanner.OpenState
+	if p.d.OpenBy != nil {
+		got = p.d.OpenBy(context.Background(), targets)
+	}
+	for i, id := range ids {
+		if i < len(got) {
+			st.open[id] = got[i]
+		} else {
+			st.open[id] = scanner.OpenState{Unknown: true}
+		}
+	}
+	return st
+}
+
+// FilesOpenTarget is the question "who has this item open" for a Files item,
+// with its path in the two forms of the home.
+func FilesOpenTarget(it scanner.Item, h Homes) scanner.OpenTarget {
+	t := scanner.OpenTarget{Paths: []string{it.Path}, Dev: it.Identity.Dev, Ino: it.Identity.Ino, Tree: it.Package}
+	if h.Plain != "" && h.Resolved != "" && h.Plain != h.Resolved && strings.HasPrefix(it.Path, h.Plain+"/") {
+		t.Paths = append(t.Paths, h.Resolved+it.Path[len(h.Plain):])
+	}
+	return t
+}
+
+// filesPolicy says why an item of the Files module may not be removed the way
+// it was asked, or "". Nothing in the module is ever deleted or safe.
+func filesPolicy(it scanner.Item, act Action) string {
+	switch {
+	case it.Remove != catalogue.RemoveTrash:
+		return "an item of Files goes to the Trash, never anywhere else"
+	case act != ActionTrash:
+		return "an item of Files goes to the Trash, never anywhere else"
+	case it.Risk != catalogue.RiskReview && it.Risk != catalogue.RiskNeverAuto:
+		return "an item of Files is review or never-auto"
+	case it.Preselected:
+		return "nothing in Files is preselected"
+	}
+	return ""
+}
+
+// filesPathOK says whether a path may be a Files item: below the home, not in
+// Library or Applications at its top, with no hidden part, and not inside a
+// package, an app library or a virtual machine (the package itself may be the
+// item). isPackage may be nil, which skips the last test.
+func filesPathOK(path string, h Homes, isPackage func(name string) bool) string {
+	var rel []string
+	for _, home := range []string{h.Plain, h.Resolved} {
+		if home != "" && len(path) > len(home)+1 && path[:len(home)+1] == home+"/" {
+			rel = strings.Split(path[len(home)+1:], "/")
+			break
+		}
+	}
+	if rel == nil {
+		return "a Files item lies below the home folder"
+	}
+	for i, c := range rel {
+		switch {
+		case c == "" || c == "." || c == "..":
+			return "the path is not clean"
+		case strings.HasPrefix(c, "."):
+			return "Files never offers a hidden folder or file"
+		case i == 0 && (strings.EqualFold(c, "Library") || strings.EqualFold(c, "Applications")):
+			return "Library and Applications are other modules' ground"
+		case i < len(rel)-1 && (strings.EqualFold(c, "node_modules") || isPackage != nil && isPackage(c)):
+			return "Files never offers a file inside a package or a build folder"
+		}
+	}
+	return ""
+}
+
+// filesChecks are the checks only a Files item gets, after the checks every
+// item gets. They return the reason and detail of a refusal.
+func (p *Planner) filesChecks(it scanner.Item, st *makeState, fs *filesState) (Reason, string) {
+	key := strings.ToLower(it.Path)
+	if fs.paths[key] {
+		return ReasonDuplicatePath, "another item of the request is this path"
+	}
+	fs.paths[key] = true
+	if it.Elsewhere != "" {
+		return ReasonOfferedElsewhere, "offered in " + it.Elsewhere + " in the same scan"
+	}
+	h, err := st.homeForms()
+	if err != nil {
+		return ReasonProtected, fmt.Sprintf("home folder: %v", err)
+	}
+	if why := filesPathOK(it.Path, h, p.d.PackageName); why != "" {
+		return ReasonProtected, why
+	}
+	// Recently changed: the newest change the scan saw, against today's clock.
+	if scanner.RecentWithin(it.Newest, p.d.Now(), it.RecentDays) {
+		return ReasonRecentlyChanged, fmt.Sprintf("changed within the last %d days", windowDays(it.RecentDays))
+	}
+	o := fs.open[it.ID]
+	switch {
+	case o.By != "":
+		return ReasonFileOpen, o.By + " has it open"
+	case o.Unknown:
+		return ReasonOpenUnknown, "the open files of your apps could not be read in full, so Preen cannot tell that nothing has it open"
+	}
+	return "", ""
+}
+
+func windowDays(d int) int {
+	if d < scanner.MinRecentDays {
+		return scanner.DefaultRecentDays
+	}
+	return min(d, scanner.MaxRecentDays)
+}
+
+// filesPlan fills the Files part of a plan: the totals of its accepted items
+// and whether it needs the person's count. It also keeps the count the request
+// carried.
+func (pl *Plan) filesPlan(req Request) {
+	var items []scanner.Item
+	for _, a := range pl.Accepted {
+		if IsFilesItem(a.Item) {
+			items = append(items, a.Item)
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	t := scanner.FilesTotals(items)
+	fp := &FilesPlan{Items: t.Items, Files: t.Files, OnDisk: t.OnDisk, Frees: t.Frees, FreesAtLeast: t.AtLeast}
+	if t.Items >= CountAboveItems || t.OnDisk >= CountAboveBytes {
+		fp.CountRequired, fp.CountNeeded = true, t.Items
+	}
+	pl.Files = fp
+	if req.ConfirmedCount != nil {
+		n := *req.ConfirmedCount
+		pl.ConfirmedCount = &n
+	}
+}
+
+// CheckCount says whether a plan may be run for real as far as the person's
+// count goes: a plan that needs the count must carry exactly the number of
+// Files items it removes. A plan that needs none passes whatever count it
+// carries. The engine asks before it runs, and the executor asks again.
+func CheckCount(p *Plan) error {
+	if p == nil || p.Files == nil || !p.Files.CountRequired {
+		return nil
+	}
+	if p.ConfirmedCount == nil || *p.ConfirmedCount != p.Files.CountNeeded {
+		return fmt.Errorf("%w (the plan removes %d)", ErrCountMismatch, p.Files.CountNeeded)
+	}
+	return nil
+}
+
+// filesCount counts the Files items of a list, for the cap.
+func filesCount(items []scanner.Item) int {
+	n := 0
+	for _, it := range items {
+		if IsFilesItem(it) {
+			n++
+		}
+	}
+	return n
+}
