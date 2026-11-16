@@ -31,12 +31,14 @@ helper:
 	rm -f build/preen-helper-arm64 build/preen-helper-amd64
 
 # The two-architecture form of swift build does not work with the command line
-# tools: build each architecture and join them.
+# tools: build each architecture and join them. The joined file is not named
+# build/Preen: on a Mac's usual file system that is the same file as
+# build/preen, the engine, and one would overwrite the other.
 swift-app:
 	mkdir -p build
 	cd app && swift build -c release --arch arm64
 	cd app && swift build -c release --arch x86_64
-	lipo -create -output build/Preen app/.build/arm64-apple-macosx/release/Preen app/.build/x86_64-apple-macosx/release/Preen
+	lipo -create -output build/window-app app/.build/arm64-apple-macosx/release/Preen app/.build/x86_64-apple-macosx/release/Preen
 
 test:
 	cd core && go test -count=1 ./...
@@ -54,7 +56,7 @@ vet:
 app: build helper swift-app
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers $(APP)/Contents/Resources $(APP)/Contents/Library/LaunchDaemons
-	cp build/Preen $(APP)/Contents/MacOS/Preen
+	cp build/window-app $(APP)/Contents/MacOS/Preen
 	cp build/preen-helper $(APP)/Contents/MacOS/preen-helper
 	cp build/preen $(APP)/Contents/Helpers/preen
 	cp app/Bundle/dev.koushamad.preen.helper.plist $(APP)/Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist

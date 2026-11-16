@@ -76,6 +76,23 @@ if otool -L "$helper" | grep -Eq 'AppKit|SwiftUI'; then
 	fail "the helper links AppKit or SwiftUI"
 fi
 
+# The three programs are three different programs. Found on 2026-11-16: the
+# build wrote the window's binary over the engine (build/Preen and build/preen
+# are one file on a Mac's usual file system), and the bundle still passed.
+if otool -L "$engine" | grep -q 'SwiftUI'; then
+	fail "Contents/Helpers/preen is not the engine: it links SwiftUI"
+fi
+otool -L "$main" | grep -q 'SwiftUI' || fail "Contents/MacOS/Preen is not the window app: it does not link SwiftUI"
+sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+[ "$(sum "$main")" != "$(sum "$engine")" ] || fail "the window app and the engine are the same file"
+[ "$(sum "$helper")" != "$(sum "$engine")" ] || fail "the helper and the engine are the same file"
+# The engine answers its version and exits; ten seconds is far more than it needs.
+ver=$(perl -e 'alarm 10; exec @ARGV' "$engine" --version </dev/null 2>/dev/null | head -n 1 || true)
+case "$ver" in
+	"preen "*) ;;
+	*) fail "the engine does not answer --version (got: ${ver:-nothing})" ;;
+esac
+
 # What the helper is built from (needs the source tree next to this script).
 core=$here/../../core
 if [ -d "$core" ]; then
