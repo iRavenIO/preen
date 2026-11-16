@@ -2,9 +2,40 @@ import SwiftUI
 import AppKit
 import PreenKit
 
+/// What the Done screen needs from the screen's model besides the report: the
+/// notice, the log, the Restart button, and what Scan Again and Done do. A module
+/// and the Large Files screen both give it.
+struct DoneContext {
+    var notice: String?
+    var logPath: String?
+    var engineStopped: Bool
+    var canRestart: Bool
+    var restart: () async -> Void
+    var scanAgain: @MainActor () async -> Void
+    var done: @MainActor () -> Void
+    /// A line that says where the space comes back, from the engine's own words.
+    var spaceNote: String? = nil
+    /// False for a screen whose clean never deletes (Large Files is Trash only): the Deleted counter is not shown.
+    var showsDeleted = true
+}
+
 struct DoneView: View {
-    let model: ModuleModel
     let report: DoneReport
+    /// Made when the view is drawn, so what the model says now (a notice, a stopped helper) shows at once.
+    private let makeContext: @MainActor () -> DoneContext
+    private var ctx: DoneContext { makeContext() }
+
+    init(model: ModuleModel, report: DoneReport) {
+        self.report = report
+        self.makeContext = {
+            DoneContext(notice: model.notice, logPath: model.logPath, engineStopped: model.engineStopped,
+                        canRestart: model.canRestart, restart: { await model.restart() },
+                        scanAgain: { model.startOver(); await model.scan() }, done: { model.startOver() })
+        }
+    }
+
+    init(report: DoneReport, context: @escaping @MainActor () -> DoneContext) { self.report = report; self.makeContext = context }
+
     @State private var open: Set<String> = ["failed", "left-alone"]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -24,7 +55,8 @@ struct DoneView: View {
                     if !report.notDeleted.isEmpty {
                         Banner(kind: .warning, text: DoneText.notDeleted(report.notDeleted.count))
                     }
-                    if let n = model.notice { Banner(kind: .bad, text: n) }
+                    if let n = ctx.notice { Banner(kind: .bad, text: n) }
+                    if spaceNoteShown, let n = ctx.spaceNote { Banner(kind: .info, text: n) }
                     counts
                     if !report.apps.isEmpty { AppOutcomesView(apps: report.apps) }
                     ForEach(report.resultsByState, id: \.state) { g in outcomeSection(g) }
@@ -34,23 +66,26 @@ struct DoneView: View {
             }
             Divider().overlay(Palette.hairline)
             HStack(spacing: Gap.s) {
-                Button("Show Log") { LogReveal.show(path: model.logPath) }.buttonStyle(ChipButtonStyle())
+                Button("Show Log") { LogReveal.show(path: ctx.logPath) }.buttonStyle(ChipButtonStyle())
                     .recordFrame("done-show-log")
                 Spacer()
-                if model.engineStopped && model.canRestart {
-                    Button(EngineText.restartButton) { Task { await model.restart() } }
+                if ctx.engineStopped && ctx.canRestart {
+                    Button(EngineText.restartButton) { Task { await ctx.restart() } }
                         .buttonStyle(PillButtonStyle(prominent: false)).recordFrame("done-restart")
                 } else {
-                    Button("Scan Again") { Task { model.startOver(); await model.scan() } }
+                    Button("Scan Again") { Task { await ctx.scanAgain() } }
                         .buttonStyle(PillButtonStyle(prominent: false)).recordFrame("done-scan-again")
                 }
-                Button("Done") { model.startOver() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
+                Button("Done") { ctx.done() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
                     .recordFrame("done-done")
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
             .background(Color.black.opacity(0.12))
         }
     }
+
+    /// True when the screen's own note says where the space comes back, so the report's Trash line stays out.
+    private var spaceNoteShown: Bool { ctx.spaceNote != nil && !report.dryRun && report.trashed > 0 }
 
     /// What happened comes first: the title that says it, the figure, then the free space.
     private var hero: some View {
@@ -69,7 +104,9 @@ struct DoneView: View {
                     Text("\(Format.size(report.deletedPermanentlyBytes)) \(report.dryRun ? "would be deleted" : "was deleted") permanently. The Trash has no copy.")
                         .font(Typo.body).foregroundStyle(Palette.secondary)
                 }
-                if report.freedBytes > 0, let t = report.trashLine {
+                if spaceNoteShown {
+                    // The banner below says where the space comes back, in the engine's words: one line, not two.
+                } else if report.freedBytes > 0, let t = report.trashLine {
                     Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
                 } else if report.freedBytes == 0, report.trashedBytes > 0, !report.dryRun {
                     Text("Empty the Trash to get this space back.").font(Typo.body).foregroundStyle(Palette.secondary)
@@ -81,12 +118,16 @@ struct DoneView: View {
         }
         .padding(Gap.l).frame(maxWidth: .infinity, alignment: .leading).tile()
         .accessibilityElement(children: .contain)
+        .testMark("done-space-line", spaceNoteShown ? "banner" : "hero")
     }
 
     private var counts: some View {
         let dry = report.dryRun
-        return HStack(spacing: Gap.m) {
-            Counter(label: dry ? "Would delete" : "Deleted", value: report.deletedPlain, tint: Palette.good, symbol: "trash")
+        var labels: [String] = []
+        let row = HStack(spacing: Gap.m) {
+            if ctx.showsDeleted {
+                Counter(label: dry ? "Would delete" : "Deleted", value: report.deletedPlain, tint: Palette.good, symbol: "trash")
+            }
             if report.deletedPermanently > 0 {
                 Counter(label: dry ? "Would delete permanently" : "Deleted permanently", value: report.deletedPermanently,
                         tint: Palette.warn, symbol: "trash.fill")
@@ -95,6 +136,10 @@ struct DoneView: View {
             Counter(label: "Left alone", value: report.leftAlone.count, tint: Palette.warn, symbol: "forward.end")
             Counter(label: "Failed", value: report.failed, tint: Palette.bad, symbol: "xmark.circle")
         }
+        if ctx.showsDeleted { labels.append(dry ? "Would delete" : "Deleted") }
+        if report.deletedPermanently > 0 { labels.append(dry ? "Would delete permanently" : "Deleted permanently") }
+        labels += [dry ? "Would move to Trash" : "Moved to Trash", "Left alone", "Failed"]
+        return row.testMark("done-counters", labels.joined(separator: "|"))
     }
 
     private func freeText(_ f: FreeBody) -> String {

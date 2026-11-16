@@ -60,6 +60,8 @@ struct Scrim: View {
 /// smaller size. With Reduce Motion both only fade. A picture shows it at rest.
 struct DialogOverlay<Content: View>: View {
     var width: CGFloat
+    /// Space kept free above and below the card, for a card that may be as tall as the window.
+    var edgeMargin: CGFloat = 0
     @ViewBuilder var content: Content
     @Environment(\.staticRender) private var staticRender
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,6 +74,7 @@ struct DialogOverlay<Content: View>: View {
                 .opacity(on ? 1 : 0)
                 .animation(reduceMotion ? Motion.fade : Motion.scrimIn, value: shown)
             content.dialogCard(width: width)
+                .padding(.vertical, edgeMargin)
                 .opacity(on ? 1 : 0)
                 .scaleEffect(on || reduceMotion ? 1 : Motion.dialogScale)
                 .animation(reduceMotion ? Motion.fade : Motion.standard, value: shown)
@@ -671,13 +674,14 @@ enum ModuleSymbol {
         case "applications": ("square.grid.2x2.fill", "app.dashed", "arrow.uturn.backward")
         case AppModel.memoryID: ("memorychip.fill", "speedometer", "arrow.triangle.2.circlepath")
         case AppModel.startupID: ("power", "clock", "bolt")
+        case filesModuleID: ("scalemass.fill", "film", "archivebox")
         default: ("sparkles", "trash", "doc.text")
         }
     }
 
     /// Small differences of tilt, so the pictures do not look stamped.
     static func variant(_ id: String) -> Int {
-        ["cleanup", "developer", "virtual-machines", "ai-models", "applications", AppModel.memoryID, AppModel.startupID]
+        ["cleanup", "developer", "virtual-machines", "ai-models", "applications", AppModel.memoryID, AppModel.startupID, filesModuleID]
             .firstIndex(of: id) ?? 0
     }
 }

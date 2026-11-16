@@ -7,7 +7,9 @@ import Foundation
 public enum ResultText {
     /// Reason code to sentence. The codes are those of the executor
     /// (core/executor/executor.go and command.go). A test lists them.
-    public static let sentences: [String: String] = [
+    public static let sentences: [String: String] = baseSentences.merging(FilesText.reasonSentences) { a, _ in a }
+
+    private static let baseSentences: [String: String] = [
         // The run
         "cancelled": "The clean was stopped before it reached this item.",
         "link": "It is a link, which Preen never follows, so it was left alone.",
@@ -116,6 +118,7 @@ public enum ResultText {
             return "\(name) is open, so this was left alone. Quit \(name) and clean again."
         }
         if reason == "recycle-failed", !detail.isEmpty { return "macOS did not move it to the Trash: \(detail)" }
+        if let f = FilesText.reason(reason, detail: detail) { return f }
         guard let s = sentences[reason] else { return words(reason: reason, detail: detail) }
         if detail.isEmpty { return s }
         let base = s.hasSuffix(".") ? String(s.dropLast()) : s

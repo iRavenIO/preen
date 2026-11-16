@@ -39,6 +39,10 @@ public protocol EngineService: Sendable {
     func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall
     func permissions() async throws -> EngineCall
     func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall
+    /// The Files module's scan and plan. Only an engine that lists the module takes
+    /// them; a stand-in that does not implement them refuses.
+    func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall
+    func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall
 }
 
 extension EngineService {
@@ -50,6 +54,8 @@ extension EngineService {
     public func quitDecision(plan: String, appKey: String, pending: Int, decision: QuitAnswer) async throws -> EngineCall { throw unsupported }
     public func permissions() async throws -> EngineCall { throw unsupported }
     public func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall { throw unsupported }
+    public func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall { throw unsupported }
+    public func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

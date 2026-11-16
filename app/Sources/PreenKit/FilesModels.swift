@@ -1,0 +1,106 @@
+import Foundation
+
+// The wire fields of the Files module (core/serve/protocol.go). Every field is
+// optional on the wire and absent for every other module.
+
+/// The id of the Files module, as the engine names it in `hello`.
+public let filesModuleID = "files"
+
+/// What an item of the Files module carries besides the fields every item has.
+public struct FilesFields: Sendable, Equatable {
+    /// video, audio, image, archive, disk-image, installer, document, app, library, vm, package or other.
+    public var kind = ""
+    public var package = false
+    /// "spotlight" or "modified": where `last_used` comes from.
+    public var lastOpenedSource = ""
+    public var added: String?
+    public var modified: String?
+    /// "none", "some" or "all".
+    public var sharesBlocks = ""
+    public var hardLinks = 0
+    /// "", "icloud", "file-provider" or "unknown" (could not be read, counts as synced).
+    public var synced = ""
+    /// "", "locked" or "other-owner".
+    public var locked = ""
+    public var recent = false
+    public var recentDays = 0
+    public var openBy = ""
+    public var openUnknown = false
+    /// The module that offers this path in the same scan, or owns it.
+    public var elsewhere = ""
+    public var elsewhereInside = false
+    /// What removing the item alone gives back at once. Nil when the engine did not say.
+    public var frees: Int64?
+    public var freesUnknown = false
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case kind, package, added, modified, synced, locked, recent, elsewhere, frees
+        case lastOpenedSource = "last_opened_source", sharesBlocks = "shares_blocks", hardLinks = "hard_links"
+        case recentDays = "recent_days", openBy = "open_by", openUnknown = "open_unknown"
+        case elsewhereInside = "elsewhere_inside", freesUnknown = "frees_unknown"
+    }
+}
+
+extension FilesFields: Decodable {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        package = try c.decodeIfPresent(Bool.self, forKey: .package) ?? false
+        lastOpenedSource = try c.decodeIfPresent(String.self, forKey: .lastOpenedSource) ?? ""
+        added = try c.decodeIfPresent(String.self, forKey: .added)
+        modified = try c.decodeIfPresent(String.self, forKey: .modified)
+        sharesBlocks = try c.decodeIfPresent(String.self, forKey: .sharesBlocks) ?? ""
+        hardLinks = try c.decodeIfPresent(Int.self, forKey: .hardLinks) ?? 0
+        synced = try c.decodeIfPresent(String.self, forKey: .synced) ?? ""
+        locked = try c.decodeIfPresent(String.self, forKey: .locked) ?? ""
+        recent = try c.decodeIfPresent(Bool.self, forKey: .recent) ?? false
+        recentDays = try c.decodeIfPresent(Int.self, forKey: .recentDays) ?? 0
+        openBy = try c.decodeIfPresent(String.self, forKey: .openBy) ?? ""
+        openUnknown = try c.decodeIfPresent(Bool.self, forKey: .openUnknown) ?? false
+        elsewhere = try c.decodeIfPresent(String.self, forKey: .elsewhere) ?? ""
+        elsewhereInside = try c.decodeIfPresent(Bool.self, forKey: .elsewhereInside) ?? false
+        frees = try c.decodeIfPresent(Int64.self, forKey: .frees)
+        freesUnknown = try c.decodeIfPresent(Bool.self, forKey: .freesUnknown) ?? false
+    }
+}
+
+/// The Files part of a plan, for the confirmation.
+public struct FilesPlanBody: Codable, Sendable, Equatable {
+    public var items: Int
+    /// How many files the items hold (a package is one item and many files).
+    public var files: Int
+    public var onDisk: Int64
+    public var frees: Int64
+    /// The figure is a floor: some size was not known, or files may share space.
+    public var freesAtLeast: Bool
+    public var countRequired: Bool
+    public var countNeeded: Int
+    public var openNote: String
+    public var spaceNote: String
+
+    enum CodingKeys: String, CodingKey {
+        case items, files, frees
+        case onDisk = "on_disk", freesAtLeast = "frees_at_least", countRequired = "count_required"
+        case countNeeded = "count_needed", openNote = "open_note", spaceNote = "space_note"
+    }
+    public init(items: Int = 0, files: Int = 0, onDisk: Int64 = 0, frees: Int64 = 0, freesAtLeast: Bool = false,
+                countRequired: Bool = false, countNeeded: Int = 0, openNote: String = "", spaceNote: String = "") {
+        self.items = items; self.files = files; self.onDisk = onDisk; self.frees = frees
+        self.freesAtLeast = freesAtLeast; self.countRequired = countRequired; self.countNeeded = countNeeded
+        self.openNote = openNote; self.spaceNote = spaceNote
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent(Int.self, forKey: .items) ?? 0
+        files = try c.decodeIfPresent(Int.self, forKey: .files) ?? 0
+        onDisk = try c.decodeIfPresent(Int64.self, forKey: .onDisk) ?? 0
+        frees = try c.decodeIfPresent(Int64.self, forKey: .frees) ?? 0
+        freesAtLeast = try c.decodeIfPresent(Bool.self, forKey: .freesAtLeast) ?? false
+        countRequired = try c.decodeIfPresent(Bool.self, forKey: .countRequired) ?? false
+        countNeeded = try c.decodeIfPresent(Int.self, forKey: .countNeeded) ?? 0
+        openNote = try c.decodeIfPresent(String.self, forKey: .openNote) ?? ""
+        spaceNote = try c.decodeIfPresent(String.self, forKey: .spaceNote) ?? ""
+    }
+}

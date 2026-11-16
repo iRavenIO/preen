@@ -167,6 +167,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
     /// True on an app bundle not opened for the engine's unused period (six
     /// months). The engine decides it; the Unused filter reads it.
     public var unused: Bool
+    /// The fields of the Files module. Empty for every other module.
+    public var files = FilesFields()
 
     enum CodingKeys: String, CodingKey {
         case canDeletePermanently = "can_delete_permanently", unused
@@ -185,8 +187,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
                 appName: String = "", part: String = "", match: String = "", holds: String = "",
                 appDefault: Bool = false, viaFinder: Bool = false, note: String = "",
-                canDeletePermanently: Bool = false, unused: Bool = false) {
-        self.unused = unused
+                canDeletePermanently: Bool = false, unused: Bool = false, files: FilesFields = FilesFields()) {
+        self.unused = unused; self.files = files
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
@@ -230,6 +232,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         note = try c.value(.note, "")
         canDeletePermanently = try c.value(.canDeletePermanently, false)
         unused = try c.value(.unused, false)
+        files = try FilesFields(from: decoder)
     }
 }
 
@@ -438,15 +441,17 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
     public var quits: [QuitPlanBody]
     /// Set only for a plan made with `settings_apps`.
     public var settings: [SettingsPlanBody]
+    /// Set for a plan that holds items of the Files module.
+    public var files: FilesPlanBody?
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", plan, accepted, rejected, removal, totals, apps, startup
-        case expiresInSeconds = "expires_in_seconds", quits, settings
+        case expiresInSeconds = "expires_in_seconds", quits, settings, files
     }
     public init(requestID: String, plan: String, accepted: [AcceptedBody] = [], rejected: [RejectedBody] = [],
                 removal: String = "", totals: [PlanTotal] = [], apps: [PlanAppTotal] = [],
                 startup: PlanStartupBody? = nil, expiresInSeconds: Int? = nil,
-                quits: [QuitPlanBody] = [], settings: [SettingsPlanBody] = []) {
-        self.quits = quits; self.settings = settings
+                quits: [QuitPlanBody] = [], settings: [SettingsPlanBody] = [], files: FilesPlanBody? = nil) {
+        self.quits = quits; self.settings = settings; self.files = files
         self.requestID = requestID; self.plan = plan; self.accepted = accepted; self.rejected = rejected
         self.removal = removal; self.totals = totals; self.apps = apps
         self.startup = startup; self.expiresInSeconds = expiresInSeconds
@@ -464,6 +469,7 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
         expiresInSeconds = try c.decodeIfPresent(Int.self, forKey: .expiresInSeconds)
         quits = try c.value(.quits, [])
         settings = try c.value(.settings, [])
+        files = try c.decodeIfPresent(FilesPlanBody.self, forKey: .files)
     }
 
     /// The action name of an item the plan deletes for good.
@@ -1282,6 +1288,12 @@ public enum EngineRequest: Sendable, Equatable {
     case permissions
     /// Reset the named permissions of one app of a reading. `dryRun` is always sent.
     case permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool)
+    /// A scan of the Files module: the folder the person picked, the least size in
+    /// bytes and the window of the recent rule in days. Never a removal.
+    case scanFiles(folder: String?, minSize: Int64, recentDays: Int)
+    /// A plan of Files items. It names no removal, so it is a Trash plan.
+    /// `confirmedCount` is the number the person typed, sent only when asked for.
+    case planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?)
 
     public var type: String {
         switch self {
@@ -1307,6 +1319,8 @@ public enum EngineRequest: Sendable, Equatable {
         case .quitDecision: "quit_decision"
         case .permissions: "permissions"
         case .permissionsReset: "permissions_reset"
+        case .scanFiles: "scan"
+        case .planFiles: "plan"
         }
     }
 
@@ -1366,6 +1380,12 @@ public enum EngineRequest: Sendable, Equatable {
         case .permissions: break
         case .permissionsReset(let snapshot, let app, let services, let dry):
             o["snapshot"] = snapshot; o["app"] = app; o["services"] = services; o["dry_run"] = dry
+        case .scanFiles(let folder, let minSize, let days):
+            o["modules"] = [filesModuleID]; o["min_size"] = minSize; o["recent_days"] = days
+            if let folder { o["folder"] = folder }
+        case .planFiles(let session, let items, let confirmed, let count):
+            o["session"] = session; o["items"] = items; o["confirmed"] = confirmed
+            if let count { o["confirmed_count"] = count }
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

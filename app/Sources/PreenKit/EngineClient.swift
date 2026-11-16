@@ -268,6 +268,27 @@ public actor EngineClient {
         return try open(.permissionsReset(snapshot: snapshot, app: app, services: services, dryRun: dryRun))
     }
 
+    // MARK: Files
+
+    /// The Files requests go out only when the engine's hello listed the module.
+    private func requireFiles() throws {
+        try requireHello()
+        guard helloInfo?.modules?.contains(where: { $0.id == filesModuleID }) == true else {
+            throw EngineError.engine(code: "unsupported", message: "This engine does not offer Large Files.")
+        }
+    }
+
+    public func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall {
+        try requireFiles()
+        return try open(.scanFiles(folder: folder, minSize: minSize, recentDays: recentDays))
+    }
+
+    public func planFiles(session: String, items: [String], confirmed: [String: Bool],
+                          confirmedCount: Int?) async throws -> EngineCall {
+        try requireFiles()
+        return try open(.planFiles(session: session, items: items, confirmed: confirmed, confirmedCount: confirmedCount))
+    }
+
     /// Closes stdin so the engine finishes its work and exits, and waits for
     /// it. After the grace period the engine is terminated.
     public func stop() async {

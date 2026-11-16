@@ -32,6 +32,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     /// the next held stream receives these first.
     private var early: [HeldAction] = []
     private var open: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = []
+    /// Every stream that was held, in the order the requests came, for a test that holds two at once.
+    private var heldStreams: [AsyncThrowingStream<EngineEvent, Error>.Continuation] = []
     private var exited: EngineExit?
     private var openError: EngineError?
     private var openErrors: [String: EngineError] = [:]
@@ -104,6 +106,13 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     /// Ends the held stream, or the next one if none is open yet.
     func finishHeld() { send(.finish) }
     func failHeld(_ e: EngineError) { send(.fail(e)) }
+    /// Sends `events` to the nth held stream (counting from 0, in the order the requests came) and ends
+    /// it, while the other held streams stay open.
+    func releaseHeld(at index: Int, events: [EngineEvent] = []) {
+        let c = lock.withLock { index < heldStreams.count ? heldStreams[index] : nil }
+        for e in events { c?.yield(e) }
+        c?.finish()
+    }
 
     private func send(_ a: HeldAction) {
         lock.withLock {
@@ -150,6 +159,7 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
             lock.withLock {
                 held = cont
                 open.append(cont)
+                heldStreams.append(cont)
                 // What the test sent before this stream opened goes in first,
                 // up to the end of the stream; the rest waits for the next one.
                 while held != nil, !early.isEmpty { apply(early.removeFirst()) }
@@ -239,6 +249,13 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func permissions() async throws -> EngineCall { try open(.permissions) }
     func permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool) async throws -> EngineCall {
         try open(.permissionsReset(snapshot: snapshot, app: app, services: services, dryRun: dryRun))
+    }
+    // Large Files: recorded as the requests they are. They keep the scripts of "scan" and "plan".
+    func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall {
+        try open(.scanFiles(folder: folder, minSize: minSize, recentDays: recentDays))
+    }
+    func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall {
+        try open(.planFiles(session: session, items: items, confirmed: confirmed, confirmedCount: confirmedCount))
     }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
