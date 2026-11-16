@@ -22,6 +22,7 @@ import (
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
 	"gitlab.com/koushamad/preen/core/trash"
 )
@@ -114,6 +115,11 @@ type Result struct {
 	Exit   *int
 	Stderr string
 	Detail string
+
+	// Restore is what the root mover said about putting a root item back: in
+	// a dry run, whether Restore would be available for it; in a real run,
+	// whether it is. Nil for the person's items.
+	Restore *plan.RestoreFacts
 }
 
 // Summary totals a run. In a dry run the counts and bytes are those the
@@ -134,7 +140,14 @@ type Summary struct {
 
 // Deps are what an Executor needs. Every field is required.
 type Deps struct {
-	Trash trash.Mover
+	// Trash is the person's Trash mover. RootMover is the other implementation of
+	// the move: the root mover, which puts an item in the person's Trash by
+	// handles and hands it over. An executor has exactly one of the two, and which
+	// one is decided here, by how it is built, never by a request. With RootMover
+	// the executor is a root executor: it moves, it never deletes, it recycles
+	// nothing and it runs no command, whatever a plan says.
+	Trash     trash.Mover
+	RootMover RootMover
 	// Recycler asks the system to recycle a bundle that the person cannot move
 	// alone. It is optional: without it such a bundle ends as recycle-failed.
 	Recycler trash.Recycler
@@ -206,21 +219,42 @@ type Deps struct {
 	OnSettings func(SettingsReport)
 }
 
+// RootMover is the root mover of package root, as an executor sees it. Begin
+// takes the lock of the one root run at a time and returns the context the
+// run's moves are made with and the function that ends the run.
+type RootMover interface {
+	Begin(ctx context.Context) (context.Context, func(), error)
+	Move(ctx context.Context, req root.MoveRequest) (root.MoveResult, error)
+}
+
 // Executor runs plans. It holds no state between runs.
 type Executor struct{ d Deps }
 
-// New returns an Executor. A missing dependency is an error.
+// effectiveUID is the user the process runs as. A variable so that a test can
+// stand in for root; nothing outside the package can reach it.
+var effectiveUID = os.Geteuid
+
+// New returns an Executor. A missing dependency is an error. As root, an
+// executor with the person's Trash mover or the recycler is refused: as root
+// the system's Trash call fills root's own Trash and the Finder is root's. The
+// only executor built as root is a root executor.
 func New(d Deps) (*Executor, error) {
 	switch {
-	case d.Trash == nil:
+	case effectiveUID() == 0 && (d.Trash != nil || d.Recycler != nil):
+		return nil, errors.New("executor: the person's Trash mover and the recycler are never used as root; as root only the root mover moves items (sudo preen root)")
+	case d.Trash == nil && d.RootMover == nil:
 		return nil, errors.New("executor: no Trash mover")
+	case d.RootMover != nil && (d.Trash != nil || d.Recycler != nil):
+		return nil, errors.New("executor: a root executor has no Trash mover and no recycler: root never uses the Trash API")
+	case d.RootMover != nil && (d.Apps != nil || d.Jobs != nil || d.Perms != nil || d.Ledger != nil):
+		return nil, errors.New("executor: a root executor quits no app and resets no permission")
 	case d.Log == nil:
 		return nil, errors.New("executor: no log")
 	case d.Owners == nil:
 		return nil, errors.New("executor: no owner check")
 	case d.Ignored == nil:
 		return nil, errors.New("executor: no ignore list reader")
-	case d.NewChecker == nil:
+	case d.NewChecker == nil && d.RootMover == nil:
 		return nil, errors.New("executor: no path checker constructor")
 	case d.Now == nil:
 		return nil, errors.New("executor: no clock")
@@ -312,20 +346,39 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	if p == nil {
 		return sum, errors.New("executor: no plan")
 	}
-	plain, err := paths.Expand("~")
-	if err != nil {
-		return sum, fmt.Errorf("executor: home folder: %w", err)
-	}
-	home, err := filepath.EvalSymlinks(plain)
-	if err != nil {
-		return sum, fmt.Errorf("executor: home folder: %w", err)
-	}
-	checker, err := e.d.NewChecker()
-	if err != nil {
-		return sum, fmt.Errorf("executor: path checker: %w", err)
-	}
-	if checker == nil {
-		return sum, errors.New("executor: path checker: none returned")
+	var plain, home string
+	var checker *paths.Checker
+	if e.d.RootMover != nil {
+		// A root executor does not look at the person's home or lists: the root
+		// mover checks every item against the root lists itself.
+		if len(p.QuitApps) > 0 || len(p.SettingsApps) > 0 || len(p.Quits) > 0 || len(p.Settings) > 0 {
+			return sum, errors.New("executor: a root executor takes no quits and no settings")
+		}
+		if !dryRun {
+			runCtx, end, err := e.d.RootMover.Begin(ctx)
+			if err != nil {
+				return sum, fmt.Errorf("executor: %w", err)
+			}
+			defer end()
+			ctx = runCtx
+		}
+	} else {
+		var err error
+		plain, err = paths.Expand("~")
+		if err != nil {
+			return sum, fmt.Errorf("executor: home folder: %w", err)
+		}
+		home, err = filepath.EvalSymlinks(plain)
+		if err != nil {
+			return sum, fmt.Errorf("executor: home folder: %w", err)
+		}
+		checker, err = e.d.NewChecker()
+		if err != nil {
+			return sum, fmt.Errorf("executor: path checker: %w", err)
+		}
+		if checker == nil {
+			return sum, errors.New("executor: path checker: none returned")
+		}
 	}
 	ignored, err := e.d.Ignored()
 	if err != nil {
@@ -460,6 +513,11 @@ func (r *run) fail(it scanner.Item, reason string) Result { return r.result(it, 
 // item runs the checks and the removal for one accepted item.
 func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	it := a.Item
+	// A root executor has its own, short way: see root.go. Nothing below it is
+	// reachable from there, in particular no delete.
+	if r.e.d.RootMover != nil {
+		return r.rootItem(ctx, a)
+	}
 	// No item claims to be a kind it may not be (a bundle under another rule,
 	// a preference file that is not a part or a leftover).
 	if plan.KindGuard(it) != "" {

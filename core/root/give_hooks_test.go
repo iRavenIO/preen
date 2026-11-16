@@ -61,14 +61,19 @@ func (g *giveWorld) item() string { return filepath.Join(g.src, g.name) }
 // and the other group.
 func (g *giveWorld) moveAndGive() (string, handed) {
 	g.t.Helper()
-	want := identityOf(&[]unix.Stat_t{statOf(g.t, g.item())}[0])
-	final, h, pr := renameAndGive(g.sfd, g.name, want, g.tfd, func(efd int) (int, error) {
-		return giveHandle(efd, g.uid, g.otherGid)
-	})
+	final, h, pr := g.tryMoveAndGive()
 	if pr != nil {
 		g.t.Fatalf("%s: %s", pr.reason, pr.detail)
 	}
 	return final, h
+}
+
+func (g *giveWorld) tryMoveAndGive() (string, handed, *problem) {
+	g.t.Helper()
+	want := identityOf(&[]unix.Stat_t{statOf(g.t, g.item())}[0])
+	return renameAndGive(g.sfd, g.name, want, g.tfd, nil, func(efd int) (int, error) {
+		return giveHandle(efd, g.uid, g.otherGid)
+	})
 }
 
 // given says whether the object with the inode, found below root by its
@@ -176,9 +181,12 @@ func TestGiveFollowsTheHandleNotTheName(t *testing.T) {
 }
 
 // Mutation caught: after the rename into the Trash, the item is opened again by
-// its name there and that object is given. The name is swapped right after the
-// rename with a one-link file or folder of the test user's, a hard link to the
-// victim, or a link to it: the item must be given, the decoy must not.
+// its name there and that object is given; or the check after the rename is
+// dropped. The name is swapped right after the rename with a one-link file or
+// folder of the test user's, a hard link to the victim, or a link to it. The
+// name in the Trash then does not lead to the object held open, so nothing is
+// given at all (S1 of the R3 review: a swap at the rename gives nothing), and
+// the move fails as changed.
 func TestGiveOfTheMovedItemFollowsItsHandle(t *testing.T) {
 	for _, kind := range []string{"file", "folder"} {
 		for _, decoy := range []string{"one-link decoy", "hard link", "symbolic link"} {
@@ -222,16 +230,19 @@ func TestGiveOfTheMovedItemFollowsItsHandle(t *testing.T) {
 					}
 					swaps++
 				}))
-				g.moveAndGive()
+				_, _, pr := g.tryMoveAndGive()
 				if swaps != 1 {
 					t.Fatalf("the hook swapped %d times, want 1", swaps)
 				}
-				g.victimUnchanged()
-				if !g.given(g.trash, itemIno) {
-					t.Error("the item, which was opened before the rename, was not given")
+				if pr == nil || pr.reason != ReasonChanged {
+					t.Fatalf("problem %+v, want changed", pr)
 				}
-				if kind == "folder" && !g.given(g.trash, childIno) {
-					t.Error("the item's child was not given")
+				g.victimUnchanged()
+				if g.given(g.trash, itemIno) {
+					t.Error("the item was given although the name in the Trash did not lead to it")
+				}
+				if kind == "folder" && g.given(g.trash, childIno) {
+					t.Error("the item's child was given")
 				}
 				if decoy != "symbolic link" && g.given(g.trash, decoyIno) {
 					t.Error("the decoy now named as the item was given")

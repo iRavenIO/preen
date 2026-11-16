@@ -68,6 +68,23 @@ func TestRootLine(t *testing.T) {
 	}
 }
 
+// The moved line of a move into the Trash is written and read back with where
+// the item went and its id, so that a run that dies before its outcome line
+// still says where the item is.
+func TestRootMovedLine(t *testing.T) {
+	s, _ := open(t)
+	id := strings.Repeat("b", 32)
+	r := RootRecord{Action: "move", State: RootMoved, Person: 501, Path: "/Library/Caches/x",
+		TrashedTo: "/Users/p/.Trash/x", ID: id, Entries: 3, Restorable: true}
+	if err := s.AppendRoot(r); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := s.RootLines(id)
+	if err != nil || len(lines) != 1 || lines[0].State != RootMoved || lines[0].TrashedTo != "/Users/p/.Trash/x" {
+		t.Fatalf("lines %+v, %v", lines, err)
+	}
+}
+
 func TestAppendRootRefusesBadInput(t *testing.T) {
 	s, dir := open(t)
 	for name, mod := range map[string]func(*RootRecord){

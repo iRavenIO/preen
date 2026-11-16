@@ -69,6 +69,18 @@ func runningExes() (exes []string, unreadable int, err error) {
 // beforeMove is called right before an item is renamed. It does nothing.
 func beforeMove() {}
 
+// beforeRename is called between the last look at an item and its rename into
+// the Trash. It does nothing.
+func beforeRename() {}
+
+// restoreStep marks the moments of a Restore: after the early check, after a
+// folder of the item was listed, after the copy was built, right before the
+// copy is renamed into the old place. It does nothing.
+func restoreStep(string) {}
+
+// stagingOwner is the user Restore's staging folders must belong to: root.
+func stagingOwner() uint32 { return 0 }
+
 // afterEntryStat, afterEntryOpen and afterItemMoved mark three moments of
 // giving an item away: a child's name was described and is about to be
 // opened; a child was opened and is about to be given; the item was renamed

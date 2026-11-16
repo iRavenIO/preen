@@ -21,6 +21,7 @@ import (
 var (
 	errLink        = progpath.ErrLink
 	errOtherVolume = errors.New("not the same volume")
+	errACL         = errors.New("the access list could not be cleared")
 )
 
 // maxPlist is the most of a launch daemon's plist that is read.
@@ -174,7 +175,7 @@ func moveInto(src int, name string, dst int) (string, error) {
 		if n > 1 {
 			to = fmt.Sprintf("%s %d", name, n)
 		}
-		err := eintr(func() error { return renameat(src, name, dst, to, unix.RENAME_EXCL) })
+		err := eintr(func() error { return renameat(src, name, dst, to, unix.RENAME_EXCL|unix.RENAME_NOFOLLOW_ANY) })
 		switch err {
 		case nil:
 			return to, nil
@@ -232,7 +233,8 @@ var errGiveStopped = errors.New("the item is too large or nested too deeply to b
 const modeBits = 0o7777
 
 // giveHandle hands the object behind the handle efd, and everything below it,
-// over to uid and gid, and clears the setuid and setgid bits of each. It never
+// over to uid and gid, and clears the setuid and setgid bits and the access list
+// (ACL) of each. It never
 // looks anything up by name for a change: a regular file is checked through its
 // own handle (one link, the item's volume, its owner) and changed through that
 // handle with fchmod and fchown. A folder's children are opened with openat
@@ -317,6 +319,9 @@ func (g *giver) walk(h int, st *unix.Stat_t, depth int) error {
 	}
 	if err := eintr(func() error { return unix.Fchmod(h, uint32(st.Mode)&modeBits&^(unix.S_ISUID|unix.S_ISGID)) }); err != nil {
 		return &os.PathError{Op: "fchmod", Path: "<item>", Err: err}
+	}
+	if err := eintr(func() error { return clearACL(h) }); err != nil {
+		return &os.PathError{Op: "acl", Path: "<item>", Err: err}
 	}
 	if err := eintr(func() error { return unix.Fchown(h, int(g.uid), int(g.gid)) }); err != nil {
 		return &os.PathError{Op: "fchown", Path: "<item>", Err: err}

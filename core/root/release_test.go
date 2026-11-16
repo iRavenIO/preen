@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,9 @@ const (
 	launchctlFile = "launchctl_release.go"
 	daemonFile    = "daemon.go"
 	handleFile    = "handle.go"
+	walkFile      = "walk.go"
+	buildFile     = "build.go"
+	aclFile       = "acl.go"
 	runnerFile    = "runner.go"
 )
 
@@ -100,6 +104,171 @@ var onlyIn = map[string]string{
 	"os.NewFile":             handleFile,
 }
 
+// fileMay says whether the file may make a call that onlyIn gives to only. The
+// calls of handle.go are also made in walk.go, the file of the walks of the
+// mover, and in build.go, the file of Restore's copy, and nowhere else.
+func fileMay(name, only string) bool {
+	return name == only || (only == handleFile && (name == walkFile || name == buildFile))
+}
+
+// createIn names, for each call that creates, writes, changes the owner or the
+// times of an entry, or unlinks, the functions of build.go that may make it, and
+// no other function of the package. Names with a dot are methods: the type, then
+// the method.
+var createIn = map[string][]string{
+	unixPkg + ".Mkdirat":   {"openOwnFolder", "openStaging", "builder.folder"},
+	unixPkg + ".Symlinkat": {"builder.link"},
+	unixPkg + ".Write":     {"writeAll"},
+	unixPkg + ".Fchownat":  {"realChownLinkAt"},
+	unixPkg + ".Futimes":   {"setRecorded"},
+	unixPkg + ".Unlinkat":  {unlinkOnlyIn},
+}
+
+const (
+	unlinkCall    = unixPkg + ".Unlinkat"
+	unlinkOnlyIn  = "clearStaging"
+	createFlagSet = "O_CLOEXEC|O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY"
+	// createOnlyIn is the one function whose open may create, and whose hash
+	// writer may be written to; hashFile also writes to its hash.
+	createOnlyIn = "builder.file"
+	hashOnlyIn   = "hashFile"
+)
+
+// buildFlags are the flags of an open that creates, allowed in build.go only, and
+// there only as exactly the set createFlagSet, in the call of createOnlyIn.
+var buildFlags = map[string]bool{"O_CREAT": true, "O_EXCL": true, "O_WRONLY": true}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// mayCall says whether the file may make a call that createIn lists, inside the
+// function fn.
+func mayCall(name, fn, full string) bool {
+	fns, ok := createIn[full]
+	return ok && name == buildFile && contains(fns, fn)
+}
+
+// hashWrite says whether the method call x.Write is the write to the hash: the
+// variable h, in the function that hashes (hashFile) or in the one copy function.
+func hashWrite(name string, x *ast.SelectorExpr, fn string) bool {
+	id, ok := x.X.(*ast.Ident)
+	return name == buildFile && x.Sel.Name == "Write" && ok && id.Name == "h" && (fn == hashOnlyIn || fn == createOnlyIn)
+}
+
+// guardedRefs names the creating, writing and owner-changing helpers and
+// seams, and the files that may name each of them (any use of the name, not
+// only a call). An unlisted file that names one is refused: a helper reached
+// from another file is a way round the checks of the function it is meant to be
+// used from.
+var guardedRefs = map[string][]string{
+	// build.go: everything that makes, writes or unlinks in the staging folder.
+	"openOwnFolder": {buildFile, "restore.go"}, "writeAll": {buildFile, "restore.go"},
+	"setRecorded": {buildFile, "restore.go"}, "chownLinkAt": {buildFile, "restore.go"},
+	"realChownLinkAt": {buildFile, "restore.go"}, "clearStaging": {buildFile, "restore.go"},
+	"openStaging": {buildFile, "restore.go"}, "newBuilder": {buildFile, "restore.go"},
+	"builder": {buildFile, "restore.go"}, "staging": {buildFile, "restore.go"},
+	"createFlags": {buildFile},
+	// The seams of the change of owner and mode, and the access list calls.
+	"chownFd": {walkFile, buildFile}, "chmodFd": {walkFile, buildFile},
+	"clearACLFd": {walkFile}, "clearACL": {aclFile, walkFile, handleFile}, "hasACL": {aclFile, buildFile},
+}
+
+// cIncludes are the only directives of the C code of acl.go, and its whole text
+// is aclPreamble: the comment above import "C", as the go tool hands it to cgo.
+var cIncludes = map[string]bool{
+	"#include <sys/types.h>": true, "#include <sys/acl.h>": true, "#include <errno.h>": true,
+}
+
+const aclPreamble = `#include <sys/types.h>
+#include <sys/acl.h>
+#include <errno.h>
+
+static int preen_clear_acl(int fd) {
+	acl_t empty = acl_init(0);
+	if (empty == NULL) {
+		return -1;
+	}
+	int r = acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED);
+	int saved = errno;
+	acl_free(empty);
+	errno = saved;
+	return r;
+}
+
+static int preen_acl_entries(int fd) {
+	acl_t list = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+	if (list == NULL) {
+		if (errno == ENOENT) {
+			return 0;
+		}
+		return -1;
+	}
+	acl_entry_t entry;
+	int r = acl_get_entry(list, ACL_FIRST_ENTRY, &entry);
+	int saved = errno;
+	acl_free(list);
+	errno = saved;
+	if (r == 0) {
+		return 1;
+	}
+	return 0;
+}
+`
+
+// cPreambleProblems says what is wrong with the C code of acl.go. Its text must
+// be exactly aclPreamble; the messages for a #cgo line, a #define or an include
+// that is not one of the three say why, since each of them is a way to link or
+// run something the Go code never names.
+func cPreambleProblems(pre string) []string {
+	var out []string
+	for _, line := range strings.Split(pre, "\n") {
+		t := strings.TrimSpace(line)
+		if !strings.HasPrefix(t, "#") || cIncludes[t] {
+			continue
+		}
+		d := strings.TrimSpace(strings.TrimPrefix(t, "#"))
+		switch {
+		case strings.HasPrefix(d, "cgo"):
+			out = append(out, "the C code has a #cgo line ("+t+"), which can link a library or framework")
+		case strings.HasPrefix(d, "define"), strings.HasPrefix(d, "undef"):
+			out = append(out, "the C code has a #define or #undef ("+t+"), which can rename one call to another")
+		case strings.HasPrefix(d, "include"), strings.HasPrefix(d, "import"):
+			out = append(out, "the C code includes more than the three headers ("+t+")")
+		default:
+			out = append(out, "the C code has a preprocessor line ("+t+")")
+		}
+	}
+	if pre != aclPreamble {
+		out = append(out, "the C code of "+aclFile+" is not the fixed text the guard expects")
+	}
+	return out
+}
+
+// funcName is the name of a function declaration for the guard: the name, or
+// the type and the name for a method.
+func funcName(fd *ast.FuncDecl) string {
+	if fd.Recv == nil || len(fd.Recv.List) == 0 {
+		return fd.Name.Name
+	}
+	t := fd.Recv.List[0].Type
+	if st, ok := t.(*ast.StarExpr); ok {
+		t = st.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name + "." + fd.Name.Name
+	}
+	return "?." + fd.Name.Name
+}
+
+// cAllowed are the only names of C that the Go side may use.
+var cAllowed = map[string]bool{"preen_clear_acl": true, "preen_acl_entries": true, "int": true}
+
 // bannedMethods are method names that write, whatever they are called on.
 var bannedMethods = map[string]bool{
 	"Write": true, "WriteString": true, "WriteAt": true, "Truncate": true,
@@ -114,7 +283,7 @@ var bannedFlags = map[string]bool{
 // allowedImports are every import the package may have. A new one is a
 // conscious step: it is added here.
 var allowedImports = map[string]bool{
-	"context": true, "errors": true, "fmt": true, "io": true, "os": true, "os/user": true,
+	"C": true, "context": true, "crypto/rand": true, "crypto/sha256": true, "encoding/hex": true, "encoding/json": true, "errors": true, "fmt": true, "io": true, "os": true, "os/user": true,
 	"path/filepath": true, "sort": true, "strconv": true, "strings": true, "sync": true, "time": true,
 	unixPkg:                                true,
 	"gitlab.com/koushamad/preen/core/apps": true,
@@ -156,9 +325,20 @@ func importLocal(imp *ast.ImportSpec) (local, path string) {
 func problems(name string, src []byte) []string {
 	var out []string
 	tagged := strings.HasPrefix(string(src), "//go:build preentest\n")
-	f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ParseComments)
 	if err != nil {
 		return []string{err.Error()}
+	}
+	if !tagged {
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				for _, bad := range []string{"//export ", "//go:linkname", "//go:cgo"} {
+					if strings.HasPrefix(c.Text, bad) {
+						out = append(out, "has the directive "+strings.TrimSpace(bad))
+					}
+				}
+			}
+		}
 	}
 	imports := map[string]string{}
 	for _, imp := range f.Imports {
@@ -169,6 +349,13 @@ func problems(name string, src []byte) []string {
 		imports[local] = p
 		if !tagged && !allowedImports[p] {
 			out = append(out, "imports "+p+", which is not on the list")
+		}
+		if p == "C" && !tagged {
+			if name != aclFile {
+				out = append(out, "imports C outside "+aclFile)
+			} else {
+				out = append(out, cPreambleProblems(cGroup(f, imp))...)
+			}
 		}
 		switch {
 		case p == "flag", p == "os/exec", p == "os/signal", p == "plugin", p == "unsafe":
@@ -182,6 +369,25 @@ func problems(name string, src []byte) []string {
 		}
 	}
 	consts := fileConsts(f)
+	// funcAt names the function a position is in.
+	type span struct {
+		from, to token.Pos
+		name     string
+	}
+	var spans []span
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			spans = append(spans, span{fd.Pos(), fd.End(), funcName(fd)})
+		}
+	}
+	funcAt := func(p token.Pos) string {
+		for _, s := range spans {
+			if p >= s.from && p < s.to {
+				return s.name
+			}
+		}
+		return ""
+	}
 	// called holds the selectors that are the function of a call. The walk
 	// meets a call before its function, so the set is filled in time.
 	called := map[*ast.SelectorExpr]bool{}
@@ -195,10 +401,13 @@ func problems(name string, src []byte) []string {
 			if tagged {
 				break
 			}
-			if bannedMethods[x.Sel.Name] {
+			id, ok := x.X.(*ast.Ident)
+			// A function of package unix is judged by the lists of calls below,
+			// not by its name as a method.
+			pkgUnix := ok && imports[id.Name] == unixPkg
+			if bannedMethods[x.Sel.Name] && !pkgUnix && !hashWrite(name, x, funcAt(x.Pos())) {
 				out = append(out, "uses a method named "+x.Sel.Name)
 			}
-			id, ok := x.X.(*ast.Ident)
 			if !ok {
 				break
 			}
@@ -210,19 +419,26 @@ func problems(name string, src []byte) []string {
 					out = append(out, "uses startup."+x.Sel.Name+", which is not on the list")
 				}
 			}
-			if imports[id.Name] == unixPkg && bannedFlags[x.Sel.Name] {
+			if imports[id.Name] == unixPkg && bannedFlags[x.Sel.Name] && !(name == buildFile && buildFlags[x.Sel.Name]) {
 				out = append(out, "uses the flag "+x.Sel.Name)
 			}
 			full := imports[id.Name] + "." + x.Sel.Name
-			if bannedCalls[full] || bannedPackages[imports[id.Name]] {
+			if imports[id.Name] == "C" && !cAllowed[x.Sel.Name] {
+				out = append(out, "uses C."+x.Sel.Name)
+			}
+			may := mayCall(name, funcAt(x.Pos()), full)
+			if (bannedCalls[full] && !may) || bannedPackages[imports[id.Name]] {
+				out = append(out, "uses "+full)
+			}
+			if _, listed := createIn[full]; listed && !may && !bannedCalls[full] {
 				out = append(out, "uses "+full)
 			}
 			for _, pre := range bannedPrefixes {
-				if strings.HasPrefix(full, pre) {
+				if strings.HasPrefix(full, pre) && !may {
 					out = append(out, "uses "+full)
 				}
 			}
-			if only, ok := onlyIn[full]; ok && name != only {
+			if only, ok := onlyIn[full]; ok && !fileMay(name, only) {
 				out = append(out, "uses "+full+" outside "+only)
 			}
 			if _, ok := openCalls[full]; ok && !called[x] {
@@ -234,7 +450,11 @@ func problems(name string, src []byte) []string {
 				if id, ok := sel.X.(*ast.Ident); ok {
 					full := imports[id.Name] + "." + sel.Sel.Name
 					if at, ok := openCalls[full]; ok {
-						if len(x.Args) <= at || !readOnlyFlags(x.Args[at], imports, consts, 0) {
+						okFlags := len(x.Args) > at && readOnlyFlags(x.Args[at], imports, consts, 0)
+						if !okFlags && name == buildFile && len(x.Args) > at && full == unixPkg+".Openat" && funcAt(x.Pos()) == createOnlyIn {
+							okFlags = flagSet(x.Args[at], imports, consts) == createFlagSet
+						}
+						if !okFlags {
 							out = append(out, full+" with open flags that are not only named read-only flags")
 						}
 					}
@@ -291,6 +511,65 @@ func fileConsts(f *ast.File) map[string]ast.Expr {
 	return out
 }
 
+// cGroup is the comment right above the import of C: cgo's preamble, whether
+// it is on the import line or on its own import declaration.
+func cGroup(f *ast.File, imp *ast.ImportSpec) string {
+	if imp.Doc != nil {
+		return imp.Doc.Text()
+	}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.IMPORT {
+			continue
+		}
+		for _, s := range g.Specs {
+			if s == imp && g.Doc != nil {
+				return g.Doc.Text()
+			}
+		}
+	}
+	return ""
+}
+
+// flagSet is the set of named flags of package unix that e joins with "|",
+// directly or through constants of the file, sorted and joined with "|"; "" for
+// anything else (a number, a variable, another operator).
+func flagSet(e ast.Expr, imports map[string]string, consts map[string]ast.Expr) string {
+	set := map[string]bool{}
+	var walk func(e ast.Expr, depth int) bool
+	walk = func(e ast.Expr, depth int) bool {
+		if depth > 8 {
+			return false
+		}
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			return walk(x.X, depth+1)
+		case *ast.BinaryExpr:
+			return x.Op == token.OR && walk(x.X, depth+1) && walk(x.Y, depth+1)
+		case *ast.SelectorExpr:
+			id, ok := x.X.(*ast.Ident)
+			if !ok || imports[id.Name] != unixPkg {
+				return false
+			}
+			set[x.Sel.Name] = true
+			return true
+		case *ast.Ident:
+			v, ok := consts[x.Name]
+			return ok && walk(v, depth+1)
+		}
+		return false
+	}
+	if !walk(e, 0) {
+		return ""
+	}
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return strings.Join(names, "|")
+}
+
 // readOnlyFlags says whether e is built only from the named read-only flags
 // of package unix, joined with "|", directly or through constants of the file
 // that are built the same way. A number, a variable or another operator is
@@ -315,40 +594,107 @@ func readOnlyFlags(e ast.Expr, imports map[string]string, consts map[string]ast.
 	return false
 }
 
-func sources(t *testing.T) map[string][]byte {
-	t.Helper()
-	entries, err := os.ReadDir(".")
+// refusedExts are the extensions of files in the package folder that the go
+// tool would build or link besides Go: C, C++, Objective C, assembly, Fortran,
+// Swift, headers and object files (.syso). None may be there.
+var refusedExts = map[string]bool{
+	".c": true, ".m": true, ".mm": true, ".h": true, ".hpp": true, ".cc": true, ".cpp": true, ".s": true, ".swift": true,
+	".syso": true, ".cxx": true, ".sx": true, ".f": true, ".for": true,
+}
+
+// readSources reads every Go source file of the folder that is not a test file,
+// whatever its build tag, and lists the files that are not Go source and are
+// refused.
+func readSources(dir string) (map[string][]byte, []string) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatal(err)
+		return nil, []string{err.Error()}
 	}
 	out := map[string][]byte{}
+	var problems []string
 	for _, e := range entries {
 		name := e.Name()
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".c", ".m", ".mm", ".h", ".hpp", ".cc", ".cpp", ".s", ".swift":
-			t.Errorf("%s: a source file other than Go in the package", name)
+		if refusedExts[strings.ToLower(filepath.Ext(name))] {
+			problems = append(problems, name+": a source file other than Go in the package")
 		}
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		src, err := os.ReadFile(name)
+		src, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
-			t.Fatal(err)
+			problems = append(problems, err.Error())
+			continue
 		}
 		out[name] = src
+	}
+	return out, problems
+}
+
+// referenceProblems lists every use of a guarded name (guardedRefs), in any
+// form, in a file that may not name it: a call, a function value, a package
+// variable set to it.
+func referenceProblems(src map[string][]byte) []string {
+	var out []string
+	names := make([]string, 0, len(src))
+	for n := range src {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if strings.HasPrefix(string(src[name]), "//go:build preentest\n") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, src[name], 0)
+		if err != nil {
+			out = append(out, name+": "+err.Error())
+			continue
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				if files, guarded := guardedRefs[id.Name]; guarded && !contains(files, name) {
+					out = append(out, fmt.Sprintf("%s: names %s, which only %s may", name, id.Name, strings.Join(files, " and ")))
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// folderProblems is the whole guard on one folder: the files that are not Go,
+// each source file, and the references to the guarded names across them.
+func folderProblems(dir string) []string {
+	src, out := readSources(dir)
+	names := make([]string, 0, len(src))
+	for n := range src {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		for _, p := range problems(n, src[n]) {
+			out = append(out, n+": "+p)
+		}
+	}
+	return append(out, referenceProblems(src)...)
+}
+
+func sources(t *testing.T) map[string][]byte {
+	t.Helper()
+	out, errs := readSources(".")
+	for _, e := range errs {
+		if !strings.Contains(e, "a source file other than Go") {
+			t.Fatal(e)
+		}
 	}
 	return out
 }
 
 func TestReleaseGuard(t *testing.T) {
-	src := sources(t)
-	if len(src) < 8 {
-		t.Fatalf("the guard saw only %d files", len(src))
+	if n := len(sources(t)); n < 8 {
+		t.Fatalf("the guard saw only %d files", n)
 	}
-	for name, s := range src {
-		for _, p := range problems(name, s) {
-			t.Errorf("%s: %s", name, p)
-		}
+	for _, p := range folderProblems(".") {
+		t.Error(p)
 	}
 }
 
@@ -373,7 +719,8 @@ func TestReleaseHooksDoNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"beforeMove": true, "afterEntryStat": true, "afterEntryOpen": true, "afterItemMoved": true, "beforeLoad": true}
+	want := map[string]bool{"beforeMove": true, "afterEntryStat": true, "afterEntryOpen": true, "afterItemMoved": true, "beforeLoad": true,
+		"beforeRename": true, "restoreStep": true}
 	for _, d := range f.Decls {
 		fd, ok := d.(*ast.FuncDecl)
 		if !ok || !want[fd.Name.Name] {
@@ -548,7 +895,7 @@ func TestLaunchctlFileUsesTheCheckedArguments(t *testing.T) {
 // The seam of a release build gives the user a launch daemon's plist must belong
 // to as root, and no other.
 // rootSeams are the seams that say which user a file or folder must belong to.
-var rootSeams = map[string]bool{"plistOwner": true, "folderOwner": true, "programOwner": true}
+var rootSeams = map[string]bool{"plistOwner": true, "folderOwner": true, "programOwner": true, "stagingOwner": true}
 
 func TestReleasePlistOwnerIsRoot(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), seamFile, sources(t)[seamFile], 0)
@@ -815,6 +1162,324 @@ func TestEveryAllowedStartupNameIsUsed(t *testing.T) {
 	for name := range allowedStartup {
 		if !strings.Contains(all.String(), "startup."+name) {
 			t.Errorf("startup.%s is on the list and not used", name)
+		}
+	}
+}
+
+// The one exception to "nothing is created, written or unlinked" is Restore's
+// copy in build.go, and the one unlink is in clearStaging. The guard sees each of
+// these anywhere else, and a create that is not exclusive or follows a link.
+// Mutation caught: the exception is widened to another file or function, or an
+// open that creates loses O_EXCL or O_NOFOLLOW.
+func TestGuardKeepsCreatingAndUnlinkingInTheStagingCode(t *testing.T) {
+	const u = `import "golang.org/x/sys/unix"; `
+	bad := []struct{ name, file, src string }{
+		{"Mkdirat elsewhere", walkFile, `package p; ` + u + `var _ = unix.Mkdirat`},
+		{"Symlinkat elsewhere", handleFile, `package p; ` + u + `var _ = unix.Symlinkat`},
+		{"Write elsewhere", walkFile, `package p; ` + u + `var _ = unix.Write`},
+		{"Fchownat elsewhere", "mover.go", `package p; ` + u + `var _ = unix.Fchownat`},
+		{"Futimes elsewhere", "restore.go", `package p; ` + u + `var _ = unix.Futimes`},
+		{"Unlinkat elsewhere", "restore.go", `package p; ` + u + `func clearStaging() { _ = unix.Unlinkat }`},
+		{"Unlinkat in another function of build.go", buildFile, `package p; ` + u + `func other() { _ = unix.Unlinkat }`},
+		{"Unlinkat outside any function", buildFile, `package p; ` + u + `var _ = unix.Unlinkat`},
+		{"a create without O_EXCL", buildFile, `package p; ` + u + `func f() { unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0) }`},
+		{"a create that follows a link", buildFile, `package p; ` + u + `func f() { unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0) }`},
+		{"a create that truncates", buildFile, `package p; ` + u + `func f() { unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_TRUNC, 0) }`},
+		{"a create elsewhere", walkFile, `package p; ` + u + `func f() { unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0) }`},
+		{"Open that creates in build.go", buildFile, `package p; ` + u + `func f() { unix.Open("/x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0) }`},
+		{"Rmdir in build.go", buildFile, `package p; ` + u + `func clearStaging() { _ = unix.Rmdir }`},
+		{"a Write method elsewhere", walkFile, `package p; var w interface{ Write([]byte) (int, error) }; var _ = w.Write`},
+		{"Mkdirat in another function of build.go", buildFile, `package p; ` + u + `func other() { _ = unix.Mkdirat }`},
+		{"Mkdirat in a method of the wrong name", buildFile, `package p; ` + u + `func (b *builder) other() { _ = unix.Mkdirat }`},
+		{"Symlinkat in another function of build.go", buildFile, `package p; ` + u + `func other() { _ = unix.Symlinkat }`},
+		{"Write in another function of build.go", buildFile, `package p; ` + u + `func other() { _ = unix.Write }`},
+		{"Futimes in another function of build.go", buildFile, `package p; ` + u + `func other() { _ = unix.Futimes }`},
+		{"Fchownat in another function of build.go", buildFile, `package p; ` + u + `func other() { _ = unix.Fchownat }`},
+		{"a create in another function of build.go", buildFile, `package p; ` + u + `func other() { unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0) }`},
+		{"a create in a function that only has the name file", buildFile, `package p; ` + u + `func file() { unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0) }`},
+		{"a Write method in another function of build.go", buildFile, `package p; func other() { h.Write(nil) }`},
+		{"a Write method on another variable in the copy", buildFile, `package p; func (b *builder) file() { w.Write(nil) }`},
+		{"a Write method on another variable in hashFile", buildFile, `package p; func hashFile() { b.Write(nil) }`},
+		{"a Write method in another file", walkFile, `package p; func hashFile() { h.Write(nil) }`},
+		{"#cgo in acl.go", aclFile, "package p\n/*\n#cgo LDFLAGS: -framework AppKit\n*/\nimport \"C\"\n"},
+		{"//export in acl.go", aclFile, "package p\n//export f\nfunc f() {}\n"},
+		{"go:linkname", walkFile, "package p\n//go:linkname f runtime.f\nfunc f()\n"},
+		{"C outside acl.go", walkFile, "package p\n// #include <unistd.h>\nimport \"C\"\nvar _ = C.int(0)\n"},
+		{"other C code in acl.go", aclFile, "package p\n/*\n#include <sys/acl.h>\nstatic int f(int fd) { return unlink(\"x\"); } // acl_set_fd_np\n*/\nimport \"C\"\n"},
+		{"another C name in acl.go", aclFile, "package p\n/*\nstatic int preen_clear_acl(int fd) { return acl_set_fd_np(fd, 0, 0); }\n*/\nimport \"C\"\nvar _ = C.unlink\n"},
+	}
+	for _, c := range bad {
+		if len(problems(c.file, []byte(c.src))) == 0 {
+			t.Errorf("%s: not seen", c.name)
+		}
+	}
+	good := []struct{ name, file, src string }{
+		{"the creating functions of build.go", buildFile, `package p; ` + u + `const createFlags = unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_NOFOLLOW | unix.O_CLOEXEC
+func (b *builder) file() { unix.Openat(3, "x", createFlags, 0o600); h.Write(nil) }
+func (b *builder) folder() { _ = unix.Mkdirat }
+func (b *builder) link() { _ = unix.Symlinkat }
+func openOwnFolder() { _ = unix.Mkdirat }
+func openStaging() { _ = unix.Mkdirat }
+func writeAll() { _ = unix.Write }
+func setRecorded() { _ = unix.Futimes }
+func realChownLinkAt() { _ = unix.Fchownat }
+func hashFile() { h.Write(nil) }`},
+		{"the unlink of clearStaging", buildFile, `package p; ` + u + `func clearStaging() { f := func() { _ = unix.Unlinkat }; f() }`},
+	}
+	for _, c := range good {
+		if p := problems(c.file, []byte(c.src)); len(p) != 0 {
+			t.Errorf("%s refused: %v", c.name, p)
+		}
+	}
+}
+
+// The real sources: unix.Unlinkat is named only inside clearStaging, and
+// clearStaging is called only by Restore (restore.go) on its own attempt. This is
+// the narrow exception to the walk that proves no unlink of an item is reachable.
+func TestOnlyClearStagingUnlinks(t *testing.T) {
+	calls := map[string]int{}
+	for name, s := range sources(t) {
+		if strings.HasPrefix(string(s), "//go:build preentest\n") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, s, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fd, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.SelectorExpr:
+					if x.Sel.Name == "Unlinkat" || x.Sel.Name == "Unlink" || x.Sel.Name == "Rmdir" {
+						if name != buildFile || fd.Name.Name != unlinkOnlyIn {
+							t.Errorf("%s: %s names %s", name, fd.Name.Name, x.Sel.Name)
+						}
+						calls["unlink"]++
+					}
+				case *ast.CallExpr:
+					if id, ok := x.Fun.(*ast.Ident); ok && id.Name == unlinkOnlyIn {
+						calls[name]++
+					}
+				}
+				return true
+			})
+		}
+	}
+	if calls["unlink"] != 2 || calls["restore.go"] != 2 || len(calls) != 2 {
+		t.Errorf("uses %v: want two unlinks in clearStaging and two calls of it in restore.go, nothing else", calls)
+	}
+}
+
+// copyPackage copies the Go source files of the package (not its tests) into a
+// new folder, so that a test can plant something in the copy and run the whole
+// guard on it.
+func copyPackage(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src, _ := readSources(".")
+	for n, b := range src {
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func appendTo(t *testing.T, dir, name, text string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func replaceIn(t *testing.T, dir, name, old, repl string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), old) {
+		t.Fatalf("%s does not hold %q", name, old)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), old, repl, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The guard, run on a copy of the real package, passes; planted in the copy,
+// each of the things below makes it fail. Should-fixes 1 and 2 of the second
+// review of R3.
+// Mutation caught: the preamble is matched by the names it calls only; a file
+// that the go tool links (.syso and others) is not refused; a helper of build.go
+// is named in another file; a create, Mkdirat, Symlinkat or Write is allowed
+// anywhere in build.go; any .Write method is allowed in build.go.
+func TestTheGuardSeesWhatIsPlantedInACopyOfThePackage(t *testing.T) {
+	if p := folderProblems(copyPackage(t)); len(p) != 0 {
+		t.Fatalf("the copy of the package is refused: %v", p)
+	}
+	const createOpen = `unix.Openat(3, "x", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)`
+	cases := []struct {
+		name  string
+		plant func(t *testing.T, dir string)
+		want  string
+	}{
+		// Should-fix 1: the C code and the files of the folder.
+		{"a #cgo line", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "#include <errno.h>\n", "#include <errno.h>\n#cgo LDFLAGS: -framework AppKit\n")
+		}, "#cgo"},
+		{"a #cgo line with a space", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "#include <errno.h>\n", "#include <errno.h>\n# cgo LDFLAGS: -lfoo\n")
+		}, "#cgo"},
+		{"a #define", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "static int preen_clear_acl", "#define acl_free unlink\nstatic int preen_clear_acl")
+		}, "#define"},
+		{"one more #include", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "#include <errno.h>\n", "#include <errno.h>\n#include <unistd.h>\n")
+		}, "more than the three headers"},
+		{"another preprocessor line", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "#include <errno.h>\n", "#include <errno.h>\n#pragma comment(lib, \"x\")\n")
+		}, "preprocessor line"},
+		{"another C function", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "*/\nimport \"C\"", "static int extra(int fd) { return fd; }\n*/\nimport \"C\"")
+		}, "not the fixed text"},
+		{"the C code changed in one character", func(t *testing.T, d string) {
+			replaceIn(t, d, aclFile, "acl_init(0)", "acl_init(1)")
+		}, "not the fixed text"},
+		{"a second import of C", func(t *testing.T, d string) {
+			appendTo(t, d, "other.go", "package root\n// #include <unistd.h>\nimport \"C\"\n")
+		}, "imports C outside"},
+		{"a .syso file", func(t *testing.T, d string) { appendTo(t, d, "x.syso", "x") }, "other than Go"},
+		{"a .cxx file", func(t *testing.T, d string) { appendTo(t, d, "x.cxx", "x") }, "other than Go"},
+		{"a .sx file", func(t *testing.T, d string) { appendTo(t, d, "x.sx", "x") }, "other than Go"},
+		{"a .f file", func(t *testing.T, d string) { appendTo(t, d, "x.f", "x") }, "other than Go"},
+		{"a .for file", func(t *testing.T, d string) { appendTo(t, d, "x.for", "x") }, "other than Go"},
+		{"a .S file", func(t *testing.T, d string) { appendTo(t, d, "x.S", "x") }, "other than Go"},
+		{"a .c file", func(t *testing.T, d string) { appendTo(t, d, "x.c", "x") }, "other than Go"},
+		// Should-fix 2: who reaches the helpers, and where the calls are made.
+		{"clearStaging as a package value", func(t *testing.T, d string) {
+			appendTo(t, d, walkFile, "\nvar planted = clearStaging\n")
+		}, "names clearStaging"},
+		{"setRecorded called from walk.go", func(t *testing.T, d string) {
+			appendTo(t, d, walkFile, "\nfunc planted(fd int) error { return setRecorded(fd, entryRec{}) }\n")
+		}, "names setRecorded"},
+		{"openOwnFolder called from mover.go", func(t *testing.T, d string) {
+			appendTo(t, d, "mover.go", "\nfunc planted(fd int) { openOwnFolder(fd, \"x\", \"x\", 0) }\n")
+		}, "names openOwnFolder"},
+		{"writeAll called from sysfile.go", func(t *testing.T, d string) {
+			appendTo(t, d, "sysfile.go", "\nfunc planted(fd int) { writeAll(fd, nil) }\n")
+		}, "names writeAll"},
+		{"chownLinkAt used from handle.go", func(t *testing.T, d string) {
+			appendTo(t, d, handleFile, "\nvar planted = chownLinkAt\n")
+		}, "names chownLinkAt"},
+		{"realChownLinkAt used from handle.go", func(t *testing.T, d string) {
+			appendTo(t, d, handleFile, "\nvar planted = realChownLinkAt\n")
+		}, "names realChownLinkAt"},
+		{"a staging folder built in mover.go", func(t *testing.T, d string) {
+			appendTo(t, d, "mover.go", "\nvar planted = &staging{dir: 3}\n")
+		}, "names staging"},
+		{"a builder made in mover.go", func(t *testing.T, d string) {
+			appendTo(t, d, "mover.go", "\nvar planted = newBuilder(nil, nil, 0)\n")
+		}, "names newBuilder"},
+		{"openStaging used in walk.go", func(t *testing.T, d string) {
+			appendTo(t, d, walkFile, "\nvar planted = openStaging\n")
+		}, "names openStaging"},
+		{"the create flags used in restore.go", func(t *testing.T, d string) {
+			appendTo(t, d, "restore.go", "\nconst planted = createFlags\n")
+		}, "names createFlags"},
+		{"the change of owner used in mover.go", func(t *testing.T, d string) {
+			appendTo(t, d, "mover.go", "\nvar planted = chownFd\n")
+		}, "names chownFd"},
+		{"the access list clearing used in mover.go", func(t *testing.T, d string) {
+			appendTo(t, d, "mover.go", "\nvar planted = clearACLFd\n")
+		}, "names clearACLFd"},
+		{"Mkdirat in another function of build.go", func(t *testing.T, d string) {
+			appendTo(t, d, buildFile, "\nfunc planted(fd int) { unix.Mkdirat(fd, \"x\", 0o700) }\n")
+		}, "uses " + unixPkg + ".Mkdirat"},
+		{"Symlinkat in another function of build.go", func(t *testing.T, d string) {
+			appendTo(t, d, buildFile, "\nfunc planted(fd int) { unix.Symlinkat(\"a\", fd, \"x\") }\n")
+		}, "uses " + unixPkg + ".Symlinkat"},
+		{"Write in another function of build.go", func(t *testing.T, d string) {
+			appendTo(t, d, buildFile, "\nfunc planted(fd int) { unix.Write(fd, nil) }\n")
+		}, "uses " + unixPkg + ".Write"},
+		{"a create in another function of build.go", func(t *testing.T, d string) {
+			appendTo(t, d, buildFile, "\nfunc planted() { "+createOpen+" }\n")
+		}, "open flags"},
+		{"a .Write in another function of build.go", func(t *testing.T, d string) {
+			appendTo(t, d, buildFile, "\nfunc planted(h interface{ Write([]byte) (int, error) }) { h.Write(nil) }\n")
+		}, "method named Write"},
+		{"a .Write on another variable in the copy function", func(t *testing.T, d string) {
+			appendTo(t, d, buildFile, "\nfunc (b *builder) file(w interface{ Write([]byte) (int, error) }) { w.Write(nil) }\n")
+		}, "method named Write"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := copyPackage(t)
+			c.plant(t, dir)
+			got := folderProblems(dir)
+			if !strings.Contains(strings.Join(got, "\n"), c.want) {
+				t.Errorf("want a problem with %q, got %q", c.want, got)
+			}
+		})
+	}
+}
+
+// Every guarded name is still a name in the sources: a list that outlives the
+// code it guards would let a rename undo the guard.
+func TestEveryGuardedNameIsStillUsed(t *testing.T) {
+	seen := map[string]bool{}
+	for name, s := range sources(t) {
+		if strings.HasPrefix(string(s), "//go:build preentest\n") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, s, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				if files, guarded := guardedRefs[id.Name]; guarded && contains(files, name) {
+					seen[id.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	for n := range guardedRefs {
+		if !seen[n] {
+			t.Errorf("%s is guarded and not used in a file that may use it", n)
+		}
+	}
+	funcs := map[string]bool{}
+	for name, s := range sources(t) {
+		f, err := parser.ParseFile(token.NewFileSet(), name, s, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && name == buildFile {
+				funcs[funcName(fd)] = true
+			}
+		}
+	}
+	for full, fns := range createIn {
+		for _, fn := range fns {
+			if !funcs[fn] {
+				t.Errorf("%s may be called in %s, which is not a function of %s", full, fn, buildFile)
+			}
+		}
+	}
+	for _, fn := range []string{createOnlyIn, hashOnlyIn} {
+		if !funcs[fn] {
+			t.Errorf("%s is named by the guard and is not a function of %s", fn, buildFile)
 		}
 	}
 }

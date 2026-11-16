@@ -117,14 +117,17 @@ func TestGiveCannotBeRedirectedByASwap(t *testing.T) {
 						}
 					}
 				}()
-				_, _, pr := renameAndGive(sfd, name, want, tfd, func(efd int) (int, error) {
+				_, _, pr := renameAndGive(sfd, name, want, tfd, nil, func(efd int) (int, error) {
 					giving.Store(true)
 					defer giving.Store(false)
 					return giveHandle(efd, uint32(os.Getuid()), otherGroup)
 				})
 				stop.Store(true)
 				wg.Wait()
-				if pr != nil {
+				// A swap of the item's own name between the rename and the check
+				// after it ends the move as changed with nothing given (S1); any
+				// other problem is a failure.
+				if pr != nil && pr.reason != ReasonChanged {
 					t.Fatalf("round %d: %s: %s", i, pr.reason, pr.detail)
 				}
 				if got := statOf(t, victim); !sameOwnerAndMode(vst, got) {
@@ -336,12 +339,12 @@ func TestRenameAndGiveChecksTheOpenedObject(t *testing.T) {
 	give := func(int) (int, error) { gave++; return 0, nil }
 	os.Remove(filepath.Join(src, "a"))
 	os.WriteFile(filepath.Join(src, "a"), []byte("y"), 0o644)
-	if _, _, pr := renameAndGive(sfd, "a", want, tfd, give); pr == nil || pr.reason != ReasonChanged || gave != 0 {
+	if _, _, pr := renameAndGive(sfd, "a", want, tfd, nil, give); pr == nil || pr.reason != ReasonChanged || gave != 0 {
 		t.Errorf("a replaced file: %+v gave %d", pr, gave)
 	}
 	os.Remove(filepath.Join(src, "a"))
 	os.Symlink("/etc/hosts", filepath.Join(src, "a"))
-	if _, _, pr := renameAndGive(sfd, "a", want, tfd, give); pr == nil || pr.reason != ReasonChanged || gave != 0 {
+	if _, _, pr := renameAndGive(sfd, "a", want, tfd, nil, give); pr == nil || pr.reason != ReasonChanged || gave != 0 {
 		t.Errorf("a link: %+v", pr)
 	}
 	if es, _ := os.ReadDir(trash); len(es) != 0 {

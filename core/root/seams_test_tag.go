@@ -36,7 +36,39 @@ var (
 	statHook   func(name string)
 	openHook   func(name string)
 	movedHook  func(name string)
+	renameHook func()
+	stepHook   func(stage string)
+	stageOwner *uint32
 )
+
+func beforeRename() {
+	seamMu.Lock()
+	f := renameHook
+	seamMu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+func restoreStep(stage string) {
+	seamMu.Lock()
+	f := stepHook
+	seamMu.Unlock()
+	if f != nil {
+		f(stage)
+	}
+}
+
+// stagingOwner is the user the staging folders must belong to: the user that
+// runs the test, unless a test sets another.
+func stagingOwner() uint32 {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if stageOwner == nil {
+		return uint32(os.Getuid())
+	}
+	return *stageOwner
+}
 
 // In a test build none of the real answers is ever asked for. With no stub
 // set, the engine is not root, nobody is named by sudo, the user database

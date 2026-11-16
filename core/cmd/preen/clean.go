@@ -267,6 +267,10 @@ func newCleanCmd(a *app) *cobra.Command {
 					return &exitCode{exitUsage, nil}
 				}
 			}
+			if a.isRoot() {
+				fmt.Fprintln(a.stderr, "preen: preen clean is not run as root, because as root it would clean root's home and fill root's Trash; run it as yourself, and use sudo preen root for system files; nothing was run")
+				return &exitCode{exitUsage, nil}
+			}
 			e, err := a.engine()
 			if err != nil {
 				return err
