@@ -84,19 +84,84 @@ public final class AppModel {
     /// True while the setup is on screen: the first time, until the person closes it, and when asked for again.
     public var setupShown: Bool { setupAvailable && (!preferences.setupDone || setupAskedAgain) }
 
+    /// The steps whose button the person pressed. A pressed step shows its short guide in place of its text.
+    public private(set) var setupPressed: Set<SetupStep> = []
+    /// The step the floating guide is for, after a button opened System Settings. Cleared when the person closes the guide.
+    @ObservationIgnored private var floatingAsked: SetupStep?
+    @ObservationIgnored private var setupWatch: Task<Void, Never>?
+
     /// Shows the setup again, from Settings or the Help menu.
     public func showSetup() { if setupAvailable { setupAskedAgain = true } }
     /// Closes the setup. It is not shown again by itself.
-    public func closeSetup() { preferences.setupDone = true; setupAskedAgain = false }
+    public func closeSetup() {
+        preferences.setupDone = true; setupAskedAgain = false
+        stopSetupWatch()
+        floatingAsked = nil
+        setupFloatingVersion += 1
+    }
     /// Skips the helper step for now.
     public func skipHelperStep() { helperStepSkipped = true }
 
-    /// The rows of the setup, from the access state and the helper's state now.
-    public var setupRows: [SetupStepRow] {
-        var rows = [SetupRules.accessRow(access)]
-        if let helper { rows.append(SetupRules.helperRow(helper.state, skipped: helperStepSkipped)) }
-        return rows
+    /// The primary button of a finished setup: closes it, and starts the Overview scan when the Overview is there.
+    public func startFirstScan() async {
+        closeSetup()
+        guard let overview else { return }
+        chooseScreen(Self.overviewID)
+        await overview.scan()
     }
+
+    /// The rows of the setup and how they are arranged, from the access state and the helper's state now.
+    public var setupLayout: SetupLayout {
+        SetupRules.layout(access: access, helper: helper?.state, helperSkipped: helperStepSkipped,
+                          helperNote: helper?.message, pressed: setupPressed)
+    }
+    public var setupRows: [SetupStepRow] { setupLayout.rows }
+
+    /// Records that a button of the setup was pressed. A button that opens System Settings also asks for the floating guide.
+    /// The action itself (opening the page, installing) is the view's, by the same calls as Settings.
+    public func setupButtonPressed(_ button: SetupButton) {
+        setupPressed.insert(button.step)
+        if button.opensSystemSettings { floatingAsked = button.step; setupFloatingVersion += 1 }
+    }
+
+    /// Bumped when the floating guide's wish changes, so a view that reads it redraws.
+    public private(set) var setupFloatingVersion = 0
+
+    /// The step the floating guide shows now: the one asked for, while the setup is open and that step is not done.
+    public var setupFloatingStep: SetupStep? {
+        _ = setupFloatingVersion
+        guard setupShown, let step = floatingAsked, let row = setupRows.first(where: { $0.step == step }), row.mark != .done else { return nil }
+        return step
+    }
+
+    /// The person closed the floating guide.
+    public func dismissFloatingGuide() { floatingAsked = nil; setupFloatingVersion += 1 }
+
+    // MARK: The watch
+
+    /// True while the setup asks for the access and the helper by itself.
+    public var isWatchingSetup: Bool { setupWatch != nil }
+
+    /// While the setup is visible and a step is not done, asks for the access state and the helper's state every two
+    /// seconds, so a step ticks while the person is still in System Settings. It stops when both are done or the setup
+    /// closes. Nothing else polls.
+    public func startSetupWatch() {
+        guard setupShown, setupWatch == nil, !setupLayout.bothDone else { return }
+        let ticker = memoryTicker
+        setupWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.setupShown, !self.setupLayout.bothDone else { break }
+                await self.recheckAccess()
+                await self.helper?.refresh()
+                // Both done: nothing more to ask, and nothing asks again.
+                if Task.isCancelled || self.setupLayout.bothDone { break }
+                do { try await ticker.sleep(.seconds(2)) } catch { break }
+            }
+            if !Task.isCancelled { self?.setupWatch = nil }
+        }
+    }
+
+    public func stopSetupWatch() { setupWatch?.cancel(); setupWatch = nil }
 
     /// The person chose to go on without Full Disk Access. Kept in memory only.
     public private(set) var continuedWithoutAccess = false
