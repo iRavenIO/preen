@@ -597,6 +597,25 @@ func (e *RootEngine) Moves(p root.Person) ([]root.MoveInfo, error) {
 	return root.ListMoves(e.store, p)
 }
 
+// Free empties the system's file cache with /usr/sbin/purge (root.FreeFor) for
+// the person, who must be an administrator. It writes root's log like the other
+// calls: an asked line and an outcome line that name the person, around the
+// figures memory writes itself. It holds the lock of the one root run, so while
+// a run, a Restore or a Finish goes on it is ErrBusy and nothing is run. A dry
+// run runs nothing and says what would happen. The result's Free holds the
+// figures around the command (nil when the command did not run).
+func (e *RootEngine) Free(ctx context.Context, p root.Person, dryRun bool) (root.Result, error) {
+	if err := e.authorize(p); err != nil {
+		return root.Result{}, err
+	}
+	release, err := e.reserve()
+	if err != nil {
+		return root.Result{}, err
+	}
+	defer release()
+	return root.FreeFor(ctx, e.store, p, root.Options{DryRun: dryRun})
+}
+
 // RestoreOptions say what is asked of Restore and Finish. A real one needs the
 // caller's confirmation of this very move: Confirmed must be the id. Like
 // RootConfirm it ties the request to what the caller saw; it is not an

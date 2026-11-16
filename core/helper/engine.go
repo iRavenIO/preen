@@ -5,6 +5,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -27,6 +28,10 @@ type Engine interface {
 	Moves(p root.Person) ([]root.MoveInfo, error)
 	Restore(ctx context.Context, p root.Person, id string, dryRun bool, confirm string) (root.Result, error)
 	Finish(ctx context.Context, p root.Person, id string, dryRun bool, confirm string) (root.Result, error)
+	// Free empties the file cache for the person. An error with an empty result
+	// means nothing ran (busy, no person, not an administrator); a result says
+	// how the command ended, a failed one included.
+	Free(ctx context.Context, p root.Person) (memory.FreeResult, error)
 }
 
 // Adapt makes the real root engine an Engine.
@@ -62,4 +67,21 @@ func (a adapter) Restore(ctx context.Context, p root.Person, id string, dryRun b
 
 func (a adapter) Finish(ctx context.Context, p root.Person, id string, dryRun bool, confirm string) (root.Result, error) {
 	return a.e.Finish(ctx, p, id, engine.RestoreOptions{DryRun: dryRun, Confirmed: confirm})
+}
+
+// Free runs the root engine's Free for real (the protocol has no dry run for
+// it). A refusal at the gate has no figures of the command; it becomes a result
+// of the same shape with exit -1. Whenever the engine gave a state, the state is
+// the answer and the error (a line of the log that could not be written, which
+// the detail already says) is not returned; with no state, the error is.
+func (a adapter) Free(ctx context.Context, p root.Person) (memory.FreeResult, error) {
+	res, err := a.e.Free(ctx, p, false)
+	out := memory.FreeResult{State: res.State, Reason: res.Reason, Detail: res.Detail, Exit: -1}
+	if res.Free != nil {
+		out = *res.Free
+	}
+	if out.State != "" {
+		return out, nil
+	}
+	return out, err
 }

@@ -178,7 +178,7 @@ func NewMover(store Store) (*Mover, error) {
 }
 
 // NewMoverFor is NewMover for one person that was made by a constructor of this
-// package (FromSudo, or the helper's): every request of the mover is for that
+// package (FromSudo or FromPeer): every request of the mover is for that
 // person, whatever the environment says. A person that is not Valid is refused.
 func NewMoverFor(store Store, p Person) (*Mover, error) {
 	if store == nil {

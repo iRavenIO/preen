@@ -23,11 +23,8 @@ points are listed here with where they came from.
 - R5, not built yet: memory of root and system processes.
 - R5, not built yet: `preen rules` lists the root entries with their scope (`core/cmd/preen/rules.go` reads person entries only).
 - R5 follow-up: the scan lists `/Library/Logs/DiagnosticReports` as an item of `/Library/Logs`, and the executor refuses it (a place is never an item). Make the root scan skip a place that is inside another place.
-- The helper's `startup`, `startup_change`, `free` and `read` ops answer `unsupported`: the root engine has no
-  startup rows, free-up or system reads yet (R5, R9, R11). (R6.)
-- `core/root` needs `FromPeer(uid)`: the helper's person, with the checks of `FromSudo` minus `SUDO_UID` and the audit
-  user. Until then `cmd/preen-helper/person.go` refuses every person. (R6.)
-- `sudo preen root forget-helper-floor` in `cmd/preen`: a call of `helper.ForgetFloor(<root's log folder>)`. (R6.)
+- The helper's `startup`, `startup_change` and `read` ops answer `unsupported`: the root engine has no
+  startup rows or system reads yet (R5, R9, R11). (R6.)
 - The root engine's per-person mover cache never refreshes if a user id is reused or the home changes; a helper that
   lives only seconds is unaffected, so this is low. (Review of R4, point 10.)
 - The helper links `overview`, `disk`, `perms` and `owner` as well (through `engine`); the link check lists only what

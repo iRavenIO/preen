@@ -6,6 +6,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -236,6 +237,49 @@ type moveDoneMsg struct {
 	Restorable bool     `json:"restorable"`
 	Left       int      `json:"left"`
 	Steps      []string `json:"steps"`
+}
+
+// statsBody is the memory picture of one moment: the fields and names of
+// package serve's, so that a relay can pass free_done through.
+type statsBody struct {
+	Installed  uint64 `json:"installed"`
+	App        uint64 `json:"app"`
+	Wired      uint64 `json:"wired"`
+	Compressed uint64 `json:"compressed"`
+	Cached     uint64 `json:"cached"`
+	Free       uint64 `json:"free"`
+	Used       uint64 `json:"used"`
+	SwapUsed   uint64 `json:"swap_used"`
+	SwapTotal  uint64 `json:"swap_total"`
+	Pressure   string `json:"pressure"`
+	PageSize   uint64 `json:"page_size"`
+}
+
+func statsPtr(s *memory.Stats) *statsBody {
+	if s == nil {
+		return nil
+	}
+	return &statsBody{Installed: s.Installed, App: s.App, Wired: s.Wired, Compressed: s.Compressed, Cached: s.Cached,
+		Free: s.Free, Used: s.Used, SwapUsed: s.SwapUsed, SwapTotal: s.SwapTotal, Pressure: s.Pressure, PageSize: s.PageSize}
+}
+
+// freeDoneMsg ends a free. The fields are those of package serve's free_done
+// (state, reason, detail, exit, before, after); the request's id is the head's
+// id, which a relay sets as request_id. State is done, refused or failed; Exit
+// is the exit status of the command, or -1 when it did not run.
+type freeDoneMsg struct {
+	head
+	State  string     `json:"state"`
+	Reason string     `json:"reason,omitempty"`
+	Detail string     `json:"detail,omitempty"`
+	Exit   int        `json:"exit"`
+	Before *statsBody `json:"before,omitempty"`
+	After  *statsBody `json:"after,omitempty"`
+}
+
+func freeDoneOf(id string, r memory.FreeResult) freeDoneMsg {
+	return freeDoneMsg{head: head{ID: id, Type: "free_done"}, State: r.State, Reason: r.Reason, Detail: clip(r.Detail), Exit: r.Exit,
+		Before: statsPtr(r.Before), After: statsPtr(r.After)}
 }
 
 func marshal(v any) []byte {

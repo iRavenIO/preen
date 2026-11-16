@@ -229,10 +229,12 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 	case OpExit:
 		h.exitOnce.Do(func() { close(h.exit) })
 		return marshal(head{ID: id, Type: "ok"})
-	case OpStartup, OpStartupChange, OpFree, OpRead:
-		// The root engine has no startup rows, no free-up and no system reads
-		// yet (docs/plans/todo.md, Root helper). The request is decoded and
-		// checked like any other, so the protocol is final; it is not answered.
+	case OpFree:
+		return h.free(c, p, req)
+	case OpStartup, OpStartupChange, OpRead:
+		// The root engine has no startup rows and no system reads yet
+		// (docs/plans/todo.md, Root helper). The request is decoded and checked
+		// like any other, so the protocol is final; it is not answered.
 		return errReply(id, CodeUnsupported, "the root engine does not do this yet")
 	}
 	return errReply(id, CodeBadRequest, codeUnknownOpMessage)
@@ -476,6 +478,24 @@ func (h *Handler) move(c *Conn, p root.Person, req Request) []byte {
 	}
 	return marshal(moveDoneMsg{head: head{ID: id, Type: typ}, Record: req.Record, DryRun: req.DryRun, State: r.State, Reason: r.Reason,
 		Detail: r.Detail, Path: r.Path, TrashedTo: r.TrashedTo, Entries: r.Entries, Restorable: r.Restorable, Left: r.Left, Steps: steps})
+}
+
+// free empties the file cache. It takes the one slot like a scan or a run, so
+// while one of them goes on it is busy, and the request has no field. The
+// reply is free_done, also when the command failed: its state says how it
+// ended.
+func (h *Handler) free(c *Conn, p root.Person, req Request) []byte {
+	id := req.ID
+	j, ctx, e := h.begin(c, OpFree, id)
+	if e != nil {
+		return errOf(id, e)
+	}
+	defer h.end(j)
+	r, err := h.cfg.Engine.Free(ctx, p)
+	if err != nil && r.State == "" {
+		return errOf(id, mapErr(err, CodeFailed))
+	}
+	return marshal(freeDoneOf(id, r))
 }
 
 // cancel stops the scan or run of this connection that the request names. It
