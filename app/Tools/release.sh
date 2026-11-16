@@ -53,7 +53,9 @@ mask() {
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/preen-release.XXXXXX")
 mnt=""
+rwmounted=no
 cleanup() {
+	if [ "$rwmounted" = yes ]; then hdiutil detach "/Volumes/Preen $version" -force -quiet >/dev/null 2>&1 || true; fi
 	if [ -n "$mnt" ]; then hdiutil detach "$mnt" -quiet >/dev/null 2>&1 || hdiutil detach "$mnt" -force -quiet >/dev/null 2>&1 || true; fi
 	rm -rf "$tmp"
 }
@@ -87,8 +89,34 @@ stage=$tmp/stage
 mkdir -p "$stage"
 ditto "$app" "$stage/Preen.app"
 ln -s /Applications "$stage/Applications"
-rm -f "$tmp/image.dmg"
-run "hdiutil create" hdiutil create -quiet -volname "Preen $version" -srcfolder "$stage" -format UDZO -fs HFS+ -ov "$tmp/image.dmg"
+# The image is built read-write first, so Finder can set its window. Then it is
+# converted to the compressed read-only image.
+run "installer art" swift "$here/make-installer-art.swift" "$tmp/art"
+volname="Preen $version"
+volpath="/Volumes/$volname"
+[ ! -e "$volpath" ] || fail "$volpath is already mounted: eject it first"
+rm -f "$tmp/rw.dmg" "$tmp/image.dmg"
+run "hdiutil create" hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -format UDRW -fs HFS+ -ov "$tmp/rw.dmg"
+run "hdiutil attach (read-write)" hdiutil attach -readwrite -noverify -noautoopen -quiet "$tmp/rw.dmg"
+rwmounted=yes
+[ -d "$volpath/Preen.app" ] || fail "the read-write image did not mount at $volpath"
+layout_rc=0
+"$here/dmg-layout.sh" "$volpath" "$tmp/art" || layout_rc=$?
+case "$layout_rc" in
+	0) echo "disk image window layout: set" ;;
+	3) echo "the image has no window layout: Finder scripting was not allowed" ;;
+	*) echo "the image has no window layout: the layout step failed (status $layout_rc)" ;;
+esac
+sync
+n=0
+until hdiutil detach "$volpath" -quiet >/dev/null 2>&1; do
+	n=$((n + 1))
+	[ "$n" -lt 5 ] || { hdiutil detach "$volpath" -force -quiet >/dev/null 2>&1 || fail "could not unmount the read-write image"; break; }
+	sleep 2
+done
+rwmounted=no
+run "hdiutil convert" hdiutil convert "$tmp/rw.dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$tmp/image.dmg"
+rm -f "$tmp/rw.dmg"
 run "codesign" codesign --force --timestamp -s "$SIGN_ID" "$tmp/image.dmg"
 run "codesign verify" codesign --verify --strict "$tmp/image.dmg"
 mkdir -p build
@@ -127,6 +155,7 @@ mnt=$tmp/mnt
 mkdir -p "$mnt"
 run "hdiutil attach" hdiutil attach -readonly -nobrowse -noautoopen -quiet -mountpoint "$mnt" "$dmg"
 [ -d "$mnt/Preen.app" ] || fail "the image has no Preen.app"
+[ -d "$mnt/.background" ] || echo "note: the image has no .background folder"
 [ -L "$mnt/Applications" ] && [ "$(readlink "$mnt/Applications")" = /Applications ] || fail "the image has no link to /Applications"
 run "check-bundle on the image" "$here/check-bundle.sh" "$mnt/Preen.app"
 if [ "$notarized" = yes ]; then

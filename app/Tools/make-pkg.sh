@@ -89,6 +89,9 @@ run "pkgbuild" pkgbuild --root "$stage" --component-plist "$tmp/component.plist"
 	--install-location /Applications --identifier dev.koushamad.preen.pkg --version "$version" \
 	--scripts "$src/scripts" --ownership recommended "$tmp/pkgs/Preen.pkg"
 cp "$src/welcome.html" "$src/conclusion.html" "$tmp/resources/"
+# The pictures for the Installer window are drawn now, not kept in the repository.
+run "installer art" swift "$here/make-installer-art.swift" "$tmp/art"
+cp "$tmp/art/installer-background.png" "$tmp/art/installer-background-dark.png" "$tmp/resources/"
 
 pkg=build/Preen-$version.pkg
 mkdir -p build
@@ -111,6 +114,9 @@ run "check-bundle on the packed app" "$here/check-bundle.sh" "$payload/Preen.app
 scripts=$(dirname "$payload")/Scripts
 for s in preinstall postinstall; do
 	[ -f "$scripts/$s" ] && [ -x "$scripts/$s" ] || fail "script $s is missing or not executable"
+done
+for r in installer-background.png installer-background-dark.png welcome.html conclusion.html; do
+	[ -f "$tmp/expanded/Resources/$r" ] || [ -f "$tmp/expanded/Resources/en.lproj/$r" ] || fail "the package has no $r"
 done
 echo "payload: Preen.app only, signature intact, scripts present"
 
