@@ -19,6 +19,99 @@ import (
 // service accounts, or one of the few older names.
 var systemUserRE = regexp.MustCompile(`^(_[a-z][a-z0-9_-]*|daemon|nobody)$`)
 
+// Tie says how code ties an item of a root entry of the applications module to
+// an app (part 8 design, 6.4.2). The entry's paths name a place, not an item:
+// the root scanner offers an item only when its tie holds.
+type Tie string
+
+const (
+	// TieAppBundle: the item is a bundle of the root engine's own app index.
+	TieAppBundle Tie = "app-bundle"
+	// TieAppID: the name is an id that exactly one installed app carries.
+	TieAppID Tie = "app-id"
+	// TieGoneID: the name is an id of an app that is gone, by part 5's rules.
+	TieGoneID Tie = "gone-id"
+)
+
+// Folders a tie of an id may name, with the owners their items may have.
+var tieFolders = map[string][]string{
+	"/Library/LaunchDaemons":         {"root"},
+	"/Library/LaunchAgents":          {"root"},
+	"/Library/PrivilegedHelperTools": {"root"},
+	"/Library/Application Support":   {"any"},
+}
+
+// exclusiveTies reports whether two entries are tied by rules that no item can
+// meet both of: an installed id and a gone id.
+func exclusiveTies(a, b Entry) bool {
+	return a.Scope == ScopeRoot && b.Scope == ScopeRoot &&
+		(a.Tie == TieAppID && b.Tie == TieGoneID || a.Tie == TieGoneID && b.Tie == TieAppID)
+}
+
+// checkTie holds an entry with a tie to the rules of design 6.4.5, once its
+// paths are parsed. Every rule is the stricter reading where the design is
+// short: one folder for the whole entry, the owners the design gives, a name
+// of an app or of a leftover in the one group that holds them, and no Apple
+// name anywhere below the place.
+func checkTie(file string, e Entry) error {
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s: entry %q: %s", ErrRoot, file, e.ID, fmt.Sprintf(format, args...))
+	}
+	wantRisk, wantGroup := RiskReview, "installed-apps"
+	if e.Tie == TieGoneID {
+		wantRisk, wantGroup = RiskNeverAuto, "leftovers"
+	}
+	switch {
+	case e.Risk != wantRisk:
+		return fail("an entry with tie %s must be risk %s, not %s", e.Tie, wantRisk, e.Risk)
+	case e.Group != wantGroup:
+		return fail("an entry with tie %s belongs to group %s, not %s", e.Tie, wantGroup, e.Group)
+	}
+	place := ""
+	for _, p := range e.Paths {
+		comps := p.comps
+		var folder string
+		last := comps[len(comps)-1]
+		if e.Tie == TieAppBundle {
+			// The bundle is directly inside /Applications, or one folder down;
+			// its name ends in a literal .app, which a bare * does not.
+			folder = "/Applications"
+			if len(comps) < 2 || len(comps) > 3 || comps[0] != "Applications" {
+				return fail("%s is not one or two levels inside /Applications", p)
+			}
+			if !strings.HasSuffix(last, ".app") || len(last) == len(".app") {
+				return fail("%s does not end in a literal .app", p)
+			}
+		} else {
+			// The name is directly inside one of the four folders of an id.
+			folder = "/" + strings.Join(comps[:len(comps)-1], "/")
+			if _, ok := tieFolders[folder]; !ok {
+				return fail("%s is not directly inside /Library/LaunchDaemons, /Library/LaunchAgents, /Library/PrivilegedHelperTools or /Library/Application Support", p)
+			}
+			if strings.HasPrefix(folder, "/Library/Launch") && (!strings.HasSuffix(last, ".plist") || len(last) == len(".plist")) {
+				return fail("%s does not end in a literal .plist", p)
+			}
+		}
+		if place != "" && place != folder {
+			return fail("paths lie in more than one place (%s and %s)", place, folder)
+		}
+		place = folder
+		for _, c := range comps[len(splitAbs(folder)):] {
+			if strings.Contains(strings.ToLower(c), "apple") {
+				return fail("%s has an Apple name below its place", p)
+			}
+		}
+	}
+	want := []string{"any"}
+	if e.Tie != TieAppBundle {
+		want = tieFolders[place]
+	}
+	if len(e.ExpectedOwners) != 1 || e.ExpectedOwners[0] != want[0] {
+		return fail("expected_owners must be %v for %s, not %v", want, place, e.ExpectedOwners)
+	}
+	return nil
+}
+
 // checkRootEntry holds an entry to the rules of its scope. A person entry may
 // not carry root's fields. A root entry must remove by trash only, may not
 // take any of the other actions, and names the owners it expects. Its paths
@@ -27,6 +120,9 @@ func checkRootEntry(file string, r rawEntry, e Entry, opts Options) error {
 	if e.Scope != ScopeRoot {
 		if len(r.ExpectedOwners) > 0 {
 			return fmt.Errorf("%w: %s: entry %q: expected_owners is only for entries of scope root", ErrField, file, e.ID)
+		}
+		if r.Tie != "" {
+			return fmt.Errorf("%w: %s: entry %q: tie is only for entries of scope root", ErrField, file, e.ID)
 		}
 		return nil
 	}
@@ -53,6 +149,20 @@ func checkRootEntry(file string, r rawEntry, e Entry, opts Options) error {
 		return fail("outside_root is not for entries of scope root")
 	case len(r.Paths) == 0:
 		return fail("paths is empty")
+	}
+	// The tie: an entry of the applications module names a place, and code ties
+	// each item to an app. No other module has a tie.
+	switch Tie(r.Tie) {
+	case "":
+		if e.Module == appsModule {
+			return fail("an entry of the applications module needs a tie (app-bundle, app-id or gone-id)")
+		}
+	case TieAppBundle, TieAppID, TieGoneID:
+		if e.Module != appsModule {
+			return fail("tie is only for the applications module, not %s", e.Module)
+		}
+	default:
+		return fail("tie %q is not app-bundle, app-id or gone-id", r.Tie)
 	}
 	// The owners the items may have.
 	if len(r.ExpectedOwners) == 0 {

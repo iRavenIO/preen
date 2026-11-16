@@ -1,0 +1,10 @@
+- id: x.t
+  module: applications
+  group: leftovers
+  title: T
+  scope: root
+  paths: ["/Library/Application Support"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [any]
+  tie: gone-id

@@ -75,6 +75,13 @@ type RootProtect struct {
 // under /Library/Application Support (the app's bundle id).
 const preenSupportPrefix = "/Library/Application Support/dev.koushamad.preen"
 
+// appSupportDir is the folder of the apps' support folders, and tccDBPath the
+// privacy database inside Apple's folder there, the one read-only place.
+const (
+	appSupportDir = "/Library/Application Support"
+	tccDBPath     = appSupportDir + "/com.apple.TCC/TCC.db"
+)
+
 var rootProtectedList = []RootProtect{
 	// The sealed system volume and its firmlinked folders.
 	{Path: "/System"},
@@ -123,6 +130,23 @@ var rootProtectedList = []RootProtect{
 	// Preen's own places: the app, and the folders of the helper's records.
 	{Path: "/Applications/Preen.app"},
 	{Path: preenSupportPrefix, Prefix: true},
+	// Preen's id under the folders of launch items and helper tools too: its
+	// helper is registered from inside the app, but a file of that name there
+	// is never an item. Prefix rows fold case, as the volume does.
+	{Path: "/Library/LaunchDaemons/dev.koushamad.preen", Prefix: true},
+	{Path: "/Library/LaunchAgents/dev.koushamad.preen", Prefix: true},
+	{Path: "/Library/PrivilegedHelperTools/dev.koushamad.preen", Prefix: true},
+	// Apple's own names under the folders of the apps (part 8, 6.4.3): the id
+	// shape already refuses them, the rows say it a second time. The privacy
+	// database stays readable through its reader, and only that file.
+	{Path: appSupportDir + "/com.apple.", Prefix: true, Except: []string{tccDBPath}},
+	{Path: "/Library/LaunchDaemons/com.apple.", Prefix: true},
+	{Path: "/Library/LaunchAgents/com.apple.", Prefix: true},
+	{Path: "/Library/PrivilegedHelperTools/com.apple.", Prefix: true},
+	{Path: appSupportDir + "/Apple"},
+	{Path: appSupportDir + "/com.apple.TCC", Except: []string{tccDBPath}},
+	// Safari is a link into the cryptex; a link is never an item.
+	{Path: "/Applications/Safari.app"},
 }
 
 // RootPlaces returns a copy of the allow-list.

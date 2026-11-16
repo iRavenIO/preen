@@ -195,8 +195,9 @@ func (c *Catalogue) GroupTitle(id string) string {
 
 // splitRootGroups takes the groups that only entries of scope root use out of
 // the modules: the person's module list never shows a group the person's scan
-// cannot fill. They are kept apart, for the root engine (RootGroups).
-func splitRootGroups(mods []Module, entries []Entry) ([]Module, []Group) {
+// cannot fill (the groups of the applications module are the app scanner's
+// and stay). They are kept apart, for the root engine (RootGroups).
+func splitRootGroups(mods []Module, entries []Entry, appTable bool) ([]Module, []Group) {
 	person := map[string]bool{}
 	root := map[string]bool{}
 	for _, e := range entries {
@@ -211,7 +212,9 @@ func splitRootGroups(mods []Module, entries []Entry) ([]Module, []Group) {
 	for i, m := range mods {
 		kept := []Group{}
 		for _, g := range m.Groups {
-			if root[g.ID] && !person[g.ID] {
+			// The groups of the applications module are filled by the app
+			// scanner of the person, entries or not.
+			if root[g.ID] && !person[g.ID] && !(appTable && m.ID == appsModule) {
 				rootOnly = append(rootOnly, g)
 				continue
 			}

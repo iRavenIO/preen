@@ -105,6 +105,10 @@ type Entry struct {
 	// id 501 or more). The load checks the names; the scan must check the
 	// owner of every item against this (R4). Empty for a person entry.
 	ExpectedOwners []string
+	// Tie, for a root entry of the applications module, says by which rule
+	// code ties an item to an app: the root scanner offers an item of such an
+	// entry only when the rule holds. See checkTie.
+	Tie Tie
 
 	// Fields of remove: command entries. Tool is a tool id, Args the fixed
 	// argument list with at most one {value} placeholder, ValueFrom the listed
@@ -289,6 +293,7 @@ type rawEntry struct {
 
 	Scope          string   `yaml:"scope"`
 	ExpectedOwners []string `yaml:"expected_owners"`
+	Tie            string   `yaml:"tie"`
 
 	Tool         string   `yaml:"tool"`
 	Args         []string `yaml:"args"`
@@ -379,7 +384,7 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	mods, rootGroups := splitRootGroups(mods, entries)
+	mods, rootGroups := splitRootGroups(mods, entries, len(apps.locations) > 0)
 	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, rootGroups: rootGroups, tools: tools, apps: apps, fileKinds: fileKinds}
 	for i, e := range entries {
 		c.byID[e.ID] = i
@@ -453,7 +458,7 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 		Risk: Risk(r.Risk), Remove: Remove(r.Remove), Kind: Kind(r.Kind),
 		Owners: r.Owners, Requires: r.Requires, MinAgeDays: r.MinAgeDays,
 		KeepNewest: r.KeepNewest, Marker: r.Marker,
-		ExpectedOwners: r.ExpectedOwners,
+		ExpectedOwners: r.ExpectedOwners, Tie: Tie(r.Tie),
 	}
 	switch Scope(r.Scope) {
 	case "", ScopePerson:
@@ -511,6 +516,11 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 			}
 		}
 		e.Paths = append(e.Paths, p)
+	}
+	if e.Scope == ScopeRoot && e.Tie != "" {
+		if err := checkTie(file, e); err != nil {
+			return Entry{}, err
+		}
 	}
 	if e.Scope == ScopeRoot {
 		// No root item is preselected in this version (design 6.4).
@@ -689,6 +699,12 @@ func resolveOverlaps(entries []Entry) error {
 			if a.pat.abs != b.pat.abs {
 				continue
 			}
+			// The same place named by an entry tied by an installed id and by
+			// one tied by a gone id: code puts an item in one of them only, as
+			// no id is both installed and gone.
+			if a.pat.String() == b.pat.String() && exclusiveTies(entries[a.entry], entries[b.entry]) {
+				continue
+			}
 			la, lb := len(a.pat.comps), len(b.pat.comps)
 			switch {
 			case la == lb:
@@ -744,10 +760,34 @@ func (c *Catalogue) Entries() []Entry {
 	return c.scoped(ScopePerson, "")
 }
 
-// RootEntries returns copies of the entries of scope root, sorted by id. Only
-// the root engine reads them.
+// RootEntries returns copies of the entries of scope root that need no tie,
+// sorted by id. Only the root engine reads them. An entry with a tie names a
+// place, not an item: code must tie each item to an app first, so the generic
+// scan never sees such an entry. TiedRootEntries has them.
 func (c *Catalogue) RootEntries() []Entry {
-	return c.scoped(ScopeRoot, "")
+	var out []Entry
+	for _, e := range c.scoped(ScopeRoot, "") {
+		if e.Tie == "" {
+			out = append(out, e)
+		}
+	}
+	if out == nil {
+		out = []Entry{}
+	}
+	return out
+}
+
+// TiedRootEntries returns copies of the entries of scope root that carry a tie,
+// sorted by id. The root scan of the applications module reads them and offers
+// an item only when the rule of its tie holds.
+func (c *Catalogue) TiedRootEntries() []Entry {
+	out := []Entry{}
+	for _, e := range c.scoped(ScopeRoot, "") {
+		if e.Tie != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // scoped returns copies of the entries of one scope, in one module when module

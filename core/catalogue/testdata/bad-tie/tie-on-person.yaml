@@ -1,0 +1,8 @@
+- id: x.t
+  module: dev
+  group: g
+  title: T
+  paths: ["~/Library/Caches/x"]
+  risk: review
+  remove: trash
+  tie: app-bundle

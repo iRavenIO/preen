@@ -182,3 +182,153 @@ func TestSystemEntriesMatchTheirTrees(t *testing.T) {
 		}
 	}
 }
+
+// The built-in entries of the applications module of scope root are exactly the
+// nine of part 8, 6.4.1: each held to the load checks of its tie, none ticked
+// in advance, none removed but by the Trash, and none seen by a generic reader.
+func TestBuiltinCatalogueHasExactlyTheTiedRootEntries(t *testing.T) {
+	c, err := Builtin(allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		group, paths, owners, risk string
+		tie                        Tie
+	}
+	want := map[string]row{
+		"apps.system-bundle":           {"installed-apps", "/Applications/*.app /Applications/*/*.app", "[any]", "review", TieAppBundle},
+		"apps.system-part.daemon":      {"installed-apps", "/Library/LaunchDaemons/*.plist", "[root]", "review", TieAppID},
+		"apps.system-part.agent":       {"installed-apps", "/Library/LaunchAgents/*.plist", "[root]", "review", TieAppID},
+		"apps.system-part.helper":      {"installed-apps", "/Library/PrivilegedHelperTools/*", "[root]", "review", TieAppID},
+		"apps.system-part.support":     {"installed-apps", "/Library/Application Support/*", "[any]", "review", TieAppID},
+		"apps.system-leftover.daemon":  {"leftovers", "/Library/LaunchDaemons/*.plist", "[root]", "never-auto", TieGoneID},
+		"apps.system-leftover.agent":   {"leftovers", "/Library/LaunchAgents/*.plist", "[root]", "never-auto", TieGoneID},
+		"apps.system-leftover.helper":  {"leftovers", "/Library/PrivilegedHelperTools/*", "[root]", "never-auto", TieGoneID},
+		"apps.system-leftover.support": {"leftovers", "/Library/Application Support/*", "[any]", "never-auto", TieGoneID},
+	}
+	got := c.TiedRootEntries()
+	if len(got) != len(want) {
+		t.Fatalf("%d tied root entries, want %d", len(got), len(want))
+	}
+	for _, e := range got {
+		w, ok := want[e.ID]
+		if !ok {
+			t.Errorf("unexpected tied entry %s", e.ID)
+			continue
+		}
+		var ps []string
+		for _, p := range e.Paths {
+			ps = append(ps, p.String())
+		}
+		switch {
+		case e.Scope != ScopeRoot, e.Module != "applications", e.Group != w.group, e.Tie != w.tie:
+			t.Errorf("%s: scope %q module %q group %q tie %q", e.ID, e.Scope, e.Module, e.Group, e.Tie)
+		case !e.NoPreselect, string(e.Risk) != w.risk, e.Risk == RiskSafe:
+			t.Errorf("%s: preselected or risk %q", e.ID, e.Risk)
+		case e.Remove != RemoveTrash || e.CanDeletePermanently:
+			t.Errorf("%s removes by %s", e.ID, e.Remove)
+		case fmt.Sprint(e.ExpectedOwners) != w.owners:
+			t.Errorf("%s owners %v, want %s", e.ID, e.ExpectedOwners, w.owners)
+		case strings.Join(ps, " ") != w.paths:
+			t.Errorf("%s paths %v", e.ID, ps)
+		case e.Title == "" || e.MinAgeDays != 0 || len(e.Excludes) != 0:
+			t.Errorf("%s: title %q min age %d excludes %v", e.ID, e.Title, e.MinAgeDays, e.Excludes)
+		}
+		if _, ok := c.RootEntry(e.ID); !ok {
+			t.Errorf("RootEntry does not find %s", e.ID)
+		}
+		if _, ok := c.Entry(e.ID); ok {
+			t.Errorf("Entry finds %s", e.ID)
+		}
+	}
+	// The generic reader never sees an entry that needs a tie.
+	for _, e := range c.RootEntries() {
+		if e.Tie != "" || e.Module == "applications" {
+			t.Errorf("RootEntries returned %s", e.ID)
+		}
+	}
+	for _, e := range c.Entries() {
+		if e.Module == "applications" {
+			t.Errorf("Entries returned %s", e.ID)
+		}
+	}
+	// The groups of the applications module stay in the person's list, and the
+	// groups that only root fills are the three of Cleanup still.
+	for _, m := range c.AllModules() {
+		if m.ID != "applications" {
+			continue
+		}
+		var ids []string
+		for _, g := range m.Groups {
+			ids = append(ids, g.ID)
+		}
+		if strings.Join(ids, " ") != "installed-apps leftovers" {
+			t.Errorf("groups of the applications module: %v", ids)
+		}
+	}
+	if rg := c.RootGroups(); len(rg) != 3 {
+		t.Errorf("root groups %+v", rg)
+	}
+}
+
+// A matching and a non-matching tree for each tied entry: the pattern names the
+// place and the form only; the tie rules decide which of these items is offered.
+func TestTiedEntriesMatchTheirTrees(t *testing.T) {
+	c, err := Builtin(allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := func(dir string) struct{ match, other []string } {
+		return struct{ match, other []string }{
+			match: []string{dir + "/com.vendor.d.plist", dir + "/Vendor.helper.plist"},
+			other: []string{dir, dir + "/notaplist.txt", dir + "/sub/x.plist", dir + "/x.plist.bak", "/Library/Caches/com.vendor.d.plist", "/private" + dir + "/x.plist"},
+		}
+	}
+	tools := func(dir string) struct{ match, other []string } {
+		return struct{ match, other []string }{
+			match: []string{dir + "/com.vendor.helper", dir + "/com.vendor.app"},
+			other: []string{dir, dir + "/com.vendor.app/inner", "/Library/Caches/com.vendor.app"},
+		}
+	}
+	trees := map[string]struct{ match, other []string }{
+		"apps.system-bundle": {
+			match: []string{"/Applications/Foo.app", "/Applications/Suite/Bar.app"},
+			other: []string{"/Applications", "/Applications/Foo.txt", "/Applications/Suite/Deep/Baz.app", "/Applications/Suite", "/Library/Applications/Foo.app", "/System/Applications/Foo.app"},
+		},
+		"apps.system-part.daemon":      launch("/Library/LaunchDaemons"),
+		"apps.system-leftover.daemon":  launch("/Library/LaunchDaemons"),
+		"apps.system-part.agent":       launch("/Library/LaunchAgents"),
+		"apps.system-leftover.agent":   launch("/Library/LaunchAgents"),
+		"apps.system-part.helper":      tools("/Library/PrivilegedHelperTools"),
+		"apps.system-leftover.helper":  tools("/Library/PrivilegedHelperTools"),
+		"apps.system-part.support":     tools("/Library/Application Support"),
+		"apps.system-leftover.support": tools("/Library/Application Support"),
+	}
+	if len(trees) != len(c.TiedRootEntries()) {
+		t.Fatalf("%d trees for %d entries", len(trees), len(c.TiedRootEntries()))
+	}
+	for id, tr := range trees {
+		e, ok := c.RootEntry(id)
+		if !ok {
+			t.Fatalf("no entry %s", id)
+		}
+		hit := func(path string) bool {
+			for _, p := range e.Paths {
+				if p.Match(splitAbs(path)) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, p := range tr.match {
+			if !hit(p) {
+				t.Errorf("%s does not match %s", id, p)
+			}
+		}
+		for _, p := range tr.other {
+			if hit(p) {
+				t.Errorf("%s matches %s", id, p)
+			}
+		}
+	}
+}

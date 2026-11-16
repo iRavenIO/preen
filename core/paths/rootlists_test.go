@@ -67,6 +67,17 @@ func TestRootProtectedListMatchesTheDesign(t *testing.T) {
 		{Path: "/home"},
 		{Path: "/Applications/Preen.app"},
 		{Path: "/Library/Application Support/dev.koushamad.preen", Prefix: true},
+		{Path: "/Library/LaunchDaemons/dev.koushamad.preen", Prefix: true},
+		{Path: "/Library/LaunchAgents/dev.koushamad.preen", Prefix: true},
+		{Path: "/Library/PrivilegedHelperTools/dev.koushamad.preen", Prefix: true},
+		// Part 8, 6.4.3.
+		{Path: "/Library/Application Support/com.apple.", Prefix: true, Except: []string{"/Library/Application Support/com.apple.TCC/TCC.db"}},
+		{Path: "/Library/LaunchDaemons/com.apple.", Prefix: true},
+		{Path: "/Library/LaunchAgents/com.apple.", Prefix: true},
+		{Path: "/Library/PrivilegedHelperTools/com.apple.", Prefix: true},
+		{Path: "/Library/Application Support/Apple"},
+		{Path: "/Library/Application Support/com.apple.TCC", Except: []string{"/Library/Application Support/com.apple.TCC/TCC.db"}},
+		{Path: "/Applications/Safari.app"},
 	}
 	if got := RootProtectedList(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the protected list differs from the design:\n got  %+v\n want %+v", got, want)
@@ -109,7 +120,7 @@ func TestRootListsAreConsistent(t *testing.T) {
 			t.Errorf("protected %q is not absolute and clean", pr.Path)
 		}
 		for _, ex := range pr.Except {
-			if r := Relate(ex, pr.Path); r != Inside {
+			if r := protectRelation(ex, pr); r != Inside {
 				t.Errorf("%s: exception %s is not inside it", pr.Path, ex)
 			}
 		}

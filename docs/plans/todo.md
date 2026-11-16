@@ -64,6 +64,21 @@ points are listed here with where they came from.
   access probe was fixed in 0.1.2; the Permissions reader (`core/perms`) still reads the person's grants from that
   path, so it cannot show them on macOS 27. Find where the person's database is there, or say so in the window.
 
+- Part 8, from the review of wave 1 (2026-11-18):
+  - The device rule of the privacy reader, of the root checker (`other-device`) and of the scanner compares
+    `st_dev`, which is the same for the sealed system volume and the Data volume on macOS 27. It catches a mounted
+    other volume only. Compare the `statfs` volume id instead, as the `macos` verdict does.
+  - `preen rules` lists the person's entries only. Show the root and the tied entries too, with a scope and a tie
+    column (the plan's proof for step C2 asked for it).
+  - The locator of the person's privacy database uses the effective user id (`PROC_UID_ONLY`, `pbi_uid`) where the
+    design says the real one; it keeps every open vnode, not only regular files; it does not read the process's path
+    and parent again after the open-file list.
+  - `not-found` now says "your privacy choices" for the system database too; the new reason sentences end in a
+    full stop and the older ones do not.
+  - `codesig`: check the return of `CFStringGetCString`; write the 512 MiB program bound into design 5.3; rename
+    the field `DeveloperI`.
+  - `catalogue/root.go` names the groups `installed-apps` and `leftovers` as plain strings.
+
 ## Engine wording and names
 
 - The remark for a failed tool command still says "the item is still there"; part of it may be
