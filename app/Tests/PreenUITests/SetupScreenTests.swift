@@ -46,36 +46,57 @@ private func setupWindow(access: String, service: SetupFakeService, reply: Resul
 
 @Suite(.serialized) @MainActor
 struct SetupScreenTests {
-    @Test func firstRun() async throws {
+    @Test func stepOneIsCurrentWithTheOnePrimaryButton() async throws {
         let (app, _) = await setupWindow(access: "denied", service: SetupFakeService(.notRegistered))
-        #expect(app.setupShown && app.setupRows.map(\.mark) == [.todo, .todo])
-        try await snapshot("setup-01-first-run", window(app))
+        #expect(app.setupShown && app.setupLayout.rows.map(\.primary) == [true, false])
+        try await snapshot("setup2-01-step1", window(app))
     }
 
-    @Test func theHelperWaitsForTheApproval() async throws {
+    @Test func stepOneShowsItsShortGuideAfterTheButton() async throws {
+        let (app, _) = await setupWindow(access: "denied", service: SetupFakeService(.notRegistered))
+        // The press is recorded without opening System Settings: the view's action is the only place that does.
+        app.setupButtonPressed(.openSystemSettings)
+        #expect(app.setupRows[0].guide != nil && app.setupRows[0].again == .openSystemSettings)
+        try await snapshot("setup2-02-step1-guide", window(app))
+    }
+
+    @Test func stepTwoIsCurrentAndStepOneIsFolded() async throws {
+        let (app, _) = await setupWindow(access: "granted", service: SetupFakeService(.notRegistered))
+        #expect(app.setupLayout.current == 1 && app.setupRows[0].phase == .collapsed)
+        try await snapshot("setup2-03-step2", window(app))
+    }
+
+    @Test func stepTwoWaitsForTheApprovalWithItsGuide() async throws {
         let service = SetupFakeService(.requiresApproval)
         let (app, helper) = await setupWindow(access: "granted", service: service)
+        app.setupButtonPressed(.installHelper)
         #expect(helper.state == .needsApproval && service.registers == 0)
-        #expect(app.setupRows.map(\.mark) == [.done, .waiting])
-        try await snapshot("setup-02-needs-approval", window(app))
+        #expect(app.setupRows[1].guide != nil)
+        try await snapshot("setup2-03b-step2-guide", window(app))
     }
 
-    @Test func bothDone() async throws {
+    @Test func bothDoneOffersTheFirstScan() async throws {
         let (app, _) = await setupWindow(access: "granted", service: SetupFakeService(.enabled), reply: setupReady)
-        #expect(app.setupRows.map(\.mark) == [.done, .done])
-        try await snapshot("setup-03-all-done", window(app))
+        #expect(app.setupLayout.allPassed && app.setupLayout.bothDone)
+        try await snapshot("setup2-04-all-done", window(app))
+    }
+
+    @Test func theFloatingGuidePanel() async throws {
+        let view = SetupGuidePanelView(step: .access, close: {}).padding(Gap.l).background(Color(white: 0.2))
+        let r = ImageRenderer(content: view.environment(\.staticRender, true))
+        r.scale = 2
+        let cg = try #require(r.cgImage, "no image")
+        let png = try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+        #expect(png.count > 3_000)
+        if let dir = ProcessInfo.processInfo.environment["PREEN_SCREENS_DIR"], !dir.isEmpty {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("setup2-05-floating-guide.png"))
+        }
     }
 
     @Test func aCopyInTheWrongPlaceHasNoInstallButton() async throws {
         let (app, _) = await setupWindow(access: "granted", service: SetupFakeService(.notRegistered), path: "/Users/x/Downloads/Preen.app")
         #expect(app.setupRows[1].button == nil && app.setupRows[1].text == HelperText.wrongPlace)
-        try await snapshot("setup-04-wrong-place", window(app))
-    }
-
-    @Test func startUsingPreenClosesTheSetupAndShowsTheApp() async throws {
-        let (app, _) = await setupWindow(access: "denied", service: SetupFakeService(.notRegistered))
-        app.closeSetup()
-        #expect(!app.setupShown)
-        try await snapshot("setup-05-after-start", window(app))
+        try await snapshot("setup2-06-wrong-place", window(app))
     }
 }
