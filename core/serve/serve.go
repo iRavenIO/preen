@@ -565,6 +565,7 @@ func (s *server) filesFields(b *itemBody, it scanner.Item) {
 	b.Kind, b.Package, b.LastOpenedSource = it.Kind, it.Package, it.LastUsedSource
 	b.SharesBlocks, b.HardLinks, b.Synced = it.SharesBlocks, it.HardLinks, it.Synced
 	b.Recent, b.OpenBy, b.OpenUnknown, b.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
+	b.Locked, b.ElsewhereInside = it.Locked, it.ElsewhereInside
 	if it.Recent {
 		b.RecentDays = it.RecentDays
 	}
@@ -682,7 +683,7 @@ func (s *server) plan(req request) {
 			ev.Quits, ev.Settings = quitsOf(p), settingsOf(p)
 			if f := p.Files; f != nil {
 				ev.Files = &filesBody{Items: f.Items, Files: f.Files, OnDisk: f.OnDisk, Frees: f.Frees,
-					FreesAtLeast: f.FreesAtLeast, CountRequired: f.CountRequired, CountNeeded: f.CountNeeded}
+					FreesAtLeast: f.FreesAtLeast, CountRequired: f.CountRequired, CountNeeded: f.CountNeeded, OpenNote: f.OpenNote, SpaceNote: f.SpaceNote}
 			}
 			s.send(ev)
 		}

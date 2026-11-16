@@ -21,6 +21,7 @@ import (
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/pkgdir"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/procs"
 	"gitlab.com/koushamad/preen/core/records"
@@ -321,10 +322,8 @@ func build(o Options, s seams) (*Engine, error) {
 		Settings:     e.planSettings,
 		// Files: the open files are looked up once for a plan, and a Files item
 		// inside a package, an app library or a virtual machine is refused.
-		OpenBy: e.openBy,
-		PackageName: func(name string) bool {
-			return cat.IsPackageName(name) || cat.IsAppLibraryName(name) || cat.IsVMName(name)
-		},
+		OpenBy:      e.openBy,
+		PackageName: func(name, full string) bool { return pkgdir.Is(cat, name, full) },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: %w", err)

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/preen/core/pkgdir"
 )
 
 // searchFolderCases makes the fake home's folders and returns one case per
@@ -189,5 +192,22 @@ func TestCheckFilesFolder(t *testing.T) {
 				t.Fatalf("CheckFilesFolder(%q) = %v", p, err)
 			}
 		})
+	}
+}
+
+// A folder the system calls a package, with an ending the catalogue does not list,
+// is refused like any other package; one it does not call a package passes.
+func TestCheckFilesFolderRefusesWhatTheSystemCallsAPackage(t *testing.T) {
+	home := fakeHome(t)
+	novel := mkdir(t, filepath.Join(home, "Writing", "Novel.scriv", "Files"))
+	plain := mkdir(t, filepath.Join(home, "Writing", "Plain.thing", "Files"))
+	prev := pkgdir.SystemSays
+	defer func() { pkgdir.SystemSays = prev }()
+	pkgdir.SystemSays = func(p string) bool { return strings.HasSuffix(p, ".scriv") }
+	if err := CheckFilesFolder(novel); !errors.Is(err, ErrRoot) {
+		t.Errorf("CheckFilesFolder(%q) = %v, want ErrRoot", novel, err)
+	}
+	if err := CheckFilesFolder(plain); err != nil {
+		t.Errorf("CheckFilesFolder(%q) = %v", plain, err)
 	}
 }

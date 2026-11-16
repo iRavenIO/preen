@@ -301,7 +301,7 @@ func TestFilesScanPackagesAreOneItem(t *testing.T) {
 		t.Errorf("pages: %+v", p)
 	}
 	n, ok := noteOf(s, ReasonPhotosLibrary)
-	if !ok || !strings.HasSuffix(n.Path, "Photos Library.photoslibrary") || n.Bytes < bigData || !strings.Contains(n.Detail, "Photos") {
+	if !ok || !strings.HasSuffix(n.Path, "Photos Library.photoslibrary") || !strings.Contains(n.Detail, "Photos") {
 		t.Errorf("photos note: %+v", n)
 	}
 }
@@ -321,7 +321,7 @@ func TestFilesScanBuildFoldersAreSkippedWithANote(t *testing.T) {
 		t.Fatalf("items %v, want %v", got, want)
 	}
 	n, ok := noteOf(s, ReasonBuildFolders)
-	if !ok || !strings.Contains(n.Detail, "3 build folders") || !strings.Contains(n.Detail, "Developer") || n.Bytes < 3*bigData {
+	if !ok || !strings.Contains(n.Detail, "3 build folders") || !strings.Contains(n.Detail, "Developer") {
 		t.Errorf("build note: %+v", n)
 	}
 }

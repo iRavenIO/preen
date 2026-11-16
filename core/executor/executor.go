@@ -320,6 +320,8 @@ type run struct {
 	// pl is the plan being run, and u the state of its quits and settings.
 	pl *plan.Plan
 	u  uninstall
+	// filesOpen holds the last look at the open files, for the Files items.
+	filesOpen *filesOpen
 }
 
 // Run executes the accepted items of p in order. A cancelled ctx stops the

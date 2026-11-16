@@ -1369,3 +1369,54 @@ func TestExecuteOverviewLogsTheOverviewPlanID(t *testing.T) {
 		t.Errorf("run lines %+v, want plan %s (storage plan %s)", runs, p.ID, p.Storage.ID)
 	}
 }
+
+// Review finding 7: Files is never a step of the Overview, also when the module is
+// ready. The Overview would otherwise walk the whole home and show items that its
+// own plan refuses.
+func TestOverviewHasNoFilesStepEvenWhenFilesIsReady(t *testing.T) {
+	o := newOvEnv(t, nil)
+	catalogue.SetModuleReadyForTest(o.e.cat, "files", true)
+	if !o.e.cat.ModuleReady("files") {
+		t.Fatal("the test did not make Files ready")
+	}
+	if got := o.e.OverviewModules(); reflect.DeepEqual(got, nil) || containsString(got, "files") {
+		t.Errorf("modules of the Overview: %v", got)
+	}
+	// A file that Files would offer.
+	big := make([]byte, 60_000_000)
+	if err := os.WriteFile(filepath.Join(o.home, "Movies-big.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, ev, err := o.run(OverviewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range ev.recs {
+		if r.ID == "files" {
+			t.Errorf("a files step: %+v", r)
+		}
+	}
+	for _, m := range res.Session.Modules() {
+		if m == "files" {
+			t.Errorf("the session scanned files: %v", res.Session.Modules())
+		}
+	}
+	for _, it := range res.Session.Items() {
+		if it.Module == "files" {
+			t.Errorf("a files item in the Overview: %s", it.Path)
+		}
+	}
+	// Naming it as a step to skip is an unknown step.
+	if _, _, err := o.run(OverviewOptions{Skip: []string{"files"}}); !errors.Is(err, ErrUnknownStep) {
+		t.Errorf("skip files: %v", err)
+	}
+}
+
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

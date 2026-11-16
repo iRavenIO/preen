@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/overview"
@@ -242,7 +243,7 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 			if _, ok := order[rec.ID]; !ok {
 				order[rec.ID] = len(order) + 1
 			}
-			idx, cnt := order[rec.ID], len(s.eng.Catalogue().Modules())+2
+			idx, cnt := order[rec.ID], overviewStepCount(s.eng.Catalogue())
 			switch rec.State {
 			case scanner.StepRunning:
 				stepNow, stepCnt, stepSum = rec.ID, 0, 0
@@ -502,4 +503,16 @@ func (s *server) sendRunError(id string, err error, results int) bool {
 		return false
 	}
 	return true
+}
+
+// overviewStepCount is the number of steps of an Overview: the ready modules
+// except Files (never a step of the Overview), and memory and startup.
+func overviewStepCount(cat *catalogue.Catalogue) int {
+	n := 2
+	for _, m := range cat.Modules() {
+		if m.ID != scanner.FilesModule {
+			n++
+		}
+	}
+	return n
 }

@@ -5,7 +5,8 @@ Dry run: nothing is removed. Add --apply to clean.
 
 Would delete: 0 items, 0 B freed
 Would move to the Trash: 2 items, 20.0 MB freed when the Trash is emptied
-Files: 2 items, 20.0 MB on disk; once the Trash is emptied they free 20.0 MB
+Files: 2 items, 20.0 MB on disk; what they free once the Trash is emptied: 20.0 MB
+       Programs of other users and of the system cannot be seen, so a file one of them has open may be in use.
 Skipped: 0
 Failed: 0
 Rejected: 0

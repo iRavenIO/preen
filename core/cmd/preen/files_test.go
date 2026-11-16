@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -223,7 +224,9 @@ func TestCleanFilesNeverDeletesPermanently(t *testing.T) {
 // refused without one.
 func TestCleanFilesNeverAutoNeedsItsOwnYes(t *testing.T) {
 	home := filesHome(t)
-	vm := filepath.Join(home, "Parallels", "Win.pvm")
+	// A virtual machine that no other module owns (the catalogue owns ~/Parallels).
+	bigFile(t, filepath.Join(home, "Machines", "Win.utm", "disk.img"))
+	vm := filepath.Join(home, "Machines", "Win.utm")
 	r := runCmd(t, opts{}, "clean", "files", "--min-size", "10MB", "--item", vm, "--apply")
 	if !strings.Contains(r.stdout, "needs-confirmation") || !exists(vm) {
 		t.Errorf("without a terminal:\n%s%s", r.stdout, r.err)
@@ -233,7 +236,7 @@ func TestCleanFilesNeverAutoNeedsItsOwnYes(t *testing.T) {
 		t.Errorf("a no:\n%s%s", r.stdout, r.err)
 	}
 	r = runCmd(t, opts{terminal: true, stdin: "y\n"}, "clean", "files", "--min-size", "10MB", "--item", vm, "--apply")
-	if r.code != 0 || exists(vm) || !exists(filepath.Join(home, ".Trash", "Win.pvm")) {
+	if r.code != 0 || exists(vm) || !exists(filepath.Join(home, ".Trash", "Win.utm")) {
 		t.Errorf("a yes: exit %d\n%s%s", r.code, r.stdout, r.err)
 	}
 }
@@ -321,6 +324,13 @@ func TestCleanFilesLargePlanNeedsTheCount(t *testing.T) {
 			t.Errorf("the question:\n%s", r.err)
 		}
 	}
+	// At a terminal the count is always typed: the flag is refused there, with one
+	// sentence and the usage code, and nothing moves.
+	r = runCmd(t, opts{terminal: true, stdin: "25\n"}, with("--apply", "--confirm-count", "25")...)
+	if r.code != exitUsage || moved() != 0 || strings.Count(strings.TrimSpace(r.err), "\n") != 0 ||
+		!strings.Contains(r.err, "at a terminal the number of items is typed, so --confirm-count is refused there") {
+		t.Errorf("--confirm-count at a terminal: exit %d, moved %d\n%s", r.code, moved(), r.err)
+	}
 	// --confirm-count with a dry run is a mistake.
 	r = runCmd(t, opts{}, with("--confirm-count", "25")...)
 	if r.code != exitUsage || !strings.Contains(r.err, "goes with --apply") {
@@ -354,5 +364,133 @@ func TestCleanFilesLargePlanRunsWithTheFlag(t *testing.T) {
 	// that is not in the scan.
 	if r.code != exitUsage || !strings.Contains(r.err, "names no scanned item") {
 		t.Errorf("exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+}
+
+// Review finding 6: the second plan must accept exactly the ids the first
+// accepted. Here one item is refused by the first plan and accepted by the second
+// and another the other way round: the count is the same, and nothing runs.
+func TestCleanFilesSecondPlanMustAcceptTheSameItems(t *testing.T) {
+	home := filesHome(t)
+	var args, paths []string
+	for i := 0; i < 26; i++ {
+		p := filepath.Join(home, "many", fmt.Sprintf("f%02d.bin", i))
+		bigFile(t, p)
+		paths = append(paths, p)
+		args = append(args, "--item", p)
+	}
+	planCalls := 0
+	defer engine.SetOpenForTest(func(_ context.Context, ts []scanner.OpenTarget) []scanner.OpenState {
+		out := make([]scanner.OpenState, len(ts))
+		if len(ts) != 26 { // the scan and the other lookups: nothing is open
+			return out
+		}
+		planCalls++
+		for i, tg := range ts {
+			switch {
+			case planCalls == 1 && strings.HasSuffix(tg.Paths[0], "f00.bin"), planCalls == 2 && strings.HasSuffix(tg.Paths[0], "f01.bin"):
+				out[i].By = "Pages"
+			}
+		}
+		return out
+	})()
+	r := runCmd(t, opts{terminal: true, stdin: "25\n"}, append([]string{"clean", "files", "--min-size", "10MB", "--apply"}, args...)...)
+	if r.code != exitUsage || planCalls != 2 {
+		t.Fatalf("exit %d, %d plans\n%s%s", r.code, planCalls, r.stdout, r.err)
+	}
+	for _, p := range paths {
+		if !exists(p) {
+			t.Errorf("%s was moved", p)
+		}
+	}
+	for _, want := range []string{"the plan changed while it was confirmed", "now included: " + paths[0], "no longer included: " + paths[1], "nothing was run"} {
+		if !strings.Contains(r.err, want) {
+			t.Errorf("missing %q in\n%s", want, r.err)
+		}
+	}
+}
+
+func TestAcceptedDiffComparesIdsNotCounts(t *testing.T) {
+	mk := func(ids ...string) *plan.Plan {
+		p := &plan.Plan{}
+		for _, id := range ids {
+			p.Accepted = append(p.Accepted, plan.Accepted{Item: scanner.Item{ID: id, Path: "/h/" + id}})
+		}
+		return p
+	}
+	if a, d := acceptedDiff(mk("a", "b"), mk("b", "a")); len(a)+len(d) != 0 {
+		t.Errorf("same set: %v %v", a, d)
+	}
+	a, d := acceptedDiff(mk("a", "b"), mk("a", "c"))
+	if len(a) != 1 || a[0] != "/h/c" || len(d) != 1 || d[0] != "/h/b" {
+		t.Errorf("added %v dropped %v", a, d)
+	}
+}
+
+// Review finding 4: the text says once that other users' and the system's
+// programs cannot be seen. Note 9: it never prints "at least 0 B", and says when
+// the space comes back, local snapshots included.
+func TestFilesPlanTextsCarryTheOpenNoteAndNeverSayAtLeastZero(t *testing.T) {
+	home := filesHome(t)
+	p := filepath.Join(home, "Movies", "film.mov")
+	r := runCmd(t, opts{}, "clean", "files", "--min-size", "10MB", "--item", p)
+	if !strings.Contains(r.stdout, plan.OpenNote) || strings.Count(r.stdout, plan.OpenNote) != 1 {
+		t.Errorf("the dry run says it %d times:\n%s", strings.Count(r.stdout, plan.OpenNote), r.stdout)
+	}
+	j := runCmd(t, opts{}, "clean", "files", "--min-size", "10MB", "--item", p, "--json")
+	if !strings.Contains(j.stdout, `"open_note": "`+plan.OpenNote+`"`) {
+		t.Errorf("json:\n%s", j.stdout)
+	}
+	if got := freesWords(0, true); got != "not known" {
+		t.Errorf("freesWords(0, true) = %q", got)
+	}
+	if got := freesWords(5_000_000, true); got != "at least 5.0 MB" {
+		t.Errorf("freesWords = %q", got)
+	}
+	if got := freesWords(0, false); got != "0 B" {
+		t.Errorf("a known zero = %q", got)
+	}
+	line := filesPlanLine(&jsonFilesPlan{Items: 2, OnDisk: 3_000_000, Frees: 0, FreesAtLeast: true, OpenNote: plan.OpenNote}, true)
+	if strings.Contains(line, "at least 0") || !strings.Contains(line, "not known") || !strings.Contains(line, plan.OpenNote) {
+		t.Errorf("%s", line)
+	}
+}
+
+// The question at a terminal carries the same note and the snapshots clause.
+func TestFilesCountQuestionSaysWhatItMustSay(t *testing.T) {
+	home := filesHome(t)
+	var args []string
+	for i := 0; i < 25; i++ {
+		p := filepath.Join(home, "many", fmt.Sprintf("f%02d.bin", i))
+		bigFile(t, p)
+		args = append(args, "--item", p)
+	}
+	r := runCmd(t, opts{terminal: true, stdin: "no\n"}, append([]string{"clean", "files", "--min-size", "10MB", "--apply"}, args...)...)
+	for _, want := range []string{plan.OpenNote, "when the Trash is emptied and, where local snapshots exist, when those end", "Type 25 to move them"} {
+		if !strings.Contains(r.err, want) {
+			t.Errorf("missing %q in\n%s", want, r.err)
+		}
+	}
+	if strings.Contains(r.err, "at least 0 B") {
+		t.Errorf("at least 0 B:\n%s", r.err)
+	}
+}
+
+func TestFilesWordsForLockedUnknownSyncAndHeldItems(t *testing.T) {
+	has := func(it scanner.Item, want string) {
+		t.Helper()
+		for _, w := range filesWords(it) {
+			if strings.Contains(w, want) {
+				return
+			}
+		}
+		t.Errorf("no %q in %v", want, filesWords(it))
+	}
+	has(scanner.Item{FilesFields: scanner.FilesFields{Synced: scanner.SyncedUnknown}}, "cannot tell whether it is synced")
+	has(scanner.Item{FilesFields: scanner.FilesFields{Locked: scanner.LockedFlag}}, "locked")
+	has(scanner.Item{FilesFields: scanner.FilesFields{Locked: scanner.LockedOwner}}, "another user")
+	has(scanner.Item{FilesFields: scanner.FilesFields{Elsewhere: "cleanup", ElsewhereInside: true}}, "holds an item that cleanup offers")
+	if !filesBlocked(scanner.Item{FilesFields: scanner.FilesFields{Locked: scanner.LockedFlag}}) {
+		t.Error("a locked file is shown as blocked")
 	}
 }
