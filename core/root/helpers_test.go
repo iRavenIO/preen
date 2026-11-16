@@ -95,10 +95,17 @@ func newWorld(t *testing.T) *world {
 		}
 		return d
 	}
+	return newWorldAt(t, res(), res())
+}
+
+// newWorldAt is newWorld on folders that are given: a child process of a test
+// works on the world of its parent.
+func newWorldAt(t *testing.T, sys, eng string) *world {
+	t.Helper()
 	if os.Getuid() < minPersonUID {
 		t.Skip("the tests need a user id of at least 501, as the person must have")
 	}
-	w := &world{t: t, sys: res(), eng: res(), uid: uint32(os.Getuid()), gid: uint32(os.Getgid()),
+	w := &world{t: t, sys: sys, eng: eng, uid: uint32(os.Getuid()), gid: uint32(os.Getgid()),
 		log: &testLog{}, loaded: map[string]bool{}}
 	w.home = filepath.Join(w.sys, "Users", "person")
 	// Tests may set the stubs of package apps; each world starts and ends
@@ -119,7 +126,7 @@ func newWorld(t *testing.T) *world {
 		"Library/LaunchAgents", "Library/PrivilegedHelperTools", "Library/Application Support", "Users/person"} {
 		w.mkdir(filepath.Join(w.sys, d))
 	}
-	if err := os.Mkdir(filepath.Join(w.home, ".Trash"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(w.home, ".Trash"), 0o700); err != nil && !os.IsExist(err) {
 		t.Fatal(err)
 	}
 	t.Cleanup(SetProcessesForTest(func() ([]string, int, error) {

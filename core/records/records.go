@@ -467,11 +467,15 @@ const (
 	RootDone    RootState = "done"
 	RootRefused RootState = "refused"
 	RootFailed  RootState = "failed"
+	// RootMoved is written by a move into the person's Trash right after the
+	// rename and before the hand-over, with TrashedTo: an engine that dies in
+	// between still leaves where the item went. The outcome line follows.
+	RootMoved RootState = "moved"
 )
 
 func (s RootState) valid() bool {
 	switch s {
-	case RootAsked, RootDone, RootRefused, RootFailed:
+	case RootAsked, RootDone, RootRefused, RootFailed, RootMoved:
 		return true
 	}
 	return false
@@ -492,6 +496,16 @@ type RootRecord struct {
 	Path      string    `json:"path,omitempty"`
 	Label     string    `json:"label,omitempty"`
 	TrashedTo string    `json:"trashed_to,omitempty"`
+	// ID names one move into the Trash: the asked line and the outcome line of
+	// a "move" carry the same one, and Restore is asked for it. Of, on a
+	// "restore" line, is the ID of the move it puts back. Both are left out for
+	// the other actions.
+	ID string `json:"id,omitempty"`
+	Of string `json:"of,omitempty"`
+	// Entries is how many entries a moved folder held, itself included, when
+	// the move was recorded; Restorable says whether a Restore can put it back.
+	Entries    int  `json:"entries,omitempty"`
+	Restorable bool `json:"restorable,omitempty"`
 	// Runs lists the forms of launchctl the action ran, in order, with their
 	// exit status. It is left out when the action ran none.
 	Runs   []StartupRun `json:"runs,omitempty"`

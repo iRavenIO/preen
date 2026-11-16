@@ -6,8 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gitlab.com/koushamad/preen/core/root"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 const mod = "gitlab.com/koushamad/preen/core/"
@@ -193,6 +197,70 @@ func TestAppKitIsSetOnlyWhereItIsAllowed(t *testing.T) {
 		b, err := os.ReadFile(file)
 		if err != nil || !strings.Contains(string(b), call) {
 			t.Errorf("%s does not hold %s: %v", file, call, err)
+		}
+	}
+}
+
+// The root mover is never the person's Trash mover and never the Finder recycle
+// bridge. As root, the system's Trash call would use root's own Trash and the
+// recycler asks the Finder; neither is the way root moves an item. Four checks:
+//
+//   - no source file of package root or of the root branch of the executor names
+//     trash.Default, the recycler, or the package trash at all;
+//   - *root.Mover has neither the method set of trash.Mover nor of trash.Recycler;
+//   - package root's own dependency list has neither trash/recycle nor memory/appkit,
+//     with and without the test tag;
+//   - the executor builds a root executor only without a Trash mover and a recycler
+//     (executor's own test), so the choice is made when the executor is built.
+func TestRootMoverIsNeverTheTrashAPI(t *testing.T) {
+	for _, dir := range []string{"../root", "../executor"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			base := filepath.Base(f)
+			if strings.HasSuffix(f, "_test.go") || (dir == "../executor" && base != "root.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := string(b)
+			for _, bad := range []string{"trash.Default", "Recycle(", "preen/core/trash\""} {
+				if strings.Contains(src, bad) {
+					t.Errorf("%s names %s", f, bad)
+				}
+			}
+		}
+	}
+	mt := reflect.TypeOf(&root.Mover{})
+	for _, iface := range []reflect.Type{reflect.TypeOf((*trash.Mover)(nil)).Elem(), reflect.TypeOf((*trash.Recycler)(nil)).Elem()} {
+		if mt.Implements(iface) {
+			t.Errorf("*root.Mover implements %s", iface)
+		}
+	}
+	if _, ok := mt.MethodByName("Move"); !ok {
+		t.Error("the root mover has no Move: the check would see nothing")
+	}
+	var tm trash.Mover = trash.Default()
+	if !reflect.TypeOf(tm).Implements(reflect.TypeOf((*trash.Mover)(nil)).Elem()) {
+		t.Error("trash.Default is not a trash.Mover: the check would see nothing")
+	}
+}
+
+func TestRootPackageHasNeitherBridge(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal("go is not on the PATH")
+	}
+	for _, tags := range []string{"", "preentest"} {
+		out := goList(t, goBin, tags, "{{.ImportPath}}", []string{"root", "executor", "plan", "records"})
+		for _, f := range forbidden {
+			if strings.Contains(out, mod+f+"\n") {
+				t.Errorf("tags %q: the root mover's packages depend on %s", tags, f)
+			}
 		}
 	}
 }

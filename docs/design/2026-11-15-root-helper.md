@@ -244,19 +244,197 @@ file handed over), and an item or a folder between its place and it on another d
 
 ### 6.5 The Trash for root-owned items
 
-- The root executor never calls the Trash API (as root it would fill root's Trash) and never
-  deletes. It renames the item into the person's `~/.Trash` on the same volume, through the handle of
-  its folder, with no link anywhere, and checks identity before and after. Not the same volume: the
-  item fails (`other-volume`). This is part 5's mover, for every root item.
-- After the move it gives the item to the person by its handle (part 5's hand-over), so the person
-  can look at it and empty the Trash without a password.
-- Before the move it records in root's log the item's place, owner, group and mode, and those of each
-  entry inside it up to a bound (100,000 entries; beyond it the record says so).
-- Put back: the Finder's Put Back does not know these items. Preen's Done screen and `preen log`
-  offer Restore for each: root action `restore` names the root log line, never a path. The root
-  engine renames the entry back if its identity still matches, the original place is free and its
-  folder is the recorded one, then gives back the recorded owners and modes. Restore is offered
-  until the person empties the Trash.
+The root engine never calls the Trash API (as root it would fill root's own Trash) and never deletes an
+item. It renames the item into the person's `~/.Trash` on the same volume, gives it to the person so they
+can look at it and empty the Trash without a password, and keeps a record from which Preen can make the
+item again in its old place. Built in R3, package `core/root`; fixed after the review of R3
+(`docs/research/review-r3.md`). Nothing of it has run as root yet: hand test T5.
+
+**The checks before the move.** Every step goes through handles. The folders of the path are opened one
+by one from the system root with no link followed, and the restricted flag, device, link count, owner and
+kind are read from the open descriptors. The root lists are checked by path first (`CheckAct`); the link,
+device and link-count rules are then checked again from the descriptors, and those answers count. The
+owner of the item must be one the catalogue entry names. The person's Trash is opened from the home in the
+user database with no link; it must be a folder of the person, on the item's device. Not the same volume:
+the item fails (`other-volume`).
+
+**What the survey refuses.** Before the move the engine walks the item and everything in it, by handles.
+It refuses the whole item when anything in it:
+
+- has a second name (a hard link), or lies on another device than the item;
+- carries the restricted flag, or a flag that would stop a change of owner or mode halfway or make a read
+  fetch the file from elsewhere: immutable or append-only (the person's or the system's), no-unlink,
+  dataless (`flags`);
+- belongs to another person's account, a user id of 500 or more that is not the person's (`other-person`);
+- is setuid or setgid and is not the person's (`setid`): root's, and also a system account's, which would
+  otherwise stay in a folder the person owns with its bits kept and could be restored with them;
+- is nested deeper than 64 folders, or makes more than 1,000,000 entries.
+
+**What the survey records.** For each entry: its path below the item, kind, size, owner, group, mode,
+change, modification and access times, and which object it is (device, inode, creation time); for a link,
+its target; for a file, the SHA-256 of its bytes, read from the file's own descriptor. The survey also asks
+each file and folder, by descriptor, whether it has any extended attribute (only the size of the list of
+names, never a name or a value), and keeps one yes or no for the item (`attributes` in the `pre` record).
+Links have no descriptor and are not asked. The identities of
+every entry are kept in memory for the hand-over, up to the survey's bound of 1,000,000 entries; the
+record holds the first 100,000 entries.
+
+**Restore available.** Restore is available for an item of at most 100,000 entries and 256 MB of file
+data that holds only files, folders and links. A larger item, or one with a fifo, a socket or a device,
+is moved and handed over all the same, and its record says it is not restorable and why. The person
+learns this before the yes: the mover's dry run, made when the plan is made, answers whether Restore will
+be available, with the entry count and the bytes (`MoveResult.Restorable`, `Entries`, `Bytes`, `Why`;
+the executor's result carries them as `plan.RestoreFacts`, with `Attributes`). R4 keeps that answer with
+the plan (`plan.Accepted.Restore`) and shows "Restore available: yes" or "no" with the reason in the
+confirmation, and, when `Attributes` is set, that extended attributes are not put back.
+The dry run does not hash; the real move does. When the plan said Restore would be available and the
+survey of the real move says it is not, nothing moves (`changed`).
+
+**The move, in order.**
+
+1. The asked line in root's log, with the move's `id`.
+2. Every check above, and the survey with the hashes.
+3. The `pre` record.
+4. The item's folder opened again from the system root, which must be the one held; the item opened
+   again by its folder's handle, which must be the object checked.
+5. The rename into the Trash: exclusive, no link followed (`renameatx_np` with `RENAME_EXCL` and
+   `RENAME_NOFOLLOW_ANY`). A name that is taken in the Trash gets " 2", " 3" and so on.
+6. Right after the rename, what the name in the Trash leads to (`fstatat` with no link followed) must be
+   the object held open (`fstat`): device, inode and creation time. The rename goes by name, so a name
+   swapped at that moment would put another object in the Trash. On a difference nothing is given, the
+   move fails as `changed`. The log then gets a `moved` line (with the name the rename gave in the Trash
+   and the reason `changed`) and the `failed` line, so that the name is not lost. The message says what is
+   known and no more: something was put into the Trash under that name and it is not the checked item;
+   nothing was given and the checked item was not handed over; where it is now is not known (it may be in
+   its old place or wherever the swap put it, or, if the person swapped the name in their Trash after the
+   rename, somewhere in their home), and it may still belong to someone other than the person. It never
+   says the item is still in its place. Restore is not offered for it.
+7. The `moved` line, with where the item now is (`trashed_to`). A run that dies after this still leaves
+   where the item went.
+8. The hand-over (below), with the `post` record.
+9. The outcome line, `done` or `failed`. A failure after the rename leaves the item in the Trash and says
+   so; nothing is removed to clean up.
+
+**The hand-over.** The item is given to the person through the handle opened before the rename, never by
+its name in the Trash. Children are opened from their folder's handle with no link followed and given
+before their folder. An entry is given only when its descriptor shows an object the survey met (device,
+inode and creation time in the survey's set), owned by root or the person, with one name, on the item's
+device and without one of the flags above. Anything else stays as it was and is counted: a link, a fifo,
+a socket, an entry put there after the survey, a hard link dropped in. Giving clears the setuid and setgid
+bits and the access list (ACL, by descriptor), then changes the owner. When the system refuses one of
+these on one entry (`EPERM`, for example a flag set after the survey), that entry is counted as left and
+the hand-over goes on. The walk takes at most 1,000,000 entries and 64 folders; when it stops at that
+bound the result says so, and the item is not restorable. Emptying the Trash of entries that stayed root's
+may need an administrator; the result says how many.
+
+**The records.** Two files in root's own log folder (the folder `restore/` must be 0700 and the engine's
+own: a folder that others can reach is refused, since the `pre` file names the entries and hashes of
+root's files), written once and never replaced:
+`restore/<id>.pre.json` before the move (the survey's record and whether Restore is available) and
+`restore/<id>.post.json` after the hand-over (each entry as it stood right after it was given, with mode,
+change and modification times, and the name in the Trash). The log lines of a move are `asked`, `moved`
+and the outcome, all with the same `id`; `preen log` shows the `moved` line with where the item is. A move
+with a `moved` line and no outcome stopped during the hand-over: Restore refuses it (`unfinished`) and
+says where the item is. Finishing such a hand-over is R4's (the `pre` record and the `moved` line hold what
+it needs). A move that failed after the rename has no `post` record: Restore refuses it.
+
+**Put back.** The Finder's Put Back does not know these items. Preen's Done screen and `preen log` offer
+Restore for each: root action `restore` names the root log line's id, never a path. Restore is offered
+until the person empties the Trash.
+
+**Restore, in order.** Root never gives root's ownership back to an object the person owned: the person
+can keep a descriptor open on a file of the item while it is theirs and write through it after any check,
+and no call takes such a descriptor back. So Restore makes the item anew and the person's copy stays in
+the Trash.
+
+1. The engine is root and knows the person; the lock; the asked line.
+2. The record: a `done` move of this person, restorable, not restored before.
+3. The old place: it passes `CheckAct`; its folder, opened by handles from the system root, is the
+   recorded one (device and inode); the name is free.
+   The record is also checked for its name: `name` must be the last name of `place` and a plain name (not
+   empty, not `.` or `..`, no `/`, no NUL), since it goes straight to `mkdirat`, `openat` and the rename. A
+   record that fails this is `no-record`.
+4. The item in the Trash, opened from the Trash's handle with no link, must be the object that was moved
+   (device, inode, kind, creation time). From here everything in the Trash is read through descriptors
+   opened from this one.
+5. An early check against the `post` record: kind, size, mode, change and modification times, no second
+   name, no entry added or removed. A difference refuses with a clear message. This only saves work; it is
+   not what Restore's safety rests on. A Finder `.DS_Store` written inside the item, or an attribute set
+   when a file is previewed, makes it refuse.
+6. The free space: the copy needs the item's bytes, 4 KB per entry and 32 MB more on the old place's
+   volume (`no-space`).
+7. The staging folder (below), and a new folder in it for this attempt.
+8. The copy, entry by entry, against the `pre` record: each folder is made new (`mkdirat`, 0700) and its
+   listing in the Trash must be exactly the recorded names; each file is a new object root creates
+   (`openat` with `O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY`, 0600), filled with the bytes read from the file's
+   descriptor in the Trash, which are hashed as they are copied and must match the recorded SHA-256 and end
+   at the recorded size; each link is made new from the recorded target, which the link in the Trash must
+   still have. Any difference (an entry missing or added, another kind, other bytes, another target)
+   refuses the whole item. Each new file and folder is then given its recorded owner, mode and times by its
+   descriptor (folders after their entries); each new link its recorded owner.
+9. The old place once more, as in step 3, and its folder must be the one held.
+10. The rename of the copy from the staging folder into the old place (`renameatx_np` with `RENAME_EXCL`
+    and `RENAME_NOFOLLOW_ANY`, from the staging folder's handle to the old folder's handle). A name taken
+    at that moment ends as `place-taken` and nothing is put there.
+11. The name in the old place must lead to the copy made. The attempt's empty folder is cleared; the
+    outcome line. The result says the item was made again from its record, that the contents of every file
+    were checked byte for byte, that extended attributes are not put back (and whether the item had any),
+    and that what is in the Trash is the person's to remove. The dry run's step says the same.
+
+There is no "move back" step: nothing of the Trash ever leaves it, and nothing the person can reach is
+ever put in a root place.
+
+**The staging folder.** `/Library/Application Support/dev.koushamad.preen/restoring`, on the Data volume
+like the places of the allow-list, and kept from any clean by the root protected list (Preen's own
+folders). It is opened, and made when missing, by handles from the system root with no link followed;
+each folder on the way must be owned by root and closed to others (`/Library/Application Support` not
+writable by group or others; `dev.koushamad.preen` and `restoring` 0700), on the old place's volume. A
+mode of 0700 does not keep out an account that an access list names, so each level is also read for its
+extended access list, by descriptor (`acl_get_fd_np`, in the one small file that calls into C), and one
+with any entry is refused; so is one with a file flag. A link, another owner, an open mode, an access list
+or a flag on the way refuses (`staging`). Each attempt makes its own folder in
+it, `<id>.<random>`, 0700.
+
+When an attempt fails before its rename, it clears what it made: `clearStaging`, the one function of the
+package that unlinks, walks the attempt's own folder by handles with no link followed and unlinks a name
+only when the object behind it is one this attempt created (device and inode, against the set it kept).
+Anything else is left and named in the result. Clearing was chosen over leaving the copy: a person can
+make a Restore fail on purpose (by changing a file of the item at the right moment), and each failure
+would otherwise leave up to 256 MB in a root-only folder that the person cannot remove. A crash leaves the
+attempt's folder as it stands; it does not stop a later Restore, and an administrator can remove it.
+
+**What Restore cannot protect against.**
+
+- Restore puts back the bytes, owners, modes and times the survey recorded before the move, and only those:
+  not access lists, extended attributes, file flags or creation times. Lost extended attributes include
+  resource forks and signatures kept in attributes. The survey says whether the item had any, the
+  confirmation says so before the yes, and the Restore result says it again. Times are set to the microsecond.
+  For an app bundle (later steps) this means its code signature must be checked again before it counts.
+- What it puts back is what the item held at the survey. If someone could write a file of the item before
+  the move (an entry of the person's, allowed by `any`, or a folder in the item that others can write),
+  Restore puts back what was written then. The item is as trusted as it was in its place, never more.
+- A file changed between the survey and the rename makes the item unrestorable (the hash no longer
+  matches); Restore refuses rather than put back other bytes.
+- A restored folder whose recorded mode lets others write is as open as it was.
+- Anyone who may create names in the old folder (a world-writable place such as `/Library/Caches`) can
+  take the name first; Restore then refuses with `place-taken`. A person can also make a Restore fail by
+  changing the item in the Trash. Both only deny the Restore.
+- Restore needs room for a full copy.
+
+**One root run at a time.** A lock file in root's log folder, taken with the system's file lock, given up
+when the process ends however it ends. A dead run leaves no lock; a live one cannot be broken, because
+nothing removes the file, steals the lock or trusts the process id the file names. Inside one process
+(the daemon will be one) the lock is per request: a run's moves carry the run's context from `Begin`;
+any other request, a Restore included, is busy while a run or another request holds the lock, and two
+requests never act at once.
+
+**No delete as root.** A root executor has no `delete`: the planner built for the root engine accepts only
+a move to the Trash, and the executor built with the root mover refuses every other action, whatever the
+plan says. The one unlink of the package is `clearStaging`, on the attempt's own staging folder; a
+source check holds it there. And the person's executor never runs as root: `executor.New` refuses the
+person's Trash mover and the Finder recycler when the effective user is root, and `preen clean` as root
+refuses at once and points to `sudo preen root`.
+
 - App bundles owned by root move this way when the helper is `ready`. This changes part 5's rule "a
   bundle is never moved by root". What stays: every check of part 4 section 6; an app with a system
   extension is still refused (the Finder's prompt for extensions is not shown on this path); never
@@ -586,7 +764,7 @@ it.
 | A dry run of every root plan, shown in the one confirmation, and checked against at execute (5.3, 5.5) | a plan that does something other than what the person saw |
 | At most 300 items and 64 GB per root plan (11) | one wrong rule moving a lot in one click |
 | No root item preselected in this version (6.4) | a wrong rule acting without a tick |
-| Never a delete as root; the person's Trash; Restore with owners and modes (6.5, 6.6) | a mistake that cannot be undone |
+| Never a delete as root; the person's Trash; Restore as a new copy, checked byte for byte against hashes taken before the move (6.5, 6.6) | a mistake that cannot be undone, and a Restore that puts back what the person changed |
 | No request carries a path; ids only; everything re-derived by the root engine | a client choosing what root touches |
 | A catalogue test per root entry with a tree that should match and one that should not, on the fake system root | the most likely bug |
 | An independent review of every change to root entries, the allow-list or the protected list | the same, by a second reader |
@@ -784,6 +962,37 @@ Checked on 2026-11-15. Apple's headers were read from the SDK of Xcode on the re
   about critical system components.
 - On the reference Mac: `/System` and `/usr/bin` carry the `restricted` flag (`stat -f %Xf` shows
   `80000`); `/Library/Caches`, `/private/var/log` and the home are on one volume.
+
+## Carried forward to R4 to R7
+
+What the second review of R3 (`docs/research/review-r3-second.md`) says the later steps must keep:
+
+- Who the person is. Take the person from the peer's audit token, never from `SUDO_UID`, the environment
+  or a field of the request.
+- Authorization. Every real move and every real Restore needs an administrator's approval for that run. A
+  dry run as root shows root-only sizes and entries, so it needs a rule too. A dry Restore hashes up to
+  256 MB as root with no lock and no approval: rate-limit it, or run it under the lock.
+- Concurrency. One `Begin` and one `end()` per run, tied to the client's connection; `end()` deferred and
+  also called when the client goes away. Never call `end()` from inside a request (it waits for the
+  request, and so deadlocks). Never turn a run id that a client sends into a token. A forgotten `end()`
+  keeps the daemon busy until it restarts.
+- The log folder. Open root's log folder by a fixed path, checked to be root's and 0700 all the way
+  down, not through `user.Current()`. Check the mode of `restore/` as well (done in `records`).
+- Plan and confirmation. Carry "Restore available: yes or no", the entry count and "extended attributes
+  are not put back" into the plan and the confirmation. `Accepted.Restore` must come from the dry run.
+- App bundles. Restore bundles only by the copy, and check the code signature again, since attributes
+  and signatures kept in attributes are lost. Give setuid back only after the final rename. Keep the check
+  of the name in the Trash after every rename in `/Applications`, which administrators can write.
+- Crashes. Offer "finish the hand-over" for a `moved` line with no outcome line. At start, reconcile: a
+  Restore that died after its rename has no `done` line, so the same id could be restored again once the
+  place is free. Handle the attempt folders a crash left in the staging folder.
+- Staging. `dev.koushamad.preen` must stay root, 0700, with no access list and no flag. Nothing else (the
+  logs, the helper's install) may create it looser, or Restore refuses for good.
+- Text. Part 5's design no longer names `sudo preen clean` as a route (fixed in this step). Every
+  Restore text that says "byte for byte" also says what is not put back.
+- R7, the build. Check `go list -deps ./cmd/preen-helper` for the memory and window packages and the
+  recycle bridge. Check for cgo `LDFLAGS` and frameworks (the release guard refuses a `#cgo` line). The
+  root package needs cgo (the access list calls), so the helper's build must allow cgo.
 
 ## Rulings on the wider helper
 

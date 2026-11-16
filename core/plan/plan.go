@@ -60,6 +60,10 @@ const (
 	ActionDeletePermanently Action = "delete-permanently"
 )
 
+// RootNeverDeletes is the detail of an item that a root engine refuses because
+// the only way out of a root engine is a move into the person's Trash.
+const RootNeverDeletes = "the root engine only moves an item to your Trash; it never deletes, runs a command or asks the Finder"
+
 // Reason is the code for why an item was rejected.
 type Reason string
 
@@ -101,6 +105,26 @@ type Accepted struct {
 	// something of the app runs: the run quits the app before it touches the
 	// item (uninstall design 4.2).
 	NeedsQuit bool
+	// Restore is what the root mover's dry run said about putting a root item
+	// back after it moved (root helper design 6.5). The root engine sets it
+	// from the dry run it makes at plan time; it is nil for the person's items.
+	// When it says Restore is available, the run moves the item only if that
+	// still holds.
+	Restore *RestoreFacts
+}
+
+// RestoreFacts says, before the person's yes, whether Restore will be
+// available for a root item, and the size it was judged by: how many entries
+// the item holds (itself included) and the size of its files. Why says why
+// Restore is not available; it is empty when it is.
+type RestoreFacts struct {
+	Available bool
+	Entries   int
+	Bytes     int64
+	Why       string
+	// Attributes says that the item has extended attributes, which Restore
+	// does not put back: the confirmation says so.
+	Attributes bool
 }
 
 // Rejected is an item the plan refused. Path is empty for an unknown id.
@@ -184,6 +208,11 @@ type Deps struct {
 	// IsRoot says whether the engine runs as root. Nil means the real answer
 	// (RunsAsRoot). An app bundle is refused when it does.
 	IsRoot func() bool
+	// RootEngine marks a planner built for the root engine. It is a fact of how
+	// the planner is built, never of a request: such a planner turns nothing into
+	// a delete, a permanent delete, a command or a Finder recycle. Every root
+	// item goes to the person's Trash by the root mover, and nothing else.
+	RootEngine bool
 	// Removable is the removability walk of a bundle that may be deleted
 	// permanently. Nil means RemovableBundle; tests replace it. Any error
 	// means the bundle keeps the Trash.
@@ -290,7 +319,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		if isRoot == nil {
 			isRoot = RunsAsRoot
 		}
-		if isRoot() {
+		if p.d.RootEngine || isRoot() {
 			return nil, ErrPermanentAsRoot
 		}
 	}
@@ -436,6 +465,11 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 	default:
 		return rej(ReasonPolicy, "unknown remove method %q", it.Remove)
 	}
+	// The root engine never deletes, never runs a tool's command and never asks
+	// the Finder: whatever the entry says, a root item has one way out.
+	if p.d.RootEngine && act != ActionTrash {
+		return rej(ReasonPolicy, "%s", RootNeverDeletes)
+	}
 	switch {
 	case act == ActionDelete && it.Risk != catalogue.RiskSafe && it.Group != catalogue.GroupTrash:
 		return rej(ReasonPolicy, "delete is not allowed for risk %q in group %q", it.Risk, it.Group)
@@ -468,6 +502,9 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		}
 		if viaFinder {
 			act = ActionRecycle
+			if p.d.RootEngine {
+				return rej(ReasonPolicy, "%s", RootNeverDeletes)
+			}
 			if why := AppPolicy(it, act); why != "" {
 				return rej(ReasonPolicy, "%s", why)
 			}

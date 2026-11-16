@@ -208,6 +208,11 @@ func printRoot(w io.Writer, r records.RootRecord) {
 		if r.TrashedTo != "" {
 			what += " (now " + r.TrashedTo + ")"
 		}
+	case records.RootMoved:
+		what = "moved " + what
+		if r.TrashedTo != "" {
+			what += " (now " + r.TrashedTo + ", being handed over to you)"
+		}
 	case records.RootRefused:
 		what = "refused " + what
 	case records.RootFailed:

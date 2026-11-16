@@ -171,6 +171,12 @@ type Result struct {
 	Loaded  string
 	// App is the bundle id of the app the plist was tied to, "" for none.
 	App string
+	// ID names a move into the Trash in root's log; Restore is asked for it.
+	// Entries and Restorable say how many entries the moved item held and
+	// whether it can be restored.
+	ID         string
+	Entries    int
+	Restorable bool
 }
 
 // OpenLog opens the engine's own operations log: the one in the home of the
@@ -266,6 +272,7 @@ func (r *run) line(state records.RootState) error {
 	rec.State = state
 	rec.Person = r.res.Person
 	rec.Reason, rec.Detail, rec.TrashedTo = r.res.Reason, r.res.Detail, r.res.TrashedTo
+	rec.Entries, rec.Restorable = r.res.Entries, r.res.Restorable
 	rec.Runs = append([]records.StartupRun(nil), r.runs...)
 	return r.log.AppendRoot(rec)
 }

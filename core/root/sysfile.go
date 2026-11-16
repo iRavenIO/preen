@@ -303,13 +303,19 @@ type handed struct {
 
 // renameAndGive is the last step of a removal. The entry is opened through its
 // folder's handle without following a link and must be the object that was
-// checked, while the folder is still one that only root can change. It is then
-// renamed into the Trash, and given to the person through the handle that was
-// opened before: the name it has in the Trash is never used again, because the
-// person can swap that name for any other object at any moment. give gets the
-// handle and says how many entries it left alone; errGiveStopped from it means
-// that it stopped at its bound, which is not a failure.
-func renameAndGive(srcfd int, name string, want identity, tfd int, give func(efd int) (int, error)) (final string, h handed, pr *problem) {
+// checked. It is then renamed into the Trash. The rename goes by name (the
+// system has no rename by handle), so the name could lead to another object at
+// that moment: right after the rename, what the name in the Trash leads to
+// (read with no link followed) must be the object that is held open, by device,
+// inode and creation time. If it is not, nothing is given, and the removal fails
+// as changed. Only then is the item given to the person through the handle
+// that was opened before: the name it has in the Trash is never used again,
+// because the person can swap that name for any other object at any moment.
+// moved, when set, is called once the check passed and before the hand-over (to
+// write the moved line); an error from it stops before the hand-over. give gets
+// the handle and says how many entries it left alone; errGiveStopped from it
+// means that it stopped at its bound, which is not a failure.
+func renameAndGive(srcfd int, name string, want identity, tfd int, moved func(final string) error, give func(efd int) (int, error)) (final string, h handed, pr *problem) {
 	efd, est, err := openEntry(srcfd, name)
 	if err != nil {
 		return "", h, problemf(ReasonChanged, "%s cannot be opened again: %v", name, err)
@@ -318,6 +324,7 @@ func renameAndGive(srcfd int, name string, want identity, tfd int, give func(efd
 	if identityOf(&est) != want {
 		return "", h, problemf(ReasonChanged, "%s is not the object that was checked", name)
 	}
+	beforeRename()
 	final, err = moveInto(srcfd, name, tfd)
 	switch {
 	case errors.Is(err, errOtherVolume):
@@ -326,6 +333,20 @@ func renameAndGive(srcfd int, name string, want identity, tfd int, give func(efd
 		return "", h, problemf(ReasonMoveFailed, "%s could not be moved: %v", name, err)
 	}
 	afterItemMoved(final)
+	var held unix.Stat_t
+	herr := eintr(func() error { return unix.Fstat(efd, &held) })
+	at, aerr := statEntry(tfd, final)
+	if herr != nil || aerr != nil || identityOf(&at) != identityOf(&held) || identityOf(&held) != want {
+		return final, h, problemf(ReasonChanged, "the move put something into your Trash as %s, and it is not the object that was checked: "+
+			"the name was swapped around the moment of the move. Nothing was given to you and the checked item was not handed over. "+
+			"Where the checked item is now is not known: it may be in its old place or wherever the swap put it, and it may still "+
+			"belong to someone other than you. What is in your Trash under that name is not the checked item", final)
+	}
+	if moved != nil {
+		if err := moved(final); err != nil {
+			return final, h, problemf(ReasonNotGiven, "%s was moved to the Trash but not given to you, because the step before the hand-over failed: %v", name, err)
+		}
+	}
 	h.left, err = give(efd)
 	switch {
 	case errors.Is(err, errGiveStopped):
@@ -337,14 +358,15 @@ func renameAndGive(srcfd int, name string, want identity, tfd int, give func(efd
 }
 
 // leftDetail says what giving a moved item to the person left undone, and
-// what that means for the person. It is empty when nothing was left.
-func leftDetail(h handed) string {
+// what that means for the person. It is empty when nothing was left. bound is
+// the most entries the walk of that hand-over takes.
+func leftDetail(h handed, bound int) string {
 	const after = "You can still move the item out of the Trash, but emptying the Trash may need an administrator"
 	switch {
 	case h.stopped:
 		return fmt.Sprintf("Giving the item to you stopped after %d entries or %d folders deep, the most that is walked: "+
 			"%d entries it reached and everything it did not reach stayed owned by someone other than you. %s",
-			maxGiveEntries, maxGiveDepth, h.left, after)
+			bound, maxGiveDepth, h.left, after)
 	case h.left == 1:
 		return "1 entry of the item stayed owned by someone other than you: a link, a fifo, a socket, a device, a file " +
 			"with more than one link, an entry of another user or an entry on another volume is not handed over. " + after
@@ -406,7 +428,7 @@ func move(ctx context.Context, t *target) (trashed string, h handed, pr *problem
 	if trashPath != t.trashPath || trashID != t.trashID {
 		return "", h, problemf(ReasonChanged, "the Trash is not the one that was checked")
 	}
-	return renameAndGive(fd, t.name, t.entry, tfd, func(efd int) (int, error) {
+	return renameAndGive(fd, t.name, t.entry, tfd, nil, func(efd int) (int, error) {
 		return giveToPerson(efd, t.person.UID, t.person.GID)
 	})
 }
@@ -462,9 +484,13 @@ func RemoveSystemFile(ctx context.Context, log Logger, id, path string, o Option
 	}
 	r.res.Left, r.res.GiveStopped = h.left, h.stopped
 	if pr != nil {
+		if trashed != "" {
+			// Something went into the Trash: whatever the reason, that is a failure.
+			return r.fail(pr.reason, pr.detail)
+		}
 		return r.refuseOrCancel(pr)
 	}
-	return r.end(StateDone, "", leftDetail(h))
+	return r.end(StateDone, "", leftDetail(h, maxGiveEntries))
 }
 
 func (r *run) dryRemove(ctx context.Context, id, path string) (Result, error) {
