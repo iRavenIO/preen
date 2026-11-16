@@ -202,7 +202,7 @@ func TestRootScanRefusesLinksProtectedAndHardLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	mkdir(t, filepath.Join(sys, "Applications/Preen.app/Contents"))
-	mkdir(t, filepath.Join(sys, "Applications/Tool.app/Contents"))
+	mkfile(t, filepath.Join(sys, "Applications/Tool.app/Contents/x"), 10)
 	s := rootScan(t, sc)
 	got := byPathOf(s)
 	if _, ok := got["/Library/Caches/linked"]; ok {

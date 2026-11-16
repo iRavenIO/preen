@@ -374,14 +374,22 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 	}
 	for _, g := range groups {
 		head := fmt.Sprintf("%s [%s]: ", a.groupTitle(g.ID), g.ID)
+		more := ""
+		if g.Cannot > 0 {
+			more = fmt.Sprintf(" (%d more cannot be cleaned, %s)", g.Cannot, formatSize(g.CannotSize))
+		}
 		switch g.State {
 		case scanner.GroupNoAccess:
 			head += "cannot be read (needs Full Disk Access)"
 		case scanner.GroupEmpty:
-			head += "nothing found"
+			if g.Cannot > 0 {
+				head += "nothing that can be cleaned" + more
+			} else {
+				head += "nothing found"
+			}
 		default:
 			head += fmt.Sprintf("%s, %s (selected: %s, %s)", plural(g.Items, "item"), formatSize(g.Size),
-				plural(g.Selected, "item"), formatSize(g.SelectedSize))
+				plural(g.Selected, "item"), formatSize(g.SelectedSize)) + more
 		}
 		fmt.Fprintln(a.stdout, head)
 		fmt.Fprintf(a.stdout, "  rules: %s\n", strings.Join(g.Rules, ", "))
@@ -554,7 +562,7 @@ func (a *app) noteText(n scanner.RuleNote) (string, bool) {
 		return "the list " + n.Detail + " is not supported, so nothing of it is listed", true
 	case scanner.ReasonToolRefuses:
 		return said("the tool will not remove it: " + n.Detail), true
-	case scanner.ReasonOtherUser:
+	case scanner.ReasonOtherUser, scanner.ReasonEmpty:
 		return n.Detail, true
 	}
 	return "", false

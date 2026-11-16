@@ -203,6 +203,9 @@ const (
 	// holds the numeric user id and the count, and nothing else: no path, no
 	// size, no account name.
 	ReasonOtherUser = "other-user"
+	// ReasonEmpty is the one note per group of the root scan that says how many
+	// items of 0 bytes on disk were left out. Detail says it in words.
+	ReasonEmpty = "empty"
 	// ReasonToolRefuses says the tool reports the item as not removable.
 	ReasonToolRefuses = "tool-refuses"
 	// ReasonNoRoots says no folder was named for a search. The note belongs to
@@ -451,6 +454,11 @@ type GroupSummary struct {
 	Selected     int   // preselected items
 	SelectedSize int64
 	State        string // GroupOK, GroupEmpty or GroupNoAccess
+	// Cannot and CannotSize count the items of the group that can never be
+	// chosen (blocked as owner-unexpected or not-allowed, which only the root
+	// scan sets). They are listed as items, but Items and Size leave them out.
+	Cannot     int
+	CannotSize int64
 }
 
 // Groups returns one summary for every group of the scanned modules, in
@@ -474,6 +482,11 @@ func (s *Session) Groups() []GroupSummary {
 		if g == nil || it.Elsewhere != "" {
 			// An item that another module offers in this session is shown but
 			// counted there, so a total counts a path once.
+			continue
+		}
+		if it.Blocked == BlockedOwnerUnexpected || it.Blocked == BlockedNotAllowed {
+			g.Cannot++
+			g.CannotSize += it.SizeOnDisk
 			continue
 		}
 		g.Items++

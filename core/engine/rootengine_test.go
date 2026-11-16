@@ -448,6 +448,7 @@ func TestPlanCarriesWhetherRestoreIsAvailable(t *testing.T) {
 	if err := unix.Mkfifo(filepath.Join(fifo, "pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	w.file("Library/Caches/withfifo/data", "x") // a folder of only a pipe measures 0 bytes and is left out
 	attr := w.file("Library/Caches/withattr/f", "x")
 	if err := unix.Setxattr(attr, "dev.koushamad.test", []byte("v"), 0); err != nil {
 		t.Skipf("extended attributes are not available here: %v", err)

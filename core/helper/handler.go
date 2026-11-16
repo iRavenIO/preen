@@ -413,20 +413,26 @@ func (h *Handler) scan(c *Conn, p root.Person, req Request, send func([]byte)) [
 	defer h.end(j)
 	ctx, stop := context.WithTimeout(ctx, h.cfg.ScanTimeout)
 	defer stop()
-	var items int
+	var sent, items int
 	var bytes int64
 	over := false
 	out, err := h.cfg.Engine.Scan(ctx, p, req.Modules, func(it scanner.Item) {
 		if over {
 			return
 		}
-		if items >= h.cfg.MaxScanItems {
+		if sent >= h.cfg.MaxScanItems {
 			over = true
 			j.cancel()
 			return
 		}
-		items++
-		bytes += it.SizeOnDisk
+		sent++
+		// The totals of scan_done count what can be chosen, as the group
+		// events do: an item blocked for its owner or by the lists is listed,
+		// and left out of them.
+		if it.Blocked != scanner.BlockedOwnerUnexpected && it.Blocked != scanner.BlockedNotAllowed {
+			items++
+			bytes += it.SizeOnDisk
+		}
 		h.setJob(j, func(j *job) {
 			if j.session == "" {
 				j.session = it.Session

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 // What serve keeps of the root helper's work for the person's session: the
@@ -72,11 +73,25 @@ func newRootSession() *rootSession {
 func (rs *rootSession) totals() (int, int64) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	var n int
 	var size int64
 	for _, it := range rs.items {
+		if neverCleanable(it.blocked) {
+			continue
+		}
+		n++
 		size += it.size
 	}
-	return len(rs.items), size
+	return n, size
+}
+
+// neverCleanable says whether a system item can never be chosen: it belongs to
+// an owner its entry does not expect, or the lists do not allow it. Such an item
+// is listed with its reason, and left out of every total, as the helper's own
+// group figures leave it out. Found on the real Mac: a 320 MB live store of a
+// system account made "System caches" read 325 MB with 3 MB to clean.
+func neverCleanable(blocked string) bool {
+	return blocked == scanner.BlockedOwnerUnexpected || blocked == scanner.BlockedNotAllowed
 }
 
 func (rs *rootSession) item(id string) (*rootItem, bool) {
@@ -369,6 +384,9 @@ func (s *server) mergeRoot(done *scanDoneEvent, rootMods []string, rs *rootScan,
 		if t == nil {
 			t = &tot{}
 			totals[it.group] = t
+		}
+		if neverCleanable(it.blocked) {
+			continue
 		}
 		t.items++
 		t.size += it.size
