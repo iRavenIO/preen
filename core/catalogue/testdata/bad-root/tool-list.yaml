@@ -1,0 +1,9 @@
+- id: x.root
+  module: dev
+  group: g
+  title: T
+  scope: root
+  risk: review
+  remove: trash
+  list: {tool: t, name: n}
+  expected_owners: [root]

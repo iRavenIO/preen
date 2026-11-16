@@ -33,12 +33,16 @@ var (
 	ErrCommand      = errors.New("invalid owner command")
 	ErrTool         = errors.New("invalid tool record")
 	ErrApps         = errors.New("invalid application table")
+	ErrRoot         = errors.New("invalid root entry")
 )
 
 type (
 	Risk   string
 	Remove string
 	Kind   string
+	// Scope says which engine scans an entry: the person's own, or the root
+	// engine of the helper.
+	Scope string
 )
 
 const (
@@ -50,6 +54,12 @@ const (
 	RemoveTrash  Remove = "trash"
 	// RemoveCommand is removal by the command of the tool that owns the data.
 	RemoveCommand Remove = "command"
+
+	// ScopePerson is the default: paths below the home, the person's engine.
+	ScopePerson Scope = "person"
+	// ScopeRoot is for paths outside every home, the root engine. The load
+	// checks of checkRootEntry hold it to the root allow-list.
+	ScopeRoot Scope = "root"
 
 	KindAny  Kind = "any"
 	KindFile Kind = "file"
@@ -83,6 +93,18 @@ type Entry struct {
 	Requires   []string
 	MinAgeDays int
 	Excludes   []Pattern
+
+	// Scope is person (the default) or root. A root entry has absolute Paths
+	// inside the root allow-list, removes by trash only, is never preselected,
+	// and names ExpectedOwners.
+	Scope Scope
+	// ExpectedOwners, for a root entry, are the owners an item may have:
+	// "root", a system user (user id below 500) such as "_mdnsresponder", or
+	// "any" alone. "any" means root, the system accounts (user ids below 500)
+	// and the person the engine acts for, never another person's account (user
+	// id 501 or more). The load checks the names; the scan must check the
+	// owner of every item against this (R4). Empty for a person entry.
+	ExpectedOwners []string
 
 	// Fields of remove: command entries. Tool is a tool id, Args the fixed
 	// argument list with at most one {value} placeholder, ValueFrom the listed
@@ -179,6 +201,7 @@ func (e Entry) ValueRegexp() *regexp.Regexp { return e.valueRE }
 func (e Entry) clone() Entry {
 	e.Paths = append([]Pattern(nil), e.Paths...)
 	e.Owners = append([]string(nil), e.Owners...)
+	e.ExpectedOwners = append([]string(nil), e.ExpectedOwners...)
 	e.Requires = append([]string(nil), e.Requires...)
 	e.Excludes = append([]Pattern(nil), e.Excludes...)
 	e.Args = append([]string(nil), e.Args...)
@@ -211,6 +234,9 @@ type Options struct {
 	// CheckParent vets the absolute literal prefix of a wildcard pattern.
 	// Items sit inside that folder, so the folder itself may be protected.
 	CheckParent func(string) error
+	// LookupUser gives the user id of an account name, for the owners a root
+	// entry expects. Nil means the system's user database.
+	LookupUser func(name string) (uid int, ok bool)
 }
 
 func (o Options) validate() error {
@@ -259,6 +285,9 @@ type rawEntry struct {
 	Kind       string   `yaml:"kind"`
 	Requires   []string `yaml:"requires"`
 	MinAgeDays int      `yaml:"min_age_days"`
+
+	Scope          string   `yaml:"scope"`
+	ExpectedOwners []string `yaml:"expected_owners"`
 
 	Tool         string   `yaml:"tool"`
 	Args         []string `yaml:"args"`
@@ -422,6 +451,15 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 		Risk: Risk(r.Risk), Remove: Remove(r.Remove), Kind: Kind(r.Kind),
 		Owners: r.Owners, Requires: r.Requires, MinAgeDays: r.MinAgeDays,
 		KeepNewest: r.KeepNewest, Marker: r.Marker,
+		ExpectedOwners: r.ExpectedOwners,
+	}
+	switch Scope(r.Scope) {
+	case "", ScopePerson:
+		e.Scope = ScopePerson
+	case ScopeRoot:
+		e.Scope = ScopeRoot
+	default:
+		return Entry{}, field("scope %q is not person or root", r.Scope)
 	}
 	switch e.Risk {
 	case RiskSafe, RiskReview, RiskNeverAuto:
@@ -453,12 +491,28 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 			return Entry{}, field("requires %q must be a relative name without ..", q)
 		}
 	}
+	if err := checkRootEntry(file, r, e, opts); err != nil {
+		return Entry{}, err
+	}
 	for _, s := range r.Paths {
-		p, err := Parse(s)
+		parse := Parse
+		if e.Scope == ScopeRoot {
+			parse = ParseRoot
+		}
+		p, err := parse(s)
 		if err != nil {
 			return Entry{}, fmt.Errorf("%s: entry %q: %w", file, r.ID, err)
 		}
+		if e.Scope == ScopeRoot {
+			if err := checkRootPattern(p); err != nil {
+				return Entry{}, fmt.Errorf("%w: %s: entry %q: %v", ErrRoot, file, r.ID, err)
+			}
+		}
 		e.Paths = append(e.Paths, p)
+	}
+	if e.Scope == ScopeRoot {
+		// No root item is preselected in this version (design 6.4).
+		e.NoPreselect = true
 	}
 
 	if err := buildCommand(file, r, &e, bc); err != nil {
@@ -523,6 +577,9 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 	}
 
 	for _, p := range e.Paths {
+		if p.abs {
+			continue // checked against the root lists above
+		}
 		if err := checkProtected(p, opts); err != nil {
 			return Entry{}, fmt.Errorf("%w: %s: entry %q: %s: %v", ErrProtected, file, e.ID, p, err)
 		}
@@ -626,6 +683,10 @@ func resolveOverlaps(entries []Entry) error {
 	for i := range items {
 		for j := i + 1; j < len(items); j++ {
 			a, b := items[i], items[j]
+			// A path below a home and an absolute path never meet.
+			if a.pat.abs != b.pat.abs {
+				continue
+			}
 			la, lb := len(a.pat.comps), len(b.pat.comps)
 			switch {
 			case la == lb:
@@ -674,31 +735,55 @@ func resolveOverlaps(entries []Entry) error {
 	return nil
 }
 
-// Entries returns copies of all entries, sorted by id.
+// Entries returns copies of the person's entries, sorted by id. The entries of
+// scope root are not here: the person's scan, plan and claim never see them.
+// RootEntries has them.
 func (c *Catalogue) Entries() []Entry {
-	out := make([]Entry, len(c.entries))
-	for i, e := range c.entries {
-		out[i] = e.clone()
+	return c.scoped(ScopePerson, "")
+}
+
+// RootEntries returns copies of the entries of scope root, sorted by id. Only
+// the root engine reads them.
+func (c *Catalogue) RootEntries() []Entry {
+	return c.scoped(ScopeRoot, "")
+}
+
+// scoped returns copies of the entries of one scope, in one module when module
+// is not empty.
+func (c *Catalogue) scoped(s Scope, module string) []Entry {
+	out := []Entry{}
+	for _, e := range c.entries {
+		if e.Scope == s && (module == "" || e.Module == module) {
+			out = append(out, e.clone())
+		}
 	}
 	return out
 }
 
-// Entry returns a copy of the entry with the given id.
+// Entry returns a copy of the person's entry with the given id. An entry of
+// scope root is not found here: see RootEntry.
 func (c *Catalogue) Entry(id string) (Entry, bool) {
+	return c.byScope(id, ScopePerson)
+}
+
+// RootEntry returns a copy of the entry of scope root with the given id.
+func (c *Catalogue) RootEntry(id string) (Entry, bool) {
+	return c.byScope(id, ScopeRoot)
+}
+
+func (c *Catalogue) byScope(id string, s Scope) (Entry, bool) {
 	i, ok := c.byID[id]
-	if !ok {
+	if !ok || c.entries[i].Scope != s {
 		return Entry{}, false
 	}
 	return c.entries[i].clone(), true
 }
 
-// Module returns copies of the entries of one module, sorted by id.
+// Module returns copies of the person's entries of one module, sorted by id.
 func (c *Catalogue) Module(name string) []Entry {
 	var out []Entry
-	for _, e := range c.entries {
-		if e.Module == name {
-			out = append(out, e.clone())
-		}
+	for _, e := range c.scoped(ScopePerson, name) {
+		out = append(out, e)
 	}
 	return out
 }

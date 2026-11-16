@@ -15,7 +15,8 @@ const photosSuffix = "*.photoslibrary"
 // package. The root it works against is the one paths uses.
 func DefaultOptions() Options {
 	return Options{
-		Expand: paths.Expand,
+		LookupUser: systemLookup,
+		Expand:     paths.Expand,
 		CheckItem: func(p string) error {
 			if v := paths.Check(p); !v.Allowed {
 				return fmt.Errorf("refused: %s (%s)", v.Reason, v.Protected)
@@ -69,6 +70,11 @@ func loadDefault(fsys fs.FS) (*Catalogue, error) {
 func checkAgainstLists(entries []Entry, subtree, root []string) error {
 	for _, e := range entries {
 		for _, p := range e.Paths {
+			// The home lists do not apply to an absolute path; the entries of
+			// scope root were checked against the root lists when they loaded.
+			if p.abs {
+				continue
+			}
 			for _, s := range subtree {
 				if canReach(p.comps, listComps(s), true) {
 					return fmt.Errorf("%w: entry %q: %s can match %s, a subtree-protected path or a neighbour of it", ErrProtected, e.ID, p, s)

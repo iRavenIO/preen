@@ -394,7 +394,7 @@ func (c *Catalogue) HoldsNeverAuto(rel string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, e := range c.entries {
-		if e.Risk != RiskNeverAuto || seen[e.Title] {
+		if e.Scope == ScopeRoot || e.Risk != RiskNeverAuto || seen[e.Title] {
 			continue
 		}
 		for _, p := range e.Paths {

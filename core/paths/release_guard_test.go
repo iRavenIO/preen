@@ -408,6 +408,13 @@ var allowedExports = []string{
 	"ReasonOutsideHome", "ReasonRootContains", "ReasonRootEqual",
 	"ReasonSubtreeContains", "ReasonSubtreeEqual", "ReasonSubtreeInside",
 	"ReasonUnresolvable", "Relate", "Relation", "SystemPath", "SystemRoot", "Verdict",
+	// The root allow-list, the root protected list and their checker.
+	"NewRootChecker", "RootChecker", "RootChecker.CheckAct", "RootChecker.CheckRead",
+	"RootPlace", "RootPlaces", "RootProtect", "RootProtectedList", "RootReason", "RootReasonExcluded", "RootReasonLink",
+	"RootReasonHardLink", "RootReasonOtherDevice", "RootReasonNone", "RootReasonNotAbsolute", "RootReasonNotAllowed", "RootReasonNotClean", "RootReasonNotFile",
+	"RootReasonPlaceItself", "RootReasonProtected", "RootReasonReadOnly", "RootReasonRestricted", "RootReasonShape",
+	"RootReasonTooDeep", "RootReasonUnresolved", "RootShape", "RootShapeAny", "RootShapeApp", "RootShapeID",
+	"RootShapePlist", "RootVerdict",
 }
 
 // buildExpr returns the //go:build expression of a file, or nil.

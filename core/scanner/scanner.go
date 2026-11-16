@@ -414,6 +414,11 @@ func prefixLen(comps []string) int {
 }
 
 func (r *run) scanPattern(e catalogue.Entry, p catalogue.Pattern) error {
+	// The person's scan reads the home. An absolute pattern belongs to the root
+	// engine; reading it as a path below ~ would scan the wrong place.
+	if p.Absolute() {
+		return fmt.Errorf("scanner: entry %q has the absolute pattern %s, which is not the person's", e.ID, p)
+	}
 	comps := p.Components()
 	n := prefixLen(comps)
 	if n < 1 {

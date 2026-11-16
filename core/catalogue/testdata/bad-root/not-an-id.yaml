@@ -1,0 +1,9 @@
+- id: x.root
+  module: dev
+  group: g
+  title: T
+  scope: root
+  paths: ["/Library/PrivilegedHelperTools/helper"]
+  risk: review
+  remove: trash
+  expected_owners: [root]

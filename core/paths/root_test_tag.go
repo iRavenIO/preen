@@ -149,3 +149,21 @@ func SystemRootSet() bool {
 	defer rootMu.Unlock()
 	return sysOverridden
 }
+
+// RestrictedFunc reports whether the system's restricted flag (System
+// Integrity Protection) is set on the entry at the logical path, a path as
+// macOS names it such as "/usr/bin". A path that does not exist is not
+// restricted. It is the seam of the root checker, and exists in test builds
+// only: a release build reads the flag from the file system and nothing can
+// replace that.
+type RestrictedFunc func(logical string) (bool, error)
+
+// NewRootCheckerWith is NewRootChecker with the restricted check replaced. A
+// nil function means the real one.
+func NewRootCheckerWith(restricted RestrictedFunc) (*RootChecker, error) {
+	root, err := SystemRoot()
+	if err != nil {
+		return nil, err
+	}
+	return newRootChecker(rootPlaces, rootProtectedList, root, restricted)
+}

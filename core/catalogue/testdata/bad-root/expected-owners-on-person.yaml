@@ -1,0 +1,8 @@
+- id: x.person
+  module: dev
+  group: g
+  title: T
+  paths: ["~/a/b"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
