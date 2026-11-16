@@ -23,9 +23,12 @@ and emptying the file cache. Both are in the command line and in the window. Sta
 starts by itself (login items, launch agents, launch daemons) and switches one off, on again or
 to the Trash; it is in the command line and the window is being built. A real uninstall and
 a real reset, a real quit and the real `purge` have not yet been run on the reference Mac, so treat
-them as new; Startup has not been run on the reference Mac either. The root helper for system folders and the menu bar app come later. The design is in
-`docs/design/`, the plans in `docs/plans/`, and pictures of every window screen in
-`docs/screens/`.
+them as new; Startup has not been run on the reference Mac either. The Overview, the quit that
+comes with an uninstall, and the Permissions list are built in the command line and the window; none
+of them has been run with real apps on the reference Mac yet (see the hand tests in
+`docs/design/2026-11-15-uninstall-and-permissions.md`). The menu bar item is described under Menu
+bar. The root helper for system folders comes later. The design is in `docs/design/`, the plans in
+`docs/plans/`, and pictures of every window screen in `docs/screens/`.
 
 ## Requirements
 
@@ -212,6 +215,77 @@ Known gaps:
 - Group containers are not matched yet.
 - The window has the filters All, Unused and Leftovers; the App Store filter of the design is not built yet.
 
+### Uninstall an app that is open
+
+An app that is open is not uninstalled unless you allow Preen to ask it to quit. In the window the
+tick of an open app shows "Running" and "will be quit first", and the button reads "Quit and
+Uninstall". On the command line add `--quit`.
+
+```
+preen clean applications --app "Name"                    # dry run: says what would be quit, stopped and reset
+preen clean applications --app "Name" --apply            # refused while the app runs: add --quit
+preen clean applications --app "Name" --apply --quit     # asks a yes at the terminal, then quits and uninstalls
+preen clean applications --app "Name" --apply --quit --yes   # the same, with the yes said in advance
+preen clean applications --app "Name" --apply --quit --keep-settings   # leaves its permissions alone
+```
+
+- Preen asks the app to quit the way Quit in the Dock does. An app with unsaved work may ask you to
+  save. Nothing of the app is removed while anything of it still runs.
+- If the app stays open, the window shows a card with Try Again, Force Quit and Skip. The command
+  line asks the same at a terminal. Force Quit is only on your own confirmation: it is typed at the
+  terminal, `--yes` never stands for it, and unsaved work in the app is lost. Without a terminal the
+  app is skipped. A question left unanswered for two minutes also skips the app. A skipped app is
+  not removed.
+- Preen never quits Finder, the Dock and the other apps that hold the session together, Apple's
+  apps, Preen itself, a password manager or VPN app, or the terminal that runs `preen`. These are
+  refused with the reason ("quit it yourself").
+- `--yes` goes only with `--apply --quit`; on its own it is a usage error. It does not answer the
+  question about a never-auto item, which is still asked one at a time.
+
+What goes with an uninstall:
+
+- Its login items and launch agents are stopped first, through launchd, so they do not start the
+  app again. Only jobs that Preen ties to the app are stopped: a program inside the app, a registered parent
+  app, or the app's exact id.
+- Its permissions are reset with `tccutil`, for the app's own ids and for the permissions it
+  holds, and each reset is read back. A permission that only System Settings can remove (for
+  example Location Services, or Local Network) is not reset. Preen lists it as "left for you in
+  System Settings". Use `--keep-settings` to leave all of them.
+- A reset cannot be undone. The permission is forgotten; if you install the app again it asks again.
+- If Preen cannot read the privacy databases for the app, it resets everything macOS holds for the
+  app's own id, and the confirmation says so ("all permissions macOS holds for ..."). The
+  permissions of the app's helpers may remain.
+
+What a dry run prints (from `core/cmd/preen/testdata/clean-quit-dry.txt`): under each item the line
+"would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper; would
+reset: Camera, Screen recording", then a section "Quit" and a section "Permissions and settings"
+that ends with "left for you in System Settings: Location Services, Microphone, Local Network".
+A refused app prints the item as `quit-refused` with the reason, and "would stay installed".
+A real run prints the same sections in the past tense: "was asked to quit and quit", "stopped its
+job", "reset: Camera (checked), Screen recording (checked)".
+
+
+## Overview
+
+```
+preen overview                   # look at the whole Mac, step by step; nothing is removed
+preen overview --json            # the same as one JSON object
+preen overview --skip memory     # leave one step out (repeatable): a module id, memory or startup
+```
+
+The Overview runs every ready module, then Memory and Startup, one step after another. Each step
+prints one line as it ends. A step that fails or runs too long is reported and the next one goes on.
+Exit code 1 means a step failed, timed out or was busy; the summary is still printed in full.
+
+The summary says what can be freed now, what is worth a look, the apps not opened for six months,
+the memory held by apps you could quit, the broken startup items, the free space, and the command
+for each next step (`preen clean all --apply`, `preen startup remove --apply -- LABEL`,
+`preen memory quit NAME`). Without Full Disk Access the groups it cannot read say so.
+
+The window opens on the Overview. It scans every group, Startup included, and ends in one plan with
+one button: the storage items you ticked and the broken startup items you can remove, all named in
+one confirmation.
+
 ## Memory
 
 ```
@@ -243,6 +317,44 @@ sudo preen memory free        # empty the file cache
   memory and cached files before and after. The effect is temporary: macOS fills the cache again
   as you work.
 
+## Permissions
+
+```
+preen permissions                      # per app: each permission, its state and how it is removed
+preen permissions --by-service         # per permission: which apps hold it
+preen permissions --app "Name"         # one app, by name, bundle id or folder
+preen permissions --service Camera     # one permission, by its name (Camera, ScreenCapture, ...)
+preen permissions --json               # one JSON object
+preen permissions reset "Name"         # dry run: each tccutil line, nothing changed
+preen permissions reset "Name" --apply # asks a yes at the terminal, then resets
+preen permissions reset "Name" --apply --yes            # the yes said in advance
+preen permissions reset "Name" --apply --service Camera # only this permission (repeatable)
+```
+
+`preen permissions` reads the privacy databases and the lists of macOS and changes nothing. A line
+has the permission, its state (allowed, denied, has settings) and how it is removed: "Preen can
+reset it", or "only in System Settings (the page)". Apps that are gone are listed under "Apps no
+longer installed". Local Network cannot be read by Preen, so every output says where to look in
+System Settings.
+
+Without Full Disk Access Preen cannot read the privacy databases. It then shows every permission it
+would have read from them as "unknown" with the reason ("Give Preen Full Disk Access to see them"),
+never as none. The rows it can read without the databases (such as Location Services) are still
+listed. An uninstall falls back to the one reset for the app's own id described above. Grant the access as described under Full Disk Access.
+
+`preen permissions reset NAME` resets the permissions of one app that stays installed. The app asks
+again the next time it needs them, and may not work fully until you allow them again. Nothing is
+deleted. A reset cannot be undone, and Preen cannot give a permission back. It is a dry run unless
+you add `--apply`. `--yes` goes only with `--apply`. Without a terminal, `--apply` needs `--yes`.
+It is never done as root. A permission that only System Settings can remove is listed under "Left
+for you in System Settings", not reset. A reset is "reset and checked" only when the permission is
+gone from the list afterwards.
+
+In the window, Applications has a Permissions filter that lists the apps by permission, and the
+opened row of an app shows its permissions with a button "Reset Permissions", which asks for a
+confirmation first. For a permission that only System Settings can remove, the row has a button that
+opens the right page of System Settings.
+
 ## Startup
 
 ```
@@ -258,6 +370,17 @@ sudo preen root enable-daemon LABEL
 Every change is a dry run until you add `--apply`. `remove` always asks for a typed yes at a
 terminal. Preen moves a plist to the Trash and never deletes it. Jobs of Apple's in
 /System/Library are macOS and are not listed.
+
+## Menu bar
+
+Preen has an item in the menu bar, in the same app. Its panel shows the memory pressure and what is
+used, the free space and what the last Overview found, with Free Up for memory, Full Scan, Open
+Preen, Settings and Quit Preen. Free Up is the only action that changes anything, and it works as
+on the Memory screen. Full Scan only reads. Nothing in the menu cleans, uninstalls or force quits.
+
+The item is on by default. Settings has "Show Preen in the menu bar". With it on, closing the window
+keeps Preen running in the menu bar and the Dock icon goes; Open Preen brings the window back. With
+it off, closing the last window quits, as before.
 
 ## Full Disk Access
 
@@ -298,6 +421,10 @@ the window says so.
   deleted instead.
 - Deleting permanently is a choice for one run, never remembered, never done as root, and
   confirmed by a count you type. It covers only the kinds listed under Delete permanently.
+- An app is quit only inside an uninstall you confirmed for that named app, politely first. Force Quit
+  is a separate typed or clicked yes. Nothing of an app is removed while anything of it runs.
+- Permissions are reset only with `tccutil`, only for the app's own ids, never as root, and each reset
+  is read back.
 - Every action is appended to the operations log at
   `~/Library/Application Support/preen/operations.jsonl`.
 

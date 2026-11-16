@@ -1,7 +1,7 @@
 # Design: quit to uninstall, and the permissions and settings of an app
 
 Date: 2026-11-15
-Status: design, nothing built
+Status: built, steps U1 to U11 (see Status at the end). Hand tests H1 to H10 are built, not run
 Builds on: [part 4](2026-11-14-part4-applications.md) sections 3 to 6, [memory](2026-11-14-part6-memory.md)
 section 3, [startup](2026-11-15-part6-startup.md) sections 3, 5 and 6,
 [permanent delete](2026-11-15-permanent-delete.md) sections 5 and 9,
@@ -769,3 +769,37 @@ The lead settled the open points on 2026-11-15, each as recommended:
 6. Resetting one permission across many apps is not in this version.
 7. The root reset is built only if hand test H3 shows entries left behind.
 8. A layout version that was not tested shows "unknown", even when the columns match.
+
+## Status
+
+Written 2026-11-16.
+
+Built and committed: U1 to U11 of [the plan](../plans/2026-11-15-uninstall-and-permissions.md): the
+privacy databases and the other sources, the quit for an uninstall, stopping an app's jobs, the
+records, the reset, the plan and the executor, the engine and the protocol, the command line, the
+Permissions list and the Quit and Uninstall flow of the window, and the papers (README and the
+foundation's section 17). The pictures of U9 and U10 come from `make screens` (the tests in
+`UninstallScreenTests.swift`, named `u9-*` and `u10-*`).
+
+Not built: U12, the root reset. It is built only if H3 shows entries left behind. U13, the check on
+the reference Mac, is open.
+
+The hand tests of section 14 are all "built, not run". Each needs the owner, or Preen with Full Disk
+Access, and changes something on the reference Mac. `TESTAPP` stands for a small test app that
+asks for the permission named in the row; the owner names it when he runs the test.
+
+| # | Exact command or steps | Status |
+|---|---|---|
+| H1 | `preen permissions --json` through the engine of Preen.app with Full Disk Access, or the Permissions filter of the window | built, not run |
+| H2 | `preen permissions reset TESTAPP --apply` after the owner allowed Camera for TESTAPP | built, not run |
+| H3 | `preen permissions reset TESTAPP --apply` after the owner allowed Screen Recording for TESTAPP, run as the person | built, not run |
+| H4 | Move TESTAPP to the Trash by hand, then `tccutil reset Camera TESTAPP-BUNDLE-ID` | built, not run |
+| H5 | `preen clean applications --app TESTAPP --apply --quit`, with TESTAPP holding an unsaved document | built, not run |
+| H6 | `preen clean applications --app TESTAPP --apply --quit`, with TESTAPP ignoring the quit request; type the Force Quit answer | built, not run |
+| H7 | `preen clean applications --app TESTAPP --apply --quit`, with TESTAPP having put a `KeepAlive` agent in `~/Library/LaunchAgents` | built, not run |
+| H8 | Press each "Open in System Settings" button of section 9.3 in the window | built, not run |
+| H9 | `preen clean applications --app MENUBARAPP --apply --quit`, with MENUBARAPP a small menu bar app the owner names | built, not run |
+| H10 | From a shell inside the terminal app: `preen clean applications --app TERMINALAPP --quit` (dry run, no `--apply`) | built, not run |
+
+Every command above is a dry run or a read, except H2 to H7, H9 and the `tccutil` line of H4. Those
+change the Mac and need the owner's yes. A command with `--apply` is run by the owner only.
