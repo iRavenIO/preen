@@ -1,0 +1,32 @@
+#!/bin/sh
+# Runs before Preen is copied into place.
+# It asks a running Preen to quit. It never kills anything and never fails the install.
+set -u
+
+# Find who is logged in at the console. Without a real user there is nothing to quit.
+user=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null || true)
+case "$user" in
+	""|root|loginwindow) exit 0 ;;
+esac
+uid=$(/usr/bin/id -u "$user" 2>/dev/null || true)
+[ -n "$uid" ] || exit 0
+
+# Is Preen running in that user's session? If not, we are done.
+running() {
+	/bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/osascript \
+		-e 'application id "dev.koushamad.preen" is running' 2>/dev/null | /usr/bin/grep -q true
+}
+running || exit 0
+
+# Ask Preen to quit, as that user. This is the same as choosing Quit in its menu.
+/bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/osascript \
+	-e 'quit app id "dev.koushamad.preen"' >/dev/null 2>&1 || true
+
+# Wait up to 10 seconds for it to go. If it stays, carry on anyway.
+i=0
+while [ "$i" -lt 10 ]; do
+	running || break
+	/bin/sleep 1
+	i=$((i + 1))
+done
+exit 0

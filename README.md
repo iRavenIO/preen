@@ -13,16 +13,28 @@ and sends what you select.
 
 ## Install
 
-1. Download `Preen-<version>.dmg` from the releases page and open it.
-2. Drag Preen to Applications, then open it from there.
-3. Give Preen Full Disk Access (see "Full Disk Access" below). Without it, some folders show as
+There are two ways. Use either one.
+
+**The installer package (easiest).** Download `Preen-<version>.pkg` from the releases page and
+double-click it. It puts Preen in Applications and opens it. Preen then shows a setup screen that
+walks you through Full Disk Access and the optional administrator helper. macOS lets only you switch
+those two on, so the installer cannot do it.
+
+**The disk image.** Download `Preen-<version>.dmg`, open it and drag Preen to Applications. Open it
+from there. Then do the setup by hand:
+
+1. Give Preen Full Disk Access (see "Full Disk Access" below). Without it, some folders show as
    `no-access`.
-4. Optional: install the administrator helper for system caches, logs and crash reports. Open
+2. Optional: install the administrator helper for system caches, logs and crash reports. Open
    Settings, press Install Helper, then switch Preen on in System Settings, Login Items. macOS asks
    for an administrator password. Preen never sees it. See "The administrator helper".
 
-Each release comes with a `.sha256` file. Compare it with `shasum -a 256 Preen-<version>.dmg`.
+Each release comes with a `.sha256` file. Compare it with `shasum -a 256 <file>`.
 The helper only works when Preen runs from the Applications folder.
+
+### Remove Preen
+
+Open Settings and press Remove Helper. Quit Preen, then move it from Applications to the Trash.
 
 ## Build from source
 
