@@ -23,7 +23,7 @@ const mod = "gitlab.com/koushamad/preen/core/"
 // the person's program passes the Finder recycle bridge and the quit call in.
 var rootPackages = []string{
 	"catalogue", "scanner", "plan", "executor", "records", "paths", "fsx",
-	"apps", "startup", "launchd", "memory", "procs", "root", "engine", "pkgdir", "helper",
+	"apps", "startup", "launchd", "memory", "procs", "root", "engine", "pkgdir", "helper", "codesig",
 }
 
 // forbiddenFlags are frameworks that a root program must not link. They are
