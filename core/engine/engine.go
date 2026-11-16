@@ -16,6 +16,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
@@ -166,14 +167,37 @@ type Engine struct {
 	perms        executor.PermControl
 	decisionWait time.Duration
 	pend         pendingSet
+	// policyErr is set when the process I/O policies could not be set at start.
+	policyErr error
 	// planRead holds what the plan being made read once for all its apps. It is
 	// used under planMu only.
 	planRead planRead
 }
 
 // New loads the built-in catalogue and the records, and wires the real
-// dependencies. A catalogue that fails its checks is an error.
-func New(o Options) (*Engine, error) { return build(o, seams{}) }
+// dependencies. A catalogue that fails its checks is an error. It also sets the
+// process I/O policies that keep a scan from downloading cloud-only files or
+// changing access times (once per process, see fsx.ApplyProcessPolicies). A
+// policy that cannot be set does not stop the engine: every other module runs,
+// and PolicyError reports the failure.
+func New(o Options) (*Engine, error) { return newWith(o, seams{}) }
+
+func newWith(o Options, s seams) (*Engine, error) {
+	perr := fsx.ApplyProcessPolicies()
+	e, err := build(o, s)
+	if err != nil {
+		return nil, err
+	}
+	e.policyErr = perr
+	return e, nil
+}
+
+// PolicyError is the error of setting the process I/O policies when the engine
+// started, or nil. The Files module reads file contents and walks cloud
+// folders, so its scan and the folder-sizes walk must refuse to start with a
+// clear note when this is set (the refusal is step 4's job in the scanner).
+// Other modules do not depend on the policies.
+func (e *Engine) PolicyError() error { return e.policyErr }
 
 // realOwners takes one snapshot of the user's processes and answers owner
 // questions from it.

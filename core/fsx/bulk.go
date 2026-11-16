@@ -16,6 +16,16 @@ const (
 	reqFile = unix.ATTR_FILE_LINKCOUNT | unix.ATTR_FILE_ALLOCSIZE | unix.ATTR_FILE_DATALENGTH
 )
 
+// spec says which attributes a call asks for and so which ones a record
+// holds. The base spec is what Measure and List have always asked for. The
+// detail spec adds the optional ones of detail.go.
+type spec struct {
+	common, file, fork uint32
+	extended           bool // FSOPT_ATTR_CMN_EXTENDED: fork holds the extended common attributes
+}
+
+var baseSpec = spec{common: reqCommon, file: reqFile}
+
 // Object types (vtype) in the object type attribute.
 const (
 	vREG = 1
@@ -25,16 +35,24 @@ const (
 
 // bulkCall reads the next batch of entries of the folder open as fd into
 // buf. It returns the number of records, and 0 at the end.
-func bulkCall(fd int, buf []byte) (int, error) {
+func bulkCall(fd int, buf []byte) (int, error) { return bulkCallSpec(fd, buf, baseSpec) }
+
+// bulkCallSpec is bulkCall with the attributes of sp.
+func bulkCallSpec(fd int, buf []byte, sp spec) (int, error) {
 	al := unix.Attrlist{
 		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
-		Commonattr:  reqCommon,
-		Fileattr:    reqFile,
+		Commonattr:  sp.common,
+		Fileattr:    sp.file,
+		Forkattr:    sp.fork,
+	}
+	opts := uintptr(unix.FSOPT_RETURN_REALDEV)
+	if sp.extended {
+		opts |= unix.FSOPT_ATTR_CMN_EXTENDED
 	}
 	for {
 		n, _, e := unix.Syscall6(unix.SYS_GETATTRLISTBULK, uintptr(fd),
 			uintptr(unsafe.Pointer(&al)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),
-			uintptr(unix.FSOPT_RETURN_REALDEV), 0)
+			opts, 0)
 		if e == unix.EINTR {
 			continue
 		}
@@ -49,6 +67,7 @@ func bulkCall(fd int, buf []byte) (int, error) {
 type rec struct {
 	info
 	errno uint32 // set when the system could not read the entry's attributes
+	extra        // the optional attributes of detail.go, when asked for
 }
 
 // reader reads little-endian values from a record with bounds checks.
@@ -88,7 +107,13 @@ func (r *reader) u64() uint64 {
 // when returned, then the file attributes: link count, allocated size, data
 // length. The name bytes sit at an offset from the name reference. ok is
 // false when the record cannot be trusted.
-func parseRecord(b []byte) (r rec, length int, ok bool) {
+func parseRecord(b []byte) (r rec, length int, ok bool) { return parseRecordSpec(b, baseSpec) }
+
+// parseRecordSpec is parseRecord for a call made with the attributes of sp.
+// The attributes follow in the order of their bits within each set, except
+// that the error word comes first. The extended common attributes follow the
+// file attributes.
+func parseRecordSpec(b []byte, sp spec) (r rec, length int, ok bool) {
 	rd := reader{b: b}
 	length = int(rd.u32())
 	if rd.bad || length < 4+20 || length > len(b) {
@@ -96,12 +121,12 @@ func parseRecord(b []byte) (r rec, length int, ok bool) {
 	}
 	rd = reader{b: b[:length], off: 4}
 	common, _, _, file := rd.u32(), rd.u32(), rd.u32(), rd.u32()
-	_ = rd.u32() // fork attributes
+	fork := rd.u32()
 	if rd.bad {
 		return rec{}, length, false
 	}
 	// An attribute we did not ask for would shift every offset after it.
-	if common&^uint32(reqCommon) != 0 || file&^uint32(reqFile) != 0 {
+	if common&^sp.common != 0 || file&^sp.file != 0 || fork&^sp.fork != 0 {
 		return rec{}, length, false
 	}
 	if common&unix.ATTR_CMN_ERROR != 0 {
@@ -147,9 +172,17 @@ func parseRecord(b []byte) (r rec, length int, ok bool) {
 		r.mtime = time.Unix(sec, nsec)
 		haveTime = true
 	}
+	if common&unix.ATTR_CMN_FLAGS != 0 {
+		r.flags = rd.u32()
+		r.haveFlags = true
+	}
 	if common&unix.ATTR_CMN_FILEID != 0 {
 		r.ino = rd.u64()
 		haveIno = true
+	}
+	if common&unix.ATTR_CMN_ADDEDTIME != 0 {
+		sec, nsec := int64(rd.u64()), int64(rd.u64())
+		r.added = time.Unix(sec, nsec)
 	}
 	var haveLinks, haveAlloc, haveLen bool
 	if file&unix.ATTR_FILE_LINKCOUNT != 0 {
@@ -163,6 +196,18 @@ func parseRecord(b []byte) (r rec, length int, ok bool) {
 	if file&unix.ATTR_FILE_DATALENGTH != 0 {
 		r.size = int64(rd.u64())
 		haveLen = true
+	}
+	if fork&attrCmnextPrivateSize != 0 {
+		r.private = int64(rd.u64())
+		r.havePrivate = true
+	}
+	if fork&attrCmnextCloneID != 0 {
+		r.cloneID = rd.u64()
+		r.haveClone = true
+	}
+	if fork&attrCmnextExtFlags != 0 {
+		r.extFlags = rd.u64()
+		r.haveExt = true
 	}
 	if rd.bad {
 		return rec{}, length, false
