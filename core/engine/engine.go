@@ -83,6 +83,11 @@ type Options struct {
 	// RecordsDir holds the ignore lists and the operations log. The default
 	// is ~/Library/Application Support/preen.
 	RecordsDir string
+	// Recycler moves an app bundle that the person cannot move alone to the
+	// Trash through the system (the Finder's way). The person's program passes
+	// it in, so that the engine itself links no AppKit. Nil means none: a bundle
+	// that needs it fails, as it does when the system cannot be asked.
+	Recycler trash.Recycler
 }
 
 // seams are the parts a test replaces. Zero values mean the real ones.
@@ -192,6 +197,9 @@ func realFree() (int64, error) {
 }
 
 func build(o Options, s seams) (*Engine, error) {
+	if s.recycler == nil {
+		s.recycler = o.Recycler
+	}
 	hookSeams(&s)
 	cat, err := catalogue.Default()
 	if err != nil {
@@ -215,9 +223,6 @@ func build(o Options, s seams) (*Engine, error) {
 	scanOwners := s.scanOwners
 	if e.trash == nil {
 		e.trash = trash.Default()
-	}
-	if e.recycler == nil {
-		e.recycler = trash.DefaultRecycler()
 	}
 	if e.now == nil {
 		e.now = time.Now

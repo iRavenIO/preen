@@ -3,9 +3,7 @@
 package memory
 
 /*
-#cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework CoreFoundation -framework AppKit
-#include <AppKit/AppKit.h>
+#cgo LDFLAGS: -framework CoreFoundation
 #include <errno.h>
 #include <libproc.h>
 #include <mach/mach.h>
@@ -136,19 +134,6 @@ static int preen_bundle_id(const char *path, char *buf, int size) {
 	return ok;
 }
 
-// preen_app_kind asks the system about the running application with pid:
-// 1 for a regular app, 0 for an accessory or background one, -1 when the
-// system does not know the process as an application.
-static int preen_app_kind(int pid) {
-	@autoreleasepool {
-		NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
-		if (a == nil) {
-			return -1;
-		}
-		return a.activationPolicy == NSApplicationActivationPolicyRegular ? 1 : 0;
-	}
-}
-
 // preen_ppid stores the parent pid of pid, read with sysctl, which gives it
 // for the process of any user. It returns 0 on success, else errno.
 static int preen_ppid(int pid, int *ppid) {
@@ -167,46 +152,6 @@ static int preen_ppid(int pid, int *ppid) {
 	return 0;
 }
 
-// preen_ask_quit asks the running application with pid to quit, the way the
-// Dock's Quit does, or with force the way Force Quit does. Right before the
-// request it checks that the application the system names is the process
-// that was checked: the same pid, the same bundle and executable paths, and,
-// when the system gives a launch date, a launch date within two seconds of
-// the kernel start time (sec, usec). It returns 1 when the system took the
-// request, 0 when it did not (which includes there being no such
-// application), and 2 when the application is not the one described. This is
-// the only place in Preen that ends another program, and it uses nothing but
-// this request of AppKit.
-static int preen_ask_quit(int pid, int force, const char *bundle, const char *exe, int64_t sec, int64_t usec) {
-	@autoreleasepool {
-		NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
-		if (a == nil || a.terminated) {
-			return 0;
-		}
-		if (a.processIdentifier != (pid_t)pid) {
-			return 2;
-		}
-		NSURL *bu = a.bundleURL;
-		NSURL *eu = a.executableURL;
-		if (bu == nil || eu == nil || bu.path == nil || eu.path == nil) {
-			return 2;
-		}
-		if (strcmp([bu.path fileSystemRepresentation], bundle) != 0 ||
-		    strcmp([eu.path fileSystemRepresentation], exe) != 0) {
-			return 2;
-		}
-		NSDate *launched = a.launchDate;
-		if (launched != nil) {
-			double want = (double)sec + (double)usec / 1e6;
-			double got = [launched timeIntervalSince1970];
-			if (got - want > 2.0 || want - got > 2.0) {
-				return 2;
-			}
-		}
-		BOOL ok = force ? [a forceTerminate] : [a terminate];
-		return ok ? 1 : 0;
-	}
-}
 */
 import "C"
 
@@ -330,19 +275,6 @@ func bundleID(path string) string {
 	return C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
 }
 
-// appKind asks the system whether pid is a regular app (one with a place in
-// the Dock). known is false when the system does not know the process as an
-// application.
-func appKind(pid int) (regular, known bool) {
-	switch C.preen_app_kind(C.int(pid)) {
-	case 1:
-		return true, true
-	case 0:
-		return false, true
-	}
-	return false, false
-}
-
 // parentOf gives the parent pid of any process, whoever owns it.
 func parentOf(pid int) (int, error) {
 	var pp C.int
@@ -418,32 +350,4 @@ func inspectPID(pid int) (p Process, ok bool, err error) {
 		UID:   uint32(uid),
 		Exe:   filepath.Clean(string(buf[:l])),
 	}, true, nil
-}
-
-// requestQuit asks the app of the main process t.PID to quit, or with force
-// to be force quit. sent is false when the system took no request, for
-// example because it knows no application with that pid. When the system's
-// application is not the one described by t the request is not made and the
-// error is ErrNotSame.
-func requestQuit(t QuitTarget, force bool) (sent bool, err error) {
-	if t.PID <= 1 {
-		return false, fmt.Errorf("memory: refusing to ask process %d", t.PID)
-	}
-	f := 0
-	if force {
-		f = 1
-	}
-	bp := C.CString(t.BundlePath)
-	defer C.free(unsafe.Pointer(bp))
-	ep := C.CString(t.Exe)
-	defer C.free(unsafe.Pointer(ep))
-	sec := t.Start.Unix()
-	usec := int64(t.Start.Nanosecond() / 1000)
-	switch C.preen_ask_quit(C.int(t.PID), C.int(f), bp, ep, C.int64_t(sec), C.int64_t(usec)) {
-	case 1:
-		return true, nil
-	case 2:
-		return false, ErrNotSame
-	}
-	return false, nil
 }

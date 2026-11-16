@@ -14,6 +14,7 @@ import (
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/trash"
 )
 
 var (
@@ -301,6 +302,11 @@ func hookCheck() scanner.OwnerCheck {
 // hookSeams fills the process seams that a test left empty. Free space is
 // not measured by default in a test build, so no test reads the real disk.
 func hookSeams(s *seams) {
+	// A test build has no system recycler to pass in: the stand-in of package
+	// trash, which cannot reach anything outside the fake home.
+	if s.recycler == nil {
+		s.recycler = trash.DefaultRecycler()
+	}
 	hookMu.Lock()
 	if s.apps == nil {
 		s.apps = hookApps

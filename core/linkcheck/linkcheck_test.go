@@ -1,0 +1,198 @@
+// Package linkcheck holds one test: the packages a root engine will use link
+// no AppKit. It has no other code.
+package linkcheck
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const mod = "gitlab.com/koushamad/preen/core/"
+
+// rootPackages are the packages of design 4 that the root engine links: the
+// catalogue, scanner, plan, executor core, records, paths, fsx, apps, startup,
+// launchd, memory (figures and purge), procs, root and the engine (which the
+// root engine mode will live in). core/serve and core/cmd are not in the list:
+// the person's program passes the Finder recycle bridge and the quit call in.
+var rootPackages = []string{
+	"catalogue", "scanner", "plan", "executor", "records", "paths", "fsx",
+	"apps", "startup", "launchd", "memory", "procs", "root", "engine",
+}
+
+// forbiddenFlags are frameworks that a root program must not link. They are
+// looked for in the linker flags, and (with "-fmodules") in the cgo compiler
+// flags and the preambles' headers.
+var forbiddenFlags = []string{"AppKit", "SwiftUI", "Cocoa", "Carbon", "UIKit"}
+
+// forbidden are the packages that link AppKit.
+var forbidden = []string{"trash/recycle", "memory/appkit"}
+
+func goList(t *testing.T, goBin, tags string, format string, pkgs []string) string {
+	t.Helper()
+	args := []string{"list", "-deps", "-f", format}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	for _, p := range pkgs {
+		args = append(args, "../"+p)
+	}
+	out, err := exec.Command(goBin, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
+}
+
+func TestRootPackagesLinkNoAppKit(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal("go is not on the PATH: the check cannot run, and a check that cannot run is a failure")
+	}
+	for _, tags := range []string{"", "preentest"} {
+		out := goList(t, goBin, tags, "{{.ImportPath}}", rootPackages)
+		deps := map[string]bool{}
+		for _, l := range strings.Fields(out) {
+			deps[l] = true
+		}
+		for _, p := range rootPackages {
+			if !deps[mod+p] {
+				t.Errorf("tags %q: %s is not in its own dependency list", tags, p)
+			}
+		}
+		for _, f := range forbidden {
+			if deps[mod+f] {
+				t.Errorf("tags %q: the root packages depend on %s", tags, f)
+			}
+		}
+		// The linker flags of every cgo package in the list: none names AppKit.
+		flags := goList(t, goBin, tags, "{{.ImportPath}} {{.CgoLDFLAGS}}", rootPackages)
+		for _, l := range strings.Split(flags, "\n") {
+			for _, f := range forbiddenFlags {
+				if strings.Contains(l, f) {
+					t.Errorf("tags %q: links %s: %s", tags, f, l)
+				}
+			}
+		}
+		// The compiler flags and the headers a cgo preamble includes: an
+		// include of AppKit or Cocoa links nothing by itself, but a module
+		// import (-fmodules) pulls frameworks in without a linker flag.
+		cflags := goList(t, goBin, tags, "{{.ImportPath}} {{.CgoCFLAGS}} {{.CgoFiles}}", rootPackages)
+		if strings.Contains(cflags, "-fmodules") {
+			t.Errorf("tags %q: a root package compiles with -fmodules:\n%s", tags, cflags)
+		}
+		for _, pkg := range depsWithCgo(t, goBin, tags) {
+			for _, f := range cgoSources(t, pkg) {
+				src, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, h := range []string{"AppKit/", "Cocoa/", "Carbon/", "UIKit/", "SwiftUI/", "@import AppKit", "@import Cocoa"} {
+					if strings.Contains(string(src), h) {
+						t.Errorf("tags %q: %s includes %s", tags, f, h)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The check must be able to see a bad dependency: the person's engine does
+// depend on the recycle bridge and on the quit call's package.
+func TestTheCheckSeesTheBridges(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal("go is not on the PATH")
+	}
+	out := goList(t, goBin, "", "{{.ImportPath}}", []string{"cmd/preen"})
+	for _, f := range forbidden {
+		if !strings.Contains(out, mod+f+"\n") {
+			t.Errorf("the person's program does not list %s: the check would see nothing", f)
+		}
+	}
+	flags := goList(t, goBin, "", "{{.ImportPath}} {{.CgoLDFLAGS}}", []string{"cmd/preen"})
+	if !strings.Contains(flags, "AppKit") {
+		t.Error("the person's program shows no AppKit flag: the flag check would see nothing")
+	}
+}
+
+// depsWithCgo lists the directories of the packages the root packages depend
+// on that have cgo files.
+func depsWithCgo(t *testing.T, goBin, tags string) []string {
+	t.Helper()
+	out := goList(t, goBin, tags, "{{if .CgoFiles}}{{.Dir}}{{end}}", rootPackages)
+	var dirs []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !seen[l] {
+			seen[l] = true
+			dirs = append(dirs, l)
+		}
+	}
+	return dirs
+}
+
+// cgoSources returns the Go files of the directory that import "C" (those whose
+// preambles include headers), built or not under the tags.
+func cgoSources(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "import \"C\"") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Only package memory/appkit calls SetAppKit, and only cmd/preen/main.go calls
+// Install: the person's program passes the application layer in, once.
+func TestAppKitIsSetOnlyWhereItIsAllowed(t *testing.T) {
+	type rule struct{ call, allowed string }
+	for _, r := range []rule{
+		{"memory.SetAppKit(", "memory/appkit/appkit_release.go"},
+		{"appkit.Install", ""},
+		{"installAppKit(", "cmd/preen/main.go"},
+	} {
+		err := filepath.Walk("..", func(p string, fi os.FileInfo, err error) error {
+			if err != nil || fi.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return err
+			}
+			rel := strings.TrimPrefix(filepath.ToSlash(p), "../")
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(b), r.call) && rel != r.allowed && rel != "cmd/preen/main.go" {
+				t.Errorf("%s calls %s", rel, r.call)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ... and the allowed places do call them, so the scan sees something.
+	for file, call := range map[string]string{
+		"../memory/appkit/appkit_release.go": "memory.SetAppKit(",
+		"../cmd/preen/main.go":               "appkit.Install",
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil || !strings.Contains(string(b), call) {
+			t.Errorf("%s does not hold %s: %v", file, call, err)
+		}
+	}
+}

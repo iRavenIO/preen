@@ -132,7 +132,9 @@ type fakeRecycler struct {
 var recycler = &fakeRecycler{}
 
 // DefaultRecycler returns the stand-in recycler. It is one value for the whole
-// test binary, so that a test can set it and read what it was asked.
+// test binary, so that a test can set it and read what it was asked. Package
+// recycle returns it as its Default in a test build; a release build has no
+// DefaultRecycler here, because the system recycler lives in package recycle.
 func DefaultRecycler() Recycler { return recycler }
 
 // SetRecycleForTest sets what the stand-in recycler does, clears the record of
