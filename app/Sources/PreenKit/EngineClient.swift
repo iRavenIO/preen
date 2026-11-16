@@ -46,6 +46,9 @@ public actor EngineClient {
     /// Reported once for each process, when it ends for any reason. A restart
     /// gives a new stream; read it again after `restart()`.
     public nonisolated var exits: AsyncStream<EngineExit> { exitBox.stream }
+    /// The calls the engine asks the app to carry to the root helper. A restart gives
+    /// a new stream; read it again after `restart()`.
+    public nonisolated var rootCalls: AsyncStream<RootCall> { rootCallBox.stream }
     /// Every stderr line of the engine as it arrives.
     public nonisolated var logLines: AsyncStream<String> { logBox.stream }
 
@@ -54,6 +57,7 @@ public actor EngineClient {
     private let lineLimit: Int
     private nonisolated let exitBox = StreamBox<EngineExit>(policy: .bufferingNewest(1))
     private nonisolated let logBox = StreamBox<String>(policy: .bufferingNewest(200))
+    private nonisolated let rootCallBox = StreamBox<RootCall>(policy: .unbounded)
     private var exitContinuation: AsyncStream<EngineExit>.Continuation { exitBox.continuation }
     private var logContinuation: AsyncStream<String>.Continuation { logBox.continuation }
 
@@ -289,6 +293,26 @@ public actor EngineClient {
         return try open(.planFiles(session: session, items: items, confirmed: confirmed, confirmedCount: confirmedCount))
     }
 
+    // MARK: The root helper
+
+    /// Tells the engine whether the helper is ready. The engine answers with the same state.
+    public func helperState(ready: Bool, build: String) throws -> EngineCall {
+        try requireHello()
+        return try open(.helperState(ready: ready, build: build))
+    }
+
+    /// Writes one request that has no answer of its own: an event or a reply for a call
+    /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
+    public func sendRoot(_ request: EngineRequest) throws {
+        try requireHello()
+        switch request {
+        case .rootEvent, .rootReply: break
+        default: throw EngineError.engine(code: "unsupported", message: "Only a helper event or reply is sent this way.")
+        }
+        counter += 1
+        try write(try request.encoded(id: "r\(counter)"))
+    }
+
     /// Closes stdin so the engine finishes its work and exits, and waits for
     /// it. After the grace period the engine is terminated.
     public func stop() async {
@@ -322,7 +346,7 @@ public actor EngineClient {
         exitWaiters = []
         // The counter is not reset: a late forget(id) or cancel(oldRunID) of the old
         // process must never reach a new request that has the same id.
-        exitBox.renew(); logBox.renew()
+        exitBox.renew(); logBox.renew(); rootCallBox.renew()
     }
 
     // MARK: Start and exit
@@ -462,6 +486,10 @@ public actor EngineClient {
 
     private func receive(_ line: String) {
         guard let data = line.data(using: .utf8), !data.isEmpty else { return }
+        if let call = RootCall(line: data) {
+            rootCallBox.continuation.yield(call)
+            return
+        }
         let event: EngineEvent
         do { event = try EngineEvent.decode(line: data) } catch {
             struct Env: Decodable { var request_id: String? }
@@ -640,5 +668,31 @@ final class StreamBox<Element: Sendable>: @unchecked Sendable {
 
     func renew() {
         lock.withLock { (_stream, _continuation) = AsyncStream.makeStream(of: Element.self, bufferingPolicy: policy) }
+    }
+}
+
+
+/// One call the engine asks the app to carry to the helper: a line of type `root_call`.
+public struct RootCall: Sendable, Equatable {
+    /// The window's request that caused the call.
+    public let requestID: String
+    /// The call's id, which the helper's `id` will be.
+    public let call: String
+    public let op: String
+    /// The line as the engine sent it.
+    public let line: Data
+
+    /// Reads a line. Nil when it is not a `root_call` with a call id and an op.
+    init?(line: Data) {
+        // The cheap test first: most lines are not calls.
+        guard line.range(of: Data(#""type":"root_call""#.utf8)) != nil,
+              let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any], o["type"] as? String == "root_call",
+              let call = o["call"] as? String, !call.isEmpty, let op = o["op"] as? String, !op.isEmpty else { return nil }
+        self.requestID = o["request_id"] as? String ?? ""
+        self.call = call; self.op = op; self.line = line
+    }
+
+    public init(requestID: String, call: String, op: String, line: Data) {
+        self.requestID = requestID; self.call = call; self.op = op; self.line = line
     }
 }

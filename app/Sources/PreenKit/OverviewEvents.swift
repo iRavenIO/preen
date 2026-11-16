@@ -717,19 +717,36 @@ public struct OverviewStartupList: Codable, Sendable, Equatable {
 }
 
 /// The Overview part of `scan_done`.
+/// What the helper found as system items in the Overview's scan. Worth a look, never ready to clean.
+public struct OverviewSystem: Codable, Sendable, Equatable {
+    public var items: Int
+    public var size: Int64
+    enum CodingKeys: String, CodingKey { case items, size }
+    public init(items: Int = 0, size: Int64 = 0) { self.items = items; self.size = size }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.value(.items, 0)
+        size = try c.value(.size, 0)
+    }
+}
+
 public struct OverviewDoneBody: Codable, Sendable, Equatable {
     public var steps: [StepBody]
     public var summary: OverviewSummary
     public var startup: OverviewStartupList?
-    public init(steps: [StepBody] = [], summary: OverviewSummary = .init(), startup: OverviewStartupList? = nil) {
-        self.steps = steps; self.summary = summary; self.startup = startup
+    /// Set when the helper took part and finished.
+    public var system: OverviewSystem?
+    public init(steps: [StepBody] = [], summary: OverviewSummary = .init(), startup: OverviewStartupList? = nil,
+                system: OverviewSystem? = nil) {
+        self.steps = steps; self.summary = summary; self.startup = startup; self.system = system
     }
-    enum CodingKeys: String, CodingKey { case steps, summary, startup }
+    enum CodingKeys: String, CodingKey { case steps, summary, startup, system }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         steps = try c.value(.steps, [])
         summary = try c.value(.summary, OverviewSummary())
         startup = try c.decodeIfPresent(OverviewStartupList.self, forKey: .startup)
+        system = try c.decodeIfPresent(OverviewSystem.self, forKey: .system)
     }
 }
 

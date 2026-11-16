@@ -1,0 +1,203 @@
+import Foundation
+import Observation
+
+/// The root helper as the app sees it: its state, and the three things a person can
+/// do about it (install, remove, and the update the app does by itself). It
+/// registers nothing at launch and nothing on its own except the update of design
+/// 7.3, which only runs when the person already approved the helper. Install and
+/// remove run only from a button.
+@MainActor
+@Observable
+public final class HelperModel {
+    public private(set) var state: HelperState
+    /// What macOS says about the registration.
+    public private(set) var serviceStatus: HelperServiceStatus
+    /// The last answer of `hello`, kept while the helper is `ready`.
+    public private(set) var hello: HelperHello?
+    /// A short sentence about the last failed action. Nil when there is none.
+    public private(set) var message: String?
+    /// True after an update, until the next refresh.
+    public private(set) var updatedNote = false
+    /// An action or a refresh is running.
+    public private(set) var busy = false
+
+    /// Called when the state or the build of a ready helper changes. The relay uses it to tell
+    /// the engine. It runs on the main actor, after the state is set.
+    @ObservationIgnored public var onChange: (@MainActor (_ ready: Bool, _ build: String) -> Void)?
+    @ObservationIgnored private var told: (Bool, String)?
+    /// Says whether the relay has a call open. The helper is not updated while it has: an update
+    /// unregisters the helper, which would end a scan or a run that is moving items.
+    @ObservationIgnored public var hasOpenCalls: (@MainActor () -> Bool)?
+    /// True once the state has been read once.
+    @ObservationIgnored public private(set) var checked = false
+
+    @ObservationIgnored private let service: HelperService
+    @ObservationIgnored private let client: HelperClient
+    @ObservationIgnored private let appBuild: String
+    @ObservationIgnored private let bundlePath: String
+    @ObservationIgnored private let helloTimeout: Duration
+    @ObservationIgnored private var updateTries = 0
+    @ObservationIgnored private var counter = 0
+
+    public init(service: HelperService, client: HelperClient, appBuild: String, bundlePath: String,
+                helloTimeout: Duration = .seconds(10)) {
+        self.service = service; self.client = client; self.appBuild = appBuild; self.bundlePath = bundlePath
+        self.helloTimeout = helloTimeout
+        let status = service.status
+        self.serviceStatus = status
+        self.state = HelperRules.state(HelperFacts(hasTeam: client.ownTeam() != nil, inPlace: HelperPlace.isApplications(bundlePath),
+                                                   status: status, appBuild: appBuild, appBundlePath: bundlePath))
+    }
+
+    /// The model of the real app: the real registration, the real connection, and the
+    /// build and place of the running bundle.
+    /// `client` is the one connection the window and the relay share.
+    public static func live(client: HelperClient = XPCHelperClient(), bundle: Bundle = .main) -> HelperModel {
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return HelperModel(service: SystemHelperService(), client: client, appBuild: build, bundlePath: bundle.bundlePath)
+    }
+
+    /// The row of text and buttons for the state now.
+    public var row: HelperText.Row {
+        HelperText.row(state, canRemove: serviceStatus == .enabled || serviceStatus == .requiresApproval)
+    }
+
+    /// The access lines, while the helper is ready.
+    public var accessLines: [String] {
+        guard state == .ready, let hello else { return [] }
+        return HelperText.accessLines(hello.access)
+    }
+
+    // MARK: Actions
+
+    /// Reads the status, and when the helper is enabled asks it `hello`. Runs when
+    /// Settings opens and when the app comes to the front. It registers nothing,
+    /// except that it updates an approved helper whose build differs (7.3).
+    public func refresh() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        updatedNote = false
+        await reload()
+        checked = true
+    }
+
+    /// Waits for the first read of the state, making it when none is going: the engine is told the real
+    /// state before the first scan can start. It waits at most `limit`.
+    public func ensureChecked(limit: Duration = .seconds(12)) async {
+        if checked { return }
+        if !busy { await refresh(); return }
+        let end = ContinuousClock.now + limit
+        while !checked, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// The Install Helper button (7.2): wrong place and unsigned first, then register.
+    public func installHelper() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        updatedNote = false
+        let before = facts(.notAsked)
+        guard before.hasTeam, before.inPlace else { apply(before); return }
+        updateTries = 0
+        var failure: String?
+        do { try service.register() } catch { failure = HelperText.installFailed(Self.reason(error)) }
+        await reload()
+        // "Needs approval" is not a failure: the steps for it are on the screen.
+        if let failure, state == .notInstalled { message = failure }
+    }
+
+    /// The Remove Helper button, after its confirmation (7.5).
+    public func removeHelper() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        updatedNote = false
+        updateTries = 0
+        var failure: String?
+        do { try await service.unregister() } catch { failure = HelperText.removeFailed(Self.reason(error)) }
+        await reload()
+        if let failure { message = failure }
+    }
+
+    // MARK: Steps
+
+    private func facts(_ hello: HelloProbe) -> HelperFacts {
+        HelperFacts(hasTeam: client.ownTeam() != nil, inPlace: HelperPlace.isApplications(bundlePath), status: service.status,
+                    hello: hello, appBuild: appBuild, appBundlePath: bundlePath, updateTries: updateTries)
+    }
+
+    private func apply(_ f: HelperFacts) {
+        serviceStatus = f.status
+        state = HelperRules.state(f)
+        if case .answered(let h) = f.hello, state == .ready { hello = h } else if state != .ready { hello = nil }
+        let now = (state == .ready, state == .ready ? (hello?.build ?? "") : "")
+        if told == nil || told! != now {
+            told = now
+            onChange?(now.0, now.1)
+        }
+    }
+
+    private func reload() async {
+        message = nil
+        var f = facts(.notAsked)
+        apply(f)
+        guard f.hasTeam, f.inPlace, f.status == .enabled else {
+            if f.status != .enabled { updateTries = 0 }
+            return
+        }
+        f.hello = await askHello()
+        f.updateTries = updateTries
+        apply(f)
+        if state == .updating {
+            // Not while the relay carries a call: the next read does it.
+            if hasOpenCalls?() == true { return }
+            await update(from: f)
+        }
+        if state == .ready { updateTries = 0 }
+    }
+
+    /// Design 7.3: unregister, wait for it, register, then `hello` again. Approval is
+    /// kept. A helper that is still different is `noAnswer`.
+    private func update(from before: HelperFacts) async {
+        updateTries += 1
+        do { try await service.unregister() } catch {
+            message = HelperText.removeFailed(Self.reason(error))
+            var f = facts(before.hello); f.updateTries = updateTries
+            apply(f)
+            return
+        }
+        do { try service.register() } catch { message = HelperText.installFailed(Self.reason(error)) }
+        var f = facts(.notAsked)
+        apply(f)
+        guard f.status == .enabled else { return }
+        f.hello = await askHello()
+        f.updateTries = updateTries
+        apply(f)
+        if state == .ready { updatedNote = true }
+    }
+
+    /// `hello`, tried until it answers or has been silent the allowed number of times.
+    private func askHello() async -> HelloProbe {
+        var silent = 0
+        while true {
+            counter += 1
+            let request = HelperWire.helloRequest(id: "app-\(counter)")
+            switch await client.send(request, timeout: helloTimeout) {
+            case .success(let reply):
+                switch HelperWire.decodeHelloReply(reply.reply) {
+                case .hello(let h)?: return .answered(h)
+                case .error(let e)?: return .refused(code: e.code)
+                case nil: silent += 1
+                }
+            case .failure:
+                silent += 1
+            }
+            if silent >= HelperRules.silentLimit { return .silent(times: silent) }
+            // The first silence leaves the state at `starting` while the second try runs.
+            apply(facts(.silent(times: silent)))
+        }
+    }
+
+    private static func reason(_ error: Error) -> String {
+        let text = (error as NSError).localizedDescription
+        return text.hasSuffix(".") ? text : text + "."
+    }
+}

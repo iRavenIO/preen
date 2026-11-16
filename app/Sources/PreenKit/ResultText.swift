@@ -31,6 +31,9 @@ public enum ResultText {
         "incomplete": "Part of it could not be read or removed, so some of it is still there.",
         "not-removable": "Preen cannot remove all of it (some of it is locked or belongs to someone else), so nothing of it was deleted.",
         "remove-failed": "It could not be removed, so it is still there.",
+        // System items
+        "scan-incomplete": "The system scan stopped before it ended, so this item was not cleaned. Scan again.",
+        "no-helper": "Preen's helper was not ready, so nothing was done for this item.",
         // Apps
         "app-installed": "An app with this ID is installed now, so this is not a leftover.",
         "app-unknown": "Preen could not ask macOS whether this app is installed, so the data was left alone. Try again.",

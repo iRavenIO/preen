@@ -169,8 +169,16 @@ public struct ItemBody: Codable, Sendable, Equatable {
     public var unused: Bool
     /// The fields of the Files module. Empty for every other module.
     public var files = FilesFields()
+    /// "administrator" for an item the root helper found; empty for the person's own.
+    public var by = ""
+    /// Set by the model, never by the engine: the item is of a system group whose scan stopped part way,
+    /// so a plan would refuse it. It cannot be ticked.
+    public var incomplete = false
+    /// True for a system item: found, and later moved, by the helper.
+    public var isSystem: Bool { by == administratorBy }
 
     enum CodingKeys: String, CodingKey {
+        case by
         case canDeletePermanently = "can_delete_permanently", unused
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
@@ -187,8 +195,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
                 appName: String = "", part: String = "", match: String = "", holds: String = "",
                 appDefault: Bool = false, viaFinder: Bool = false, note: String = "",
-                canDeletePermanently: Bool = false, unused: Bool = false, files: FilesFields = FilesFields()) {
-        self.unused = unused; self.files = files
+                canDeletePermanently: Bool = false, unused: Bool = false, files: FilesFields = FilesFields(), by: String = "") {
+        self.unused = unused; self.files = files; self.by = by
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
@@ -233,6 +241,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         canDeletePermanently = try c.value(.canDeletePermanently, false)
         unused = try c.value(.unused, false)
         files = try FilesFields(from: decoder)
+        by = try c.value(.by, "")
     }
 }
 
@@ -288,7 +297,7 @@ public struct GroupBody: Codable, Sendable, Equatable {
     public var size: Int64
     public var selected: Int
     public var selectedSize: Int64
-    /// "ok", "empty" or "no-access".
+    /// "ok", "empty", "no-access", "needs-helper" (the helper is not ready) or "incomplete" (a system scan failed part way).
     public var state: String
 
     enum CodingKeys: String, CodingKey {
@@ -346,15 +355,20 @@ public struct AcceptedBody: Codable, Sendable, Equatable {
     public var action: String
     /// The item belongs to an app that runs and will be asked to quit first.
     public var needsQuit: Bool
-    public init(item: String, action: String, needsQuit: Bool = false) {
-        self.item = item; self.action = action; self.needsQuit = needsQuit
+    /// "administrator" for an item the helper will move.
+    public var by: String
+    public var restore: RestoreFacts?
+    public init(item: String, action: String, needsQuit: Bool = false, by: String = "", restore: RestoreFacts? = nil) {
+        self.item = item; self.action = action; self.needsQuit = needsQuit; self.by = by; self.restore = restore
     }
-    enum CodingKeys: String, CodingKey { case item, action, needsQuit = "needs_quit" }
+    enum CodingKeys: String, CodingKey { case item, action, needsQuit = "needs_quit", by, restore }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         item = try c.value(.item, "")
         action = try c.value(.action, "")
         needsQuit = try c.value(.needsQuit, false)
+        by = try c.value(.by, "")
+        restore = try c.decodeIfPresent(RestoreFacts.self, forKey: .restore)
     }
 }
 
@@ -362,15 +376,17 @@ public struct RejectedBody: Codable, Sendable, Equatable {
     public var item: String
     public var reason: String
     public var detail: String
-    public init(item: String, reason: String, detail: String = "") {
-        self.item = item; self.reason = reason; self.detail = detail
+    public var by: String
+    public init(item: String, reason: String, detail: String = "", by: String = "") {
+        self.item = item; self.reason = reason; self.detail = detail; self.by = by
     }
-    enum CodingKeys: String, CodingKey { case item, reason, detail }
+    enum CodingKeys: String, CodingKey { case item, reason, detail, by }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         item = try c.value(.item, "")
         reason = try c.value(.reason, "")
         detail = try c.value(.detail, "")
+        by = try c.value(.by, "")
     }
 }
 
@@ -443,14 +459,20 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
     public var settings: [SettingsPlanBody]
     /// Set for a plan that holds items of the Files module.
     public var files: FilesPlanBody?
+    /// Set when the plan holds items the root helper will move: their totals and dry run.
+    public var administrator: RootPlanPart?
+    /// Set with `administrator`: the person's own totals.
+    public var person: PersonPlanPart?
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", plan, accepted, rejected, removal, totals, apps, startup
-        case expiresInSeconds = "expires_in_seconds", quits, settings, files
+        case expiresInSeconds = "expires_in_seconds", quits, settings, files, administrator, person
     }
     public init(requestID: String, plan: String, accepted: [AcceptedBody] = [], rejected: [RejectedBody] = [],
                 removal: String = "", totals: [PlanTotal] = [], apps: [PlanAppTotal] = [],
                 startup: PlanStartupBody? = nil, expiresInSeconds: Int? = nil,
-                quits: [QuitPlanBody] = [], settings: [SettingsPlanBody] = [], files: FilesPlanBody? = nil) {
+                quits: [QuitPlanBody] = [], settings: [SettingsPlanBody] = [], files: FilesPlanBody? = nil,
+                administrator: RootPlanPart? = nil, person: PersonPlanPart? = nil) {
+        self.administrator = administrator; self.person = person
         self.quits = quits; self.settings = settings; self.files = files
         self.requestID = requestID; self.plan = plan; self.accepted = accepted; self.rejected = rejected
         self.removal = removal; self.totals = totals; self.apps = apps
@@ -470,7 +492,12 @@ public struct PlanReadyEvent: Codable, Sendable, Equatable {
         quits = try c.value(.quits, [])
         settings = try c.value(.settings, [])
         files = try c.decodeIfPresent(FilesPlanBody.self, forKey: .files)
+        administrator = try c.decodeIfPresent(RootPlanPart.self, forKey: .administrator)
+        person = try c.decodeIfPresent(PersonPlanPart.self, forKey: .person)
     }
+
+    /// True when the plan holds items the helper will move.
+    public var hasSystemItems: Bool { (administrator?.items ?? 0) > 0 || accepted.contains { $0.by == administratorBy } }
 
     /// The action name of an item the plan deletes for good.
     public static let permanentAction = "delete-permanently"
@@ -502,14 +529,20 @@ public struct ResultEvent: Codable, Sendable, Equatable {
     public var detail: String
     /// "delete-permanently" for an item the plan deleted for good; empty otherwise.
     public var action: String
+    /// "administrator" for an item the helper moved.
+    public var by: String
+    public var restore: RestoreFacts?
+    /// The id of the helper's log line, when the helper gave one: what a restore names.
+    public var record: String
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", item, path, state, reason, bytes
-        case dryRun = "dry_run", trashedTo = "trashed_to", detail, action
+        case dryRun = "dry_run", trashedTo = "trashed_to", detail, action, by, restore, record
     }
     public init(requestID: String, item: String, path: String = "", state: String = "", reason: String = "",
                 bytes: Int64 = 0, dryRun: Bool = false, trashedTo: String = "", detail: String = "",
-                action: String = "") {
+                action: String = "", by: String = "", restore: RestoreFacts? = nil, record: String = "") {
+        self.by = by; self.restore = restore; self.record = record
         self.requestID = requestID; self.item = item; self.path = path; self.state = state
         self.reason = reason; self.bytes = bytes; self.dryRun = dryRun; self.trashedTo = trashedTo
         self.detail = detail; self.action = action
@@ -526,6 +559,9 @@ public struct ResultEvent: Codable, Sendable, Equatable {
         trashedTo = try c.value(.trashedTo, "")
         detail = try c.value(.detail, "")
         action = try c.value(.action, "")
+        by = try c.value(.by, "")
+        restore = try c.decodeIfPresent(RestoreFacts.self, forKey: .restore)
+        record = try c.value(.record, "")
     }
 }
 
@@ -599,11 +635,15 @@ public struct RunDoneEvent: Codable, Sendable, Equatable {
     public var freeAfter: FreeBody?
     /// Set for an Overview plan: how its startup rows ended.
     public var startup: StartupTotals?
+    /// The root part of the run on its own, when the plan held system items.
+    public var administrator: RootRunPart?
     enum CodingKeys: String, CodingKey {
-        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after", startup
+        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after", startup, administrator
     }
     public init(requestID: String, summary: SummaryBody, error: ErrorBody? = nil,
-                freeBefore: FreeBody? = nil, freeAfter: FreeBody? = nil, startup: StartupTotals? = nil) {
+                freeBefore: FreeBody? = nil, freeAfter: FreeBody? = nil, startup: StartupTotals? = nil,
+                administrator: RootRunPart? = nil) {
+        self.administrator = administrator
         self.requestID = requestID; self.summary = summary; self.error = error
         self.freeBefore = freeBefore; self.freeAfter = freeAfter; self.startup = startup
     }
@@ -615,6 +655,7 @@ public struct RunDoneEvent: Codable, Sendable, Equatable {
         freeBefore = try c.decodeIfPresent(FreeBody.self, forKey: .freeBefore)
         freeAfter = try c.decodeIfPresent(FreeBody.self, forKey: .freeAfter)
         startup = try c.decodeIfPresent(StartupTotals.self, forKey: .startup)
+        administrator = try c.decodeIfPresent(RootRunPart.self, forKey: .administrator)
     }
 }
 
@@ -1141,6 +1182,7 @@ public enum EngineEvent: Sendable, Equatable {
     case permissions(PermissionsEvent)
     case permissionsResetDone(PermissionsResetDoneEvent)
     case error(ErrorEvent)
+    case helperState(HelperStateEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1170,6 +1212,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .permissions(let e): e.requestID
         case .permissionsResetDone(let e): e.requestID
         case .error(let e): e.requestID
+        case .helperState(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1177,7 +1220,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// True for the event that ends a request's stream.
     public var isTerminal: Bool {
         switch self {
-        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error: true
+        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState: true
         case .quitDecided, .permissions, .permissionsResetDone: true
         case .progress, .item, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone: false
         }
@@ -1212,6 +1255,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "step": return .step(try decoder.decode(StepEvent.self, from: line))
         case "startup_result": return .startupResult(try decoder.decode(StartupResultEvent.self, from: line))
         case "error": return .error(try decoder.decode(ErrorEvent.self, from: line))
+        case "helper_state": return .helperState(try decoder.decode(HelperStateEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1294,6 +1338,12 @@ public enum EngineRequest: Sendable, Equatable {
     /// A plan of Files items. It names no removal, so it is a Trash plan.
     /// `confirmedCount` is the number the person typed, sent only when asked for.
     case planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?)
+    /// Tells the engine whether the root helper is ready. `build` is the helper's build number.
+    case helperState(ready: Bool, build: String)
+    /// One event of the helper for a call the engine opened. `event` is one JSON object.
+    case rootEvent(call: String, event: Data)
+    /// The helper's reply for a call, or the reason there is none (`no-helper`, `no-answer`, `bad-reply` or a helper code).
+    case rootReply(call: String, reply: Data?, error: String?)
 
     public var type: String {
         switch self {
@@ -1321,12 +1371,23 @@ public enum EngineRequest: Sendable, Equatable {
         case .permissionsReset: "permissions_reset"
         case .scanFiles: "scan"
         case .planFiles: "plan"
+        case .helperState: "helper_state"
+        case .rootEvent: "root_event"
+        case .rootReply: "root_reply"
         }
+    }
+
+    /// One JSON object read from bytes. Writing it again leaves no line break in it.
+    private static func object(_ data: Data) throws -> [String: Any] {
+        guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw EngineError.writeFailed("a helper message is not one JSON object")
+        }
+        return o
     }
 
     /// The JSON line (without the newline) for this request.
     public func encoded(id: String) throws -> Data {
-        var o: [String: any Sendable] = ["type": type, "request_id": id]
+        var o: [String: Any] = ["type": type, "request_id": id]
         switch self {
         case .hello(let v): o["protocol"] = v
         case .scan(let m): o["modules"] = m
@@ -1386,6 +1447,15 @@ public enum EngineRequest: Sendable, Equatable {
         case .planFiles(let session, let items, let confirmed, let count):
             o["session"] = session; o["items"] = items; o["confirmed"] = confirmed
             if let count { o["confirmed_count"] = count }
+        case .helperState(let ready, let build):
+            o["state"] = ready ? "ready" : "none"
+            if ready { o["build"] = build }
+        case .rootEvent(let call, let event):
+            o["call"] = call; o["event"] = try Self.object(event)
+        case .rootReply(let call, let reply, let error):
+            o["call"] = call
+            if let reply { o["reply"] = try Self.object(reply) }
+            if let error { o["error"] = error }
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

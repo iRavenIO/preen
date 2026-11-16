@@ -209,6 +209,13 @@ struct ItemRow: View {
                 HStack(spacing: Gap.s) {
                     Text(item.shownPath).font(Typo.small).foregroundStyle(Palette.tertiary)
                         .lineLimit(1).truncationMode(.middle).help(item.shownPath)
+                    if item.isSystem {
+                        Text(SystemText.label).font(Typo.tag).foregroundStyle(Palette.secondary)
+                            .padding(.horizontal, Gap.xs).padding(.vertical, 1)
+                            .background(Capsule().fill(Palette.chip))
+                            .help("Found and moved by Preen's administrator helper")
+                            .fixedSize()
+                    }
                     if let word = RiskText.label(item.risk) {
                         Text(word).font(Typo.tag).foregroundStyle(Palette.secondary)
                             .padding(.horizontal, Gap.xs).padding(.vertical, 1)

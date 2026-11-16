@@ -10,6 +10,26 @@ enum Shared {
     static let model = AppModel(client: client, preferences: Preferences.standard)
     /// What the menu bar panel shows. It uses the one engine and the one model.
     static let menu = MenuBarModel(app: model, client: client)
+    /// The one connection to the root helper, shared by Settings and the relay.
+    static let helperClient = XPCHelperClient()
+    /// The root helper's state. Reading it registers nothing.
+    static let helper = HelperModel.live(client: helperClient)
+    /// Carries the engine's calls to the helper.
+    static let relay = RootRelay(transport: client, helper: helperClient)
+
+    /// Joins the parts: the relay starts after each engine hello, and hears of each change of the helper's state.
+    static func wire() {
+        let relay = relay, helper = helper
+        // The engine hears the helper's real state before any scan can start: the first read comes first.
+        model.onEngineReady = { capabilities in
+            await helper.ensureChecked()
+            await relay.engineStarted(capabilities: capabilities)
+        }
+        helper.onChange = { ready, build in Task { await relay.helperChanged(ready: ready, build: build) } }
+        // The helper is not updated while a call is open, and a failed connection takes `ready` back.
+        helper.hasOpenCalls = { relay.openCalls > 0 }
+        relay.onConnectionFailure = { Task { @MainActor in await helper.refresh() } }
+    }
 }
 
 /// Stops the engine before the app quits, then lets the quit go on.
@@ -22,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Shared.wire()
         // The Dock icon follows the windows: none open and Preen in the menu bar, no icon.
         let center = NotificationCenter.default
         for name in [NSWindow.willCloseNotification, NSWindow.didBecomeMainNotification, NSWindow.didBecomeKeyNotification] {
@@ -47,6 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func comeToFront() {
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Reads the helper's state again when the app comes to the front (design 7.2, step 5).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await Shared.helper.refresh() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
@@ -124,7 +150,7 @@ struct PreenApp: App {
         .menuBarExtraStyle(.window)
         // The standard Settings window, opened with Command-comma.
         Settings {
-            SettingsView(preferences: Shared.model.preferences, app: Shared.model)
+            SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper)
         }
     }
 }

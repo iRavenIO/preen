@@ -67,6 +67,9 @@ public struct OverviewConfirmation: Equatable, Sendable {
     public var startup: [PlanStartupRow]
     public var rejectedStorage: [Rejection]
     public var rejectedStartup: [OverviewStartupRejection]
+    /// The system part of the plan: what the helper moves as administrator, and its dry run. Nil when the
+    /// plan holds no system item.
+    public var root: RootPreview?
     /// The items the plan refused only because they ask first, each with a switch
     /// that starts off. An item whose switch stays off is not cleaned.
     public var asks: [Confirmation] = []
@@ -237,6 +240,8 @@ public final class OverviewModel {
     public private(set) var scanFinishedAt: Date?
     /// The engine's summary, as it came with the scan.
     public private(set) var summary: OverviewSummary?
+    /// What the helper found as system items: worth a look, never ready to clean. Nil when it took no part.
+    public private(set) var systemSummary: OverviewSystem?
     /// The startup list the Overview took.
     public private(set) var startupList: OverviewStartupList?
     /// The broken startup rows with their ticks.
@@ -498,6 +503,8 @@ public final class OverviewModel {
         session = d.session
         notes = d.notes
         groups = d.groups
+        items = ModuleModel.markIncomplete(items, groups: d.groups)
+        systemSummary = ov.system
         free = d.free
         scanFinishedAt = now()
         summary = ov.summary
@@ -577,7 +584,7 @@ public final class OverviewModel {
         steps = []; scanItems = 0; scanBytes = 0; scanLooksStalled = false
         items = []; selection.selected = []; notes = []; groups = []; free = FreeBody(); scanFinishedAt = nil
         summary = nil; startupList = nil; startupRows = []; afterCleaning = false; notice = nil
-        askOn = []; leftOff = []; planShownAt = nil
+        askOn = []; leftOff = []; planShownAt = nil; systemSummary = nil
         session = ""; currentCallID = nil; cancelRequested = false; queuedSkips = []
         lastEventAt = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
         pending = nil; removedItems = []; removedRows = []
@@ -588,7 +595,12 @@ public final class OverviewModel {
     /// The cards of the summary, with what a clean has taken out left out.
     public var cards: [OverviewCard] {
         guard let s = adjustedSummary else { return [] }
-        return OverviewText.cards(s, groupTitle: groupTitle(_:))
+        var cards = OverviewText.cards(s, groupTitle: groupTitle(_:))
+        let systemIDs = Set(items.filter(\.isSystem).map(\.group))
+        if let c = OverviewText.systemCard(system: systemSummary, groups: groups, systemGroupIDs: systemIDs, groupTitle: groupTitle(_:)) {
+            cards.append(c)
+        }
+        return cards
     }
 
     /// The summary with the items and rows that a clean removed taken out:
@@ -790,6 +802,12 @@ public final class OverviewModel {
                 await fail(message: "Preen's helper made a plan with something that was not asked for. Nothing was changed.", generation: g)
                 return nil
             }
+            // System items come with their own block: what the helper moves, and its dry run. A plan that
+            // accepts system items without it is never shown or run.
+            if ready.hasSystemItems, RootPreview(plan: ready, items: byID) == nil {
+                await fail(message: "Preen's helper made a plan with system items it did not describe. Nothing was changed.", generation: g)
+                return nil
+            }
             // An item that asks first is never accepted without the yes of its own switch.
             if ready.accepted.contains(where: { a in (byID[a.item].map(Self.asksFirst) ?? false) && confirmed[a.item] != true }) {
                 await fail(message: "Preen's helper accepted an item that asks first without your yes. Nothing was changed.", generation: g)
@@ -853,6 +871,7 @@ public final class OverviewModel {
                                 byID: byID, dry: dry, freeBefore: freeBefore, deadline: now(), rows: acceptedRows,
                                 baseIDs: base, confirmedSet: on)
         ready.confirmation.asks = asks
+        ready.confirmation.root = got.hasSystemItems ? RootPreview(plan: got, items: byID) : nil
         ready.confirmation.dry = dry
         ready.confirmation.changed = changed
         ready.confirmation = Self.confirmation(of: ready, on: on)
@@ -1005,7 +1024,12 @@ public final class OverviewModel {
         guard let got = await askPlan(generation: g, ids: wantIDs, confirmed: yes, startup: startupReq) else { return }
         let sameItems = Set(got.accepted.map(\.item)) == Set(wantIDs)
         let sameRows = Set((got.startup?.accepted ?? []).map(\.row)) == Set(rows.map(\.row))
-        let matches = sameItems && sameRows && !cancelRequested
+        // The system part must be the one the confirmation showed: the same items and the same size.
+        let before = ready.confirmation.root, after = got.hasSystemItems ? RootPreview(plan: got, items: ready.byID) : nil
+        let sameRoot = (before == nil && after == nil)
+            || (before != nil && after != nil && before?.rootCount == after?.rootCount && before?.rootBytes == after?.rootBytes
+                && Set(before?.steps.map(\.id) ?? []) == Set(after?.steps.map(\.id) ?? []))
+        let matches = sameItems && sameRows && sameRoot && !cancelRequested
         var p = assemble(got, requested: Set(wantIDs), confirmedSet: Set(yes.keys), previous: ready, byID: ready.byID, dry: dry,
                          freeBefore: ready.freeBefore, changed: !matches && !cancelRequested)
         guard matches else {
@@ -1068,7 +1092,7 @@ public final class OverviewModel {
                     let path = r.path.isEmpty ? (byID[r.item]?.path ?? "") : r.path
                     runOutcomes.append(ItemOutcome(itemID: r.item, path: path, state: r.state, reason: r.reason, bytes: r.bytes,
                                                    trashedTo: r.trashedTo, detail: r.detail, label: byID[r.item]?.label ?? "",
-                                                   action: r.action))
+                                                   action: r.action, by: r.by, record: r.record, restore: r.restore))
                     progress(path)
                 case .runDone(let d):
                     let s = d.summary
@@ -1080,7 +1104,7 @@ public final class OverviewModel {
                                              freedBytes: s.freedBytes, trashedBytes: s.trashedBytes, dryRun: s.dryRun,
                                              results: runOutcomes, rejections: ready.confirmation.rejectedStorage,
                                              freeBefore: d.freeBefore ?? ready.freeBefore, freeAfter: d.freeAfter, error: d.error,
-                                             leftByChoice: leftOff)
+                                             leftByChoice: leftOff, administrator: d.administrator)
                     var report = OverviewReport(storage: storage)
                     report.startup = startupOutcomes
                     report.startupRejections = ready.confirmation.rejectedStartup

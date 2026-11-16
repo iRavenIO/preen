@@ -202,6 +202,32 @@ public enum OverviewText {
          appsCard(s), leftoversCard(s), memoryCard(s), startupCard(s)]
     }
 
+    /// The card of system files: what the helper found, worth a look and never ready to clean, and
+    /// what it could not scan. Nil when the helper took no part and nothing needs it.
+    public static func systemCard(system: OverviewSystem?, groups: [GroupBody], systemGroupIDs: Set<String>,
+                                  groupTitle: (String) -> String) -> OverviewCard? {
+        let needs = groups.filter { $0.state == "needs-helper" }
+        let partial = groups.filter { $0.state == "incomplete" }
+        guard system != nil || !needs.isEmpty || !partial.isEmpty else { return nil }
+        var c = OverviewCard(kind: .system, title: "System files")
+        if let s = system, s.items > 0 {
+            c.headline = "\(size(s.size)) worth a look"
+            c.detail = "\(count(s.items, "item")). Preen never ticks system files for you."
+            let first = groups.first { $0.items > 0 && systemGroupIDs.contains($0.id) }?.id
+            c.review = OverviewReview(screen: "cleanup", group: first)
+        } else if system != nil {
+            c.headline = "Nothing found in system files"
+        } else {
+            c.headline = "Not scanned"
+        }
+        if !needs.isEmpty {
+            c.lines.append(OverviewCardLine(text: SystemText.needsHelper, style: .dim))
+            c.needsSetUp = true
+        }
+        for g in partial { c.lines.append(OverviewCardLine(text: "\(groupTitle(g.id)): \(SystemText.incomplete)", style: .warning)) }
+        return c
+    }
+
     static func readyCard(_ s: OverviewSummary, moduleTitle: (String) -> String) -> OverviewCard {
         let st = s.storage
         var c = OverviewCard(kind: .ready, title: "Ready to clean")
@@ -654,7 +680,7 @@ public struct OverviewConfirmParts: Equatable, Sendable {
 
 /// One card of the summary.
 public struct OverviewCard: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case ready, look, apps, leftovers, memory, startup }
+    public enum Kind: String, Sendable { case ready, look, apps, leftovers, memory, startup, system }
     public enum State: Equatable, Sendable {
         case normal
         /// The card's step did not end well: this says why, in place of figures.
@@ -671,6 +697,8 @@ public struct OverviewCard: Identifiable, Equatable, Sendable {
     public var state: State = .normal
     /// Where the card's Review leads, or nil when it leads nowhere.
     public var review: OverviewReview?
+    /// The card asks for the helper to be set up: it shows the Set Up button.
+    public var needsSetUp = false
 
     public init(kind: Kind, title: String) { self.kind = kind; self.title = title }
 }

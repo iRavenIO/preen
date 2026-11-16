@@ -25,6 +25,9 @@ public final class ModuleModel {
         /// A real permanent run of a module that lists paths: the plan is made
         /// and nothing has run; the person reads what is deleted for good.
         case confirmPermanent(PermanentPreview)
+        /// A real clean whose plan holds system items: the plan is made and nothing has
+        /// run. The one confirmation covers the person's part and the system part.
+        case confirmRoot(RootPreview)
         case failed(message: String, logTail: [String])
         /// A run ended without the engine's answer. Nothing is resumed.
         /// `outcomes` are the items the engine reported before that, so the
@@ -195,6 +198,8 @@ public final class ModuleModel {
         var confirmedPermanent = 0
         /// True when the plan waits for the person's word in the permanent confirmation.
         var viaPermanentSheet = false
+        /// True when the plan waits for the person's word in the confirmation with the system part.
+        var viaRootSheet = false
         /// The keys of apps whose bundle the person answered No to.
         var declined: Set<String> = []
         /// The two lists the plan was made with. The run states them again.
@@ -292,11 +297,22 @@ public final class ModuleModel {
     nonisolated public static func canSelect(_ item: ItemBody) -> Bool {
         // A partial command item is allowed: partial there means its size may
         // be incomplete, and the tool removes the whole thing.
-        (!item.partial || item.isCommandItem) && item.blocked.isEmpty && !item.toolRefuses && !item.commandUnknown
+        (!item.partial || item.isCommandItem) && item.blocked.isEmpty && !item.toolRefuses && !item.commandUnknown && !item.incomplete
+    }
+
+    /// Marks the system items of the groups whose scan stopped part way. They are listed but cannot be ticked.
+    nonisolated static func markIncomplete(_ items: [ItemBody], groups: [GroupBody]) -> [ItemBody] {
+        let bad = Set(groups.filter { $0.state == "incomplete" }.map(\.id))
+        guard !bad.isEmpty else { return items }
+        return items.map { i in
+            guard i.isSystem, bad.contains(i.group) else { return i }
+            var m = i; m.incomplete = true; return m
+        }
     }
 
     /// Why an item cannot be ticked, in our own words. Nil when it can.
     public func unselectableReason(_ item: ItemBody) -> String? {
+        if item.incomplete { return SystemText.incompleteItem }
         switch item.blocked {
         case "owner-running":
             return item.blockedBy.isEmpty ? "Its app is open. Quit it to clean this." : "\(item.blockedBy) is open. Quit it to clean this."
@@ -395,12 +411,13 @@ public final class ModuleModel {
             let sel = inGroup.filter { selected.contains($0.id) }
             let state: GroupState = switch g.state {
             case "no-access": .noAccess
+            case "needs-helper": .needsHelper
             case "empty": .empty
             default: g.items == 0 ? .empty : .ok
             }
             var row = GroupRow(id: g.id, title: groupTitle(g), size: g.size, itemCount: g.items,
                                selectedCount: sel.count, selectedSize: sel.reduce(0) { $0 + $1.sizeOnDisk },
-                               state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g))
+                               state: state, tick: tick(forGroup: g.id), notes: tileNotes(for: g) + (g.state == "incomplete" ? [SystemText.incomplete] : []))
             row.tickable = !(g.id == "installed-apps" && derived.hasAppItems(items))
             if !isApplications { row.statusLine = RiskText.tileLine(items: inGroup, selected: selected) ?? "" }
             return row
@@ -601,6 +618,7 @@ public final class ModuleModel {
         notes = d.notes
         free = d.free
         scanGroups = d.groups
+        items = Self.markIncomplete(items, groups: d.groups)
         scanFinishedAt = now()
         selected = Set(items.filter { $0.preselected && canSelect($0) }.map(\.id))
         state = .results
@@ -647,7 +665,7 @@ public final class ModuleModel {
     public var isBusy: Bool {
         if !pendingConfirmations.isEmpty || cleanPrompt != nil { return true }
         switch state {
-        case .scanning, .running, .confirmPlan, .confirmPermanent: return true
+        case .scanning, .running, .confirmPlan, .confirmPermanent, .confirmRoot: return true
         default: return false
         }
     }
@@ -684,8 +702,16 @@ public final class ModuleModel {
         declinedApps = []
         let asks = selectedItems.filter { $0.risk == "never-auto" || $0.viaFinder }
         let hasApp = isApplications || selectedItems.contains(where: { $0.isAppItem })
+        // System items are not cleaned in the same clean as apps or a permanent delete: say so before any plan.
+        if selectedItems.contains(where: \.isSystem), hasApp || runRemoval == .deletePermanently {
+            planNotice = SystemText.noMix
+            return
+        }
         let plain = !runDry && runRemoval == .trash && !hasApp
-        guard plain || !asks.isEmpty else { await runPlan(); return }
+        // A clean with system items is confirmed once, from its plan, which holds the dry run.
+        // Only items that ask first are asked before the plan.
+        let hasSystem = selectedItems.contains(where: \.isSystem)
+        guard (plain && !hasSystem) || !asks.isEmpty else { await runPlan(); return }
         promptMode = runDry ? .dry : (runRemoval == .deletePermanently ? .permanent : (hasApp ? .apps : .real))
         pendingConfirmations = asks.map {
             Confirmation(itemID: $0.id, title: $0.title, path: $0.path, size: $0.sizeOnDisk,
@@ -812,6 +838,12 @@ public final class ModuleModel {
                 switch ev {
                 case .planReady(let p): got = p
                 case .error(let e):
+                    // Too many system items: back to the list to select fewer, with the reason.
+                    if e.code == "too-large" {
+                        state = planReturnState
+                        planNotice = SystemText.tooLarge
+                        return
+                    }
                     await fail(message: Self.text(e), generation: g)
                     return
                 default: break
@@ -831,6 +863,13 @@ public final class ModuleModel {
             // A Trash plan never carries a delete for good.
             if planned == .trash, got.accepted.contains(where: { $0.action == PlanReadyEvent.permanentAction }) {
                 await fail(message: "Preen's helper made a plan that deletes permanently although the Trash was asked for. Nothing was removed.", generation: g)
+                return
+            }
+            // System items are confirmed in their own confirmation. They are not part of an app
+            // uninstall or a permanent delete, so a plan that mixes them is not shown or run.
+            if got.hasSystemItems, isApplications || ids.contains(where: { byID[$0]?.isAppItem == true })
+                || (!dry && removalAsked == .deletePermanently) {
+                await fail(message: "System items cannot be cleaned together with apps or a permanent delete. Nothing was removed.", generation: g)
                 return
             }
             // The plan may name only the apps it was asked about.
@@ -893,6 +932,19 @@ public final class ModuleModel {
             state = .confirmPermanent(PermanentPreview(plan: plan, items: byID))
             return
         }
+        // A real clean with system items shows its one confirmation, with the dry run in hand.
+        if !dry && plan.hasSystemItems {
+            ready.viaRootSheet = true
+            pending = ready
+            planShownAt = now()
+            guard let preview = RootPreview(plan: plan, items: byID) else {
+                pending = nil; planShownAt = nil
+                await fail(message: "Preen's helper made a plan with system items it did not describe. Nothing was removed.", generation: g)
+                return
+            }
+            state = .confirmRoot(preview)
+            return
+        }
         pending = ready
         await execute(ready, generation: g)
     }
@@ -907,7 +959,7 @@ public final class ModuleModel {
         let canRun: Bool
         switch state {
         case .confirmPlan(let preview): canRun = preview.canRun
-        case .confirmPermanent: canRun = true
+        case .confirmPermanent, .confirmRoot: canRun = true
         default: return
         }
         guard canRun, let ready = pending, canConfirmPlan else { return }
@@ -924,7 +976,7 @@ public final class ModuleModel {
     public var canConfirmPlan: Bool {
         _ = armingTick
         switch state {
-        case .confirmPlan, .confirmPermanent: break
+        case .confirmPlan, .confirmPermanent, .confirmRoot: break
         default: return false
         }
         guard let t = planShownAt else { return false }
@@ -941,7 +993,7 @@ public final class ModuleModel {
     /// Leaves the confirmation for the screen it came from. Nothing runs.
     public func backFromPlan() {
         switch state {
-        case .confirmPlan, .confirmPermanent: break
+        case .confirmPlan, .confirmPermanent, .confirmRoot: break
         default: return
         }
         state = pending?.returnTo ?? .results
@@ -1000,7 +1052,8 @@ public final class ModuleModel {
                     let path = r.path.isEmpty ? (byID[r.item]?.path ?? "") : r.path
                     runOutcomes.append(ItemOutcome(itemID: r.item, path: path, state: r.state, reason: r.reason,
                                                    bytes: r.bytes, trashedTo: r.trashedTo, detail: r.detail,
-                                                   label: byID[r.item]?.label ?? "", action: r.action))
+                                                   label: byID[r.item]?.label ?? "", action: r.action,
+                                                   by: r.by, record: r.record, restore: r.restore))
                     state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
                 case .appQuit(let q): noteQuit(q)
                 case .quitPending(let p): notePending(p)
@@ -1019,6 +1072,7 @@ public final class ModuleModel {
                                             results: runOutcomes, rejections: rejections,
                                             freeBefore: d.freeBefore ?? freeBefore, freeAfter: d.freeAfter,
                                             error: d.error, apps: appOutcomes(ready, results: runOutcomes))
+                    report.administrator = d.administrator
                     report.deletedPermanently = s.deletedPermanently
                     report.deletedPermanentlyBytes = s.deletedPermanentlyBytes
                     report.leftByChoice = leftOff
@@ -1033,7 +1087,7 @@ public final class ModuleModel {
                 case .error(let e):
                     // The engine answers execute with error only when nothing
                     // ran. If results came first, that did not hold.
-                    if runOutcomes.isEmpty, ready.viaSheet || ready.viaPermanentSheet, ["plan-expired", "unknown-plan", "plan-used"].contains(e.code) {
+                    if runOutcomes.isEmpty, ready.viaSheet || ready.viaPermanentSheet || ready.viaRootSheet, ["plan-expired", "unknown-plan", "plan-used"].contains(e.code) {
                         generation += 1
                         returnToReview(ready, notice: EngineText.planTooOld)
                     } else if runOutcomes.isEmpty {
@@ -1079,7 +1133,8 @@ public final class ModuleModel {
     }
 
     private static func text(_ e: ErrorEvent) -> String {
-        e.message.isEmpty ? "Preen's helper reported an error." : e.message
+        if e.code == "too-large" { return SystemText.tooLarge }
+        return e.message.isEmpty ? "Preen's helper reported an error." : e.message
     }
 
     // MARK: Quit to uninstall

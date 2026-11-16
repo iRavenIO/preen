@@ -28,6 +28,8 @@ public struct CleanPrompt: Equatable, Sendable {
     public var emptied = Part()
     public var trashed = Part()
     public var command = Part()
+    /// System items, moved to the Trash by the helper as administrator. They have a part of their own.
+    public var system = Part()
     /// Items with no remove method the engine knows. The engine refuses them.
     public var refused = Part()
 
@@ -42,6 +44,7 @@ public struct CleanPrompt: Equatable, Sendable {
     public init(items: [ItemBody], mode: Mode = .real, ask: [Confirmation] = [], on: Set<String> = []) {
         self.mode = mode; self.ask = ask; self.on = on
         for it in items {
+            if it.isSystem { Self.add(&system, it); continue }
             switch it.remove {
             case "command": Self.add(&command, it)
             case "delete":
@@ -58,8 +61,8 @@ public struct CleanPrompt: Equatable, Sendable {
     }
 
     /// What the clean will act on; the refused items are not counted.
-    public var count: Int { deleted.count + emptied.count + trashed.count + command.count }
-    public var bytes: Int64 { deleted.bytes + emptied.bytes + trashed.bytes + command.bytes }
+    public var count: Int { deleted.count + emptied.count + trashed.count + command.count + system.count }
+    public var bytes: Int64 { deleted.bytes + emptied.bytes + trashed.bytes + command.bytes + system.bytes }
 
     /// "Clean 6.23 GB?" ("Dry run 6.23 GB?" for a dry run). With nothing counted, the question is about the switches.
     public var title: String {
@@ -90,6 +93,7 @@ public struct CleanPrompt: Equatable, Sendable {
         case .real: break
         }
         var out = kindLines
+        if system.count > 0 { out.append(SystemText.rootPart(items: system.count, bytes: system.bytes)) }
         if refused.count > 0 {
             out.append("\(refused.count == 1 ? "1 item cannot be removed and is" : "\(refused.count) items cannot be removed and are") left alone.")
         }

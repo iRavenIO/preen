@@ -16,10 +16,12 @@ public enum SettingsText {
 public struct SettingsView: View {
     @Bindable var preferences: Preferences
     let app: AppModel?
+    let helper: HelperModel?
 
-    /// `app` is only read, for the engine version.
-    public init(preferences: Preferences, app: AppModel? = nil) {
-        self.preferences = preferences; self.app = app
+    /// `app` is only read, for the engine version. `helper` adds the section of the
+    /// administrator helper; without it the section is not shown.
+    public init(preferences: Preferences, app: AppModel? = nil, helper: HelperModel? = nil) {
+        self.preferences = preferences; self.app = app; self.helper = helper
     }
 
     public var body: some View {
@@ -36,6 +38,10 @@ public struct SettingsView: View {
                 .font(Typo.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, Gap.xs)
+            if let helper {
+                HelperSettingsView(helper: helper)
+                Divider().padding(.vertical, Gap.xs)
+            }
             Text(SettingsText.about).font(Typo.captionStrong).foregroundStyle(.secondary)
             HStack(spacing: Gap.sm) {
                 BrandMark(side: 40, breathes: false)
