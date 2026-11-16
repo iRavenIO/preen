@@ -54,11 +54,16 @@ const (
 	ReasonTooLarge        = "too-large"
 	ReasonNoProgram       = "no-program"
 	ReasonRunFailed       = "run-failed"
+	ReasonAmbiguous       = "ambiguous"
+	ReasonVault           = "vault"
+	ReasonOtherDevice     = "other-device"
+	ReasonMoved           = "moved"
+	ReasonRootEngine      = "root-engine"
 )
 
 var reasonText = map[string]string{
 	ReasonNoAccess:        "Give Preen Full Disk Access to see them",
-	ReasonNotFound:        "The privacy database was not found, or macOS hides it until Preen has Full Disk Access",
+	ReasonNotFound:        "macOS keeps your privacy choices in a place Preen could not find just now.",
 	ReasonLink:            "The privacy database is behind a link, so Preen does not read it",
 	ReasonNotRegular:      "The privacy database is not a plain file, so Preen does not read it",
 	ReasonWrongOwner:      "The privacy database belongs to another user than expected, so Preen does not read it",
@@ -77,6 +82,11 @@ var reasonText = map[string]string{
 	ReasonTooLarge:        "The list is larger than Preen reads",
 	ReasonNoProgram:       "The system program that lists them could not be started safely",
 	ReasonRunFailed:       "The system program that lists them failed",
+	ReasonAmbiguous:       "macOS showed more than one place for your privacy choices, so Preen does not read any.",
+	ReasonVault:           "macOS 27 does not let other apps read your privacy choices. Preen shows what macOS lets it read.",
+	ReasonOtherDevice:     "The privacy database is on another disk than expected, so Preen does not read it",
+	ReasonMoved:           "macOS 27 keeps notification settings where Preen cannot read them.",
+	ReasonRootEngine:      "The engine of the administrator never reads the privacy choices of a person.",
 }
 
 // ReasonText is the sentence for a reason; an unknown reason gets a general
@@ -150,6 +160,9 @@ type TCCResult struct {
 	Detail string
 	// Version is the layout version, 0 when it was not read.
 	Version int64
+	// Place says where the person's database was read: legacy or container.
+	// It is empty for the system database and when no place was found.
+	Place string
 	// MayBeBehind is true when changes of the last minutes may be missing.
 	MayBeBehind bool
 	// Skipped counts rows that were left out: a value that is too long, or a
@@ -211,6 +224,60 @@ func sameFile(a, b unix.Stat_t) bool {
 		a.Mtim == b.Mtim && a.Mode&unix.S_IFMT == b.Mode&unix.S_IFMT
 }
 
+// openLegacy opens the folder of a database that lies below a base folder:
+// the person's home, or the root of the system.
+func openLegacy(w Which) (*fsx.Dir, string) {
+	loc, err := locate(w)
+	if err != nil {
+		return nil, ReasonNoHome
+	}
+	base, err := filepath.EvalSymlinks(loc.base)
+	if err != nil {
+		return nil, mapOSError(err)
+	}
+	cur, err := fsx.OpenRoot(base)
+	if err != nil {
+		return nil, mapOSError(err)
+	}
+	for _, p := range loc.parts {
+		next, oerr := cur.OpenDir(p)
+		cur.Close()
+		if oerr != nil {
+			return nil, mapOSError(oerr)
+		}
+		cur = next
+	}
+	return cur, ""
+}
+
+// openPlace finds and opens the folder of a database. For the person's database
+// on macOS 27 and later the locator names the place first; before that the old
+// place is opened as it always was.
+func openPlace(w Which) (dir *fsx.Dir, place, reason string) {
+	if w != PersonDB {
+		d, r := openLegacy(w)
+		return d, "", r
+	}
+	// The root engine never reads the person's database (design 4.2).
+	if effectiveUID() == 0 {
+		return nil, "", ReasonRootEngine
+	}
+	if m := macOSMajor(); m != 0 && m < firstContainerMajor {
+		d, r := openLegacy(w)
+		return d, PlaceLegacy, r
+	}
+	f, r := locatePerson()
+	if r != "" {
+		return nil, "", r
+	}
+	if f.place == PlaceLegacy {
+		d, r := openLegacy(w)
+		return d, PlaceLegacy, r
+	}
+	d, r := openContainer(f.uuid)
+	return d, PlaceContainer, r
+}
+
 // ReadTCC reads one privacy database, read only. It never writes, never
 // copies and never changes the database, its log or its folder. Every failure
 // is an unknown result with a reason.
@@ -218,48 +285,50 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 	if err := ctx.Err(); err != nil {
 		return unknown(w, ReasonCancelled)
 	}
-	loc, err := locate(w)
-	if err != nil {
-		return unknown(w, ReasonNoHome)
-	}
-	base, err := filepath.EvalSymlinks(loc.base)
-	if err != nil {
-		return unknown(w, mapOSError(err))
-	}
-	cur, err := fsx.OpenRoot(base)
-	if err != nil {
-		return unknown(w, mapOSError(err))
-	}
-	for _, p := range loc.parts {
-		next, oerr := cur.OpenDir(p)
-		cur.Close()
-		if oerr != nil {
-			return unknown(w, mapOSError(oerr))
+	dir, place, reason := openPlace(w)
+	// fail makes the result of a failure. A refusal of the container while Full
+	// Disk Access is on means the system keeps the file from every other app.
+	fail := func(reason string) TCCResult {
+		if place == PlaceContainer && reason == ReasonNoAccess && fdaGranted() {
+			reason = ReasonVault
 		}
-		cur = next
+		r := unknown(w, reason)
+		r.Place = place
+		return r
 	}
-	dir := cur
+	if reason != "" {
+		return fail(reason)
+	}
 	defer dir.Close()
 
 	id, st, err := dir.Lstat(tccFile)
 	if err != nil {
-		return unknown(w, mapOSError(err))
+		return fail(mapOSError(err))
 	}
 	switch id.Type {
 	case unix.S_IFREG:
 	case unix.S_IFLNK:
-		return unknown(w, ReasonLink)
+		return fail(ReasonLink)
 	default:
-		return unknown(w, ReasonNotRegular)
+		return fail(ReasonNotRegular)
 	}
 	if st.Uid != expectedOwner(w) {
-		return unknown(w, ReasonWrongOwner)
+		return fail(ReasonWrongOwner)
 	}
 	if st.Mode&0o022 != 0 {
-		return unknown(w, ReasonWritableByOther)
+		return fail(ReasonWritableByOther)
+	}
+	if st.Size > maxDatabaseBytes {
+		return fail(ReasonTooLarge)
+	}
+	if w == PersonDB && place == PlaceContainer {
+		// A container folder is on the data volume; so is its file.
+		if dev, derr := dataDevice(); derr != nil || uint64(uint32(st.Dev)) != dev {
+			return fail(ReasonOtherDevice)
+		}
 	}
 
-	res := TCCResult{Which: w, State: StateOK}
+	res := TCCResult{Which: w, State: StateOK, Place: place}
 	// Both databases are read as they are on disk (immutable): SQLite takes no
 	// lock and creates or touches neither a -wal nor a -shm file. A log that
 	// still holds changes is therefore not seen.
@@ -277,16 +346,16 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 	// as /dev/fd/N: it opens that very file, not a name.
 	f, err := dir.OpenFile(tccFile)
 	if err != nil {
-		return unknown(w, mapOSError(err))
+		return fail(mapOSError(err))
 	}
 	defer f.Close()
 	var fst unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &fst); err != nil || !sameFile(st, fst) {
-		return unknown(w, ReasonChanged)
+		return fail(ReasonChanged)
 	}
 	d, err := openReadOnly("/dev/fd/"+strconv.Itoa(int(f.Fd())), true)
 	if err != nil {
-		return unknown(w, mapSQL(err, ReasonOpenFailed))
+		return fail(mapSQL(err, ReasonOpenFailed))
 	}
 	defer d.close()
 
@@ -308,21 +377,21 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 	<-done
 	switch {
 	case ctx.Err() != nil:
-		return unknown(w, ReasonCancelled)
+		return fail(ReasonCancelled)
 	case errors.Is(rctx.Err(), context.DeadlineExceeded):
-		return unknown(w, ReasonTooSlow)
+		return fail(ReasonTooSlow)
 	case reason != "":
-		return unknown(w, reason)
+		return fail(reason)
 	}
 
 	afterRead(w)
 	var fst2 unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &fst2); err != nil || !sameFile(st, fst2) {
-		return unknown(w, ReasonChanged)
+		return fail(ReasonChanged)
 	}
 	_, st3, err := dir.Lstat(tccFile)
 	if err != nil || !sameFile(st, st3) {
-		return unknown(w, ReasonChanged)
+		return fail(ReasonChanged)
 	}
 	return out
 }
