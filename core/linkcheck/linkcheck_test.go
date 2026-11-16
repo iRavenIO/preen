@@ -23,7 +23,7 @@ const mod = "gitlab.com/koushamad/preen/core/"
 // the person's program passes the Finder recycle bridge and the quit call in.
 var rootPackages = []string{
 	"catalogue", "scanner", "plan", "executor", "records", "paths", "fsx",
-	"apps", "startup", "launchd", "memory", "procs", "root", "engine", "pkgdir",
+	"apps", "startup", "launchd", "memory", "procs", "root", "engine", "pkgdir", "helper",
 }
 
 // forbiddenFlags are frameworks that a root program must not link. They are
@@ -261,6 +261,60 @@ func TestRootPackageHasNeitherBridge(t *testing.T) {
 			if strings.Contains(out, mod+f+"\n") {
 				t.Errorf("tags %q: the root mover's packages depend on %s", tags, f)
 			}
+		}
+	}
+}
+
+// The program that runs as root links none of what only the person's program
+// may link: not the protocol server, not the command line, not the Finder
+// recycle bridge, not the quit call's AppKit package, and no framework of the
+// window. It does link more of the person's packages than the root engine needs
+// (trash, disk, perms, overview, ...) through engine, executor and plan; that
+// is listed in docs/plans/todo.md and is not what this test is about. What it
+// pins is the list of what must never be linked.
+func TestHelperProgramLinksNothingOfThePersonsProgram(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal("go is not on the PATH: the check cannot run, and a check that cannot run is a failure")
+	}
+	never := []string{"serve", "cmd/preen", "trash/recycle", "memory/appkit"}
+	for _, tags := range []string{"", "preentest"} {
+		out := goList(t, goBin, tags, "{{.ImportPath}}", []string{"cmd/preen-helper"})
+		deps := map[string]bool{}
+		for _, l := range strings.Fields(out) {
+			deps[l] = true
+		}
+		for _, own := range []string{"helper", "engine", "root", "cmd/preen-helper"} {
+			if !deps[mod+own] {
+				t.Errorf("tags %q: %s is not in the helper's dependency list: the check would see nothing", tags, own)
+			}
+		}
+		for _, n := range never {
+			if deps[mod+n] {
+				t.Errorf("tags %q: preen-helper links %s", tags, n)
+			}
+		}
+		flags := goList(t, goBin, tags, "{{.ImportPath}} {{.CgoLDFLAGS}}", []string{"cmd/preen-helper"})
+		for _, l := range strings.Split(flags, "\n") {
+			for _, f := range forbiddenFlags {
+				if strings.Contains(l, f) {
+					t.Errorf("tags %q: preen-helper links %s: %s", tags, f, l)
+				}
+			}
+		}
+		cflags := goList(t, goBin, tags, "{{.ImportPath}} {{.CgoCFLAGS}}", []string{"cmd/preen-helper"})
+		if strings.Contains(cflags, "-fmodules") {
+			t.Errorf("tags %q: a package of the helper compiles with -fmodules:\n%s", tags, cflags)
+		}
+	}
+	// The check can see each of them: the person's program has all four.
+	person := goList(t, goBin, "", "{{.ImportPath}}", []string{"cmd/preen"})
+	for _, n := range never {
+		if n == "cmd/preen" {
+			continue
+		}
+		if !strings.Contains(person, mod+n+"\n") {
+			t.Errorf("the person's program does not list %s: the helper check would see nothing", n)
 		}
 	}
 }

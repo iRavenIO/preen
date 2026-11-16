@@ -1,0 +1,314 @@
+//go:build preentest
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/helper"
+	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/root"
+	"gitlab.com/koushamad/preen/core/scanner"
+)
+
+const fakeTeam = "AAAAAAAAAA"
+
+func TestItStartsOnlyWhenLaunchdStartedItAsRoot(t *testing.T) {
+	cases := []struct {
+		ppid, euid int
+		ok         bool
+	}{
+		{1, 0, true},
+		{1, 501, false},  // launchd, but not root
+		{4242, 0, false}, // root from a shell or sudo
+		{4242, 501, false},
+		{0, 0, false},
+		{1, -1, false},
+	}
+	for _, c := range cases {
+		err := startedByLaunchd(c.ppid, c.euid)
+		if (err == nil) != c.ok {
+			t.Errorf("ppid %d euid %d: %v", c.ppid, c.euid, err)
+		}
+	}
+}
+
+func TestHardenSetsUmaskAndEmptiesTheEnvironment(t *testing.T) {
+	saved := os.Environ()
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() {
+		syscall.Umask(old)
+		os.Clearenv()
+		for _, kv := range saved {
+			for i := 0; i < len(kv); i++ {
+				if kv[i] == '=' {
+					os.Setenv(kv[:i], kv[i+1:])
+					break
+				}
+			}
+		}
+	})
+	os.Setenv("PREEN_TEST_VAR", "x")
+	harden()
+	if got := os.Environ(); len(got) != 0 {
+		t.Errorf("environment %v", got)
+	}
+	if got := syscall.Umask(0o077); got != 0o077 {
+		t.Errorf("umask %o", got)
+	}
+}
+
+func TestBundleOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"/Applications/Preen.app/Contents/MacOS/preen-helper": "/Applications/Preen.app",
+		"/tmp/preen-helper": "",
+		"":                  "",
+		"/a.app":            "",
+	} {
+		if got := bundleOf(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+// ---- run, over the pipe ----
+
+type fakeEng struct{}
+
+func (fakeEng) Scan(context.Context, root.Person, []string, func(scanner.Item)) (helper.ScanOut, error) {
+	return helper.ScanOut{Session: "0123456789abcdef0123456789abcdef"}, nil
+}
+func (fakeEng) Plan(context.Context, root.Person, string, []string, map[string]bool) (*engine.RootPlan, error) {
+	return nil, errors.New("no")
+}
+func (fakeEng) Execute(context.Context, root.Person, string, bool, string, func(executor.Result)) (engine.RootRun, error) {
+	return engine.RootRun{}, errors.New("no")
+}
+func (fakeEng) Moves(root.Person) ([]root.MoveInfo, error) { return nil, nil }
+func (fakeEng) Restore(context.Context, root.Person, string, bool, string) (root.Result, error) {
+	return root.Result{}, errors.New("no")
+}
+func (fakeEng) Finish(context.Context, root.Person, string, bool, string) (root.Result, error) {
+	return root.Result{}, errors.New("no")
+}
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+type rig struct {
+	t        *testing.T
+	dir      string
+	d        deps
+	clk      *clock
+	opened   int
+	listened int
+	result   chan error
+}
+
+func newRig(t *testing.T, build string) *rig {
+	t.Helper()
+	t.Cleanup(paths.SetSystemRootForTest(t.TempDir()))
+	t.Cleanup(root.SetAdminForTest(func(uint32) (bool, error) { return true, nil }))
+	r := &rig{t: t, dir: t.TempDir(), clk: &clock{t: time.Unix(9000, 0)}, result: make(chan error, 1)}
+	r.d = deps{
+		build:  build,
+		bundle: "/Applications/Preen.app",
+		team:   func() (string, error) { return fakeTeam, nil },
+		engine: func() (helper.Engine, string, error) { r.opened++; return fakeEng{}, r.dir, nil },
+		personFor: func(uid uint32) (root.Person, error) {
+			return root.NewPersonForTest(uid, 20, "person", "/Users/person")
+		},
+		listen: func(c helper.ListenConfig) (helper.Listener, error) {
+			r.listened++
+			return helper.NewListener(c)
+		},
+		clock: r.clk.now,
+		tick:  2 * time.Millisecond,
+	}
+	return r
+}
+
+func (r *rig) start(ctx context.Context) {
+	go func() { r.result <- run(ctx, r.d) }()
+}
+
+func (r *rig) dial(floor uint64) *helper.Client {
+	r.t.Helper()
+	req, err := helper.AppRequirement(fakeTeam, floor)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		c, err := helper.Dial(helper.ServiceName, helper.PeerSpec{UID: 502, Meets: req})
+		if err == nil {
+			return c
+		}
+		time.Sleep(time.Millisecond)
+	}
+	r.t.Fatal("the helper did not start serving")
+	return nil
+}
+
+func hello(t *testing.T, c *helper.Client) map[string]any {
+	t.Helper()
+	b, _, err := c.Call([]byte(`{"op":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	return m
+}
+
+func (r *rig) wait() error {
+	select {
+	case err := <-r.result:
+		return err
+	case <-time.After(5 * time.Second):
+		r.t.Fatal("run did not return")
+		return nil
+	}
+}
+
+func TestRunStopsAtOnceWithoutATeam(t *testing.T) {
+	r := newRig(t, "00000100")
+	r.d.team = func() (string, error) { return "", errors.New("ad hoc") }
+	if err := run(context.Background(), r.d); err == nil {
+		t.Fatal("run went on without a team")
+	}
+	if r.opened != 0 || r.listened != 0 {
+		t.Errorf("engine opened %d, listening %d", r.opened, r.listened)
+	}
+}
+
+func TestRunRefusesABuildThatIsNotANumber(t *testing.T) {
+	r := newRig(t, "dev")
+	if err := run(context.Background(), r.d); err == nil || r.opened != 0 {
+		t.Errorf("run: %v, engine %d", err, r.opened)
+	}
+}
+
+func TestRunServesTheRequirementOfItsFloorAndEndsOnTheExitOp(t *testing.T) {
+	r := newRig(t, "00000100")
+	r.start(context.Background())
+	c := r.dial(100)
+	h := hello(t, c)
+	if h["type"] != "hello" || h["build"] != "00000100" || h["floor"] != "00000100" || h["status"] != "ok" || h["bundle"] != "/Applications/Preen.app" {
+		t.Errorf("hello %v", h)
+	}
+	// The floor was written, and a client that meets the requirement of another
+	// floor is dropped.
+	if got, _ := helper.FloorOf(r.dir); got != 100 {
+		t.Errorf("floor %d", got)
+	}
+	low := r.dial(1)
+	if _, _, err := low.Call([]byte(`{"op":"hello"}`)); !errors.Is(err, helper.ErrDropped) {
+		t.Errorf("a client of another floor: %v", err)
+	}
+	b, _, err := c.Call([]byte(`{"op":"exit"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) == "" {
+		t.Error("no reply to exit")
+	}
+	if err := r.wait(); err != nil {
+		t.Errorf("run: %v", err)
+	}
+}
+
+func TestRunEndsWhenIdleTenSecondsAfterTheLastConnection(t *testing.T) {
+	r := newRig(t, "00000100")
+	r.start(context.Background())
+	c := r.dial(100)
+	hello(t, c)
+	r.clk.add(time.Hour)
+	select {
+	case <-r.result:
+		t.Fatal("run ended with a connection open")
+	case <-time.After(30 * time.Millisecond):
+	}
+	c.Close()
+	r.clk.add(helper.IdleTime + time.Second)
+	if err := r.wait(); err != nil {
+		t.Errorf("run: %v", err)
+	}
+}
+
+func TestRunEndsWhenItsContextEnds(t *testing.T) {
+	r := newRig(t, "00000100")
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	r.dial(100).Close()
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Errorf("run: %v", err)
+	}
+}
+
+func TestAHelperBelowTheFloorAnswersHelloOnly(t *testing.T) {
+	r := newRig(t, "00000100")
+	if _, err := helper.ApplyFloor(r.dir, 500); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.start(ctx)
+	// The requirement names the floor of the folder, 500: a newer app meets it.
+	c := r.dial(500)
+	h := hello(t, c)
+	if h["status"] != "older-than-before" || h["floor"] != "00000500" {
+		t.Errorf("hello %v", h)
+	}
+	b, _, _ := c.Call([]byte(`{"op":"scan","modules":["cleanup"]}`))
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	if m["code"] != "older-than-before" {
+		t.Errorf("scan %v", m)
+	}
+	if got, _ := helper.FloorOf(r.dir); got != 500 {
+		t.Errorf("floor lowered to %d", got)
+	}
+}
+
+func TestANewerHelperRaisesTheFloor(t *testing.T) {
+	r := newRig(t, "00000300")
+	if _, err := helper.ApplyFloor(r.dir, 200); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.start(ctx)
+	h := hello(t, r.dial(300))
+	if h["status"] != "ok" || h["floor"] != "00000300" {
+		t.Errorf("hello %v", h)
+	}
+	if got, _ := helper.FloorOf(filepath.Clean(r.dir)); got != 300 {
+		t.Errorf("floor %d", got)
+	}
+}
+
+func TestPersonForSaysNoUntilRootHasAConstructor(t *testing.T) {
+	if _, err := personFor(502); err == nil {
+		t.Error("a person was made")
+	}
+}
