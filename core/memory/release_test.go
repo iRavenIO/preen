@@ -33,8 +33,10 @@ var quitWords = []string{
 // quitExactWords are compared as they are written.
 var quitExactWords = []string{"Syscall", "StartProcess", "ForkExec"}
 
-// seamFile is the one release file that may ask an app to quit.
-const seamFile = "seams_release.go"
+// seamFile is the one release file that may ask an app to quit. It lives in
+// the subpackage that holds the AppKit calls, so that package memory itself
+// links no AppKit (a root engine uses memory).
+const seamFile = "appkit/appkit_release.go"
 
 // purgeFile is the one release file that may start a program, and the program
 // is the constant purgeBinary alone.
@@ -261,19 +263,62 @@ func TestNoEnvironmentAndNoTestSetterInRelease(t *testing.T) {
 	if seen < 5 {
 		t.Errorf("the guard saw only %d files", seen)
 	}
+	// The subpackage with the AppKit calls is held to the same rules.
+	sub, err := os.ReadDir("appkit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range sub {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join("appkit", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Written as the seam file's own name so that its one request is allowed.
+		check := "appkit/" + name
+		for _, p := range problems(check, src) {
+			t.Errorf("%s: %s", check, p)
+		}
+	}
 }
 
 // The package holds Go files only: a C, Objective-C, header or assembly file
 // would be compiled by cgo and escape the guard above.
 func TestNoSourceOtherThanGo(t *testing.T) {
+	for _, dir := range []string{".", "appkit"} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			switch strings.ToLower(filepath.Ext(e.Name())) {
+			case ".c", ".m", ".mm", ".h", ".hpp", ".cc", ".cpp", ".s", ".swift":
+				t.Errorf("%s: a source file other than Go in the package", filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+}
+
+// Package memory links no AppKit: a root engine uses it. The one release file
+// that names AppKit is the seam file of the subpackage.
+func TestMemoryPackageNamesNoAppKit(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		switch strings.ToLower(filepath.Ext(e.Name())) {
-		case ".c", ".m", ".mm", ".h", ".hpp", ".cc", ".cpp", ".s", ".swift":
-			t.Errorf("%s: a source file other than Go in the package", e.Name())
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "AppKit.h") || strings.Contains(string(src), "-framework AppKit") {
+			t.Errorf("%s names AppKit", e.Name())
 		}
 	}
 }
@@ -308,7 +353,7 @@ func TestUntaggedTestsReachNothingReal(t *testing.T) {
 	real := map[string]bool{
 		"Take": true, "Quit": true, "quit": true, "quitLogged": true, "requestQuit": true,
 		"inspectPID": true, "appKind": true, "listProcesses": true, "readKernel": true,
-		"selfIdentity": true, "bundleID": true, "Free": true, "freeOnce": true, "writeFree": true,
+		"selfIdentity": true, "bundleID": true, "appPolicy": true, "Free": true, "freeOnce": true, "writeFree": true,
 		"runPurge": true, "statNoFollow": true, "vetPurge": true,
 	}
 	for _, e := range entries {
@@ -321,6 +366,11 @@ func TestUntaggedTestsReachNothingReal(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.HasPrefix(string(src), "//go:build preentest\n") {
+			continue
+		}
+		// This one file clears the application layer before each call, so
+		// every call it makes fails closed and reaches nothing.
+		if name == "appkit_release_test.go" {
 			continue
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)

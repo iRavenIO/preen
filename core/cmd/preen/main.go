@@ -20,6 +20,8 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
 	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/memory/appkit"
+	"gitlab.com/koushamad/preen/core/trash/recycle"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -120,7 +122,7 @@ func usageErr(format string, args ...any) error {
 
 func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 	return &app{
-		newEngine:     func() (*engine.Engine, error) { return engine.New(engine.Options{}) },
+		newEngine:     func() (*engine.Engine, error) { return engine.New(engine.Options{Recycler: recycle.Default()}) },
 		stdin:         stdin,
 		stdout:        stdout,
 		stderr:        stderr,
@@ -239,7 +241,17 @@ func (a *app) execute(args []string) int {
 	return exitError
 }
 
+// installAppKit gives package memory the system's application layer (quit, app
+// kinds) for the person's program. Under sudo (`sudo preen root ...`) the
+// program runs as root and gets none: root never asks the person's apps to quit.
+func installAppKit(euid int, install func()) {
+	if euid != 0 {
+		install()
+	}
+}
+
 func main() {
+	installAppKit(os.Geteuid(), appkit.Install)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := runContext(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()
