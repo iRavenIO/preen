@@ -12,9 +12,14 @@
 // team (an ad hoc signature).
 int preen_own_team(char *buf, size_t n);
 
+// preen_check_requirement parses a code-signing requirement string. It returns
+// 0 when the string is valid and a non-zero status when it is not.
+int preen_check_requirement(const char *requirement);
+
 // preen_xpc_listen starts the listener of the Mach service. Each peer gets the
 // code-signing requirement before it is resumed; a peer for which the system
-// cannot set it is cancelled and never read.
+// cannot set it is cancelled and never read. The system checks each message
+// against the requirement and tells the listener of a peer that fails.
 int preen_xpc_listen(const char *service, const char *requirement);
 
 // preen_xpc_stop cancels the listener.

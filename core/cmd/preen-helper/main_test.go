@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -326,4 +327,119 @@ func TestPersonForIsFromPeer(t *testing.T) {
 	if _, err := personFor(0); !errors.Is(err, root.ErrNoPerson) {
 		t.Errorf("root as the person: %v", err)
 	}
+}
+
+// Review point 5 (helper side): a build that is 0 or not 8 digits does not
+// start, and nothing is opened.
+func TestRunRefusesBuildsThatWouldMakeTheFloorClauseDoNothing(t *testing.T) {
+	for _, b := range []string{"0", "", "00000000", "100", "000000100", "v1.2-3-gabc", "dev", "0000000a"} {
+		r := newRig(t, b)
+		if err := run(context.Background(), r.d); err == nil || r.opened != 0 || r.listened != 0 {
+			t.Errorf("build %q: %v, engine %d, listening %d", b, err, r.opened, r.listened)
+		}
+	}
+	r := newRig(t, "00000001")
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	hello(t, r.dial(1))
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Errorf("a good build: %v", err)
+	}
+}
+
+// Review point 4: a requirement string that does not parse stops the program
+// with a message, before the listener starts.
+func TestRunExitsWhenTheRequirementDoesNotParse(t *testing.T) {
+	r := newRig(t, "00000100")
+	r.d.checkReq = func(string) error { return errors.New("status -67050") }
+	err := run(context.Background(), r.d)
+	if err == nil || !strings.Contains(err.Error(), "requirement") || r.listened != 0 {
+		t.Errorf("run: %v, listening %d", err, r.listened)
+	}
+}
+
+// blockEng is an engine whose scan ends when it is cancelled, after a delay (the
+// item it is on), or never.
+type blockEng struct {
+	fakeEng
+	started chan struct{}
+	endAt   chan struct{}
+	release chan struct{}
+	delay   time.Duration
+	forever bool
+}
+
+func (b blockEng) Scan(ctx context.Context, p root.Person, m []string, emit func(scanner.Item)) (helper.ScanOut, error) {
+	close(b.started)
+	<-ctx.Done()
+	if b.forever {
+		<-b.release
+	}
+	time.Sleep(b.delay)
+	close(b.endAt)
+	return helper.ScanOut{}, ctx.Err()
+}
+
+// Review point 3: on a signal the job is cancelled and waited for, and no new
+// job is taken meanwhile.
+func TestASignalWaitsForTheJobToEnd(t *testing.T) {
+	r := newRig(t, "00000100")
+	be := blockEng{started: make(chan struct{}), endAt: make(chan struct{}), delay: 150 * time.Millisecond}
+	r.d.engine = func() (helper.Engine, string, error) { return be, r.dir, nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	c := r.dial(100)
+	scan := c.Go([]byte(`{"op":"scan","modules":["cleanup"]}`))
+	<-be.started
+	cancel()
+	select {
+	case <-r.result:
+		select {
+		case <-be.endAt:
+		default:
+			t.Fatal("the program ended before the job did")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not end")
+	}
+	scan.Wait()
+}
+
+func TestASignalGivesUpOnAJobThatDoesNotEnd(t *testing.T) {
+	r := newRig(t, "00000100")
+	r.d.shutdown = 80 * time.Millisecond
+	be := blockEng{started: make(chan struct{}), endAt: make(chan struct{}), release: make(chan struct{}), forever: true}
+	r.d.engine = func() (helper.Engine, string, error) { return be, r.dir, nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	c := r.dial(100)
+	c.Go([]byte(`{"op":"scan","modules":["cleanup"]}`))
+	<-be.started
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Errorf("run: %v", err)
+	}
+	close(be.release) // let the scan go, so that the client can close
+}
+
+// The idle exit does not stop a job that goes on.
+func TestTheIdleExitWaitsForAJob(t *testing.T) {
+	r := newRig(t, "00000100")
+	be := blockEng{started: make(chan struct{}), endAt: make(chan struct{}), delay: time.Millisecond}
+	r.d.engine = func() (helper.Engine, string, error) { return be, r.dir, nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.start(ctx)
+	c := r.dial(100)
+	c.Go([]byte(`{"op":"scan","modules":["cleanup"]}`))
+	<-be.started
+	r.clk.add(time.Hour)
+	select {
+	case <-r.result:
+		t.Fatal("the idle exit stopped a job")
+	case <-time.After(60 * time.Millisecond):
+	}
+	cancel()
+	r.wait()
 }

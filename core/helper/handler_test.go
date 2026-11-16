@@ -914,6 +914,9 @@ func TestTheHelperIsIdleOnlyWhenNothingIsConnectedOrRunning(t *testing.T) {
 		t.Fatal("not idle with nobody there")
 	}
 	c := e.dial(502)
+	// A peer that has sent nothing holds nothing: the connection object is made
+	// at its first message.
+	wantType(t, e.call(c, `{"op":"hello"}`), "hello")
 	e.clock.advance(time.Hour)
 	if e.h.Idle().Expired() {
 		t.Error("idle with a connection open")

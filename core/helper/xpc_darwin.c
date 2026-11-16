@@ -43,14 +43,38 @@ int preen_own_team(char *buf, size_t n) {
 	return rc;
 }
 
+// preen_check_requirement parses the requirement string with the Security
+// framework, which this file already uses for the program's own signature. It
+// returns 0 when the string is a valid requirement, else the OSStatus (never 0).
+int preen_check_requirement(const char *requirement) {
+	CFStringRef text = CFStringCreateWithCString(NULL, requirement, kCFStringEncodingUTF8);
+	if (text == NULL) {
+		return -1;
+	}
+	SecRequirementRef parsed = NULL;
+	OSStatus st = SecRequirementCreateWithString(text, kSecCSDefaultFlags, &parsed);
+	CFRelease(text);
+	if (parsed != NULL) {
+		CFRelease(parsed);
+	}
+	return st == errSecSuccess ? 0 : (st != 0 ? (int)st : -1);
+}
+
 static void handle_peer(xpc_connection_t peer, const char *requirement) {
-	// The requirement first, before an event handler is set and before the
-	// connection is resumed: no message is read from a peer that fails it.
+	// The requirement is set before the connection is resumed. Setting it checks
+	// nothing by itself: the system checks each message as it arrives, drops
+	// the message of a peer that fails, and tells this side with an error event
+	// (XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT). So Go is told of the peer only
+	// to remember its user id; it makes its connection object, and counts the
+	// peer as holding the helper, when the first message arrives.
 	if (xpc_connection_set_peer_code_signing_requirement(peer, requirement) != 0) {
 		xpc_connection_cancel(peer);
 		return;
 	}
 	uid_t euid = xpc_connection_get_euid(peer);
+	// This retain is given up by preen_xpc_release, which goOnClose calls for
+	// every peer goOnConnect was told of (also when no message ever came), and
+	// by goOnConnect itself when it cannot keep the peer.
 	xpc_retain(peer);
 	goOnConnect((GoUintptr)peer, (GoUint32)euid);
 	xpc_connection_set_event_handler(peer, ^(xpc_object_t ev) {
@@ -64,6 +88,10 @@ static void handle_peer(xpc_connection_t peer, const char *requirement) {
 			xpc_object_t reply = xpc_dictionary_create_reply(ev);
 			goOnMessage((GoUintptr)peer, (void *)p, (GoInt)n, (GoUintptr)reply);
 		} else if (t == XPC_TYPE_ERROR) {
+			if (ev == XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT) {
+				// The peer failed the requirement: end the connection.
+				xpc_connection_cancel(peer);
+			}
 			goOnClose((GoUintptr)peer);
 		}
 	});

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -135,5 +136,30 @@ func TestForgetKeepsWhatItCannotTrust(t *testing.T) {
 	os.Symlink(floorDir(t), l)
 	if _, err := Forget(l); !errors.Is(err, ErrFile) {
 		t.Errorf("a linked folder: %v", err)
+	}
+}
+
+// Review point 6: the floor is written over the old content and then cut, never
+// emptied first, so a crash between the steps cannot leave an empty file (which
+// reads as 0). Mutation caught: Ftruncate(fd, 0) before the write.
+func TestTheFloorIsNeverEmptiedBeforeItIsWritten(t *testing.T) {
+	src, err := os.ReadFile("floor.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "Ftruncate(fd, 0)") {
+		t.Error("floor.go empties the file before it writes")
+	}
+	// A floor file with a stale, longer tail ends up as exactly the new text.
+	d := floorDir(t)
+	p := filepath.Join(d, File)
+	if err := os.WriteFile(p, []byte("0000000000000100\n"), 0o600); err == nil {
+		os.Chmod(p, 0o600)
+	}
+	if _, err := Apply(d, 250); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "00000250\n" {
+		t.Errorf("file %q", b)
 	}
 }

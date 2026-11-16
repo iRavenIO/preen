@@ -10,10 +10,12 @@ import (
 )
 
 // The in-process pipe that stands in for XPC in a test build. A peer is dialled
-// with a PeerSpec; the pipe plays the part of the system: it compares what the
-// peer presents (Meets) with the requirement the listener was given, and a peer
-// that does not meet it is dropped before a connection object exists and before
-// any message is looked at.
+// with a PeerSpec; the pipe plays the part of the system as XPC does: any local
+// process may connect, a peer that does not meet the requirement gets its
+// messages dropped (no reply, nothing reaches the handler), and the handler
+// makes its connection object only when the first message of a peer that meets
+// the requirement arrives. A peer that connects and sends nothing, or fails the
+// requirement, holds the helper for no time.
 
 var (
 	pipeMu    sync.Mutex
@@ -37,6 +39,15 @@ func OwnTeam() (string, error) {
 	f := ownTeam
 	ownTeamMu.Unlock()
 	return f()
+}
+
+// CheckRequirement stands for the parse of the requirement string: the pipe
+// accepts any text that is not empty.
+func CheckRequirement(req string) error {
+	if req == "" {
+		return errors.New("helper: the code-signing requirement does not parse (empty)")
+	}
+	return nil
 }
 
 // ErrDropped is what a call on a connection the system dropped returns: no
@@ -89,13 +100,35 @@ type PeerSpec struct {
 
 // Client is the client end of one pipe connection.
 type Client struct {
-	conn    *Conn
+	h       *Handler
+	uid     uint32
 	dropped bool
 	wg      sync.WaitGroup
+
+	mu     sync.Mutex
+	conn   *Conn
+	closed bool
 }
 
-// Dial connects to the service. A peer that does not meet the requirement gets
-// a Client whose every call is ErrDropped.
+// connect makes the handler's connection object at the first message.
+func (c *Client) connect() (*Conn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, ErrDropped
+	}
+	if c.conn == nil {
+		conn, err := c.h.Connect(Peer{UID: c.uid, Trusted: true})
+		if err != nil {
+			return nil, err
+		}
+		c.conn = conn
+	}
+	return c.conn, nil
+}
+
+// Dial connects to the service. A peer that does not meet the requirement
+// connects too, and every call of its Client is ErrDropped.
 func Dial(service string, spec PeerSpec) (*Client, error) {
 	pipeMu.Lock()
 	l := pipes[service]
@@ -106,11 +139,7 @@ func Dial(service string, spec PeerSpec) (*Client, error) {
 	if spec.Meets != l.cfg.Requirement {
 		return &Client{dropped: true}, nil
 	}
-	c, err := l.cfg.Handler.Connect(Peer{UID: spec.UID, Trusted: true})
-	if err != nil {
-		return nil, err
-	}
-	return &Client{conn: c}, nil
+	return &Client{h: l.cfg.Handler, uid: spec.UID}, nil
 }
 
 // Call is one request in flight.
@@ -128,10 +157,15 @@ func (c *Client) Go(raw []byte) *Call {
 		close(call.done)
 		return call
 	}
+	conn, err := c.connect()
+	if err != nil {
+		close(call.done)
+		return call
+	}
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		call.reply = c.conn.Handle(raw, func(b []byte) {
+		call.reply = conn.Handle(raw, func(b []byte) {
 			call.mu.Lock()
 			call.events = append(call.events, append([]byte(nil), b...))
 			call.mu.Unlock()
@@ -159,8 +193,12 @@ func (c *Client) Call(raw []byte) ([]byte, [][]byte, error) { return c.Go(raw).W
 // Close drops the connection, as a client that goes away does, and waits for
 // the requests of it to return.
 func (c *Client) Close() {
-	if c.conn != nil {
-		c.conn.Close()
+	c.mu.Lock()
+	c.closed = true
+	conn := c.conn
+	c.mu.Unlock()
+	if conn != nil {
+		conn.Close()
 		c.wg.Wait()
 	}
 }

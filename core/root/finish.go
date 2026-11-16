@@ -71,6 +71,9 @@ func (m *Mover) Finish(ctx context.Context, id string, o Options) (Result, error
 	}
 	defer end()
 	if !o.DryRun {
+		if _, pr := m.loadFinish(id, person); pr != nil && writesNothing(pr) {
+			return m.refuseQuietly(r, pr)
+		}
 		if ok, err := r.asked(); !ok {
 			return r.res, err
 		}
