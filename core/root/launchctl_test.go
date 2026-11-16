@@ -248,7 +248,7 @@ func TestTrashReplacedBetweenCheckAndMove(t *testing.T) {
 // Mutation caught: the Trash owner is not compared with the person.
 func TestTrashOwnerMustBeThePerson(t *testing.T) {
 	w := newWorld(t)
-	p := Person{UID: w.uid + 1, GID: w.gid, Home: personHome, phys: w.home}
+	p := Person{uid: w.uid + 1, gid: w.gid, home: personHome, phys: w.home}
 	fd, _, _, pr := openTrash(p, uint64(volumeIDOf(t, w.home)))
 	if pr == nil || pr.reason != ReasonNoTrash {
 		if fd > 0 {

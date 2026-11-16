@@ -4,6 +4,7 @@ package root
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -26,17 +27,56 @@ func realUID() uint32 { return uint32(os.Getuid()) }
 // sudoUID returns the text of SUDO_UID and whether it is set.
 func sudoUID() (string, bool) { return os.LookupEnv("SUDO_UID") }
 
-// lookupPerson reads the person from the user database.
-func lookupPerson(uid uint32) (Person, error) {
+// sudoUser returns the text of SUDO_USER and whether it is set. The account
+// name is only used by a test build.
+func sudoUser(string) (string, bool) { return os.LookupEnv("SUDO_USER") }
+
+// auditUID is the audit user id of the process: the id set at login, which
+// sudo and the environment cannot change. An id that is not set is an error.
+func auditUID() (uint32, error) { return auditUserID() }
+
+// lookupPerson reads the user from the user database.
+func lookupPerson(uid uint32) (UserEntry, error) {
 	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
 	if err != nil {
-		return Person{}, err
+		return UserEntry{}, err
 	}
 	gid, err := strconv.ParseUint(u.Gid, 10, 32)
 	if err != nil {
-		return Person{}, err
+		return UserEntry{}, err
 	}
-	return Person{UID: uid, GID: uint32(gid), Home: u.HomeDir}, nil
+	if u.Username == "" {
+		return UserEntry{}, errors.New("root: the user database gave no account name")
+	}
+	return UserEntry{UID: uid, GID: uint32(gid), Name: u.Username, Home: u.HomeDir}, nil
+}
+
+// adminMember says whether the user is a member of the admin group: the group
+// of the people who may administer the Mac. The system's membership call
+// follows nested groups. A group database that cannot be read is an error, and
+// the caller refuses.
+func adminMember(uid, gid uint32) (bool, error) {
+	g, err := user.LookupGroup("admin")
+	if err != nil {
+		return false, err
+	}
+	adminGID, err := strconv.ParseUint(g.Gid, 10, 32)
+	if err != nil {
+		return false, err
+	}
+	if uint32(adminGID) == gid {
+		return true, nil
+	}
+	return checkMembership(uid, uint32(adminGID))
+}
+
+// rootHome is root's home folder as the user database names it.
+func rootHome() (string, error) {
+	u, err := user.LookupId("0")
+	if err != nil {
+		return "", err
+	}
+	return u.HomeDir, nil
 }
 
 // volumeID is the volume a folder or an item is on. The role says which of the

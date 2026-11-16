@@ -54,7 +54,10 @@ const (
 // app is what every command works with. Tests replace the fields they need.
 type app struct {
 	newEngine func() (*engine.Engine, error)
-	stdin     io.Reader
+	// newRootEngine builds the root engine for sudo preen root scan, clean,
+	// moves, restore and finish. It refuses unless the program runs as root.
+	newRootEngine func() (*engine.RootEngine, error)
+	stdin         io.Reader
 	// rd is the one buffered reader of stdin, made when the first answer is
 	// read, so that no two questions each take part of the input.
 	rd *bufio.Reader
@@ -123,6 +126,7 @@ func usageErr(format string, args ...any) error {
 func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
 	return &app{
 		newEngine:     func() (*engine.Engine, error) { return engine.New(engine.Options{Recycler: recycle.Default()}) },
+		newRootEngine: engine.NewRoot,
 		stdin:         stdin,
 		stdout:        stdout,
 		stderr:        stderr,
@@ -183,7 +187,7 @@ func (a *app) root() *cobra.Command {
 		Short: "A cleaner for developer machines",
 		Long: "A cleaner for developer machines.\n\nMemory: preen memory shows the figures and the biggest consumers, preen memory quit NAME asks\none app to quit, sudo preen memory free empties the file cache. " + memoryFormulas +
 			"\n\nStartup (new): preen startup lists what starts by itself; preen startup disable, enable and remove NAME change one item, as a dry run unless --apply." +
-			"\n\nAdministrator work: sudo preen root free, remove-system-file and stop-daemon, each also with --dry-run.",
+			"\n\nAdministrator work: sudo preen root scan and clean look at and clean the system's own places, and restore, finish and moves follow what they moved; sudo preen root free, remove-system-file, stop-daemon, disable-daemon and enable-daemon are single actions, each also with --dry-run.",
 		Version:       a.version,
 		SilenceUsage:  true,
 		SilenceErrors: true,

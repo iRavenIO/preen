@@ -14,6 +14,10 @@ import (
 // used.
 func hookSeams(*seams) {}
 
+// rootHookSeams does nothing in a release build: the root engine reads the
+// built-in catalogue, the real process list and root's own log.
+func rootHookSeams(*rootSeams) {}
+
 // runningInside answers whether a process runs from an executable inside dir
 // and under which name, from a fresh snapshot of the user's processes.
 func runningInside(dir string) (who string, running bool, err error) {

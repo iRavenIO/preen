@@ -759,7 +759,13 @@ func TestRestoreCrashes(t *testing.T) {
 			}
 			mw.restore(res.ID)
 			crashAt = func(string) error { return nil }
-			mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:")
+			if stage == stageRestoreMoved {
+				// The rename was made and its line written: R4 keeps the move from
+				// being restored a second time by its id.
+				mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:", "restore:moved:")
+			} else {
+				mw.wantLines("move:asked:", "move:moved:", "move:done:", "restore:asked:")
+			}
 			if !exists(mw.trashPath("com.example.cache")) {
 				t.Error("the item in the Trash was touched")
 			}
@@ -768,7 +774,11 @@ func TestRestoreCrashes(t *testing.T) {
 					t.Fatal("the item is not back")
 				}
 				_, err := mw.restore(res.ID)
-				wantMoveError(t, err, StateRefused, ReasonPlaceTaken)
+				wantMoveError(t, err, StateRefused, ReasonInterrupted)
+				// Even with the place free again, it is not put back twice.
+				os.RemoveAll(dir)
+				_, err = mw.restore(res.ID)
+				wantMoveError(t, err, StateRefused, ReasonInterrupted)
 				return
 			}
 			if exists(dir) || len(mw.staged()) != 1 {

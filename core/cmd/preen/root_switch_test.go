@@ -168,7 +168,7 @@ func TestSwitchRealRunAsRoot(t *testing.T) {
 	if r.code != exitOK || !strings.Contains(r.stdout, "switched on, and loaded now") {
 		t.Fatalf("enable: code %d out %q err %q", r.code, r.stdout, r.err)
 	}
-	lr := runCmd(t, opts{}, "log")
+	lr := result{stdout: rootLogText(t, personDirOf(t))}
 	for _, s := range []string{"asked disable-daemon", "did disable-daemon", "asked enable-daemon", "did enable-daemon"} {
 		if !strings.Contains(lr.stdout, s) {
 			t.Errorf("log lacks %q: %q", s, lr.stdout)

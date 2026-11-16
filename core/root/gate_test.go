@@ -47,28 +47,28 @@ func TestPersonMustBeRealAndNotRoot(t *testing.T) {
 		"negative":     func(w *world) { SetSudoUIDForTest("-5", true) },
 		"too big":      func(w *world) { SetSudoUIDForTest("99999999999", true) },
 		"unknown user": func(w *world) {
-			SetPersonLookupForTest(func(uint32) (Person, error) { return Person{}, errors.New("no such user") })
+			SetPersonLookupForTest(func(uint32) (UserEntry, error) { return UserEntry{}, errors.New("no such user") })
 		},
 		"answer for root": func(w *world) {
-			SetPersonLookupForTest(func(uint32) (Person, error) { return Person{UID: 0, Home: personHome}, nil })
+			SetPersonLookupForTest(func(uint32) (UserEntry, error) { return UserEntry{UID: 0, Home: personHome}, nil })
 		},
 		"answer for another non-root user": func(w *world) {
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u + 1, Home: personHome}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u + 1, Home: personHome}, nil })
 		},
 		"user id below 501": func(w *world) {
 			SetSudoUIDForTest("500", true)
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: personHome}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: personHome}, nil })
 		},
 		"home not directly under Users": func(w *world) {
 			w.mkdir(filepath.Join(w.sys, "var/x"))
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: "/var/x"}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: "/var/x"}, nil })
 		},
 		"home two levels under Users": func(w *world) {
 			w.mkdir(filepath.Join(w.sys, "Users/a/b"))
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: "/Users/a/b"}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: "/Users/a/b"}, nil })
 		},
 		"home is Users itself": func(w *world) {
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: "/Users"}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: "/Users"}, nil })
 		},
 		"home is a link": func(w *world) {
 			os.Rename(w.home, w.home+"-real")
@@ -81,16 +81,16 @@ func TestPersonMustBeRealAndNotRoot(t *testing.T) {
 		"home owned by another user": func(w *world) {
 			// The user database names the next user id, who owns nothing here.
 			SetSudoUIDForTest(itoa(w.uid+1), true)
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: personHome}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: personHome}, nil })
 		},
 		"no home": func(w *world) {
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: ""}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: ""}, nil })
 		},
 		"relative home": func(w *world) {
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: "x/y"}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: "x/y"}, nil })
 		},
 		"home missing": func(w *world) {
-			SetPersonLookupForTest(func(u uint32) (Person, error) { return Person{UID: u, Home: "/Users/nope"}, nil })
+			SetPersonLookupForTest(func(u uint32) (UserEntry, error) { return UserEntry{UID: u, Home: "/Users/nope"}, nil })
 		},
 	}
 	for name, set := range cases {

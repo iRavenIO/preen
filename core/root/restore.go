@@ -44,6 +44,13 @@ type restoreLoad struct {
 }
 
 // loadRestore reads the log and the entry record of a move, and checks them.
+//
+// The caller holds the lock, so no other run is going on, and an asked line of
+// an earlier Restore that has no outcome is a Restore that died. If that one
+// had made its rename (its moved line is in the log), the old place held the
+// item and the move is not restored again by its id; the item is still in the
+// person's Trash. One that died before its rename left only a partial copy in
+// root's staging folder, and a Restore may be tried again.
 func (m *Mover) loadRestore(id string, person Person) (*restoreLoad, *problem) {
 	lines, err := m.store.RootLines(id)
 	if err != nil {
@@ -52,6 +59,7 @@ func (m *Mover) loadRestore(id string, person Person) (*restoreLoad, *problem) {
 	var l restoreLoad
 	var failed, moved records.RootRecord
 	have, ended := false, false
+	var restoreLines []records.RootRecord
 	for _, ln := range lines {
 		switch {
 		case ln.Action == ActionMove && ln.ID == id && ln.State == records.RootDone:
@@ -63,9 +71,17 @@ func (m *Mover) loadRestore(id string, person Person) (*restoreLoad, *problem) {
 			if ln.TrashedTo != "" {
 				failed = ln
 			}
-		case ln.Action == ActionRestore && ln.Of == id && ln.State == records.RootDone:
-			return nil, problemf(ReasonAlreadyRestored, "this move was put back before")
+		case ln.Action == ActionRestore && ln.Of == id:
+			restoreLines = append(restoreLines, ln)
 		}
+	}
+	restored, crashed, _ := restoreHistory(restoreLines)
+	switch {
+	case restored:
+		return nil, problemf(ReasonAlreadyRestored, "this move was put back before")
+	case crashed:
+		return nil, problemf(ReasonInterrupted, "an earlier Restore of this move stopped after it had put a copy in the old place and before it wrote its outcome: "+
+			"look at the old place. Restore is not offered again for this move; what is in your Trash is yours")
 	}
 	switch {
 	case !ended && moved.TrashedTo != "":
@@ -77,7 +93,7 @@ func (m *Mover) loadRestore(id string, person Person) (*restoreLoad, *problem) {
 	case !have:
 		return nil, problemf(ReasonUnknownMove, "root's log has no completed move with this id")
 	}
-	if l.move.Person != person.UID {
+	if l.move.Person != person.UID() {
 		return nil, problemf(ReasonNotYours, "this move was made for another person")
 	}
 	if !l.move.Restorable {
@@ -107,7 +123,7 @@ func (m *Mover) loadRestore(id string, person Person) (*restoreLoad, *problem) {
 		return nil, problemf(ReasonNoRecord, "the entry record is not this move's, or was made by another version of Preen")
 	case !l.pre.Restorable || l.pre.Capped:
 		return nil, problemf(ReasonNotRestorable, "Restore is not available for this item: %s", l.pre.Why)
-	case l.pre.Person != person.UID || l.pre.Place != l.move.Path:
+	case l.pre.Person != person.UID() || l.pre.Place != l.move.Path:
 		return nil, problemf(ReasonNoRecord, "the entry record does not match the log line")
 	case !plainName(l.pre.Name) || l.pre.Name != filepath.Base(l.pre.Place):
 		return nil, problemf(ReasonNoRecord, "the entry record does not match the log line: the name %q is not the name of %s", l.pre.Name, l.pre.Place)
@@ -275,7 +291,7 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 	}
 	r.rec.Of = id
 	if o.DryRun {
-		return m.dryRestore(r, id)
+		return m.dryRestore(ctx, r, id)
 	}
 	person, ok, err := m.gate(r)
 	if !ok {
@@ -356,6 +372,14 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 		}
 		return failed(problemf(ReasonMoveFailed, "the copy could not be moved into %s: %v", l.pre.Place, err))
 	}
+	// The rename is made: the old place holds the copy. A line says so before
+	// anything else is done, so that an engine that dies from here on is never
+	// asked to put the same move back a second time (see loadRestore). If the
+	// line cannot be written the Restore goes on and says so.
+	var movedNote string
+	if err := r.line(records.RootMoved); err != nil {
+		movedNote = "the line that says the copy was put in its place could not be written: " + err.Error()
+	}
 	detail := "The item was made again in its old place from its record, and the contents of every file were checked byte for byte. " +
 		attributesClause(l.pre.Attributes) + ". What is in your Trash at " + l.move.TrashedTo + " is yours to remove"
 	if at, err := statEntry(t.parent.fd, l.pre.Name); err != nil || keyOf(&at) != keyOf(&built) {
@@ -371,6 +395,9 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 	if left, cerr := clearStaging(st); cerr != nil {
 		detail = joinDetail(detail, fmt.Sprintf("the empty staging folder %s was left (%v, %d entries)", st.path, cerr, left))
 	}
+	if movedNote != "" {
+		detail = joinDetail(detail, movedNote)
+	}
 	return r.end(StateDone, "", detail)
 }
 
@@ -382,7 +409,10 @@ func (m *Mover) endRestore(r *run, pr *problem) (Result, error) {
 	return res, &MoveError{State: stateOf(pr.reason), Reason: pr.reason, Detail: pr.detail}
 }
 
-func (m *Mover) dryRestore(r *run, id string) (Result, error) {
+// A dry run reads and hashes up to 256 MB of files that only root can read, so
+// it takes the lock of the one root request at a time like a real Restore: while
+// a run or another request holds it, a dry Restore is busy. It writes no line.
+func (m *Mover) dryRestore(ctx context.Context, r *run, id string) (Result, error) {
 	person, why := m.person()
 	if why != "" {
 		r.res.State, r.res.Reason, r.res.Detail = StateRefused, ReasonNoPerson, why
@@ -392,6 +422,12 @@ func (m *Mover) dryRestore(r *run, id string) (Result, error) {
 		r.res.State, r.res.Reason, r.res.Detail = stateOf(pr.reason), pr.reason, pr.detail
 		return r.res, &MoveError{State: r.res.State, Reason: pr.reason, Detail: pr.detail}
 	}
+	end, lerr := m.hold(ctx)
+	if lerr != nil {
+		res, err := fail(problemf(ReasonBusy, "%v", lerr))
+		return res, fmt.Errorf("%w: %w", ErrBusy, err)
+	}
+	defer end()
 	l, pr := m.loadRestore(id, person)
 	if pr != nil {
 		return fail(pr)
@@ -415,4 +451,35 @@ func (m *Mover) dryRestore(r *run, id string) (Result, error) {
 	r.res.Steps = []string{fmt.Sprintf("make the %d entries of %s again from your Trash (%s), with the contents of every file checked byte for byte, and put the copy in its old place; what is in your Trash stays there. %s",
 		len(l.pre.Entries), l.pre.Place, l.move.TrashedTo, attributesClause(l.pre.Attributes))}
 	return r.res, nil
+}
+
+// restoreHistory reads the lines of the Restores of one move, oldest first. It
+// says whether one finished (restored), whether one died after its rename (a
+// moved line and no outcome, or an outcome of reason interrupted that
+// Reconcile wrote for it: crashed), and whether the last attempt has no outcome
+// (open: the caller's own, or one that died).
+func restoreHistory(lines []records.RootRecord) (restored, crashed, open bool) {
+	openMoved := false
+	for _, ln := range lines {
+		switch ln.State {
+		case records.RootAsked:
+			if open && openMoved {
+				crashed = true
+			}
+			open, openMoved = true, false
+		case records.RootMoved:
+			openMoved = true
+		case records.RootDone:
+			restored, open, openMoved = true, false, false
+		case records.RootFailed, records.RootRefused:
+			if open && openMoved && ln.Reason == ReasonInterrupted {
+				crashed = true
+			}
+			open, openMoved = false, false
+		}
+	}
+	if open && openMoved {
+		crashed = true
+	}
+	return restored, crashed, open
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -25,6 +26,7 @@ func TestRootEnginePlansNothingButATrashMove(t *testing.T) {
 					e := newEnv(t, spec{name: "a"})
 					d := e.deps
 					d.RootEngine = true
+					d.RootCheck = func(string) paths.RootVerdict { return paths.RootVerdict{Reason: paths.RootReasonNotAllowed} }
 					p, err := New(d)
 					if err != nil {
 						t.Fatal(err)
@@ -61,6 +63,7 @@ func TestRootEngineRefusesAPermanentDelete(t *testing.T) {
 	e := newEnv(t, spec{name: "a"})
 	d := e.deps
 	d.RootEngine = true
+	d.RootCheck = func(string) paths.RootVerdict { return paths.RootVerdict{} }
 	d.IsRoot = func() bool { return false } // the mark alone is enough
 	p, err := New(d)
 	if err != nil {

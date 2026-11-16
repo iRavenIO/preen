@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/records"
 	rootengine "gitlab.com/koushamad/preen/core/root"
 )
 
@@ -28,11 +30,14 @@ func rootWorld(t *testing.T) (home, item, personDir string) {
 	}
 	t.Cleanup(paths.SetSystemRootForTest(sys))
 	for _, d := range []string{"Applications", "System/Applications", "Library/LaunchDaemons",
-		"Library/LaunchAgents", "Library/PrivilegedHelperTools", "Library/Application Support", "Users/person"} {
+		"Library/LaunchAgents", "Library/PrivilegedHelperTools", "Library/Application Support", "Users/person", "private/var/root"} {
 		if err := os.MkdirAll(filepath.Join(sys, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// Root's own log place, as part 5's commands open it (root.OpenRootLog).
+	os.Chmod(filepath.Join(sys, "private/var/root"), 0o750)
+	t.Cleanup(rootengine.SetRootHomeForTest("/var/root"))
 	personDir = filepath.Join(sys, "Users/person")
 	if err := os.Mkdir(filepath.Join(personDir, ".Trash"), 0o700); err != nil {
 		t.Fatal(err)
@@ -48,8 +53,8 @@ func rootWorld(t *testing.T) (home, item, personDir string) {
 	}
 	t.Cleanup(rootengine.SetRealUIDForTest(uid))
 	t.Cleanup(rootengine.SetSudoUIDForTest(strconv.Itoa(int(uid)), true))
-	t.Cleanup(rootengine.SetPersonLookupForTest(func(u uint32) (rootengine.Person, error) {
-		return rootengine.Person{UID: u, GID: uint32(os.Getgid()), Home: "/Users/person"}, nil
+	t.Cleanup(rootengine.SetPersonLookupForTest(func(u uint32) (rootengine.UserEntry, error) {
+		return rootengine.UserEntry{UID: u, GID: uint32(os.Getgid()), Home: "/Users/person"}, nil
 	}))
 	t.Cleanup(rootengine.SetGiveForTest(func(int, uint32, uint32) (int, error) { return 0, nil }))
 	return home, item, personDir
@@ -116,7 +121,7 @@ func TestRootRemoveAsRootMovesToTrashAndLogs(t *testing.T) {
 	if exists(item) || !exists(filepath.Join(person, ".Trash", goneID, "a.bin")) {
 		t.Error("the item did not move")
 	}
-	lr := runCmd(t, opts{}, "log")
+	lr := result{stdout: rootLogText(t, person)}
 	if !strings.Contains(lr.stdout, "root  asked remove-system-file") || !strings.Contains(lr.stdout, "did remove-system-file") {
 		t.Errorf("log: %q", lr.stdout)
 	}
@@ -167,4 +172,42 @@ func TestRootRemoveSaysWhatWasLeft(t *testing.T) {
 			t.Errorf("out %q lacks %q", r.stdout, s)
 		}
 	}
+}
+
+// rootLogText reads root's own log (the engine's, in root's home, not the
+// person's) as lines "root  asked <action>" and "root  did <action>".
+func rootLogText(t *testing.T, personDir string) string {
+	t.Helper()
+	sys := filepath.Dir(filepath.Dir(personDir))
+	st, err := records.Open(filepath.Join(sys, "private/var/root/Library/Application Support/preen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	err = st.ReadEntries(func(e records.Entry) error {
+		if e.Root == nil {
+			return nil
+		}
+		switch e.Root.State {
+		case records.RootAsked:
+			fmt.Fprintf(&b, "root  asked %s\n", e.Root.Action)
+		case records.RootDone:
+			fmt.Fprintf(&b, "root  did %s\n", e.Root.Action)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// personDirOf is the person's folder in the fake system root of rootWorld.
+func personDirOf(t *testing.T) string {
+	t.Helper()
+	p, err := paths.SystemPath("/Users/person")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

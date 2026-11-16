@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 var (
@@ -17,7 +20,7 @@ var (
 	euidStub   = uint32(501)
 	ruidStub   = uint32(501)
 	sudoStub   *string
-	personStub func(uid uint32) (Person, error)
+	personStub func(uid uint32) (UserEntry, error)
 	volStub    func(role string, dev uint64) uint64
 	giveStub   func(efd int, uid, gid uint32) (int, error)
 	beforeStub func()
@@ -39,6 +42,21 @@ var (
 	renameHook func()
 	stepHook   func(stage string)
 	stageOwner *uint32
+	adminStub  func(uid uint32) (bool, error)
+	homeStub   *string
+
+	auditUserMode int
+	auditUserStub uint32
+	sudoUserMode  int
+	sudoUserStub  string
+)
+
+// The modes of the stand-ins for the audit user id and SUDO_USER: follow what
+// the rest of the test set, answer a value, or answer that there is none.
+const (
+	modeFollow = iota
+	modeSet
+	modeUnset
 )
 
 func beforeRename() {
@@ -96,12 +114,47 @@ func sudoUID() (string, bool) {
 	return *sudoStub, true
 }
 
-func lookupPerson(uid uint32) (Person, error) {
+// sudoUser is SUDO_USER: the name the test set, or, when none was set, the
+// account name asked about (so that a test that does not care passes).
+func sudoUser(account string) (string, bool) {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	switch sudoUserMode {
+	case modeSet:
+		return sudoUserStub, true
+	case modeUnset:
+		return "", false
+	}
+	return account, true
+}
+
+// auditUID is the audit user id: the one the test set, or, when none was set,
+// the user id SUDO_UID names (so that a test that does not care passes).
+func auditUID() (uint32, error) {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	switch auditUserMode {
+	case modeSet:
+		return auditUserStub, nil
+	case modeUnset:
+		return 0, errors.New("the audit user id is not set")
+	}
+	if sudoStub == nil {
+		return 0, errors.New("the audit user id is not set")
+	}
+	n, err := strconv.ParseUint(*sudoStub, 10, 32)
+	if err != nil {
+		return 0, errors.New("the audit user id is not set")
+	}
+	return uint32(n), nil
+}
+
+func lookupPerson(uid uint32) (UserEntry, error) {
 	seamMu.Lock()
 	f := personStub
 	seamMu.Unlock()
 	if f == nil {
-		return Person{}, errors.New("root: no user database in a test build")
+		return UserEntry{}, errors.New("root: no user database in a test build")
 	}
 	return f(uid)
 }
@@ -217,8 +270,34 @@ func SetSudoUIDForTest(value string, set bool) (restore func()) {
 	return func() { seamMu.Lock(); sudoStub = prev; seamMu.Unlock() }
 }
 
+// SetAuditUIDForTest sets the audit user id of the process. With set false the
+// id is not set (a refusal). Without a call the id is the one SUDO_UID names.
+func SetAuditUIDForTest(uid uint32, set bool) (restore func()) {
+	seamMu.Lock()
+	pm, pv := auditUserMode, auditUserStub
+	auditUserMode, auditUserStub = modeSet, uid
+	if !set {
+		auditUserMode = modeUnset
+	}
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); auditUserMode, auditUserStub = pm, pv; seamMu.Unlock() }
+}
+
+// SetSudoUserForTest sets the text of SUDO_USER. With set false the variable is
+// absent. Without a call it is the account name of the user database.
+func SetSudoUserForTest(name string, set bool) (restore func()) {
+	seamMu.Lock()
+	pm, pv := sudoUserMode, sudoUserStub
+	sudoUserMode, sudoUserStub = modeSet, name
+	if !set {
+		sudoUserMode = modeUnset
+	}
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); sudoUserMode, sudoUserStub = pm, pv; seamMu.Unlock() }
+}
+
 // SetPersonLookupForTest sets the user database lookup.
-func SetPersonLookupForTest(f func(uid uint32) (Person, error)) (restore func()) {
+func SetPersonLookupForTest(f func(uid uint32) (UserEntry, error)) (restore func()) {
 	seamMu.Lock()
 	prev := personStub
 	personStub = f
@@ -475,4 +554,61 @@ func SetProcessTreeForTest(self int, parents map[int]int) (restore func()) {
 	treeSelf, treeParent = self, parents
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); treeSelf, treeParent = ps, pp; seamMu.Unlock() }
+}
+
+// adminMember is the answer of the stand-in for the group database; with none
+// set nobody is an administrator.
+func adminMember(uid, _ uint32) (bool, error) {
+	seamMu.Lock()
+	f := adminStub
+	seamMu.Unlock()
+	if f == nil {
+		return false, errors.New("root: no group database in a test build")
+	}
+	return f(uid)
+}
+
+// rootHome is root's home folder as the stand-in for the user database names
+// it; with none set there is none.
+func rootHome() (string, error) {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if homeStub == nil {
+		return "", errors.New("root: no user database in a test build")
+	}
+	return *homeStub, nil
+}
+
+// SetAdminForTest sets the answer to "is this user in the admin group". With no
+// function set nobody is, and the question is an error.
+func SetAdminForTest(f func(uid uint32) (bool, error)) (restore func()) {
+	seamMu.Lock()
+	prev := adminStub
+	adminStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); adminStub = prev; seamMu.Unlock() }
+}
+
+// SetRootHomeForTest sets root's home folder as the user database gives it, as
+// a logical path ("/var/root" in a release build); the folder is looked for
+// below the fake system root.
+func SetRootHomeForTest(home string) (restore func()) {
+	seamMu.Lock()
+	prev := homeStub
+	homeStub = &home
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); homeStub = prev; seamMu.Unlock() }
+}
+
+// NewPersonForTest makes a valid person without looking at the user database or
+// at who owns the home folder, so that a test can have a second person (another
+// user id) that the machine it runs on does not have. The home is a logical
+// path; the folder is the one below the fake system root. It exists only in test
+// builds.
+func NewPersonForTest(uid, gid uint32, name, home string) (Person, error) {
+	phys, err := paths.SystemPath(home)
+	if err != nil {
+		return Person{}, err
+	}
+	return Person{uid: uid, gid: gid, name: name, home: home, source: SourceSudo, phys: phys}, nil
 }

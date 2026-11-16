@@ -340,7 +340,7 @@ func TestMoveRefusesATrashOwnedByAnotherUser(t *testing.T) {
 	p := mw.cache("com.example.cache", "data")
 	mw.m.person = func() (Person, string) {
 		pe, why := resolvePerson()
-		pe.UID++ // the Trash is the test user's, so it is not this person's
+		pe.uid++ // the Trash is the test user's, so it is not this person's
 		return pe, why
 	}
 	_, err := mw.move(p, "any")

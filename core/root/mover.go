@@ -56,6 +56,8 @@ const (
 	ReasonUnfinished      = "unfinished"       // the move stopped between the rename and its outcome line
 	ReasonStaging         = "staging"          // Restore's staging folder cannot be used
 	ReasonNoSpace         = "no-space"         // not enough free space for Restore's copy
+	ReasonNotUnfinished   = "not-unfinished"   // the move has an outcome line: there is no hand-over to finish
+	ReasonInterrupted     = "interrupted"      // an earlier Restore or hand-over stopped without an outcome
 )
 
 // ErrBusy is wrapped by the error of an action refused because another root run
@@ -175,6 +177,19 @@ func NewMover(store Store) (*Mover, error) {
 	return &Mover{store: store, person: resolvePerson, checker: paths.NewRootChecker}, nil
 }
 
+// NewMoverFor is NewMover for one person that was made by a constructor of this
+// package (FromSudo, or the helper's): every request of the mover is for that
+// person, whatever the environment says. A person that is not Valid is refused.
+func NewMoverFor(store Store, p Person) (*Mover, error) {
+	if store == nil {
+		return nil, errors.New("root: no log place for the mover")
+	}
+	if !p.Valid() {
+		return nil, ErrNoPerson
+	}
+	return &Mover{store: store, person: func() (Person, string) { return p, "" }, checker: paths.NewRootChecker}, nil
+}
+
 // lock takes the lock of the system (the file lock in root's log folder) and
 // marks the holder; tok is nil for a single request.
 func (m *Mover) lock(tok *runToken) (end func(), err error) {
@@ -275,7 +290,7 @@ func ownerAllowed(names []string, uid uint32, person Person) bool {
 	for _, n := range names {
 		switch n {
 		case "any":
-			if uid == 0 || uid < firstPersonUID || uid == person.UID {
+			if uid == 0 || uid < firstPersonUID || uid == person.UID() {
 				return true
 			}
 		case "root":
@@ -410,7 +425,7 @@ func (m *Mover) prepare(req MoveRequest, person Person, hash bool) (*prepared, *
 	case !ownerAllowed(req.ExpectedOwners, entryUID(&est), person):
 		return fail(problemf(ReasonOwnerUnexpected, "%s belongs to user %d, which its entry does not expect", req.Path, entryUID(&est)))
 	}
-	sv, pr := surveyItem(efd, &est, person.UID, hash)
+	sv, pr := surveyItem(efd, &est, person.UID(), hash)
 	if pr != nil {
 		return fail(pr)
 	}
@@ -513,7 +528,7 @@ func (m *Mover) gate(r *run) (Person, bool, error) {
 		}
 		return Person{}, false, err
 	}
-	r.res.Person = p.UID
+	r.res.Person = p.UID()
 	return p, true, nil
 }
 
@@ -574,7 +589,7 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveResult, error) {
 			"Restore was to be available for %s, and now it is not (%s), so nothing was moved", req.Path, sv.why))
 	}
 	last := p.parent.last()
-	pre := preRecord{Version: recordVersion, ID: id, Person: person.UID, Place: req.Path, Name: p.name,
+	pre := preRecord{Version: recordVersion, ID: id, Person: person.UID(), Place: req.Path, Name: p.name,
 		ParentDev: uint64(uint32(last.Dev)), ParentIno: last.Ino,
 		Item: itemRecord{Dev: uint64(uint32(p.itemSt.Dev)), Ino: p.itemSt.Ino, Kind: kindOf(&p.itemSt),
 			BirthSec: int64(p.itemSt.Btim.Sec), BirthNsec: int64(p.itemSt.Btim.Nsec)},
@@ -605,7 +620,7 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveResult, error) {
 			}
 			// Where the item is, before anything is given: a run that dies in the
 			// hand-over leaves this trace.
-			r.res.TrashedTo = filepath.Join(person.Home, trashName, final)
+			r.res.TrashedTo = filepath.Join(person.Home(), trashName, final)
 			if err := r.line(records.RootMoved); err != nil {
 				return fmt.Errorf("%w: %v", ErrLog, err)
 			}
@@ -613,7 +628,7 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveResult, error) {
 		},
 		func(efd int) (int, error) {
 			var err error
-			ho, err = handOverRecord(efd, person.UID, person.GID, sv.ids, sv.restorable())
+			ho, err = handOverRecord(efd, person.UID(), person.GID(), sv.ids, sv.restorable())
 			if err != nil && !errors.Is(err, errGiveStopped) {
 				return ho.left, err
 			}
@@ -623,7 +638,7 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveResult, error) {
 			return ho.left, err
 		})
 	if final != "" {
-		r.res.TrashedTo = filepath.Join(person.Home, trashName, final)
+		r.res.TrashedTo = filepath.Join(person.Home(), trashName, final)
 	}
 	out.TrashedTo, out.Left, out.GiveStopped = r.res.TrashedTo, h.left, h.stopped
 	r.res.Left, r.res.GiveStopped = h.left, h.stopped
