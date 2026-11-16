@@ -1,0 +1,49 @@
+# Preen: things left for later
+
+Owner's instruction of 2026-11-17: finish the root helper fast. A problem that is not big goes
+here and does not hold a step back. Blockers are still fixed before a commit; smaller review
+points are listed here with where they came from.
+
+## Root helper
+
+- The helper binary will link more than the root engine needs (`trash`, `memory`, `owner`,
+  `startup`, `launchd`, `perms` come in through `engine`, `executor` and `plan`). Split the
+  person's parts out, or add a reachability test. (Review of R4, finding 6.)
+- Restore of app bundles: copy method plus a new check of the code signature; set-id bits only
+  after the last rename.
+- Leftover attempt folders in the staging folder after a crash: clean them at the helper's start.
+- The person's ignore lists are not read for system paths.
+- Nested admin groups: check with a hand test that the membership call follows them.
+- Prune sessions, plans and the per-person maps in a long-running helper.
+- "Watching and protecting" (Endpoint Security): starts only after Apple grants the entitlement.
+
+## Files
+
+- Downloads view, duplicates, folder sizes (plan steps 9 to 15), then the real-machine check and
+  `ready: true` (step 16).
+- Grouping, Quick Look and Reveal in Finder in the list (the source check allows the Finder call
+  only for the log today).
+- Purgeable files overstate what they free; compressed files are untested.
+
+## Window and menu bar
+
+- The engine's `vitals` request (CPU, disk total, Trash size) for the menu bar panel; start at
+  login; alerts.
+- An App Store filter in Permissions (design 9.1).
+- Things only a look at the real window can prove: menu commands and shortcuts, Tab order and
+  focus rings, focus moving into dialogs, Escape on the quit alert, real double clicks, all
+  motion, VoiceOver.
+
+## Engine wording and names
+
+- The remark for a failed tool command still says "the item is still there"; part of it may be
+  gone.
+- "Background services of macOS" is said for any owner outside an Applications folder.
+- Group names inside the modules (for example "User caches" to "App caches") in the catalogue,
+  with the golden updates.
+
+## Hand tests for the owner
+
+See `docs/design/2026-11-15-uninstall-and-permissions.md` (H1 to H10), the root helper design
+(T1 to T15 and the five checks of the R4 review), the Files design (the cloud-only read and the
+iCloud Desktop Trash test), and `sudo xcodebuild -license accept` for `swift test`.
