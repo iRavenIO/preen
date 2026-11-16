@@ -1,7 +1,8 @@
 #!/bin/bash
-# Makes the file people download: build/Preen-<version>.dmg.
+# Makes the files people download: build/Preen-<version>.dmg and, when INSTALLER_ID
+# is set, build/Preen-<version>.pkg.
 #
-# Usage: SIGN_ID=<identity> [BUILD_NUMBER=<n>] \
+# Usage: SIGN_ID=<identity> [INSTALLER_ID=<identity>] [BUILD_NUMBER=<n>] \
 #        [NOTARY_KEY=<key file> NOTARY_KEY_ID=<id> NOTARY_ISSUER=<id>] \
 #        app/Tools/release.sh <version>
 #
@@ -9,6 +10,8 @@
 # SIGN_ID is a Developer ID Application identity (a name or a hash). The three
 # NOTARY_ variables are the App Store Connect API key file, its key id and the
 # issuer id. Without all three the image is not notarized and other Macs block it.
+#
+# INSTALLER_ID is a Developer ID Installer identity. Without it no installer package is made.
 #
 # The script needs no sudo. It writes only under build/ and one temp folder that
 # it removes. It never prints the identity, the key id or the issuer id.
@@ -28,12 +31,12 @@ root=$(cd "$here/../.." && pwd)
 cd "$root"
 
 # Words that must not appear in output.
-secrets=("$SIGN_ID" "${NOTARY_KEY_ID:-}" "${NOTARY_ISSUER:-}")
+secrets=("$SIGN_ID" "${NOTARY_KEY_ID:-}" "${NOTARY_ISSUER:-}" "${INSTALLER_ID:-}")
 
 # mask copies stdin to stdout with each secret replaced by <hidden>.
 mask() {
-	SECRET0=${secrets[0]} SECRET1=${secrets[1]} SECRET2=${secrets[2]} awk '
-	BEGIN { n = 0; for (i = 0; i < 3; i++) { s = ENVIRON["SECRET" i]; if (s != "") w[n++] = s } }
+	SECRET0=${secrets[0]} SECRET1=${secrets[1]} SECRET2=${secrets[2]} SECRET3=${secrets[3]} awk '
+	BEGIN { n = 0; for (i = 0; i < 4; i++) { s = ENVIRON["SECRET" i]; if (s != "") w[n++] = s } }
 	{
 		line = $0
 		for (i = 0; i < n; i++) {
@@ -132,6 +135,40 @@ fi
 hdiutil detach "$mnt" -quiet >/dev/null 2>&1 || hdiutil detach "$mnt" -force -quiet >/dev/null 2>&1 || fail "could not unmount the image"
 mnt=""
 
+pkgnote="no installer package made"
+pkgfile=""
+pkgnotarized=no
+if [ -n "${INSTALLER_ID:-}" ]; then
+	echo "== Making the installer package"
+	TAIL=12 run "make-pkg" "$here/make-pkg.sh" "$version" "$app"
+	pkgfile=build/Preen-$version.pkg
+	if [ "$notarized" = yes ]; then
+		echo "== Notarizing the package (this waits for Apple)"
+		rc=0
+		xcrun notarytool submit "$pkgfile" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" \
+			--wait --output-format plist >"$tmp/notary-pkg.plist" 2>"$tmp/notary-pkg.err" || rc=$?
+		mask <"$tmp/notary-pkg.err" | tail -n 5 >&2
+		status=$(plutil -extract status raw -o - "$tmp/notary-pkg.plist" 2>/dev/null || true)
+		sub=$(plutil -extract id raw -o - "$tmp/notary-pkg.plist" 2>/dev/null || true)
+		if [ "$rc" -ne 0 ] || [ "$status" != "Accepted" ]; then
+			echo "release: package notarization status: ${status:-unknown}" >&2
+			if [ -n "$sub" ]; then
+				xcrun notarytool log "$sub" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" 2>&1 | mask >&2 || true
+			fi
+			fail "package notarization was not accepted"
+		fi
+		echo "notarization: Accepted"
+		run "stapler staple (pkg)" xcrun stapler staple "$pkgfile"
+		run "stapler validate (pkg)" xcrun stapler validate "$pkgfile"
+		pkgnotarized=yes
+		# Stapling changes the file, so write the checksum again.
+		printf '%s  %s\n' "$(shasum -a 256 "$pkgfile" | awk '{print $1}')" "$(basename "$pkgfile")" >"$pkgfile.sha256"
+	else
+		echo "== The package is not notarized: macOS will warn on other Macs."
+	fi
+	pkgnote=""
+fi
+
 hash=$(shasum -a 256 "$dmg" | awk '{print $1}')
 printf '%s  %s\n' "$hash" "$(basename "$dmg")" >"$dmg.sha256"
 size=$(stat -f %z "$dmg")
@@ -141,3 +178,13 @@ echo "image:     $root/$dmg"
 echo "size:      $size bytes"
 echo "sha256:    $hash"
 echo "notarized: $notarized"
+if [ -n "$pkgfile" ]; then
+	echo
+	echo "package:   $root/$pkgfile"
+	echo "size:      $(stat -f %z "$pkgfile") bytes"
+	echo "sha256:    $(awk '{print $1}' "$pkgfile.sha256")"
+	echo "notarized: $pkgnotarized"
+else
+	echo
+	echo "$pkgnote"
+fi
