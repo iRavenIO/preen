@@ -142,11 +142,14 @@ type lineBody struct {
 	DryRun  bool         `json:"dry_run"`
 	To      string       `json:"trashed_to,omitempty"`
 	Restore *restoreBody `json:"restore,omitempty"`
+	// Record is the id of the move in root's log (what moves lists and restore
+	// takes), set only for an item that was really moved.
+	Record string `json:"record,omitempty"`
 }
 
 func lineOf(r executor.Result) lineBody {
 	return lineBody{Item: r.ItemID, Path: r.Path, State: string(r.State), Reason: r.Reason, Detail: r.Detail, Bytes: r.Bytes,
-		DryRun: r.DryRun, To: r.TrashedTo, Restore: restoreOf(r.Restore)}
+		DryRun: r.DryRun, To: r.TrashedTo, Restore: restoreOf(r.Restore), Record: r.MoveID}
 }
 
 type resultMsg struct {

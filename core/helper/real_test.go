@@ -184,8 +184,21 @@ func TestTheHelperOverTheRealRootEngine(t *testing.T) {
 		t.Fatal("a refused run moved something")
 	}
 	// A dry run takes the plan: the plan is used once.
-	dry := r.call(c, `{"op":"execute","plan":"`+planID+`","dry_run":true}`)
-	wantType(t, dry, "run_done")
+	rawDry, dryEvents, err := c.Call([]byte(`{"op":"execute","plan":"` + planID + `","dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantType(t, parse(t, rawDry), "run_done")
+	if len(dryEvents) != 2 {
+		t.Fatalf("dry run events %d", len(dryEvents))
+	}
+	for _, ev := range dryEvents {
+		if m := parse(t, ev); m["type"] != "result" || m["dry_run"] != true {
+			t.Errorf("dry event %v", m)
+		} else if _, has := m["record"]; has {
+			t.Errorf("a dry run result carries a record: %v", m)
+		}
+	}
 	wantErr(t, r.call(c, `{"op":"execute","plan":"`+planID+`","dry_run":false,"confirm":"`+digest+`"}`), CodeUnknownPlan)
 
 	pr = r.call(c, `{"op":"plan","session":"`+session+`","items":`+items+`}`)
@@ -204,6 +217,17 @@ func TestTheHelperOverTheRealRootEngine(t *testing.T) {
 			t.Errorf("%s is still in its place", p)
 		}
 	}
+	// Each moved item's result carries the id of its move in root's log; the
+	// list of moves has the same ids.
+	eventRecords := map[string]string{}
+	for _, ev := range events {
+		m := parse(t, ev)
+		rec, _ := m["record"].(string)
+		if m["state"] != "trashed" || len(rec) != 32 {
+			t.Errorf("result event %v", m)
+		}
+		eventRecords[m["path"].(string)] = rec
+	}
 	if _, err := os.Lstat(filepath.Join(r.sys, "Users/person/.Trash/single")); err != nil {
 		t.Errorf("not in the Trash: %v", err)
 	}
@@ -212,14 +236,24 @@ func TestTheHelperOverTheRealRootEngine(t *testing.T) {
 	mv := r.call(c, `{"op":"moves"}`)
 	wantType(t, mv, "moves")
 	var rec string
+	listed := map[string]string{}
 	for _, row := range mv["moves"].([]any) {
 		m := row.(map[string]any)
+		listed[m["path"].(string)] = m["record"].(string)
 		if m["path"] == "/Library/Caches/com.example.a" && m["can_restore"] == true {
 			rec = m["record"].(string)
 		}
 	}
 	if rec == "" {
 		t.Fatalf("moves %v", mv)
+	}
+	for path, id := range eventRecords {
+		if listed[path] != id {
+			t.Errorf("%s: result record %q, moves lists %q", path, id, listed[path])
+		}
+	}
+	if len(eventRecords) != 2 {
+		t.Errorf("records %v", eventRecords)
 	}
 	wantErr(t, r.call(c, `{"op":"restore","record":"`+rec+`","dry_run":false}`), CodeConfirmMismatch)
 	wantType(t, r.call(c, `{"op":"restore","record":"`+rec+`","dry_run":true}`), "restore_done")

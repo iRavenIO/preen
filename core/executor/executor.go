@@ -120,6 +120,10 @@ type Result struct {
 	// a dry run, whether Restore would be available for it; in a real run,
 	// whether it is. Nil for the person's items.
 	Restore *plan.RestoreFacts
+
+	// MoveID is the id that names the move in root's log (the id Restore takes),
+	// set only for a root item that was really moved. Empty otherwise.
+	MoveID string
 }
 
 // Summary totals a run. In a dry run the counts and bytes are those the

@@ -70,6 +70,9 @@ func (r *run) rootItem(ctx context.Context, a plan.Accepted) Result {
 		DryRun:      r.dryRun,
 	})
 	withFacts := func(res Result) Result {
+		if res.State == Trashed && !r.dryRun && mr.ID != "" {
+			res.MoveID = mr.ID
+		}
 		if mr.Entries > 0 {
 			res.Restore = &plan.RestoreFacts{Available: mr.Restorable, Entries: mr.Entries, Bytes: mr.Bytes, Why: mr.Why, Attributes: mr.Attributes}
 		}
