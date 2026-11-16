@@ -38,6 +38,13 @@ points are listed here with where they came from.
 - `min_age_days` on a folder reads the folder's own modification time, so a service that writes into an existing
   file inside a log folder does not make the folder look fresh. Block a place that a process holds open, with the
   name of the process. (Review of R5 to R7, point 7.)
+- Root scan on the real Mac (2026-11-16): a file that two patterns of one entry match gets the note "already listed,
+  so it is not offered a second time" (`system.log.0.gz`, `wifi.log.0.bz2`). Say nothing when the same entry
+  matched it twice.
+- Root scan: empty folders and 0 byte files are listed (`/Library/Logs/Xsan`, an empty `.out.log`). Decide whether
+  to leave them out or show them as "empty".
+- Root scan: the group total counts blocked items (320 MB of a live store in "System caches"). Show the total of
+  what can be chosen, and the blocked size apart.
 - "Watching and protecting" (Endpoint Security): starts only after Apple grants the entitlement.
 
 ## Files
