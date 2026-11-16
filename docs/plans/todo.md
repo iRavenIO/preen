@@ -60,6 +60,10 @@ points are listed here with where they came from.
   focus rings, focus moving into dialogs, Escape on the quit alert, real double clicks, all
   motion, VoiceOver.
 
+- macOS 27 has no `~/Library/Application Support/com.apple.TCC/TCC.db` (found on the reference Mac, 2026-11-16). The
+  access probe was fixed in 0.1.2; the Permissions reader (`core/perms`) still reads the person's grants from that
+  path, so it cannot show them on macOS 27. Find where the person's database is there, or say so in the window.
+
 ## Engine wording and names
 
 - The remark for a failed tool command still says "the item is still there"; part of it may be

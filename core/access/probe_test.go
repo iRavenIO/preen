@@ -44,3 +44,36 @@ func TestProbeFDA(t *testing.T) {
 		}
 	}
 }
+
+// On macOS 27 the person's TCC database is not at its old path. Found on the
+// reference Mac: Full Disk Access was given and the probe still said unknown,
+// so the setup never ticked its first step. Another place that needs the same
+// access decides then.
+func TestProbeFDAWithoutTheOldDatabase(t *testing.T) {
+	home := fakeHome(t)
+	safari := filepath.Join(home, "Library/Safari")
+	if err := os.MkdirAll(safari, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ProbeFDA(); got != FDAGranted {
+		t.Errorf("a readable Safari folder and no database: %q, want granted", got)
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	if err := os.Chmod(safari, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(safari, 0o755) })
+	if got := ProbeFDA(); got != FDADenied {
+		t.Errorf("a refused Safari folder and no database: %q, want denied", got)
+	}
+	// A refusal in one place does not hide access shown by another.
+	mail := filepath.Join(home, "Library/Mail")
+	if err := os.MkdirAll(mail, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ProbeFDA(); got != FDAGranted {
+		t.Errorf("one place refused, one readable: %q, want granted", got)
+	}
+}

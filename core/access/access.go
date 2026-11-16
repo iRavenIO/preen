@@ -88,23 +88,60 @@ func (p Prober) Check() Status {
 	return st
 }
 
-// ProbeFDA opens the TCC database for reading and closes it at once. The
-// system refuses the open without Full Disk Access. It does not touch Desktop,
-// Documents or Downloads, which raise their own prompts.
+// fdaProbes are places in the home that macOS opens only with Full Disk
+// Access. The first that is there decides. One place is not enough: on macOS
+// 27 the person's own TCC database is not at this path any more (found on the
+// reference Mac, where the probe answered "unknown" although access was given),
+// and a Mac need not have Safari or Mail data. None of them is Desktop,
+// Documents or Downloads, which raise their own prompts, and nothing in them
+// is read: a file is opened and closed, a folder is asked for one name.
+var fdaProbes = []struct {
+	path string
+	dir  bool
+}{
+	{"~/Library/Application Support/com.apple.TCC/TCC.db", false},
+	{"~/Library/Safari", true},
+	{"~/Library/Mail", true},
+	{"~/Library/Messages", true},
+	{"~/Library/Cookies", true},
+}
+
+// ProbeFDA says whether the system lets this process into the places that
+// need Full Disk Access: granted when one of them opens, denied when the
+// system refuses one and none opens, unknown when none of them is there.
 func ProbeFDA() string {
-	p, err := paths.Expand("~/Library/Application Support/com.apple.TCC/TCC.db")
-	if err != nil {
-		return FDAUnknown
+	refused := false
+	for _, c := range fdaProbes {
+		p, err := paths.Expand(c.path)
+		if err != nil {
+			continue
+		}
+		switch err := tryOpen(p, c.dir); {
+		case err == nil:
+			return FDAGranted
+		case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EPERM):
+			refused = true
+		}
 	}
-	f, err := os.Open(p)
-	switch {
-	case err == nil:
-		f.Close()
-		return FDAGranted
-	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EPERM):
+	if refused {
 		return FDADenied
 	}
 	return FDAUnknown
+}
+
+// tryOpen opens a file, or asks a folder for one name, and closes it at once.
+func tryOpen(path string, dir bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if dir {
+		if _, err := f.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+	}
+	return nil
 }
 
 // ProbeLocation opens a folder for listing and closes it at once. It never
