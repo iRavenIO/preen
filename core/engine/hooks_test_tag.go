@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 )
 
 var (
+	hookNow      func() time.Time   // the clock of every engine built from now on; nil means time.Now
+	hookOpen     scanner.OpenLookup // who has a Files item open; nil means nobody has anything open
 	hookMu       sync.Mutex
 	hookRunning  = map[string]string{} // owner -> display name of the app that runs
 	hookFree     func() (int64, error) // nil: free space is not measured
@@ -90,6 +93,40 @@ func SetDecisionWaitForTest(d time.Duration) (restore func()) {
 	return func() {
 		hookMu.Lock()
 		hookDecisionWait = prev
+		hookMu.Unlock()
+	}
+}
+
+// SetNowForTest sets the clock of every engine built from now on that has none of
+// its own. The Files module reads the clock for its recent rule, and the date
+// added of a file a test makes is the real now, so a test that wants old files
+// sets a clock later than that. It exists only in test builds. The returned
+// function puts the previous setting back.
+func SetNowForTest(now func() time.Time) (restore func()) {
+	hookMu.Lock()
+	prev := hookNow
+	hookNow = now
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookNow = prev
+		hookMu.Unlock()
+	}
+}
+
+// SetOpenForTest replaces the lookup of open files that the Files scan, plan and
+// run ask, for every engine built from now on that has none of its own. The
+// default in a test build is that nothing is open: a test never reads the real
+// process list. It exists only in test builds. The returned function puts the
+// previous setting back.
+func SetOpenForTest(f scanner.OpenLookup) (restore func()) {
+	hookMu.Lock()
+	prev := hookOpen
+	hookOpen = f
+	hookMu.Unlock()
+	return func() {
+		hookMu.Lock()
+		hookOpen = prev
 		hookMu.Unlock()
 	}
 }
@@ -321,6 +358,22 @@ func hookSeams(s *seams) {
 		s.decisionWait = hookDecisionWait
 	}
 	hookMu.Unlock()
+	hookMu.Lock()
+	if s.now == nil && hookNow != nil {
+		s.now = hookNow
+	}
+	hookMu.Unlock()
+	if s.openBy == nil {
+		s.openBy = func(ctx context.Context, targets []scanner.OpenTarget) []scanner.OpenState {
+			hookMu.Lock()
+			f := hookOpen
+			hookMu.Unlock()
+			if f == nil {
+				return make([]scanner.OpenState, len(targets))
+			}
+			return f(ctx, targets)
+		}
+	}
 	if s.free == nil {
 		s.free = func() (int64, error) {
 			hookMu.Lock()

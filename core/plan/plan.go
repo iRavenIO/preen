@@ -151,6 +151,11 @@ type Plan struct {
 	SettingsApps []string
 	Quits        []QuitPlan
 	Settings     []SettingsPlan
+	// Files is set when the plan holds items of the Files module: their totals
+	// and whether the person's count is needed (design part 7 section 9).
+	// ConfirmedCount is the count the plan request carried.
+	Files          *FilesPlan
+	ConfirmedCount *int
 }
 
 // Request names the items to plan. Confirmed holds the per-item
@@ -171,6 +176,10 @@ type Request struct {
 	// Each key needs the app's bundle among Items, or the request is refused.
 	QuitApps     []string
 	SettingsApps []string
+	// ConfirmedCount is the number of Files items the person typed or was shown
+	// as removed. A plan that needs it (25 or more Files items, or 10 GiB or more
+	// on disk) cannot be run for real without the number of its accepted items.
+	ConfirmedCount *int
 }
 
 // Deps are what a Planner needs. Every field is required.
@@ -217,6 +226,15 @@ type Deps struct {
 	// permanently. Nil means RemovableBundle; tests replace it. Any error
 	// means the bundle keeps the Trash.
 	Removable func(it scanner.Item) error
+
+	// OpenBy says which of the person's processes have a Files item open (see
+	// scanner.OpenLookup). It is asked once for a plan. Without it no Files item
+	// is accepted: nobody can say that nothing has it open. PackageName says
+	// whether a folder name is a package, an app library or a virtual machine; a
+	// Files item inside one is refused. Nil skips that test, which only repeats
+	// what the scan does.
+	OpenBy      scanner.OpenLookup
+	PackageName func(name string) bool
 
 	// The seams of quit_apps and settings_apps. All are optional and fail
 	// closed: without QuitSet an app in quit_apps is refused, without Jobs no
@@ -360,6 +378,9 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 			items = append(items, f.item)
 		}
 	}
+	if n := filesCount(items); n > MaxFilesItems {
+		return nil, fmt.Errorf("%w (%d named)", ErrFilesTooMany, n)
+	}
 	qs, err := p.newQuitState(req, items)
 	if err != nil {
 		return nil, err
@@ -389,6 +410,13 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	}
 	pl := &Plan{ID: id, Session: req.Session, Created: now, Removal: removal}
 	st := &makeState{quit: qs}
+	if filesCount(items) > 0 {
+		h, herr := st.homeForms()
+		if herr != nil {
+			return nil, fmt.Errorf("plan: home folder: %w", herr)
+		}
+		st.files = p.filesLookup(items, h)
+	}
 	stops := appStops{}
 	selected := map[string]bool{} // app keys of the bundles the request names
 	for _, f := range list {
@@ -429,6 +457,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if qs != nil {
 		qs.fill(pl)
 	}
+	pl.filesPlan(req)
 
 	p.mu.Lock()
 	p.plans[pl.ID] = &stored{plan: clonePlan(pl)}
@@ -469,6 +498,12 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 	// the Finder: whatever the entry says, a root item has one way out.
 	if p.d.RootEngine && act != ActionTrash {
 		return rej(ReasonPolicy, "%s", RootNeverDeletes)
+	}
+	// An item of Files goes to the Trash and nowhere else, whatever else holds.
+	if IsFilesItem(it) {
+		if why := filesPolicy(it, act); why != "" {
+			return rej(ReasonPolicy, "%s", why)
+		}
 	}
 	switch {
 	case act == ActionDelete && it.Risk != catalogue.RiskSafe && it.Group != catalogue.GroupTrash:
@@ -565,6 +600,13 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 			return rej(ReasonIgnored, "the item is inside the ignored path %s", ig)
 		default:
 			return rej(ReasonIgnored, "the item contains the ignored path %s", ig)
+		}
+	}
+
+	// Items of Files: not offered elsewhere, not changed lately, not open.
+	if IsFilesItem(it) {
+		if r, detail := p.filesChecks(it, st, st.files); r != "" {
+			return rej(r, "%s", detail)
 		}
 	}
 
@@ -706,6 +748,14 @@ func clonePlan(p *Plan) *Plan {
 		c.Accepted[i] = a
 	}
 	c.Rejected = append([]Rejected(nil), p.Rejected...)
+	if p.Files != nil {
+		f := *p.Files
+		c.Files = &f
+	}
+	if p.ConfirmedCount != nil {
+		n := *p.ConfirmedCount
+		c.ConfirmedCount = &n
+	}
 	cloneQuit(&c, p)
 	return &c
 }

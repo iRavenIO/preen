@@ -139,6 +139,9 @@ type makeState struct {
 	// app runs.
 	quit      *quitState
 	needsQuit bool
+	// files is set when the request holds Files items: what was looked up for
+	// them once, and the paths seen.
+	files *filesState
 }
 
 type locateAnswer struct {

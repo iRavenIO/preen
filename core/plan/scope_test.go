@@ -3,10 +3,14 @@
 package plan
 
 import (
+	"context"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 var storageScope = []string{"cleanup", "developer", "virtual-machines", "ai-models"}
@@ -26,8 +30,16 @@ func TestScopeLimitsTheModules(t *testing.T) {
 	cache := a.sess.Items()[0] // the cleanup item of the fixture
 	a.part("p1", "k1", "com.acme.foo")
 	a.leftover("l1", "com.gone.app")
+	// An item of Files is review, goes to the Trash, is not recent and has nothing
+	// open; the module's own rules are tested in files_test.go.
 	files := cache
 	files.ID, files.Module = "f1", "files"
+	files.Path = filepath.Join(a.home, "Movies", "f1.bin")
+	files.Risk, files.Remove, files.Preselected = catalogue.RiskReview, catalogue.RemoveTrash, false
+	files.Newest, files.RecentDays = t0.Add(-365*24*time.Hour), 7
+	a.p.d.OpenBy = func(_ context.Context, ts []scanner.OpenTarget) []scanner.OpenState {
+		return make([]scanner.OpenState, len(ts))
+	}
 	a.put(files)
 	ids := []string{cache.ID, "p1", "l1", "f1"}
 
