@@ -1,0 +1,172 @@
+package catalogue
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The built-in catalogue has exactly these entries of scope root: the system
+// groups of Cleanup. Each is held to the load checks, is moved to the Trash
+// only, is never ticked in advance and is never read by the person's side.
+func TestBuiltinCatalogueHasExactlyTheSystemRootEntries(t *testing.T) {
+	c, err := Builtin(allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct {
+		group  string
+		paths  string
+		owners string
+	}{
+		"cleanup.system-caches":        {"system-caches", "/Library/Caches/*", "[any]"},
+		"cleanup.system-logs.library":  {"system-logs", "/Library/Logs/*", "[any]"},
+		"cleanup.system-logs.var-log":  {"system-logs", "/private/var/log/*.log /private/var/log/*.log.* /private/var/log/*.gz /private/var/log/*.bz2", "[root _mdnsresponder]"},
+		"cleanup.system-crash-reports": {"system-crash-reports", "/Library/Logs/DiagnosticReports/*", "[any]"},
+	}
+	got := c.RootEntries()
+	if len(got) != len(want) {
+		t.Fatalf("%d root entries, want %d", len(got), len(want))
+	}
+	for _, e := range got {
+		w, ok := want[e.ID]
+		if !ok {
+			t.Errorf("unexpected root entry %s", e.ID)
+			continue
+		}
+		var ps []string
+		for _, p := range e.Paths {
+			ps = append(ps, p.String())
+		}
+		sort.Strings(ps)
+		wp := strings.Fields(w.paths)
+		sort.Strings(wp)
+		switch {
+		case e.Scope != ScopeRoot, e.Module != "cleanup", e.Group != w.group:
+			t.Errorf("%s: scope %q module %q group %q", e.ID, e.Scope, e.Module, e.Group)
+		case !e.NoPreselect, e.Risk != RiskReview:
+			t.Errorf("%s: preselected or risk %q", e.ID, e.Risk)
+		case e.Remove != RemoveTrash || e.CanDeletePermanently:
+			t.Errorf("%s removes by %s", e.ID, e.Remove)
+		case fmt.Sprint(e.ExpectedOwners) != w.owners:
+			t.Errorf("%s owners %v, want %s", e.ID, e.ExpectedOwners, w.owners)
+		case strings.Join(ps, " ") != strings.Join(wp, " "):
+			t.Errorf("%s paths %v", e.ID, ps)
+		case e.Title == "":
+			t.Errorf("%s has no title", e.ID)
+		}
+		if _, ok := c.RootEntry(e.ID); !ok {
+			t.Errorf("RootEntry does not find %s", e.ID)
+		}
+	}
+}
+
+// The person's side of the built-in catalogue is unchanged: no accessor
+// returns a root entry, no claim is made for a path below the home, and the
+// groups only the root engine fills are not in the module list.
+func TestBuiltinPersonAccessorsNeverReturnTheSystemEntries(t *testing.T) {
+	c, err := Builtin(allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range c.Entries() {
+		if e.Scope != ScopePerson || len(e.ExpectedOwners) != 0 {
+			t.Errorf("%s: scope %q, expected owners %v", e.ID, e.Scope, e.ExpectedOwners)
+		}
+		for _, p := range e.Paths {
+			if p.Absolute() {
+				t.Errorf("%s: %s is absolute", e.ID, p)
+			}
+		}
+		if strings.HasPrefix(e.ID, "cleanup.system-") {
+			t.Errorf("Entries returned %s", e.ID)
+		}
+	}
+	for _, e := range c.Module("cleanup") {
+		if e.Scope == ScopeRoot {
+			t.Errorf("Module returned %s", e.ID)
+		}
+	}
+	for _, id := range []string{"cleanup.system-caches", "cleanup.system-logs.library", "cleanup.system-logs.var-log", "cleanup.system-crash-reports"} {
+		if _, ok := c.Entry(id); ok {
+			t.Errorf("Entry found %s", id)
+		}
+	}
+	// A path below the home with the same names is the person's, not root's.
+	for _, rel := range [][]string{{"Library", "Caches", "x"}, {"Library", "Logs", "x"}, {"Library", "Logs", "DiagnosticReports", "x"}} {
+		if e, ok := c.Claim(rel); ok && e.Scope == ScopeRoot {
+			t.Errorf("%v claimed by %s", rel, e.ID)
+		}
+	}
+	for _, m := range c.AllModules() {
+		for _, g := range m.Groups {
+			if strings.HasPrefix(g.ID, "system-") {
+				t.Errorf("module %s lists the root group %s", m.ID, g.ID)
+			}
+			if _, ok := c.Group(g.ID); !ok {
+				t.Errorf("group %s not found", g.ID)
+			}
+		}
+	}
+	for _, id := range []string{"system-caches", "system-logs", "system-crash-reports"} {
+		if _, ok := c.Group(id); ok {
+			t.Errorf("Group found the root group %s", id)
+		}
+	}
+	rg := c.RootGroups()
+	if len(rg) != 3 || rg[0].ID != "system-caches" || rg[1].ID != "system-logs" || rg[2].ID != "system-crash-reports" {
+		t.Errorf("root groups %+v", rg)
+	}
+}
+
+// A matching and a non-matching tree on a fake system root: each entry takes
+// the items directly inside its place, in the form it names, and nothing else.
+func TestSystemEntriesMatchTheirTrees(t *testing.T) {
+	c, err := Builtin(allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trees := map[string]struct{ match, other []string }{
+		"cleanup.system-caches": {
+			match: []string{"/Library/Caches/com.vendor.App", "/Library/Caches/Adobe", "/Library/Caches/x.db"},
+			other: []string{"/Library/Caches", "/Library/Caches/com.vendor.App/Data", "/Library/Logs/a", "/Library/Preferences/a", "/Library/Cache/a"},
+		},
+		"cleanup.system-logs.library": {
+			match: []string{"/Library/Logs/Setup.log", "/Library/Logs/Vendor", "/Library/Logs/old.txt"},
+			other: []string{"/Library/Logs", "/Library/Logs/Vendor/a.log", "/Library/Caches/a.log", "/Library/Logs/DiagnosticReports/a.ips"},
+		},
+		"cleanup.system-logs.var-log": {
+			match: []string{"/private/var/log/system.log", "/private/var/log/system.log.0.gz", "/private/var/log/wifi.log.1", "/private/var/log/old.gz", "/private/var/log/old.bz2"},
+			other: []string{"/private/var/log", "/private/var/log/asl/x.log", "/private/var/log/DiagnosticMessages/x.gz", "/private/var/log/notes.txt", "/private/var/db/x.log", "/private/var/folders/x.log", "/private/var/log/a/b.log"},
+		},
+		"cleanup.system-crash-reports": {
+			match: []string{"/Library/Logs/DiagnosticReports/app.ips", "/Library/Logs/DiagnosticReports/Retired"},
+			other: []string{"/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports/Retired/a.ips", "/Library/Logs/other.ips", "/Library/Caches/DiagnosticReports/a"},
+		},
+	}
+	for id, tr := range trees {
+		e, ok := c.RootEntry(id)
+		if !ok {
+			t.Fatalf("no entry %s", id)
+		}
+		hit := func(path string) bool {
+			for _, p := range e.Paths {
+				if p.Match(splitAbs(path)) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, p := range tr.match {
+			if !hit(p) {
+				t.Errorf("%s does not match %s", id, p)
+			}
+		}
+		for _, p := range tr.other {
+			if hit(p) {
+				t.Errorf("%s matches %s", id, p)
+			}
+		}
+	}
+}

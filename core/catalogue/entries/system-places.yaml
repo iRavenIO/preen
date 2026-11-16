@@ -1,0 +1,42 @@
+# The Cleanup groups that live outside every home. They are scope root: only the
+# root engine reads them, they remove by moving to the person's Trash, and none
+# of them is ticked in advance.
+- id: cleanup.system-caches
+  module: cleanup
+  group: system-caches
+  title: System caches
+  scope: root
+  paths: ["/Library/Caches/*"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+
+- id: cleanup.system-logs.library
+  module: cleanup
+  group: system-logs
+  title: System logs
+  scope: root
+  paths: ["/Library/Logs/*"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+
+- id: cleanup.system-logs.var-log
+  module: cleanup
+  group: system-logs
+  title: Log files of the system
+  scope: root
+  paths: ["/private/var/log/*.log", "/private/var/log/*.log.*", "/private/var/log/*.gz", "/private/var/log/*.bz2"]
+  risk: review
+  remove: trash
+  expected_owners: [root, _mdnsresponder]
+
+- id: cleanup.system-crash-reports
+  module: cleanup
+  group: system-crash-reports
+  title: System crash reports
+  scope: root
+  paths: ["/Library/Logs/DiagnosticReports/*"]
+  risk: review
+  remove: trash
+  expected_owners: [any]

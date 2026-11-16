@@ -33,6 +33,15 @@ groups:
   - id: crash-reports
     title: Crash and diagnostic reports
     module: cleanup
+  - id: system-caches
+    title: System caches
+    module: cleanup
+  - id: system-logs
+    title: System logs
+    module: cleanup
+  - id: system-crash-reports
+    title: System crash reports
+    module: cleanup
   - id: browser-caches
     title: Browser caches
     module: cleanup

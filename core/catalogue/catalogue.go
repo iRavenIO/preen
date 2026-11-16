@@ -253,12 +253,13 @@ func (o Options) validate() error {
 
 // Catalogue is a validated set of entries.
 type Catalogue struct {
-	entries   []Entry // sorted by id
-	byID      map[string]int
-	modules   []Module // in modules.yaml order
-	tools     []Tool   // in tools.yaml order
-	apps      appData
-	fileKinds fileKindData
+	entries    []Entry // sorted by id
+	byID       map[string]int
+	modules    []Module // in modules.yaml order, without the groups only a root entry uses
+	rootGroups []Group  // the groups only entries of scope root use
+	tools      []Tool   // in tools.yaml order
+	apps       appData
+	fileKinds  fileKindData
 }
 
 //go:embed entries/*.yaml
@@ -378,7 +379,8 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, tools: tools, apps: apps, fileKinds: fileKinds}
+	mods, rootGroups := splitRootGroups(mods, entries)
+	c := &Catalogue{entries: entries, byID: make(map[string]int, len(entries)), modules: mods, rootGroups: rootGroups, tools: tools, apps: apps, fileKinds: fileKinds}
 	for i, e := range entries {
 		c.byID[e.ID] = i
 	}

@@ -299,22 +299,3 @@ func TestParseRoot(t *testing.T) {
 		t.Errorf("Parse(~/a/b) = %v, %v", p, err)
 	}
 }
-
-// Every pattern of every built-in entry is a person pattern: no root entry is
-// in the catalogue yet, and nothing in it carries root's fields.
-func TestBuiltinCatalogueHasNoRootEntry(t *testing.T) {
-	c, err := Builtin(allowAll())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range c.Entries() {
-		if e.Scope != ScopePerson || len(e.ExpectedOwners) != 0 {
-			t.Errorf("%s: scope %q, expected owners %v", e.ID, e.Scope, e.ExpectedOwners)
-		}
-		for _, p := range e.Paths {
-			if p.Absolute() {
-				t.Errorf("%s: %s is absolute", e.ID, p)
-			}
-		}
-	}
-}
