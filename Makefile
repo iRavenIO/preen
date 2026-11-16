@@ -9,6 +9,8 @@ LDFLAGS := -X main.version=$(VERSION)
 SIGN_OPTS := $(if $(filter -,$(SIGN_ID)),,--options runtime --timestamp)
 SIGN := codesign --force $(SIGN_OPTS) -s "$(SIGN_ID)"
 
+# The disk image people download is made by app/Tools/release.sh <version>, not by a target here:
+# it needs SIGN_ID and the NOTARY_ variables in the environment.
 .PHONY: build helper swift-app test vet clean app app-test app-check screens
 
 APP := build/Preen.app

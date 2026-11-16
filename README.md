@@ -1,51 +1,131 @@
 # Preen
 
-Preen is a Mac cleaner with the familiar flow: scan, review what was found, clean. It is
-built for a developer's machine, so it knows about the caches, logs, reports and leftovers
-that pile up there, and it shows every finding with its size instead of hiding anything.
+Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choose, cleans, and
+reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
+that pile up there. It hides no finding.
 
-It comes as a window app, `Preen.app`, and as a command line, `preen`. Both use the same
-engine, which holds every rule and does every removal; the window only shows what the engine
-reports and sends what you select.
+Preen is a preview (version 0.1.0). It is source-available; the terms are in the section Licence. It needs
+macOS 14 or later and runs on Apple silicon and Intel Macs.
+
+It comes as a window app, `Preen.app`, and as a command line, `preen`. Both use the same engine.
+The engine holds every rule and does every removal. The window only shows what the engine reports
+and sends what you select.
+
+## Install
+
+1. Download `Preen-<version>.dmg` from the releases page and open it.
+2. Drag Preen to Applications, then open it from there.
+3. Give Preen Full Disk Access (see "Full Disk Access" below). Without it, some folders show as
+   `no-access`.
+4. Optional: install the administrator helper for system caches, logs and crash reports. Open
+   Settings, press Install Helper, then switch Preen on in System Settings, Login Items. macOS asks
+   for an administrator password. Preen never sees it. See "The administrator helper".
+
+Each release comes with a `.sha256` file. Compare it with `shasum -a 256 Preen-<version>.dmg`.
+The helper only works when Preen runs from the Applications folder.
+
+## Build from source
+
+You need macOS, Go 1.27, Xcode command line tools (`xcode-select --install`, the engine uses cgo)
+and Swift 6 for the window app.
+
+```
+make build      # universal binary (arm64 and amd64) in build/preen
+make app        # build/Preen.app, signed for this Mac only (ad hoc)
+make app SIGN_ID="Developer ID Application: ..."   # signed with your own identity
+make app-check  # check the bundle layout, the helper and the signing requirements
+make test       # engine tests with and without the test tag, app tests, source check test
+make vet        # go vet, gofmt, swift build, and a check that the app cannot change files
+make screens    # render every window screen to docs/screens
+```
+
+`make app` builds the window, the engine and the root helper, and puts them in one bundle. The
+helper and its launchd plist are inside it: `Contents/MacOS/preen-helper` and
+`Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist`. macOS runs the helper only
+for an app signed with a real identity and placed in `/Applications`. An ad hoc build cannot use it.
+
+To make the disk image people download, run `app/Tools/release.sh <version>`. It needs `SIGN_ID`
+and, to notarize, `NOTARY_KEY`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` in the environment. The script
+says at its top what each one is.
 
 ## Status
 
-Part 1 is done: the engine and the command line, with the Cleanup module. Part 2 adds the
-window app. Part 3 adds the Developer, Virtual Machines and AI Models modules: Xcode data,
-simulators and their runtimes, package caches, project build folders in the folders you name,
-virtual machine disks and local AI models. Some of these are removed by their own tool's command
-(`xcrun simctl`, `go clean`, `ollama rm`), never by deleting their files.
+Preen is a preview. This list says what exists and how far it has been tried.
 
-Part 4 adds the Applications module: uninstall an app with the files it keeps around your home
-folder, remove only an app's data and keep the app (reset), and find the leftovers of apps that
-are gone. Part 6 adds Memory: the memory figures, the biggest consumers, Quit for one named app,
-and emptying the file cache. Both are in the command line and in the window. Startup lists what
-starts by itself (login items, launch agents, launch daemons) and switches one off, on again or
-to the Trash; it is in the command line and the window is being built. A real uninstall and
-a real reset, a real quit and the real `purge` have not yet been run on the reference Mac, so treat
-them as new; Startup has not been run on the reference Mac either. The Overview, the quit that
-comes with an uninstall, and the Permissions list are built in the command line and the window; none
-of them has been run with real apps on the reference Mac yet (see the hand tests in
-`docs/design/2026-11-15-uninstall-and-permissions.md`). The menu bar item is described under Menu
-bar. The root helper for system folders comes later. The design is in `docs/design/`, the plans in
-`docs/plans/`, and pictures of every window screen in `docs/screens/`.
+What works in the window and on the command line:
 
-## Requirements
+- Overview: a full scan of the Mac, ending in one plan and one button.
+- Junk files: user caches, logs, crash reports, browser caches, Trash, old installers, Mail
+  downloads, iOS backups.
+- Developer data, virtual machines and AI models: Xcode data, simulators, package caches, project
+  build folders, virtual machine disks, local models.
+- Applications: uninstall, reset (remove an app's data, keep the app) and leftovers of apps that
+  are gone.
+- Permissions: which apps hold which privacy permissions, and reset.
+- Startup: login items, launch agents and launch daemons; switch off, on, or move to the Trash.
+- Memory: the figures, the biggest consumers, Quit for one app, and emptying the file cache.
+- The menu bar item.
+- The administrator helper, with system caches, system logs and system crash reports.
 
-- macOS
-- Go 1.27
-- Xcode command line tools (`xcode-select --install`), because the engine uses cgo
-- Xcode with Swift 6 for the window app
+What was run on a real Mac:
 
-## Build
+- The Junk files scan.
+- Installing the helper, allowing it in Login Items, and the helper's Full Disk Access line in Settings.
+- The helper's scan of system caches, system crash reports and system logs, and `sudo preen root scan`.
+
+Everything else is tested, not yet run on a real Mac. That includes a real clean, a real uninstall
+and reset, Quit, `purge`, Startup changes, the Overview, Permissions reset, the menu bar item,
+and every clean and restore through the helper. The hand tests are listed in `docs/design/`.
+Treat these features as new.
+
+What is coming:
+
+- Files: large and old files, duplicates and folder sizes. The module is partly built and not switched on yet.
+- Apps installed for all users and system leftovers, through the helper.
+- Watching and protecting files as they change. It needs an entitlement from Apple.
+
+The design is in `docs/design/`, the plans in `docs/plans/`, and pictures of the window screens
+in `docs/screens/`.
+
+## The administrator helper
+
+Some files on a Mac belong to the system, and a normal app cannot change them. The helper is a
+copy of Preen's engine that runs as root (the Mac's administrator account) to reach those files.
+macOS starts it only when Preen needs it. You approve it once, in System Settings.
+
+What it does today: it scans and cleans system caches, system logs and system crash reports.
+
+What it never does:
+
+- It moves items to your Trash. It never deletes them.
+- It takes no path and no command from the app. The app names a kind of work, and the helper
+  works out the places itself, from its own list.
+- It answers only the signed Preen app, and only for an administrator.
+- It does not skip a check. Every clean has a plan and a confirmation. The confirmation names
+  the system items apart from your own.
+- It will not move more than 300 items or 64 GB in one clean.
+- It is a separate program. The window itself never runs as root. The design has it exit when Preen is
+  done with it (tested, not yet run on a real Mac).
+
+What it moved can be put back with Restore, in the window or on the command line. The Finder's
+Put Back does not work for these items.
+
+The command line twin needs `sudo`:
 
 ```
-make build    # universal binary (arm64 and amd64) in build/preen
-make app      # build/Preen.app with the engine inside, signed for this Mac only
-make test     # engine tests with and without the test tag, app tests, source check test
-make vet      # go vet, gofmt, swift build, and a check that the app cannot change files
-make screens  # render every window screen to docs/screens
+sudo preen root scan [module...]     # list the system's own places; nothing changes
+sudo preen root clean [module...]    # dry run; add --apply to move items to your Trash
+sudo preen root moves                # what was moved for you, and what can be done with it
+sudo preen root restore ID           # put one move back (--apply to do it)
+sudo preen root finish ID            # finish a move that stopped half way (--apply to do it)
+sudo preen root forget-helper-floor  # let an older build of the helper run again
 ```
+
+The helper refuses a build older than one that ran before. `forget-helper-floor` lifts that on
+purpose. Each command also takes `--dry-run`, which needs no root.
+
+To remove the helper, open Settings and press Remove Helper. Its log and one small file with the
+highest build it ran stay in root's folder `/var/root/Library/Application Support/preen`.
 
 ## Commands
 
@@ -178,8 +258,8 @@ a dry run unless you add `--apply`.
   the last 30 days.
 - Files for all users: launch daemons, launch agents, privileged helper tools and support folders
   under `/Library` that are named by an app's id are listed as `System file`, under the app or among
-  the leftovers. They need an administrator, so Preen only lists them: no selector takes them and a
-  plan always refuses them. For an app that is gone, `preen scan applications` prints the commands
+  the leftovers. They need an administrator, so the person's engine only lists them: no selector takes them and a
+  plan always refuses them. System caches, logs and crash reports are the helper's work (see "The administrator helper"). For an app that is gone, `preen scan applications` prints the commands
   (`sudo preen root stop-daemon` and `sudo preen root remove-system-file`); for an installed app
   the files go after the app is uninstalled. The window shows the same commands as text to copy.
 - Last opened and Unused: an app not opened for six months is unused. An app with no last-opened
@@ -313,7 +393,7 @@ sudo preen memory free        # empty the file cache
   always asks its own yes at a terminal (`--yes` never answers it), and it warns that unsaved work
   is lost.
 - Free up: empties the file cache with `/usr/sbin/purge`, which needs an administrator. Today that
-  is `sudo preen memory free`; the window shows the button and says so. The result shows free
+  is `sudo preen memory free`; the window shows the button and says so. With the helper installed the window does the same without `sudo` (tested, not yet run on a real Mac). The result shows free
   memory and cached files before and after. The effect is temporary: macOS fills the cache again
   as you work.
 
