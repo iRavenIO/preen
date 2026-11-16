@@ -835,6 +835,11 @@ is "built, not run".
 | T13 | A standard test account opens Preen | `not-admin` |
 | T14 | Close the window, wait 20 seconds | no `preen-helper` process |
 | T15 | Select more than 300 system items | `too-large`; nothing moved |
+| R4-1 | `sudo preen root scan` (built, not run) | the log folder is made at `/private/var/root/Library/Application Support/preen`, mode 0700; `stat -f '%Sp %Su %Sg' /var/root` shows `drwxr-x--- root wheel` |
+| R4-2 | `sudo SUDO_UID=<other admin uid> preen root moves` (built, not run) | refused with "SUDO_UID is not the user this session was started for", whether or not sudo lets the variable through |
+| R4-3 | The admin check for an account that is an administrator only through a nested group, and for a standard account that a sudoers rule lets use sudo (built, not run) | yes for the first; `not-admin` for the second |
+| R4-4 | `sudo -s`, then `su -`, then `preen root scan` (built, not run) | refused: no person |
+| R4-5 | The real answer of the membership call against `dsmemberutil checkmembership -U <name> -G admin` for several accounts (built, not run) | the same answers |
 
 ## 17. Decisions taken from CleanMyMac's behaviour
 
@@ -963,36 +968,58 @@ Checked on 2026-11-15. Apple's headers were read from the SDK of Xcode on the re
 - On the reference Mac: `/System` and `/usr/bin` carry the `restricted` flag (`stat -f %Xf` shows
   `80000`); `/Library/Caches`, `/private/var/log` and the home are on one volume.
 
-## Carried forward to R4 to R7
+## What R5 to R9 must not forget
 
-What the second review of R3 (`docs/research/review-r3-second.md`) says the later steps must keep:
+What the reviews of R3 and R4 (`docs/research/review-r3-second.md`, `docs/research/review-r4.md`) say the later
+steps must keep, in plain words:
 
-- Who the person is. Take the person from the peer's audit token, never from `SUDO_UID`, the environment
-  or a field of the request.
-- Authorization. Every real move and every real Restore needs an administrator's approval for that run. A
-  dry run as root shows root-only sizes and entries, so it needs a rule too. A dry Restore hashes up to
-  256 MB as root with no lock and no approval: rate-limit it, or run it under the lock.
+- Who the person is. In the helper, take the person from the peer's audit token, never from `SUDO_UID`, the
+  environment or a field of the request, and run the same checks of the user database, the home folder and the
+  administrator group. On the command line the person is `SUDO_UID` only when it equals the audit user id of
+  the session and `SUDO_USER` is that account's name. Rebuild the cached mover when the person's record
+  changes (a user id can be reused).
+- What the per-run value is. It is a confirmation that the caller saw the plan, not an authorization. The
+  engine hands out a digest (SHA-256 over the accepted item ids with their recorded identities, in plan
+  order) and a real run must send it back. Who may run anything is decided elsewhere: on the command line by
+  `sudo` and the typed yes; in the helper by who the client is (13.1) and by the person being an
+  administrator. **Open point for the owner:** the helper's only gate is the client's signature and the
+  person being an administrator, with no password per run.
+- Dry runs. A dry run as root shows root-only sizes and entries, so it needs the same person and the same
+  administrator check. A dry Restore hashes up to 256 MB as root: it runs under the lock.
+- Other people. An item owned by another person account (user id 500 or more, not the person) is never listed
+  and never measured. The scan adds one note per account with the count and the numeric user id only. Fixed in
+  R4.
 - Concurrency. One `Begin` and one `end()` per run, tied to the client's connection; `end()` deferred and
-  also called when the client goes away. Never call `end()` from inside a request (it waits for the
-  request, and so deadlocks). Never turn a run id that a client sends into a token. A forgotten `end()`
-  keeps the daemon busy until it restarts.
-- The log folder. Open root's log folder by a fixed path, checked to be root's and 0700 all the way
-  down, not through `user.Current()`. Check the mode of `restore/` as well (done in `records`).
-- Plan and confirmation. Carry "Restore available: yes or no", the entry count and "extended attributes
-  are not put back" into the plan and the confirmation. `Accepted.Restore` must come from the dry run.
-- App bundles. Restore bundles only by the copy, and check the code signature again, since attributes
-  and signatures kept in attributes are lost. Give setuid back only after the final rename. Keep the check
-  of the name in the Trash after every rename in `/Applications`, which administrators can write.
-- Crashes. Offer "finish the hand-over" for a `moved` line with no outcome line. At start, reconcile: a
-  Restore that died after its rename has no `done` line, so the same id could be restored again once the
-  place is free. Handle the attempt folders a crash left in the staging folder.
-- Staging. `dev.koushamad.preen` must stay root, 0700, with no access list and no flag. Nothing else (the
-  logs, the helper's install) may create it looser, or Restore refuses for good.
-- Text. Part 5's design no longer names `sudo preen clean` as a route (fixed in this step). Every
-  Restore text that says "byte for byte" also says what is not put back.
-- R7, the build. Check `go list -deps ./cmd/preen-helper` for the memory and window packages and the
-  recycle bridge. Check for cgo `LDFLAGS` and frameworks (the release guard refuses a `#cgo` line). The
-  root package needs cgo (the access list calls), so the helper's build must allow cgo.
+  also called when the client goes away. Never call `end()` from inside a request (it waits for the request
+  and so deadlocks). Never turn a run id that a client sends into a token. A forgotten `end()` keeps the
+  daemon busy until it restarts.
+- Limits in the helper (R6). A time bound and an entry bound on a scan, one scan at a time per client, and
+  cancel it when the client goes away. Bound `Confirmed`, `Scope` and the item ids in the decoder. Prune
+  sessions, plans and the per-person maps. Set umask 077 and an empty environment. Clean leftover staging
+  folders at start.
+- The log folder. Root's log folder is opened by `OpenRootLog` (a fixed path, root's and 0700 all the way
+  down), also by part 5's command line; never through `user.Current()`.
+- Plan and confirmation. Carry "Restore available: yes or no", the entry count and "extended attributes are
+  not put back" into the plan and the confirmation. `Accepted.Restore` comes from the dry run. The window
+  shows the dry-run lines it confirms.
+- R5 (the catalogue). Do not preselect system items until hand tests T3 and T5 have run clean. Decide whether
+  `/private/var/folders` is in scope at all. Bundles need the signature check again and the set-id bits only
+  after the last rename; keep the check of the name in the Trash after every rename in `/Applications`.
+- R7 (the build). Written stop, review finding 6: the helper would link much more than the root engine needs,
+  because `RootEngine` sits in package `engine` and `executor` and `plan` pull in `trash` (cgo, Foundation),
+  `memory`, `owner` (the command runner), `startup`, `launchd` and `perms`. Before R7, either split the person's
+  parts out of `executor` and `plan`, or add a reachability test on `go list -deps ./cmd/preen-helper`. Also
+  check for cgo `LDFLAGS` and frameworks (the release guard refuses a `#cgo` line). The root package needs cgo
+  (access list, audit user id, membership calls), so the helper's build must allow cgo, and the guard's fixed
+  C text in `core/root/acl.go` is the only C code of the package.
+- R8 and R9. The person's engine filters its ignore list before ids reach root, and root still refuses
+  anything not from a scan of its own. A Finish for a move that failed as not-given leaves a root-owned item in
+  the person's Trash that nothing can finish: find a way.
+- Crashes. Offer "finish the hand-over" for a `moved` line with no outcome (done in R4). Handle the attempt
+  folders a crash left in the staging folder.
+- Staging. `dev.koushamad.preen` must stay root, 0700, with no access list and no flag. Nothing else may
+  create it looser, or Restore refuses for good.
+- Text. Every Restore text that says "byte for byte" also says what is not put back.
 
 ## Rulings on the wider helper
 
@@ -1011,3 +1038,116 @@ The lead settled the open points of the wider design on 2026-11-15:
    An app with a system extension is refused by root.
 8. Section 18 (watching and protecting) starts only after the owner has filed Apple's entitlement
    request and it was granted.
+
+## R4: the root engine, as built
+
+Built in R4 (package `core/engine`, `RootEngine`; `core/root`; `core/scanner`, `RootScanner`; `core/plan`, the root
+planner; `sudo preen root scan`, `clean`, `moves`, `restore`, `finish`). Not run as root yet: hand tests T3 to T5.
+
+- **The person.** A `root.Person` is made by a constructor only: `FromSudo` for the command line, which reads
+  `SUDO_UID`, requires it to equal the audit user id of the process (set at login; neither `sudo` nor the environment can
+  change it; an unset id is a refusal) and `SUDO_USER` to be the account's name, asks the user database (the user id must
+  be known and 501 or more) and looks at the home folder (directly under `/Users`, a folder and not a link, owned by that
+  user). The fields of `Person` are not exported, so a copy cannot become another person. The helper (R6) gets its own constructor from the peer's
+  audit token. A person built by hand is not `Valid` and every call refuses it. Nothing below the command line reads the
+  environment.
+- **The administrator.** Every call of the root engine, a scan and a dry run included, asks whether the person is in the
+  `admin` group: the primary group, then the system's membership call (`mbr_check_membership`, which follows nested
+  groups; hand test R4-3). A database that cannot be read counts as no.
+- **Root's log place.** Root's home comes from the user database, never from `HOME` or `user.Current()`. The folders from
+  `/` to the log folder are opened by handles with no link. Each must belong to root and must not be written by the group
+  or others. From root's home down no folder may be open to others, and the log folder itself is 0700. Root's home is
+  0750 on the reference Mac, not 0700, so the rule for it is "closed to others", not "0700". A missing folder is made
+  (0700) by the records package, below a parent that was checked, and the whole way is checked again. Root's home is
+  never made.
+- **Confirmation.** A real run of a plan needs the digest of the accepted items (`RootConfirm`, see "What R5 to R9 must not
+  forget": a confirmation, not an authorization) and a real Restore or Finish needs the id of the move; the command line
+  collects them with a typed yes at a terminal. The ids of sessions, plans
+  and moves are bound to the person: another person gets `ErrNotYours`, and the plan is not spent by the try.
+- **The plan and its dry run.** A root plan holds at most 300 items and 64 GB on disk (both allowed at the cap), or it is
+  refused whole (`too-large`). The dry run is made at once with the root executor and kept with the plan; an item that the dry
+  run refuses moves to the rejected items; `Accepted.Restore` holds what the dry run said (available, entries, bytes, why not,
+  extended attributes). At run time every item is checked again quietly and compared with the kept dry run: another outcome or
+  another answer about Restore skips the item as `changed`, and the rest goes on.
+- **The lock.** The executor takes the lock once per run (`Begin`, a deferred end). The engine also refuses a second run, Restore
+  or Finish while one goes on (`busy`), and a dry Restore and a dry Finish take the lock, since they read and hash as root.
+- **Restore and crashes.** A Restore writes a `moved` line right after its rename. A Restore that died after it is never
+  repeated by the same id (`interrupted`); one that died before it may be tried again. At start the engine settles the log
+  (`Reconcile`, under the lock): an asked line with no outcome gets `failed: interrupted`, except a move with a `moved` line,
+  which is the unfinished hand-over that `Finish` completes from the `pre` record, by matched identity, and then gives the move its
+  outcome line so that Restore works. Finishing needs no more than the record and the item in the person's Trash.
+- **Not in R4.** The person's ignore lists are not read by root (they live in the person's home); the person's engine filters
+  them before the ids reach root (R9). The helper's floor file and `forget-helper-floor` are R6's (the floor file does not exist
+  until the helper does). Leftover attempt folders in Restore's staging folder are not cleaned: `clearStaging` unlinks only
+  what an attempt made, and a crashed attempt has no such record (R6, with the daemon's start). Bundles, with their signature
+  check and the set-id bits after the last rename, come with the application entries (R5). No root entry exists in the built-in
+  catalogue, so `sudo preen root scan` says "No system entries yet".
+
+
+## R6 and R7: the helper, as built
+
+Built in `core/helper` (the handler, pure Go, and the transport), `core/helper/xpc_darwin.c` and `xpc_darwin.go`
+(the XPC listener) and `core/cmd/preen-helper` (the program). Not run under launchd: hand test T16 below.
+The listener is compiled in every normal build; a build with the `preentest` tag has an in-process pipe in its place.
+
+**Who may do what.** A request runs only when two things hold, and both come from the system, not from the
+message: the transport checked the client's signature against the requirement of 13.1 before it read a message
+(`Peer.Trusted`), and the person made from the peer's user id is an administrator. There is no password per run
+(the owner's rule). The digest of `execute` and the move id of `restore` that the client echoes are not an
+authorization: they tie one run to one plan as the person saw it, and anyone who passes the two checks could echo
+them. `hello` is answered to any trusted peer, so the app can say `not-admin`; every other op needs the
+administrator, and a helper below the floor answers `hello` only.
+
+**Changes to the table of section 10.**
+
+| Change | Why |
+|---|---|
+| Every request may carry `id` (at most 64 plain characters). Events and the reply carry it back | The app matches events to requests |
+| `cancel` takes exactly one of `session`, `run` (a plan id) or `request` (the `id` of the request in flight), from the connection that made it | A scan has no session id until it ends; the item events carry it |
+| `execute` takes `confirm`: the digest from `plan_ready` (required when `dry_run` is false) | Section 11, and the digest of R4 |
+| `restore` and `finish` (new, same fields: `record`, `dry_run`, `confirm` = the record when real); `moves` (new, no fields) lists what root moved | The Done screen needs the ids; a stopped hand-over is finished by the engine's Finish |
+| `startup`, `startup_change`, `free`, `read` are decoded and checked, then answered `unsupported` | The root engine has no such calls yet (todo list) |
+| Error codes added: `confirm-mismatch`, `unknown-move`, `scan-not-finished`, `unsupported`, `cancelled`, `failed` | Cases the engine already distinguishes |
+
+**Bounds.** A message at most 64 KiB, one JSON object, no duplicate key, no NUL byte, valid UTF-8; every string at
+most 1,024 bytes, ids at most 64 plain characters (no space, quote or backslash); at most 2,000 item ids and 2,000
+`confirmed` entries; at most 16 modules (lower-case letters, digits, hyphen); at most 200 bundle ids. A scan stops
+after 10 minutes or 100,000 items (`too-large`, `cancelled`). The handler remembers at most 256 sessions and plans.
+There is no field for a path, command, argument, user id, pid, home, log place or environment.
+
+**One at a time.** One scan, plan, run, restore or finish at a time across all connections (`busy`); `hello`,
+`moves` and `cancel` never wait. A client that goes away cancels its scan, and a run stops after the item it is on.
+The handler takes the one slot for the whole call and gives it back once, deferred; the engine's own run lock is
+taken and given up inside its call, so a run has one `Begin` and one end, tied to the request of the connection.
+
+**The floor.** `helper-floor` in root's log folder (0600, opened by handle with no link, owner, one name, no access
+for others), holding the highest build that ran, only raised. `helper.ForgetFloor(dir)` removes it; the command line
+calls it under `sudo` (`sudo preen root forget-helper-floor`, to be added to `cmd/preen`). The requirement's build
+clause is the floor.
+
+**The requirement string.** `AppRequirement(team, floor)`, a pure function with goldens: the app's identifier,
+Apple's chain for Developer ID (the two certificate fields), the helper's own team, and the floor as the least
+`CFBundleVersion` (left out when the floor is 0). The team id is read from the helper's own signature at start
+(`OwnTeam`); a helper with no team exits. Whether `>=` works on `CFBundleVersion` is hand test T16 (open point 8).
+
+**The program.** It exits unless its parent is launchd (pid 1) and its effective user is root; sets umask 077 and an
+empty environment; opens root's log through `engine.NewRoot` (which also settles a log a dead helper left); applies
+the floor; listens; exits 10 seconds after the last connection and the last job, or after the `exit` op (300 ms
+later, so the reply leaves). It identifies the peer by `xpc_connection_get_euid`. The person comes from
+`root.FromPeer(uid)`, which core/root must add (see the todo list); until then every request that needs a person is
+`no-person`.
+
+### Hand test T16: the real XPC path (OWNER, built, not run)
+
+After T1 (install) and T6 (swap), with the helper `ready`:
+
+1. `sudo launchctl print system/dev.koushamad.preen.helper` shows the service, `last exit code` 0 after the idle
+   exit, and `pid` only while the app is open.
+2. Settings shows the access lines; `hello` answers the build equal to the app's.
+3. `>=` on `CFBundleVersion`: install a build with a lower number over the app (`ditto`, app not running) and open
+   it. Pass: no reply from the helper (`no-answer`), nothing in root's log. If the lower build is answered, the
+   clause does not work and the floor is checked in `hello` only (open point 8).
+4. `app/Tools/rogue-client` (T7) gets no reply and nothing is logged.
+5. Close the window, wait 20 seconds: `pgrep -x preen-helper` is empty.
+6. `sudo /Applications/Preen.app/Contents/MacOS/preen-helper` from a shell prints "runs only when launchd starts it"
+   and exits with status 2.
