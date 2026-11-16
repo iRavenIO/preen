@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -111,6 +112,11 @@ type server struct {
 	// Used by the loop goroutine only.
 	helloDone bool
 	mismatch  string
+
+	// The relay to the root helper and what serve keeps for it.
+	relay *relay
+	uid   func() uint32
+	root  rootState
 }
 
 func newServer(eng Engine, version string, out, errw io.Writer) *server {
@@ -124,6 +130,9 @@ func newServer(eng Engine, version string, out, errw io.Writer) *server {
 		now:   time.Now,
 		probe: access.Real(),
 		jobs:  map[string]*job{},
+		relay: newRelay(),
+		uid:   func() uint32 { return uint32(os.Getuid()) },
+		root:  newRootState(),
 	}
 }
 
@@ -148,7 +157,9 @@ func (s *server) run(ctx context.Context, in io.Reader) error {
 		}
 	}
 	// The input is gone: cancel every scan, let a run finish its current item.
+	// Nobody is left to answer an open call of the relay, so they end now.
 	s.stop()
+	s.relayEndAll(rcNoAnswer, "the app went away")
 	s.wg.Wait()
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
@@ -279,6 +290,16 @@ func (s *server) handle(line []byte) {
 		s.permissionsSnapshot(req)
 	case "permissions_reset":
 		s.permissionsReset(req)
+	case "helper_state":
+		s.helperState(req)
+	case "root_event":
+		s.rootEvent(req)
+	case "root_reply":
+		s.rootReply(req)
+	case "root_moves":
+		s.rootMoves(req)
+	case "root_restore":
+		s.rootRestore(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -304,7 +325,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup", "delete-permanently"}
+	caps := []string{"memory", "startup", "delete-permanently", "root-helper"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
 	}
@@ -452,11 +473,12 @@ func (s *server) doScan(ctx context.Context, req request) {
 		bytesSum int64
 		lastProg time.Time
 	)
-	emit := func(it scanner.Item) {
-		s.send(itemEvent{Type: "item", RequestID: id, Item: s.itemOf(it)})
+	// tick counts one item of either engine and sends the progress event when
+	// it is due.
+	tick := func(size int64) {
 		mu.Lock()
 		items++
-		bytesSum += it.SizeOnDisk
+		bytesSum += size
 		n, b := items, bytesSum
 		due := lastProg.IsZero() || s.now().Sub(lastProg) >= progressEvery
 		if due {
@@ -466,6 +488,17 @@ func (s *server) doScan(ctx context.Context, req request) {
 		if due {
 			s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b})
 		}
+	}
+	emit := func(it scanner.Item) {
+		s.send(itemEvent{Type: "item", RequestID: id, Item: s.itemOf(it)})
+		tick(it.SizeOnDisk)
+	}
+	// The root part of the scan goes to the helper at the same time, when the
+	// helper is ready and a module of this scan has system entries.
+	rootMods := s.rootModules(req.Modules)
+	var rs *rootScan
+	if len(rootMods) > 0 && s.relay.ready() {
+		rs = s.startRootScan(id, rootMods, tick)
 	}
 	var sess *scanner.Session
 	var err error
@@ -487,6 +520,23 @@ func (s *server) doScan(ctx context.Context, req request) {
 	if sess == nil && err != nil && ctx.Err() != nil {
 		cancelled = true
 	}
+	// The scan is not done before the root part is: it ends, or fails into a
+	// note. When the person's own scan failed, the root part is given up.
+	var rootOut rootScanOutcome
+	if rs != nil {
+		if err != nil && !cancelled {
+			s.abandonRootScan(rs)
+		} else {
+			rootOut = s.finishRootScan(ctx, rs)
+		}
+		// A cancel that came while the root part was awaited counts too: the
+		// answer must not depend on whether it came before or after the
+		// person's own scan ended.
+		if ctx.Err() != nil && err == nil {
+			cancelled = true
+		}
+	}
+	stopped := cancelled || ctx.Err() != nil
 	s.finish(id)
 	switch {
 	case cancelled:
@@ -517,6 +567,9 @@ func (s *server) doScan(ctx context.Context, req request) {
 			done.Groups = append(done.Groups, groupBody{ID: g.ID, Title: s.eng.Catalogue().GroupTitle(g.ID), Rules: g.Rules, Items: g.Items, Size: g.Size,
 				Selected: g.Selected, SelectedSize: g.SelectedSize, State: g.State})
 		}
+	}
+	if len(rootMods) > 0 {
+		s.mergeRoot(&done, rootMods, rs, rootOut, stopped)
 	}
 	if home, herr := s.home(); herr != nil {
 		s.diag("free space: %v", herr)
@@ -638,56 +691,85 @@ func (s *server) plan(req request) {
 		}
 		return
 	}
+	// Items of the root helper are planned there; the rest is the person's own.
+	if rs, root, own := s.splitPlan(req); len(root) > 0 {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.planCombined(req, rs, root, own)
+		}()
+		return
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
-		p, err := s.eng.Plan(plan.Request{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed,
-			Removal: plan.Removal(req.Removal), QuitApps: req.QuitApps, SettingsApps: req.SettingsApps,
-			ConfirmedCount: req.ConfirmedCount})
-		switch {
-		case errors.Is(err, plan.ErrFilesTooMany):
-			s.sendError(id, codeTooMany, err.Error())
-		case errors.Is(err, plan.ErrQuitNeedsBundle), errors.Is(err, plan.ErrSettingsNeedsBundle):
-			s.sendError(id, codeBadRequest, err.Error())
-		case errors.Is(err, plan.ErrUnknownRemoval):
-			s.sendError(id, codeBadRequest, err.Error())
-		case errors.Is(err, plan.ErrPermanentAsRoot):
-			s.sendError(id, codePermanentAsRoot, err.Error())
-		case errors.Is(err, plan.ErrUnknownSession):
-			s.sendError(id, codeUnknownSession, err.Error())
-		case errors.Is(err, plan.ErrScanNotFinished):
-			s.sendError(id, codeScanNotFinished, err.Error())
-		case errors.Is(err, plan.ErrScanExpired):
-			s.sendError(id, codeScanExpired, err.Error())
-		case errors.Is(err, plan.ErrEmpty):
-			s.sendError(id, codeEmpty, err.Error())
-		case err != nil:
-			s.sendError(id, codePlanFailed, err.Error())
-		default:
-			ev := planReadyEvent{Type: "plan_ready", RequestID: id, Plan: p.ID, Accepted: []acceptedBody{}, Rejected: []rejectedBody{}}
-			for _, a := range p.Accepted {
-				ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action), NeedsQuit: a.NeedsQuit})
-			}
-			for _, r := range p.Rejected {
-				ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
-			}
-			if p.Removal.Permanent() {
-				ev.Removal = string(p.Removal)
-				ev.Totals = totalsOf(p)
-				for _, t := range p.AppTotals() {
-					ev.Apps = append(ev.Apps, appTotalBody{Key: t.Key, Name: t.Name, Shared: t.Shared,
-						DeleteItems: t.DeleteItems, DeleteBytes: t.DeleteBytes, TrashItems: t.TrashItems, TrashBytes: t.TrashBytes})
-				}
-			}
-			ev.Quits, ev.Settings = quitsOf(p), settingsOf(p)
-			if f := p.Files; f != nil {
-				ev.Files = &filesBody{Items: f.Items, Files: f.Files, OnDisk: f.OnDisk, Frees: f.Frees,
-					FreesAtLeast: f.FreesAtLeast, CountRequired: f.CountRequired, CountNeeded: f.CountNeeded, OpenNote: f.OpenNote, SpaceNote: f.SpaceNote}
-			}
-			s.send(ev)
+		p, err := s.eng.Plan(s.personRequest(req, req.Items, req.Confirmed))
+		if s.planFailure(id, err) {
+			return
 		}
+		s.send(s.planEvent(id, p))
 	}()
+}
+
+// personRequest is the plan request for the person's own items.
+func (s *server) personRequest(req request, items []string, confirmed map[string]bool) plan.Request {
+	return plan.Request{Session: req.Session, Items: items, Confirmed: confirmed,
+		Removal: plan.Removal(req.Removal), QuitApps: req.QuitApps, SettingsApps: req.SettingsApps,
+		ConfirmedCount: req.ConfirmedCount}
+}
+
+// planFailure sends the error event of a plan that was refused whole and says
+// whether it did.
+func (s *server) planFailure(id string, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, plan.ErrFilesTooMany):
+		s.sendError(id, codeTooMany, err.Error())
+	case errors.Is(err, plan.ErrQuitNeedsBundle), errors.Is(err, plan.ErrSettingsNeedsBundle):
+		s.sendError(id, codeBadRequest, err.Error())
+	case errors.Is(err, plan.ErrUnknownRemoval):
+		s.sendError(id, codeBadRequest, err.Error())
+	case errors.Is(err, plan.ErrPermanentAsRoot):
+		s.sendError(id, codePermanentAsRoot, err.Error())
+	case errors.Is(err, plan.ErrUnknownSession):
+		s.sendError(id, codeUnknownSession, err.Error())
+	case errors.Is(err, plan.ErrScanNotFinished):
+		s.sendError(id, codeScanNotFinished, err.Error())
+	case errors.Is(err, plan.ErrScanExpired):
+		s.sendError(id, codeScanExpired, err.Error())
+	case errors.Is(err, plan.ErrEmpty):
+		s.sendError(id, codeEmpty, err.Error())
+	default:
+		s.sendError(id, codePlanFailed, err.Error())
+	}
+	return true
+}
+
+// planEvent is the plan_ready event of the person's own plan.
+func (s *server) planEvent(id string, p *plan.Plan) planReadyEvent {
+	ev := planReadyEvent{Type: "plan_ready", RequestID: id, Plan: p.ID, Accepted: []acceptedBody{}, Rejected: []rejectedBody{}}
+	for _, a := range p.Accepted {
+		ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action), NeedsQuit: a.NeedsQuit})
+	}
+	for _, r := range p.Rejected {
+		ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
+	}
+	if p.Removal.Permanent() {
+		ev.Removal = string(p.Removal)
+		ev.Totals = totalsOf(p)
+		for _, t := range p.AppTotals() {
+			ev.Apps = append(ev.Apps, appTotalBody{Key: t.Key, Name: t.Name, Shared: t.Shared,
+				DeleteItems: t.DeleteItems, DeleteBytes: t.DeleteBytes, TrashItems: t.TrashItems, TrashBytes: t.TrashBytes})
+		}
+	}
+	ev.Quits, ev.Settings = quitsOf(p), settingsOf(p)
+	if f := p.Files; f != nil {
+		ev.Files = &filesBody{Items: f.Items, Files: f.Files, OnDisk: f.OnDisk, Frees: f.Frees,
+			FreesAtLeast: f.FreesAtLeast, CountRequired: f.CountRequired, CountNeeded: f.CountNeeded, OpenNote: f.OpenNote, SpaceNote: f.SpaceNote}
+	}
+	return ev
 }
 
 // totalsOf lists the plan's totals per action, sorted by action.
@@ -732,70 +814,108 @@ func (s *server) execute(req request) {
 			s.runOverviewPlan(ctx, req, id, dry, oe)
 			return
 		}
-		results := 0
-		out, err := s.eng.ExecuteWith(ctx, req.Plan, dry,
-			s.executeOptions(req, id),
-			func(r executor.Result) {
-				results++
-				ev := resultEvent{
-					Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
-					Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo, Detail: r.Detail,
-				}
-				if r.Action == plan.ActionDeletePermanently {
-					ev.Action = string(r.Action)
-				}
-				s.send(ev)
-			})
-		sum := out.Summary
+		// A plan that also holds items of the root helper is run across both
+		// engines (design 5.4). It runs once: taking it spends it.
+		if cp := s.takeCombined(req.Plan); cp != nil {
+			s.executeCombined(ctx, req, id, dry, cp)
+			return
+		}
+		if s.wasCombined(req.Plan) {
+			// A plan that had a root part is spent for good, whatever became of it.
+			s.finish(id)
+			s.sendError(id, codePlanUsed, "plan: this plan was already taken")
+			return
+		}
+		pr, code, msg := s.personPart(ctx, req, id, dry)
 		s.finish(id)
-		switch {
-		case errors.Is(err, plan.ErrUnknownPlan):
-			s.sendError(id, codeUnknownPlan, err.Error())
-			return
-		case errors.Is(err, plan.ErrPlanUsed):
-			s.sendError(id, codePlanUsed, err.Error())
-			return
-		case errors.Is(err, plan.ErrPlanExpired):
-			s.sendError(id, codePlanExpired, err.Error())
-			return
-		case errors.Is(err, engine.ErrBusy):
-			s.sendError(id, codeBusy, err.Error())
-			return
-		case errors.Is(err, engine.ErrRemovalMismatch):
-			s.sendError(id, codeRemovalMismatch, err.Error())
-			return
-		case errors.Is(err, engine.ErrConfirmMismatch):
-			s.sendError(id, codeConfirmMismatch, err.Error())
-			return
-		case errors.Is(err, engine.ErrCountMismatch):
-			s.sendError(id, codeCountMismatch, err.Error())
-			return
-		case errors.Is(err, engine.ErrQuitMismatch):
-			s.sendError(id, codeQuitMismatch, err.Error())
-			return
-		case errors.Is(err, engine.ErrSettingsMismatch):
-			s.sendError(id, codeSettingsMismatch, err.Error())
-			return
-		case err != nil && results == 0:
-			s.sendError(id, codeRunFailed, err.Error())
+		if code != "" {
+			s.sendError(id, code, msg)
 			return
 		}
-		// The run ends with one event. When it failed after items were
-		// reported, run_done carries the error so the totals are not lost.
-		done := runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
-			Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
-			FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: sum.DryRun,
-			DeletedPermanently: sum.DeletedPermanently, DeletedPermanentlyBytes: sum.DeletedPermanentlyBytes,
-			Quits: sum.Quits, Settings: sum.Settings,
-		}}
-		if err != nil {
-			done.Error = &errorBody{Code: codeRunFailed, Message: err.Error()}
-		}
-		// The engine measured these for the log line of the run; they are
-		// passed on as they are.
-		done.FreeBefore, done.FreeAfter = runFree(out.FreeBefore), runFree(out.FreeAfter)
-		s.send(done)
+		s.send(s.runDone(id, pr, nil, pr.out.FreeBefore, pr.out.FreeAfter))
 	}()
+}
+
+// personRun is what the person's own part of a run left.
+type personRun struct {
+	out     engine.Outcome
+	err     error
+	results int
+}
+
+// personPart runs the person's own plan and sends its results. A code that is
+// not empty means the run was refused or failed before it reported anything:
+// the caller sends that error, after it has finished the job.
+func (s *server) personPart(ctx context.Context, req request, id string, dry bool) (personRun, string, string) {
+	pr := personRun{}
+	out, err := s.eng.ExecuteWith(ctx, req.Plan, dry,
+		s.executeOptions(req, id),
+		func(r executor.Result) {
+			pr.results++
+			ev := resultEvent{
+				Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
+				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo, Detail: r.Detail,
+			}
+			if r.Action == plan.ActionDeletePermanently {
+				ev.Action = string(r.Action)
+			}
+			s.send(ev)
+		})
+	pr.out, pr.err = out, err
+	switch {
+	case errors.Is(err, plan.ErrUnknownPlan):
+		return pr, codeUnknownPlan, err.Error()
+	case errors.Is(err, plan.ErrPlanUsed):
+		return pr, codePlanUsed, err.Error()
+	case errors.Is(err, plan.ErrPlanExpired):
+		return pr, codePlanExpired, err.Error()
+	case errors.Is(err, engine.ErrBusy):
+		return pr, codeBusy, err.Error()
+	case errors.Is(err, engine.ErrRemovalMismatch):
+		return pr, codeRemovalMismatch, err.Error()
+	case errors.Is(err, engine.ErrConfirmMismatch):
+		return pr, codeConfirmMismatch, err.Error()
+	case errors.Is(err, engine.ErrCountMismatch):
+		return pr, codeCountMismatch, err.Error()
+	case errors.Is(err, engine.ErrQuitMismatch):
+		return pr, codeQuitMismatch, err.Error()
+	case errors.Is(err, engine.ErrSettingsMismatch):
+		return pr, codeSettingsMismatch, err.Error()
+	case err != nil && pr.results == 0:
+		return pr, codeRunFailed, err.Error()
+	}
+	return pr, "", ""
+}
+
+// runDone is the event that ends a run. The run ends with one event. When it
+// failed after items were reported, run_done carries the error so the totals
+// are not lost. admin is the root part of the run, when there was one: its
+// counts are added to the summary and also given on their own.
+func (s *server) runDone(id string, pr personRun, admin *adminRunBody, before, after *int64) runDoneEvent {
+	sum := pr.out.Summary
+	done := runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
+		Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
+		FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: sum.DryRun,
+		DeletedPermanently: sum.DeletedPermanently, DeletedPermanentlyBytes: sum.DeletedPermanentlyBytes,
+		Quits: sum.Quits, Settings: sum.Settings,
+	}}
+	if pr.err != nil {
+		done.Error = &errorBody{Code: codeRunFailed, Message: pr.err.Error()}
+	}
+	if admin != nil {
+		done.Summary.Trashed += admin.Trashed
+		done.Summary.Skipped += admin.Skipped
+		done.Summary.Failed += admin.Failed
+		done.Summary.TrashedBytes += admin.TrashedBytes
+		done.Administrator = admin
+		if done.Error == nil && admin.Error != nil {
+			done.Error = admin.Error
+		}
+	}
+	// The engine measured these for the log line of the run; they are
+	// passed on as they are.
+	done.FreeBefore, done.FreeAfter = runFree(before), runFree(after)
+	return done
 }
 
 func (s *server) ignore(req request) {

@@ -1,0 +1,237 @@
+# The root relay in `preen serve` (step R9, as built)
+
+Status: built and tested in `core/serve` with a scripted helper and with the real helper handler over the
+real root engine on a fake system root. Not run against the installed helper (hand test T16).
+
+This note says what serve now sends and accepts. It follows `2026-11-15-root-helper.md`, sections 5, 10.1
+and 11. Protocol 1 stays; every change is additive.
+
+## 1. How it works in one paragraph
+
+The person's engine never talks to the helper. When it needs the helper it sends the event `root_call`.
+The app turns that into a helper request: it drops `type`, `request_id` and `call`, sets the helper's `id`
+to `call`, and sends the rest as it is. Each event of the helper goes back to serve as the request
+`root_event`, and the helper's reply as `root_reply`. The window sees one session, one plan and one
+confirmation. Serve makes the call ids (`c1`, `c2`, ...). An answer for a call that is not open is an
+error and changes nothing.
+
+## 2. New messages
+
+### 2.1 `hello`
+
+`capabilities` now holds `"root-helper"` (always; it says serve can relay, not that a helper is there).
+
+### 2.2 `helper_state` (app to serve)
+
+```json
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+```
+
+`state` is `ready` or `none`. `build` is at most 64 plain characters. Serve answers:
+
+```json
+{"build":"00000100","request_id":"hs","state":"ready","type":"helper_state"}
+```
+
+The state starts as `none`. Another value, or a build with a line break, is `bad-request`.
+
+### 2.3 `root_call` (serve to app)
+
+`request_id` is the window's request that caused the call. The other fields are the op's fields, exactly as
+the helper's decoder wants them (checked in the end to end test with `helper.Decode`). No call carries a
+path, a command, a user id, a home or an environment. Only module ids, the helper's own ids, yeses,
+`dry_run` and the digest go.
+
+| Op | Example |
+|---|---|
+| scan | `{"call":"c1","modules":["cleanup"],"op":"scan","request_id":"s1","type":"root_call"}` |
+| plan | `{"call":"c2","confirmed":{"h1":true},"items":["h1","h2"],"op":"plan","request_id":"p1","session":"R1","type":"root_call"}` |
+| execute, real | `{"call":"c3","confirm":"<digest>","dry_run":false,"op":"execute","plan":"Q1","request_id":"x1","type":"root_call"}` |
+| execute, dry | `{"call":"c3","dry_run":true,"op":"execute","plan":"Q1","request_id":"x1","type":"root_call"}` |
+| cancel | `{"call":"c2","op":"cancel","request":"c1","request_id":"s1","type":"root_call"}` |
+| free | `{"call":"c1","op":"free","request_id":"f1","type":"root_call"}` |
+| moves | `{"call":"c1","op":"moves","request_id":"m1","type":"root_call"}` |
+| restore, dry | `{"call":"c2","dry_run":true,"op":"restore","record":"m-1","request_id":"t1","type":"root_call"}` |
+| restore, real | `{"call":"c3","confirm":"m-1","dry_run":false,"op":"restore","record":"m-1","request_id":"t2","type":"root_call"}` |
+
+A cancel names the call to stop in `request`. That is the helper's `id` of the request in flight, which the
+app set to the call id.
+
+### 2.4 `root_event` and `root_reply` (app to serve)
+
+```json
+{"type":"root_event","request_id":"e1","call":"c1","event":{"id":"c1","type":"item", ...}}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"scan_done", ...}}
+{"type":"root_reply","request_id":"r1","call":"c1","error":"no-helper"}
+```
+
+The helper's own `id` in every event and reply must be the call id (the app sets it). Another id, or none, is `bad-event` for an event and `bad-reply` for a reply (the call then ends as `bad-reply`).
+
+`error` is `no-helper`, `no-answer` or a helper code. It may carry `message`. A reply and an error together
+are `bad-request`. A helper `error` message inside `reply` ends the call the same way as `error`.
+
+Serve decodes everything the helper sends into fixed shapes. It refuses an unknown field, a wrong type, a
+duplicate type of message for the op, a string over 4,096 bytes (ids over 64), a NUL byte, a negative
+size, a list over 5,000 entries and a message over 512 KiB. Nothing of a helper message reaches the window
+as raw JSON.
+
+| Op | Events it takes | Replies it ends with |
+|---|---|---|
+| scan | `item`, `group` | `scan_done` |
+| plan | none | `plan_ready` |
+| execute | `result` | `run_done` |
+| free | none | `free_done` |
+| moves | none | `moves` |
+| restore | none | `restore_done` (not `finish_done`: that is `bad-reply`) |
+| cancel | none | `ok` |
+
+Errors serve sends for a bad answer, with the `request_id` of the `root_event` or `root_reply`:
+
+| Code | When |
+|---|---|
+| `unknown-call` | The call is not open (never made, or already over). Nothing changes. |
+| `bad-event` | The event is refused (shape, or not an event of this op, or against the scan). The call goes on. |
+| `bad-reply` | The reply is refused. The call ends as `bad-reply`. |
+| `bad-request` | The request itself is wrong (no event, a reply and an error together, a bad `error` code). |
+
+### 2.5 Time limits
+
+A scan ends as `no-answer` after 2 minutes of silence. A run (execute and restore) after 10 minutes of
+silence. A plan call after 5 minutes (its dry run can cover 300 items). Every other call after 30 seconds. An event of the helper starts the silence again. When the
+person cancels, serve relays the cancel and gives the call 30 seconds to end. When the app's input closes,
+every open call ends as `no-answer` at once.
+
+## 3. What the window sees
+
+### 3.1 Scan
+
+The root items are normal `item` events with an id serve made (`r1`, `r2`, ...) and `"by":"administrator"`.
+They are never preselected.
+
+```json
+{"item":{"blocked":"","blocked_by":"","by":"administrator","group":"system-caches","id":"r1","label":"","last_used":null,"module":"cleanup","nominal_size":100,"partial":false,"path":"/Library/Caches/com.example.a","preselected":false,"remove":"trash","risk":"review","rule":"cleanup.system-caches","size_from_tool":false,"size_on_disk":8192,"title":"System caches","tool_refuses":false},"request_id":"s1","type":"item"}
+```
+
+`scan_done` waits for the helper. Group totals add up, and the helper's notes are added to the notes. When
+the helper fails, the person's part stays usable and one note is added (the `reason` is the code):
+
+```json
+{"detail":"The system places could not be scanned: the helper is busy with another job","path":"","reason":"busy","rule":""}
+```
+
+Without a ready helper the groups that only system entries fill are listed with state `needs-helper`, but only after the app has sent `helper_state` at least once. An app that does not know the relay sees no new group:
+
+```json
+{"id":"system-caches","items":0,"rules":["cleanup.system-caches"],"selected":0,"selected_size":0,"size":0,"state":"needs-helper","title":"System caches"}
+```
+
+A group that both engines fill keeps the person's state and gets no `needs-helper` (see the leftovers).
+When the helper fails after items were listed, the root groups are in `scan_done` with the counts of what was listed and the state `incomplete` (a group both engines fill keeps the person's state and gets the counts added). The note says why. Those items cannot be planned: a plan refuses them as `scan-incomplete`. A cancel that comes while the helper's part is awaited makes the scan `cancelled` and adds no note, whenever it comes.
+
+### 3.2 Plan
+
+The window sends one `plan` with ids of its session. Serve sends the ids it made to the helper, as the
+helper's own ids, and the rest to the person's engine. The person's ignore lists are applied first: an
+ignored root item is refused as `ignored` and its id never goes to the helper. The yeses in `confirmed`
+follow their items.
+
+One `plan_ready` comes back. The root items are in `accepted` and `rejected` with `by` and, for accepted
+ones, the `restore` facts. `administrator` holds the root totals and the root dry run's lines under the
+window's ids. `person` holds the person's own totals. `expires_in_seconds` is the earlier of the two
+expiries.
+
+```json
+{"accepted":[{"action":"delete","item":"i1"},{"action":"trash","by":"administrator","item":"r1","restore":{"attributes":false,"available":true,"bytes":8192,"entries":3}}],"administrator":{"bytes":8192,"dry":[{"bytes":8192,"dry_run":true,"item":"r1","path":"/Library/Caches/com.example.a","restore":{"attributes":false,"available":true,"bytes":8192,"entries":3},"state":"trashed","trashed_to":"/Users/person/.Trash/com.example.a"}],"items":1},"expires_in_seconds":600,"person":{"bytes":4096,"items":1},"plan":"P1","rejected":[],"request_id":"p1","type":"plan_ready"}
+```
+
+The helper's digest and plan id stay inside serve. With only root items, serve names the plan itself
+(`rp` and 16 hex characters).
+
+If the helper answers `too-large`, serve refuses the whole plan with the error code `too-large`. If it
+answers any other error, the root items are refused with that code as the reason and the person's part is
+still planned. A helper plan is refused whole (`bad-reply`) when it names an item that was not asked for, or one twice, or when its dry run does not have exactly one line for each accepted item and none for another item.
+
+### 3.3 Run
+
+`execute` runs the person's part first (its engine puts app bundles last), then the root plan. The root
+results come back as normal `result` events with `by`, `restore` and, when the helper gives one, `record`
+(its id in root's log):
+
+```json
+{"by":"administrator","bytes":8192,"dry_run":false,"item":"r1","path":"/Library/Caches/com.example.a","reason":"","request_id":"x1","restore":{"attributes":false,"available":true,"bytes":8192,"entries":3},"state":"trashed","trashed_to":"/Users/person/.Trash/com.example.a","type":"result"}
+```
+
+One `run_done` follows. `summary` holds the totals of both parts. `administrator` holds the root part on
+its own. `free_before` is measured before the first item and `free_after` after the last (real runs).
+
+```json
+{"administrator":{"failed":0,"skipped":0,"trashed":2,"trashed_bytes":12288},"free_after":{"raw":1000},"free_before":{"raw":1000},"request_id":"x1","summary":{"deleted":0,"dry_run":false,"failed":0,"freed_bytes":0,"skipped":0,"trashed":3,"trashed_bytes":16384},"type":"run_done"}
+```
+
+- A dry run of the plan is a dry run of the root plan. It sends no `confirm`.
+- The plan runs once across both parts. Serve keeps every plan id that had a root part as spent for good. A second `execute` of it is `plan-used`, also after any refusal below, so the person's part can never run alone later.
+- The plan is refused whole as `plan-expired` when the earlier of the two expiries has passed, and as `busy` or another error when the person's engine refuses it. It is spent in each case.
+- Before the run the root items are checked against the ignore lists again. If one is hit, the whole root part is skipped (reason `ignored`) and the helper is not asked.
+- If the helper refuses the root plan before it runs (`unknown-plan`, `plan-used`, `plan-expired`, `confirm-mismatch`, `busy`, `not-admin`, `no-person`, `unsigned`, `older-than-before`), or `no-helper` comes for a call that never left serve, every root item ends as `skipped` with that code as the reason, and `administrator.error` and `error` carry the code. The person's part still reports.
+- Any other end of a call that was sent (`no-answer`, `bad-reply`, `no-helper` in the middle, any other code) leaves the items without a result as `failed`, never as `trashed` or `skipped`. The item may have been moved, so the detail says to look in the log.
+- An item the helper gave no result for, in a reply that ended well, is `failed` with reason `no-result`.
+  A result for an item that is not in the plan, a second result for one item, or a result that disagrees
+  about `dry_run` is refused as `bad-event` and changes nothing.
+- If the run was cancelled before the root part, or the person's part failed, the root items end as
+  `skipped` with reason `cancelled` or `not-run`, and the helper is not asked.
+- If the person's log cannot be written, the root plan is not run (`skipped`, reason `log-failed`).
+
+### 3.4 The person's log
+
+For a real run only. In this order:
+
+1. A root line (`kind: root`, action `administrator-run`, state `asked`, detail `plan Q1, 2 items`).
+2. One item line per root item, with `by: "administrator"` and `root_line` when the helper gave one.
+3. A root line with the outcome (`done`, or `failed` with the code as reason).
+
+`records.Record` gained the two fields `by` and `root_line`. Both are left out when empty, so old lines
+read as before (`core/records/administrator_test.go`).
+
+### 3.5 `free`
+
+With a ready helper, `free` is relayed (op `free`). The helper's `free_done` comes back as serve's own
+`free_done`, with the same field names:
+
+```json
+{"after":{"app":1,"cached":1,"compressed":1,"free":4,"installed":16,"page_size":16384,"pressure":"normal","swap_total":0,"swap_used":0,"used":9,"wired":1},"before":{...},"exit":0,"request_id":"f1","state":"done","type":"free_done"}
+```
+
+An error of the helper is the error `free-failed`. When the helper is not ready, is gone (`no-helper`) or
+answers `unsupported`, `free` runs as before.
+
+### 3.6 `root_moves` and `root_restore`
+
+```json
+{"type":"root_moves","request_id":"m1"}
+{"moves":[{"can_finish":false,"can_restore":true,"entries":3,"path":"/Library/Caches/a","record":"m-1","status":"done","time":"2026-11-17T08:00:00Z","trashed_to":"/Users/person/.Trash/a"}],"request_id":"m1","type":"root_moves"}
+
+{"type":"root_restore","request_id":"t1","record":"m-1","dry_run":true}
+{"dry_run":true,"entries":3,"left":0,"record":"m-1","request_id":"t1","restorable":true,"state":"would-restore","steps":["a"],"type":"root_restore_done"}
+```
+
+`dry_run` is required. A real restore sends the record again as `confirm`, as the helper wants. A reply for
+another record or another `dry_run` is `bad-reply`. A failed call is the error `root-failed`, with the code
+in brackets in the message. A restore waits up to 10 minutes, as a run does.
+
+## 4. What is not done
+
+- The Overview (`scan` with `overview`, and plans with `scope`) does not take the root groups. It runs its
+  own engine path, and the change is more than a small one.
+- `finish` of a stopped hand-over has no request.
+- Hand test T16 (the real XPC path) is the owner's.
+
+Nothing reaches the window after the end of its request: a result or item is sent under the lock that the end takes.
+
+## 5. Tests
+
+- Goldens in `core/serve/testdata/rootrelay` (`*.in.jsonl`, `*.out.jsonl`): the script is the app. Rewrite
+  with `go test ./serve/ -update-relay`.
+- `core/serve/rootrelay_test.go`: timers, cancel, records, expiry, fallback of `free`, strict decoding.
+- `core/serve/rootrelay_e2e_test.go` (tag `preentest`, external package): the test is the app and hands
+  each call to the real `helper.Handler` over the real root engine on a fake system root. Free is the one
+  op where the engine is replaced (no real `purge`).

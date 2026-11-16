@@ -1,0 +1,9 @@
+# Free goes through the relay when the helper is ready; an error of the helper is an error of free.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"free","request_id":"f1","$until":"root_call"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"free_done","state":"done","exit":0,"before":{"installed":16,"app":1,"wired":1,"compressed":1,"cached":4,"free":1,"used":9,"swap_used":0,"swap_total":0,"pressure":"normal","page_size":16384},"after":{"installed":16,"app":1,"wired":1,"compressed":1,"cached":1,"free":4,"used":9,"swap_used":0,"swap_total":0,"pressure":"normal","page_size":16384}},"$until":"free_done"}
+{"type":"free","request_id":"f2","$until":"root_call"}
+{"type":"root_reply","request_id":"r2","call":"c2","reply":{"id":"c2","type":"error","code":"busy","message":"x"},"$until":"error"}
+{"type":"free","request_id":"f3","$until":"root_call"}
+{"type":"root_reply","request_id":"r3","call":"c3","error":"no-answer","$until":"error"}

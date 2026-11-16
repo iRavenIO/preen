@@ -54,6 +54,12 @@ const (
 	codeTryAgainUsed     = "try-again-used"
 	codePermissionsFail  = "permissions-failed"
 	codeResetFailed      = "permissions-reset-failed"
+	// Codes of the relay to the root helper.
+	codeUnknownCall = "unknown-call"
+	codeBadEvent    = "bad-event"
+	codeBadReply    = "bad-reply"
+	codeRootFailed  = "root-failed"
+	codeTooLarge    = "too-large"
 )
 
 // request is every request type in one struct. Fields that a type does not
@@ -129,6 +135,21 @@ type request struct {
 	// as removed. A plan request carries it, and a plan of 25 or more Files items,
 	// or of 10 GB or more, cannot be run for real without the plan's own number.
 	ConfirmedCount *int `json:"confirmed_count"`
+
+	// The relay to the root helper. State and Build are what helper_state says
+	// about the helper. Call names the open call that a root_event or a
+	// root_reply is for; Event is one event of the helper and Reply its reply,
+	// ErrorCode and Message an error of the app or of the helper in place of a
+	// reply. Record names a move of root's log for root_restore. They are kept
+	// raw: the helper's messages are decoded strictly, not here.
+	State     string          `json:"state"`
+	Build     string          `json:"build"`
+	Call      string          `json:"call"`
+	Event     json.RawMessage `json:"event"`
+	Reply     json.RawMessage `json:"reply"`
+	ErrorCode string          `json:"error"`
+	Message   string          `json:"message"`
+	Record    string          `json:"record"`
 }
 
 // groupRef names a group of a module.
@@ -243,6 +264,9 @@ type itemBody struct {
 	CanDeletePermanently bool `json:"can_delete_permanently,omitempty"`
 	// Unused is set on an app bundle not opened for six months (design 5.1).
 	Unused bool `json:"unused,omitempty"`
+	// By is "administrator" for an item that the root helper found. Its id is
+	// one that serve made (r1, r2, ...); it is left out for the person's items.
+	By string `json:"by,omitempty"`
 
 	// The fields below belong to the files module and are left out of every other
 	// item (design part 7 section 4). last_used is the date of last opening, and
@@ -334,12 +358,19 @@ type acceptedBody struct {
 	// NeedsQuit marks an item of an app that runs and will be asked to quit
 	// first. It is left out of every other item.
 	NeedsQuit bool `json:"needs_quit,omitempty"`
+	// By is "administrator" for an item of the root part, and Restore what the
+	// root dry run said about putting it back. Both are left out of the
+	// person's own items.
+	By      string       `json:"by,omitempty"`
+	Restore *restoreBody `json:"restore,omitempty"`
 }
 
 type rejectedBody struct {
 	Item   string `json:"item"`
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
+	// By is "administrator" for an item of the root part.
+	By string `json:"by,omitempty"`
 }
 
 // totalBody is the items and the size on disk of one action of a plan.
@@ -412,6 +443,11 @@ type planReadyEvent struct {
 	Settings []settingsBody `json:"settings,omitempty"`
 	// Files is set for a plan that holds items of the files module.
 	Files *filesBody `json:"files,omitempty"`
+	// Person and Administrator are set for a plan that also holds items of the
+	// root helper: the totals of the person's own part and the root part, with
+	// the root dry run's lines. ExpiresIn is then the earlier expiry of the two.
+	Person        *partTotalsBody `json:"person,omitempty"`
+	Administrator *adminPlanBody  `json:"administrator,omitempty"`
 }
 
 type resultEvent struct {
@@ -430,6 +466,12 @@ type resultEvent struct {
 	// Action is "delete-permanently" for an item the plan deletes permanently,
 	// and left out for every other item.
 	Action string `json:"action,omitempty"`
+	// By is "administrator" for an item that the root helper moved or skipped.
+	// Restore is what the root engine said about putting it back, and Record
+	// the id of its line in root's log, when it gave one.
+	By      string       `json:"by,omitempty"`
+	Restore *restoreBody `json:"restore,omitempty"`
+	Record  string       `json:"record,omitempty"`
 }
 
 type summaryBody struct {
@@ -469,6 +511,9 @@ type runDoneEvent struct {
 	FreeAfter  *runFreeBody `json:"free_after,omitempty"`
 	// Startup counts the startup rows of an Overview plan by what became of them.
 	Startup *startupTotalsBody `json:"startup,omitempty"`
+	// Administrator is the root part of a run on its own. Its counts are also
+	// in Summary.
+	Administrator *adminRunBody `json:"administrator,omitempty"`
 }
 
 type ignoreEvent struct {

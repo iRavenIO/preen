@@ -1,0 +1,7 @@
+# No helper: an app that has not sent helper_state sees no new group; after helper_state
+# the groups of the system places are listed and say what they need.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"scan","request_id":"s1","modules":["cleanup"]}
+{"type":"helper_state","request_id":"hs","state":"bogus"}
+{"type":"helper_state","request_id":"hs2","state":"none","build":""}
+{"type":"scan","request_id":"s2","modules":["cleanup"]}

@@ -185,6 +185,10 @@ func (s *server) memoryFree(req request) {
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
+		// With a ready helper the cache is emptied there, as administrator.
+		if s.freeViaHelper(ctx, id) {
+			return
+		}
 		res, err := s.eng.MemoryFree(ctx)
 		stopped := ctx.Err() != nil
 		s.finish(id)
