@@ -5,6 +5,8 @@ import PreenKit
 public enum SettingsText {
     public static let developerMode = "Developer mode"
     public static let developerModeDetail = "Shows the Dry run switch. A dry run makes every check and removes nothing."
+    public static let menuBar = "Show Preen in the menu bar"
+    public static let menuBarDetail = "Keeps Preen in the menu bar when its window is closed. Turn it off and closing the window quits Preen."
     public static let about = "About"
     /// "Engine 0.1.0": the version of the program that does the work.
     public static func engineLine(_ version: String) -> String { "Version \(version)" }
@@ -22,6 +24,12 @@ public struct SettingsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
+            Toggle(SettingsText.menuBar, isOn: $preferences.showInMenuBar)
+                .accessibilityLabel(SettingsText.menuBar)
+            Text(SettingsText.menuBarDetail)
+                .font(Typo.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, Gap.xs)
             Toggle(SettingsText.developerMode, isOn: $preferences.developerMode)
                 .accessibilityLabel(SettingsText.developerMode)
             Text(SettingsText.developerModeDetail)
