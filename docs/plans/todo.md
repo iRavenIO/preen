@@ -13,8 +13,25 @@ points are listed here with where they came from.
   after the last rename.
 - Leftover attempt folders in the staging folder after a crash: clean them at the helper's start.
 - The person's ignore lists are not read for system paths.
-- Nested admin groups: check with a hand test that the membership call follows them.
-- Prune sessions, plans and the per-person maps in a long-running helper.
+- Nested admin groups: the admin check calls `mbr_check_membership` (built in R4, which follows nested groups); the hand test R4-3 in the design has not run.
+- Prune sessions, plans and the per-person maps (`owners`, the session registry, the planner's plans) in a long-running helper. (Review of R4, finding 10.)
+- Restore: write a marker file in root's restore folder before the rename and clear it after the `moved` line, so that a `moved` line that cannot be written (or a crash right after the rename) refuses a second Restore of the same id as "may have been put back: look at the place"; also stop Restore before anything if the `asked` line cannot be written, with a test. (Review of R4, finding 8.)
+- Finish: when the `post` record already exists, reuse it after checking it against the `pre` record instead of refusing with EEXIST, so the move stays restorable. (Review of R4, finding 9.)
+- Run time: do not skip a log file for growth alone when the entry is a log place (compare identity and kind, allow the bytes to differ within the entry's rule); print "Nothing was changed by the refusal" only for a refusal, and say what was changed after a failure that came after a rename. (Review of R4, finding 10.)
+- R5, not built yet: root-owned apps in `/Applications` and the four folders of part 5 as `scope: root` entries.
+- R5, not built yet: the root snapshot of `/Library/LaunchDaemons` and `/Library/LaunchAgents` (all users) in Startup.
+- R5, not built yet: memory of root and system processes.
+- R5, not built yet: `preen rules` lists the root entries with their scope (`core/cmd/preen/rules.go` reads person entries only).
+- R5 follow-up: the scan lists `/Library/Logs/DiagnosticReports` as an item of `/Library/Logs`, and the executor refuses it (a place is never an item). Make the root scan skip a place that is inside another place.
+- The helper's `startup`, `startup_change`, `free` and `read` ops answer `unsupported`: the root engine has no
+  startup rows, free-up or system reads yet (R5, R9, R11). (R6.)
+- `core/root` needs `FromPeer(uid)`: the helper's person, with the checks of `FromSudo` minus `SUDO_UID` and the audit
+  user. Until then `cmd/preen-helper/person.go` refuses every person. (R6.)
+- `sudo preen root forget-helper-floor` in `cmd/preen`: a call of `helper.ForgetFloor(<root's log folder>)`. (R6.)
+- The root engine's per-person mover cache never refreshes if a user id is reused or the home changes; a helper that
+  lives only seconds is unaffected, so this is low. (Review of R4, point 10.)
+- The helper links `overview`, `disk`, `perms` and `owner` as well (through `engine`); the link check lists only what
+  must never be linked.
 - "Watching and protecting" (Endpoint Security): starts only after Apple grants the entitlement.
 
 ## Files
