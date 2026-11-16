@@ -388,6 +388,11 @@ func (b *builder) readApp(s appSource) (app App, ok bool) {
 		System:   s.r.System,
 	}
 	app.OwnedByUser = s.uid == currentUID()
+	linkPath := ""
+	if s.path != filepath.Join(s.r.Path, s.relName) {
+		linkPath = filepath.Join(s.r.Path, s.relName)
+	}
+	app.MacOS = s.r.System || protectedByMacOS(s.path, linkPath)
 	app.ParentWritable = parentWritable(filepath.Dir(s.path))
 	bd, err := s.parent.OpenDir(s.entry)
 	if err != nil {

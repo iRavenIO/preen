@@ -127,6 +127,10 @@ const (
 	BlockedNoID            = "no-id"
 	BlockedApple           = "apple"
 	BlockedOtherDevice     = "other-device"
+	// BlockedMacOS is an app that macOS itself protects (design part 8, 6.7):
+	// under /System, restricted, or on the sealed system volume. BlockedBy
+	// carries apps.MacOSText.
+	BlockedMacOS = "macos"
 	// BlockedProtected is Preen's own app, or the app that holds the program
 	// that is running the engine.
 	BlockedProtected = "protected"

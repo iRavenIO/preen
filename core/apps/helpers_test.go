@@ -38,6 +38,8 @@ func newFake(t *testing.T) *fake {
 	t.Cleanup(SetLastOpenedForTest(nil))
 	t.Cleanup(SetRunningIDsForTest(nil))
 	t.Cleanup(SetWritableForTest(nil))
+	t.Cleanup(SetFileFlagsForTest(nil))
+	t.Cleanup(SetVolumeForTest(nil))
 	rs, err := Roots()
 	if err != nil {
 		t.Fatal(err)

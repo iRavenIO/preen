@@ -388,12 +388,14 @@ func (r *run) scanApps() error {
 // bundleBlock says why an app bundle cannot be removed by this program alone,
 // and a short text for the person, or "" when nothing stands in the way of the
 // index's facts. exe is the engine's own executable, or "". The order is the
-// one plan.BundleVerdict uses: no id, an Apple id, Preen's own id, the bundle
+// one plan.BundleVerdict uses, with macOS first: macOS keeps it, no id, an Apple id, Preen's own id, the bundle
 // that holds the engine, needs an administrator (owner, folder, daemon), a
 // system extension, another device. The plan and the executor decide again;
 // this is for display.
 func bundleBlock(a apps.App, otherDevice bool, exe string) (reason, by string) {
 	switch {
+	case a.MacOS:
+		return BlockedMacOS, apps.MacOSText
 	case a.BundleID == "":
 		return BlockedNoID, "the app has no bundle id"
 	case strings.HasPrefix(strings.ToLower(a.BundleID), "com.apple."):
