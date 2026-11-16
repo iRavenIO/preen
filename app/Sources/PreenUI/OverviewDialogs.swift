@@ -25,6 +25,8 @@ extension View {
 struct OverviewConfirmDialog: View {
     let model: OverviewModel
     let confirmation: OverviewConfirmation
+    /// Only a picture draws the disclosure open at the start.
+    var rootStepsOpen = false
 
     var body: some View {
         let p = confirmation.parts
@@ -43,6 +45,14 @@ struct OverviewConfirmDialog: View {
                     VStack(alignment: .leading, spacing: Gap.s) {
                         line(lead, color: Palette.text)
                         rowList(p.rows)
+                    }
+                }
+                // The system part is named apart, with the helper's dry run. Its items are in the count above.
+                if let root = confirmation.root {
+                    VStack(alignment: .leading, spacing: Gap.s) {
+                        Text(root.rootText).font(Typo.body).foregroundStyle(Palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        RootDisclosure(steps: root.steps, initiallyOpen: rootStepsOpen)
                     }
                 }
                 ForEach(Array(p.rest.enumerated()), id: \.offset) { _, l in line(l) }

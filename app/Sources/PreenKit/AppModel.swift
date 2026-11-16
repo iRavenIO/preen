@@ -81,6 +81,9 @@ public final class AppModel {
     /// The window's settings, handed to every module.
     public let preferences: Preferences
     @ObservationIgnored private var watcher: Task<Void, Never>?
+    /// Called after each engine hello with the capabilities it listed, before any screen can
+    /// send a request. The root relay starts here.
+    @ObservationIgnored public var onEngineReady: (@Sendable ([String]) async -> Void)?
 
     /// The person's home folder, which the Large Files screen suggests folders in.
     @ObservationIgnored private let home: String
@@ -236,6 +239,7 @@ public final class AppModel {
                 permissions = nil
             }
             capabilities = h.capabilities
+            await onEngineReady?(h.capabilities)
             if hasFilesModule {
                 let f = FilesModel(client: client, now: now, preferences: preferences, home: home)
                 f.logPath = logPath

@@ -15,13 +15,25 @@ public struct ItemOutcome: Equatable, Sendable {
     public var label: String = ""
     /// "delete-permanently" for an item the engine deleted for good; empty otherwise.
     public var action: String = ""
+    /// "administrator" for an item the helper moved.
+    public var by: String = ""
+    /// The id of the helper's log line, when it gave one: what a restore names.
+    public var record: String = ""
+    public var restore: RestoreFacts? = nil
+
+    /// True for a system item.
+    public var isSystem: Bool { by == administratorBy }
 
     /// True for an item deleted for good.
     public var isPermanent: Bool { action == PlanReadyEvent.permanentAction }
 
     /// What the report says about the result: the sentence for the reason,
     /// then the engine's remark. A reason without a sentence is shown as its code.
-    public var reasonText: String { ResultText.text(reason: reason, detail: detail) }
+    public var reasonText: String {
+        // The helper may have moved the item before it stopped answering: it says so only as far as it knows.
+        if isSystem, state == "failed", ["no-answer", "failed", "no-result"].contains(reason) { return SystemText.couldNotConfirm }
+        return ResultText.text(reason: reason, detail: detail)
+    }
 }
 
 /// An item the plan refused, with the engine's reason.
@@ -69,6 +81,8 @@ public struct DoneReport: Equatable, Sendable {
     public var settings = 0
     /// Items that ask first and whose switch the person left off: not cleaned, by choice.
     public var leftByChoice: [Confirmation] = []
+    /// The system part of the run on its own, when the plan held system items.
+    public var administrator: RootRunPart? = nil
 
     /// What was deleted as a cache or a log, apart from what was deleted for good.
     public var deletedPlain: Int { max(0, deleted - deletedPermanently) }
@@ -217,7 +231,10 @@ public struct DoneReport: Equatable, Sendable {
     }
 }
 
-public enum GroupState: Equatable, Sendable { case ok, empty, noAccess }
+public enum GroupState: Equatable, Sendable { case ok, empty, noAccess
+    /// A group of system files, and the helper is not ready to scan them.
+    case needsHelper
+}
 
 public enum TickState: Equatable, Sendable { case on, off, mixed }
 
@@ -245,6 +262,7 @@ public struct GroupRow: Equatable, Sendable, Identifiable {
         case .ok: nil
         case .empty: "Nothing found"
         case .noAccess: "Needs Full Disk Access"
+        case .needsHelper: SystemText.needsHelper
         }
     }
 }

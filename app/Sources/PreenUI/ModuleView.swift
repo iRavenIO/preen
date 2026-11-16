@@ -18,7 +18,7 @@ struct ModuleView: View {
         switch model.state {
         case .start: "start"
         case .scanning: "scanning"
-        case .results, .confirmPermanent: "results"
+        case .results, .confirmPermanent, .confirmRoot: "results"
         case .review, .confirmPlan: "review"
         case .running: "running"
         case .done: "done"
@@ -29,7 +29,7 @@ struct ModuleView: View {
     /// The "From the Overview scan" line sits over the screens that show the scan, not over a run or a report.
     private var showsFromLine: Bool {
         switch model.state {
-        case .results, .review, .confirmPlan, .confirmPermanent: true
+        case .results, .review, .confirmPlan, .confirmPermanent, .confirmRoot: true
         default: false
         }
     }
@@ -68,7 +68,7 @@ struct ModuleView: View {
 
     private var base: Base? {
         switch model.state {
-        case .results, .confirmPermanent: .results
+        case .results, .confirmPermanent, .confirmRoot: .results
         case .review(let group): model.isApplications ? .apps : .review(group)
         case .confirmPlan: .apps
         default: nil
@@ -77,7 +77,7 @@ struct ModuleView: View {
 
     private var overlayPresent: Bool {
         switch model.state {
-        case .confirmPlan, .confirmPermanent: true
+        case .confirmPlan, .confirmPermanent, .confirmRoot: true
         default: false
         }
     }
@@ -97,6 +97,7 @@ struct ModuleView: View {
                 switch model.state {
                 case .confirmPlan(let preview): AppPlanView(model: model, preview: preview)
                 case .confirmPermanent(let preview): PermanentSheetView(model: model, preview: preview)
+                case .confirmRoot(let preview): RootSheetView(model: model, preview: preview)
                 default: EmptyView()
                 }
             }
@@ -120,7 +121,7 @@ struct ModuleView: View {
                 MessageView(model: model, kind: .failed(message: message, tail: tail))
             case .interrupted(let message, let tail, let outcomes, let dryRun):
                 MessageView(model: model, kind: .interrupted(message: message, tail: tail, outcomes: outcomes, dryRun: dryRun))
-            case .results, .review, .confirmPlan, .confirmPermanent:
+            case .results, .review, .confirmPlan, .confirmPermanent, .confirmRoot:
                 EmptyView()
             }
         }

@@ -128,6 +128,7 @@ struct OverviewCardView: View {
     let app: AppModel
     let model: OverviewModel
     let card: OverviewCard
+    @Environment(\.openSettings) private var openSettings
 
     private var selectionOpen: Bool {
         if case .summary = model.state { return true }
@@ -161,6 +162,12 @@ struct OverviewCardView: View {
                         OverviewStartupRowView(model: model, row: row, enabled: selectionOpen)
                     }
                 }
+            }
+            if card.needsSetUp {
+                Button(SystemText.setUp) { openSettings() }
+                    .buttonStyle(ChipButtonStyle())
+                    .accessibilityLabel("Set up the helper for system files")
+                    .recordFrame("overview-set-up-helper")
             }
             if let note = card.note {
                 Text(note).font(Typo.small).foregroundStyle(Palette.tertiary)

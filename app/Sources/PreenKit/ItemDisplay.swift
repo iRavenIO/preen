@@ -11,7 +11,8 @@ extension ItemBody {
     }
 
     /// True for an item of the applications module.
-    public var isAppItem: Bool { !part.isEmpty || rule.hasPrefix("apps.") }
+    /// A system item is never one: the helper's items have their own part of every confirmation.
+    public var isAppItem: Bool { !isSystem && (!part.isEmpty || rule.hasPrefix("apps.")) }
 
     /// True when the item is removed by running its owner's command, whether
     /// or not the engine sent the argument list.

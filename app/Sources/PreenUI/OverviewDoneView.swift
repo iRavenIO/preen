@@ -144,6 +144,11 @@ struct OverviewDoneView: View {
         VStack(alignment: .leading, spacing: Gap.xxs) {
             HStack {
                 Text((o.label.isEmpty ? Format.name(o.path) : o.label).shownName).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                if o.isSystem {
+                    Text(SystemText.label).font(Typo.tag).foregroundStyle(Palette.secondary)
+                        .padding(.horizontal, Gap.xs).padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.chip)).fixedSize()
+                }
                 Spacer()
                 if o.bytes > 0 { Text(Format.size(o.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary) }
             }

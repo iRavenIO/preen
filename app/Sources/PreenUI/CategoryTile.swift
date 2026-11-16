@@ -113,6 +113,7 @@ enum CategorySymbol {
         "leftovers": CategoryStyle(symbol: "tray.full.fill", tint: Tint.brown),
         "memory": CategoryStyle(symbol: "memorychip.fill", tint: Tint.teal),
         "startup": CategoryStyle(symbol: "power", tint: Tint.indigo),
+        "system": CategoryStyle(symbol: "lock.shield.fill", tint: Tint.slate),
     ]
 
     /// The marks of the message screens.

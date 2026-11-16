@@ -32,6 +32,7 @@ struct ResultsView: View {
             var h = Metrics.resultTile
             let status = r.stateText ?? r.statusLine
             if r.state != .noAccess { h += CGFloat(lines(status) - 1) * 17 }
+            if r.state == .needsHelper { h += 26 }
             for n in r.notes { h += CGFloat(min(2, lines(n))) * 16 + 4 }
             if r.state == .noAccess || r.notes.contains(NoteText.noRootsLine) { h += 26 }
             most = max(most, h)
@@ -212,6 +213,7 @@ struct GroupTile: View {
     /// The height of every tile of the grid.
     var height: CGFloat = Metrics.resultTile
     @State private var hover = false
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let usable = row.state == .ok
@@ -252,6 +254,9 @@ struct GroupTile: View {
         if row.state == .noAccess {
             return ("Allow Access", "Allow Full Disk Access for \(row.title)", { FirstLaunchView.openSettings() })
         }
+        if row.state == .needsHelper {
+            return (SystemText.setUp, "Set up the helper for \(row.title)", { openSettings() })
+        }
         if row.id == "project-build-folders", model.hasSearchFolders, row.notes.contains(NoteText.noRootsLine) {
             return ("Add Folder", "Add a folder to search for build folders", { FolderPicker.choose(model) })
         }
@@ -276,7 +281,8 @@ struct GroupTile: View {
                 if usable && row.tickable { Color.clear.frame(width: TickBox.target, height: TickBox.target) }
             }
             HStack(alignment: .lastTextBaseline, spacing: Gap.s) {
-                SizeFigure(bytes: row.size, style: .tile)
+                // A group that was not scanned has no size: no figure rather than "0 bytes".
+                if row.state != .needsHelper { SizeFigure(bytes: row.size, style: .tile) }
                 Spacer(minLength: 0)
                 if usable {
                     HStack(spacing: Gap.xs) {
@@ -299,6 +305,9 @@ struct GroupTile: View {
             if let t = row.stateText {
                 if row.state == .noAccess {
                     StatusChip(text: t, symbol: "lock.fill", tint: Palette.warn)
+                } else if row.state == .needsHelper {
+                    Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
                 }

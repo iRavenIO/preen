@@ -340,6 +340,7 @@ struct QuitOutcomeCard: View {
 struct FreeOutcomeCard: View {
     let model: MemoryModel
     let outcome: FreeOutcome
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
@@ -354,6 +355,11 @@ struct FreeOutcomeCard: View {
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())
             }
             if outcome.kind == .needsAdmin {
+                // With the helper set up and ready, Free Up works without a command.
+                Button(SystemText.setUp) { openSettings() }
+                    .buttonStyle(ChipButtonStyle())
+                    .accessibilityLabel("Set up Preen's helper")
+                    .recordFrame("memory:set-up-helper")
                 CopyCommandView(command: MemoryText.freeCommand, about: "freeing memory")
             }
             if outcome.kind == .done {
