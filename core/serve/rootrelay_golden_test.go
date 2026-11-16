@@ -146,7 +146,11 @@ type relayRun struct {
 // newRelayRun starts serve over the fake with a fixed clock and the helper in
 // the state the script will set.
 func newRelayRun(t *testing.T, f *fakeEngine, gate chan struct{}) *relayRun {
-	s := testServer(f)
+	return newRelayRunOn(t, testServer(f), gate)
+}
+
+// newRelayRunOn is newRelayRun for a server that is already made.
+func newRelayRunOn(t *testing.T, s *server, gate chan struct{}) *relayRun {
 	s.now = func() time.Time { return relayT0 }
 	c := start(t, s)
 	return &relayRun{t: t, c: c, s: s, gate: gate}
@@ -230,7 +234,12 @@ func (r *relayRun) play(name string) []string {
 // checkRelay plays a script and compares the events with the expected file.
 func checkRelay(t *testing.T, name string, f *fakeEngine, gate chan struct{}) *relayRun {
 	t.Helper()
-	r := newRelayRun(t, f, gate)
+	return checkRelayRun(t, name, newRelayRun(t, f, gate))
+}
+
+// checkRelayRun plays the script of name on a run and compares the events.
+func checkRelayRun(t *testing.T, name string, r *relayRun) *relayRun {
+	t.Helper()
 	got := r.play(name)
 	checkCallFields(t, got)
 	want := filepath.Join("testdata", "rootrelay", name+".out.jsonl")

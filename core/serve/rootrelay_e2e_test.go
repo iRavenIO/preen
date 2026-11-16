@@ -583,3 +583,69 @@ func TestRelayEndToEndIgnoreList(t *testing.T) {
 		t.Error("the ignored item moved")
 	}
 }
+
+// One pass of the Overview with the helper: scan, plan, dry run, real run.
+func TestRelayEndToEndOverview(t *testing.T) {
+	a := newE2E(t)
+	cacheA := a.file("Library/Caches/com.example.a/data", "aaaa")
+	single := a.file("Library/Caches/single", "cc")
+
+	a.send(map[string]any{"type": "scan", "request_id": "ov", "overview": true})
+	evs := a.until("scan_done")
+	done := last(evs)
+	if done.str("type") != "scan_done" || done.str("state") != "finished" {
+		t.Fatalf("overview: %v", done)
+	}
+	ov, _ := done["overview"].(map[string]any)
+	sys, _ := ov["system"].(map[string]any)
+	if sys == nil || sys["items"] != float64(2) || sys["size"].(float64) <= 0 {
+		t.Errorf("system in the summary: %v", ov["system"])
+	}
+	ids := idsByPath(evs)
+	rA, rSingle := ids["/Library/Caches/com.example.a"], ids["/Library/Caches/single"]
+	if !strings.HasPrefix(rA, "r") || !strings.HasPrefix(rSingle, "r") {
+		t.Fatalf("ids %v", ids)
+	}
+	for _, e := range evs {
+		if e.str("type") == "item" {
+			it := e["item"].(map[string]any)
+			if it["by"] == "administrator" && it["preselected"] != false {
+				t.Errorf("a system item is ticked: %v", it)
+			}
+		}
+	}
+	session := done.str("session")
+	plan := func() e2eEvent {
+		a.send(map[string]any{"type": "plan", "request_id": "plan", "scope": "overview", "session": session, "items": []string{rA, rSingle}})
+		return last(a.until("plan_ready"))
+	}
+
+	ready := plan()
+	adm, _ := ready["administrator"].(map[string]any)
+	if ready.str("type") != "plan_ready" || adm["items"] != float64(2) || len(adm["dry"].([]any)) != 2 || ready["startup"] == nil {
+		t.Fatalf("plan_ready: %v", ready)
+	}
+	a.send(map[string]any{"type": "execute", "request_id": "dry", "plan": ready.str("plan"), "dry_run": true})
+	dry := a.until("run_done")
+	if countType(dry, "result") != 2 || !exists(cacheA) || !exists(single) {
+		t.Errorf("dry run: %d results, files %v %v", countType(dry, "result"), exists(cacheA), exists(single))
+	}
+
+	ready = plan()
+	a.send(map[string]any{"type": "execute", "request_id": "run", "plan": ready.str("plan"), "dry_run": false})
+	run := a.until("run_done")
+	rd := last(run)
+	if rd.str("type") != "run_done" || rd["administrator"].(map[string]any)["trashed"] != float64(2) || rd["startup"] == nil {
+		t.Fatalf("run_done: %v", rd)
+	}
+	if exists(cacheA) || exists(single) {
+		t.Error("something is still in its place")
+	}
+	if !exists(filepath.Join(a.sys, "Users/person/.Trash/single")) {
+		t.Error("not in the person's Trash")
+	}
+	a.send(map[string]any{"type": "execute", "request_id": "again", "plan": ready.str("plan"), "dry_run": false})
+	if e := last(a.until("run_done")); e.str("type") != "error" || e.str("code") != "plan-used" {
+		t.Errorf("a second run: %v", e)
+	}
+}

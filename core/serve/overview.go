@@ -68,6 +68,21 @@ type overviewDoneBody struct {
 	Steps   []stepBody       `json:"steps"`
 	Summary overview.Summary `json:"summary"`
 	Startup *startupBody     `json:"startup,omitempty"`
+	// System counts the items that the root helper found, when it took part. They
+	// are worth a look and are never ticked in advance, so the engine's own
+	// figures (ready, look) do not hold them.
+	System *systemBody `json:"system,omitempty"`
+}
+
+// systemBody is the number and size on disk of the system items of an Overview.
+type systemBody struct {
+	Items int   `json:"items"`
+	Size  int64 `json:"size"`
+}
+
+// overviewModuler is an Overview engine that says which modules it scans.
+type overviewModuler interface {
+	OverviewModules() []string
 }
 
 // startupBody is the startup snapshot the Overview took, as the startup event
@@ -220,6 +235,36 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 		mu.Unlock()
 		s.send(ev)
 	}
+	// tick counts one item of the root helper in the totals of the progress.
+	tick := func(size int64) {
+		mu.Lock()
+		items++
+		bytesSum += size
+		due := lastProg.IsZero() || s.now().Sub(lastProg) >= progressEvery
+		if due {
+			lastProg = s.now()
+		}
+		mu.Unlock()
+		if due {
+			progress("")
+		}
+	}
+	// The modules of the Overview that have system entries go to the helper at
+	// the same time, when it is ready. A module skipped by name is left out.
+	var rootMods []string
+	if om, ok := oe.(overviewModuler); ok {
+		var mods []string
+		for _, m := range om.OverviewModules() {
+			if !containsString(req.Skip, m) {
+				mods = append(mods, m)
+			}
+		}
+		rootMods = s.rootModules(mods)
+	}
+	var rs *rootScan
+	if len(rootMods) > 0 && s.relay.ready() {
+		rs = s.startRootScan(id, rootMods, tick)
+	}
 	hooks := engine.OverviewHooks{
 		Item: func(it scanner.Item) {
 			s.send(itemEvent{Type: "item", RequestID: id, Item: s.itemOf(it)})
@@ -267,6 +312,18 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 	if res == nil && err != nil && ctx.Err() != nil {
 		cancelled = true
 	}
+	var rootOut rootScanOutcome
+	if rs != nil {
+		if err != nil && !cancelled {
+			s.abandonRootScan(rs)
+		} else {
+			rootOut = s.finishRootScan(ctx, rs)
+		}
+		if ctx.Err() != nil && err == nil {
+			cancelled = true
+		}
+	}
+	stopped := cancelled || ctx.Err() != nil
 	s.finish(id)
 	switch {
 	case cancelled:
@@ -303,6 +360,13 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 			done.Overview = body
 		}
 	}
+	if len(rootMods) > 0 {
+		s.mergeRoot(&done, rootMods, rs, rootOut, stopped)
+		if rs != nil && rootOut.ok && done.Overview != nil {
+			n, size := rs.sess.totals()
+			done.Overview.System = &systemBody{Items: n, Size: size}
+		}
+	}
 	if home, herr := s.home(); herr != nil {
 		s.diag("free space: %v", herr)
 	} else if raw, withP, ferr := s.free(home); ferr != nil {
@@ -315,16 +379,80 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 
 // planOverview answers a plan request with scope "overview": the storage items
 // through the ordinary plan with the scope of the four storage modules, and the
-// startup rows the engine accepts.
+// startup rows the engine accepts. Items of the root helper are split off and
+// planned there, as in the plain plan.
 func (s *server) planOverview(req request, oe overviewEngine) {
+	pp := overviewPlanner{s: s, req: req, oe: oe}
+	if rs, root, own := s.splitPlan(req); len(root) > 0 {
+		s.planCombined(req, rs, root, own, pp)
+		return
+	}
 	id := req.RequestID
-	oreq := engine.OverviewPlanRequest{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed,
+	ev, _, _, ok := pp.plan(id, req.Items, req.Confirmed)
+	if ok {
+		s.send(ev)
+	}
+}
+
+// overviewPlanner is the person's side of the Overview's plan.
+type overviewPlanner struct {
+	s   *server
+	req request
+	oe  overviewEngine
+}
+
+func (op overviewPlanner) scope() []string { return overview.StorageModules }
+func (op overviewPlanner) overview() bool  { return true }
+func (op overviewPlanner) needed(own []string) bool {
+	return len(own) > 0 || op.req.Startup != nil && len(op.req.Startup.Rows) > 0
+}
+func (op overviewPlanner) absent(string) bool { return false }
+func (op overviewPlanner) empty(id string) planReadyEvent {
+	return planReadyEvent{Type: "plan_ready", RequestID: id, Plan: randomID("rp"), Accepted: []acceptedBody{}, Rejected: []rejectedBody{},
+		Startup: &planStartupBody{Accepted: []acceptedRowBody{}, Rejected: []rejectedRowBody{}}}
+}
+
+func (op overviewPlanner) plan(id string, own []string, confirmed map[string]bool) (planReadyEvent, time.Time, partTotalsBody, bool) {
+	req := op.req
+	oreq := engine.OverviewPlanRequest{Session: req.Session, Items: own, Confirmed: confirmed,
 		Removal: plan.Removal(req.Removal)}
 	if req.Startup != nil {
 		oreq.Startup = &engine.OverviewStartup{Snapshot: req.Startup.Snapshot, Rows: req.Startup.Rows, Count: req.Startup.Count}
 	}
-	p, err := oe.PlanOverview(oreq)
+	p, err := op.oe.PlanOverview(oreq)
+	if op.s.overviewPlanFailure(id, err) {
+		return planReadyEvent{}, time.Time{}, partTotalsBody{}, false
+	}
+	expires := int(p.ExpiresIn / time.Second)
+	ev := planReadyEvent{Type: "plan_ready", RequestID: id, Plan: p.ID, Accepted: []acceptedBody{}, Rejected: []rejectedBody{},
+		ExpiresIn: &expires,
+		Startup:   &planStartupBody{Accepted: []acceptedRowBody{}, Rejected: []rejectedRowBody{}}}
+	var tot partTotalsBody
+	if p.Storage != nil {
+		for _, a := range p.Storage.Accepted {
+			ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action)})
+			tot.Items++
+			tot.Bytes += a.Item.SizeOnDisk
+		}
+		for _, r := range p.Storage.Rejected {
+			ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
+		}
+	}
+	for _, r := range p.Startup {
+		ev.Startup.Accepted = append(ev.Startup.Accepted, acceptedRowBody{Snapshot: r.Snapshot, Row: r.Row, Label: r.Label, Name: r.Name, Program: r.Program})
+	}
+	for _, r := range p.Refused {
+		ev.Startup.Rejected = append(ev.Startup.Rejected, rejectedRowBody{Row: r.Row, Reason: r.Reason, Detail: r.Detail})
+	}
+	return ev, op.s.now().Add(p.ExpiresIn), tot, true
+}
+
+// overviewPlanFailure sends the error of an Overview plan that was refused whole
+// and says whether it did.
+func (s *server) overviewPlanFailure(id string, err error) bool {
 	switch {
+	case err == nil:
+		return false
 	case errors.Is(err, engine.ErrOverviewRemoval):
 		s.sendError(id, codeBadRequest, err.Error())
 	case errors.Is(err, engine.ErrStartupCount):
@@ -341,29 +469,10 @@ func (s *server) planOverview(req request, oe overviewEngine) {
 		s.sendError(id, codeScanExpired, err.Error())
 	case errors.Is(err, plan.ErrEmpty):
 		s.sendError(id, codeEmpty, err.Error())
-	case err != nil:
-		s.sendError(id, codePlanFailed, err.Error())
 	default:
-		expires := int(p.ExpiresIn / time.Second)
-		ev := planReadyEvent{Type: "plan_ready", RequestID: id, Plan: p.ID, Accepted: []acceptedBody{}, Rejected: []rejectedBody{},
-			ExpiresIn: &expires,
-			Startup:   &planStartupBody{Accepted: []acceptedRowBody{}, Rejected: []rejectedRowBody{}}}
-		if p.Storage != nil {
-			for _, a := range p.Storage.Accepted {
-				ev.Accepted = append(ev.Accepted, acceptedBody{Item: a.Item.ID, Action: string(a.Action)})
-			}
-			for _, r := range p.Storage.Rejected {
-				ev.Rejected = append(ev.Rejected, rejectedBody{Item: r.ItemID, Reason: string(r.Reason), Detail: r.Detail})
-			}
-		}
-		for _, r := range p.Startup {
-			ev.Startup.Accepted = append(ev.Startup.Accepted, acceptedRowBody{Snapshot: r.Snapshot, Row: r.Row, Label: r.Label, Name: r.Name, Program: r.Program})
-		}
-		for _, r := range p.Refused {
-			ev.Startup.Rejected = append(ev.Startup.Rejected, rejectedRowBody{Row: r.Row, Reason: r.Reason, Detail: r.Detail})
-		}
-		s.send(ev)
+		s.sendError(id, codePlanFailed, err.Error())
 	}
+	return true
 }
 
 // startupResultOf words the outcome of one row. An error that came with no
@@ -401,14 +510,14 @@ func notRunDetail(reason string) string {
 	return "the run was cancelled before this item"
 }
 
-// runOverviewPlan runs a plan that PlanOverview made.
-func (s *server) runOverviewPlan(ctx context.Context, req request, id string, dry bool, oe overviewEngine) {
-	results, rows := 0, 0
-	var tot startupTotalsBody
+// overviewPart runs the person's part of an Overview plan: the startup rows,
+// then the storage items. It sends the results and the startup rows. rows is the
+// number of startup rows reported.
+func (s *server) overviewPart(ctx context.Context, req request, id string, dry bool, oe overviewEngine) (pr personRun, tot startupTotalsBody, rows int) {
 	out, err := oe.ExecuteOverview(ctx, req.Plan, dry,
 		engine.OverviewRunOptions{Removal: plan.Removal(req.Removal), StartupCount: req.StartupCount},
 		func(r executor.Result) {
-			results++
+			pr.results++
 			s.sendResult(id, r)
 		},
 		func(o engine.StartupOutcome) {
@@ -426,25 +535,32 @@ func (s *server) runOverviewPlan(ctx context.Context, req request, id string, dr
 			default:
 				tot.Failed++
 			}
-			results++
+			pr.results++
 			s.send(ev)
 		})
+	pr.out, pr.err = out.Storage, err
+	return pr, tot, rows
+}
+
+// runOverviewPlan runs a plan that PlanOverview made.
+func (s *server) runOverviewPlan(ctx context.Context, req request, id string, dry bool, oe overviewEngine) {
+	pr, tot, rows := s.overviewPart(ctx, req, id, dry, oe)
 	s.finish(id)
 	// Once a startup row has been reported, the run is not a bare error any more:
 	// the client has to learn what the rows did, so it gets run_done with the error.
-	if rows == 0 && s.sendRunError(id, err, results) {
+	if rows == 0 && s.sendRunError(id, pr.err, pr.results) {
 		return
 	}
-	sum := out.Storage.Summary
+	sum := pr.out.Summary
 	done := runDoneEvent{Type: "run_done", RequestID: id, Summary: summaryBody{
 		Deleted: sum.Deleted, Trashed: sum.Trashed, Skipped: sum.Skipped, Failed: sum.Failed,
 		FreedBytes: sum.FreedBytes, TrashedBytes: sum.TrashedBytes, DryRun: dry,
 		DeletedPermanently: sum.DeletedPermanently, DeletedPermanentlyBytes: sum.DeletedPermanentlyBytes,
 	}, Startup: &tot}
-	if err != nil {
-		done.Error = &errorBody{Code: runErrorCode(err), Message: err.Error()}
+	if pr.err != nil {
+		done.Error = &errorBody{Code: runErrorCode(pr.err), Message: pr.err.Error()}
 	}
-	done.FreeBefore, done.FreeAfter = runFree(out.Storage.FreeBefore), runFree(out.Storage.FreeAfter)
+	done.FreeBefore, done.FreeAfter = runFree(pr.out.FreeBefore), runFree(pr.out.FreeAfter)
 	s.send(done)
 }
 

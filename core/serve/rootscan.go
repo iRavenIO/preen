@@ -68,6 +68,17 @@ func newRootSession() *rootSession {
 	return &rootSession{items: map[string]*rootItem{}, byHelper: map[string]string{}, groups: map[string]*hwGroup{}}
 }
 
+// totals is the number and size on disk of the items of the session.
+func (rs *rootSession) totals() (int, int64) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	var size int64
+	for _, it := range rs.items {
+		size += it.size
+	}
+	return len(rs.items), size
+}
+
 func (rs *rootSession) item(id string) (*rootItem, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()

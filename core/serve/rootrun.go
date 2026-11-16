@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 )
@@ -234,12 +235,11 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 		before = s.measureFree()
 	}
 	var pr personRun
+	var startupTot *startupTotalsBody
 	if cp.person {
-		var code, msg string
-		pr, code, msg = s.personPart(ctx, req, id, dry)
-		if code != "" {
-			s.finish(id)
-			s.sendError(id, code, msg)
+		var fail func() bool
+		pr, startupTot, fail = s.runPersonPart(ctx, req, id, dry, cp)
+		if fail != nil && fail() {
 			return
 		}
 		if pr.out.FreeBefore != nil {
@@ -266,6 +266,15 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 	rr.mu.Unlock()
 	done := s.runDone(id, pr, &admin, before, after)
 	done.Summary.DryRun = dry
+	if cp.overview {
+		if startupTot == nil {
+			startupTot = &startupTotalsBody{}
+		}
+		done.Startup = startupTot
+		if pr.err != nil && done.Error != nil && done.Error.Message == pr.err.Error() {
+			done.Error.Code = runErrorCode(pr.err)
+		}
+	}
 	s.send(done)
 }
 
@@ -277,4 +286,43 @@ func preRunRefusal(code string) bool {
 		return true
 	}
 	return false
+}
+
+// answersRun says whether sendRunError would make err the whole answer of a run.
+func answersRun(err error, results int) bool {
+	switch {
+	case errors.Is(err, plan.ErrUnknownPlan), errors.Is(err, plan.ErrPlanUsed), errors.Is(err, plan.ErrPlanExpired),
+		errors.Is(err, engine.ErrBusy), errors.Is(err, engine.ErrRemovalMismatch),
+		errors.Is(err, engine.ErrConfirmMismatch), errors.Is(err, engine.ErrStartupCount):
+		return true
+	}
+	return err != nil && results == 0
+}
+
+// runPersonPart runs the person's part of a combined plan: the plain run, or the
+// Overview's startup rows and storage items. fail, when it is not nil, sends the
+// error that refuses the run whole, after the caller finished the job, and says
+// whether it did.
+func (s *server) runPersonPart(ctx context.Context, req request, id string, dry bool, cp *combinedPlan) (personRun, *startupTotalsBody, func() bool) {
+	if cp.overview {
+		if oe, ok := s.overviewEngine(); ok {
+			pr, tot, rows := s.overviewPart(ctx, req, id, dry, oe)
+			return pr, &tot, func() bool {
+				if rows != 0 || !answersRun(pr.err, pr.results) {
+					return false
+				}
+				s.finish(id)
+				return s.sendRunError(id, pr.err, pr.results)
+			}
+		}
+	}
+	pr, code, msg := s.personPart(ctx, req, id, dry)
+	return pr, nil, func() bool {
+		if code == "" {
+			return false
+		}
+		s.finish(id)
+		s.sendError(id, code, msg)
+		return true
+	}
 }
