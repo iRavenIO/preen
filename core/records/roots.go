@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 
@@ -73,6 +74,90 @@ func checkRoot(p string) error {
 		return nil
 	}
 	return checkFolder(cur)
+}
+
+// CheckSearchFolder vets a folder that a scan is to look in, with no store
+// behind it. It is the check that AddRoot makes before it saves a search
+// folder, with the same reasons and the same error (it wraps ErrRoot): an
+// absolute, clean path that is the home folder or inside it, not protected, not
+// in Library or Applications, in a tool's hidden folder, in an app bundle or in
+// node_modules, and an existing folder with no link on the way. The home folder
+// itself passes. The Files module uses it for the folder given with --in and
+// chosen in the window.
+func CheckSearchFolder(p string) error { return checkRoot(p) }
+
+// deviceOf says which device a path is on, without following a link. It is a
+// variable so that a test can put a folder on another device.
+var deviceOf = func(p string) (uint64, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(p, &st); err != nil {
+		return 0, err
+	}
+	return uint64(uint32(st.Dev)), nil
+}
+
+// hasPackageBit says whether the folder's Finder info carries the package bit
+// (kHasBundle, 0x2000 in the Finder flags at byte 8). It is a variable for the
+// same reason as deviceOf.
+var hasPackageBit = func(p string) bool {
+	buf := make([]byte, 32)
+	n, err := unix.Getxattr(p, "com.apple.FinderInfo", buf)
+	if err != nil || n < 10 {
+		return false
+	}
+	return (uint16(buf[8])<<8|uint16(buf[9]))&0x2000 != 0
+}
+
+var (
+	filesCatOnce sync.Once
+	filesCat     *catalogue.Catalogue
+	filesCatErr  error
+)
+
+// CheckFilesFolder vets a folder that the person picks for a Files scan. It
+// refuses everything CheckSearchFolder refuses, with the same reasons, and
+// three more things (design part 7 sections 3.1 and 3.2): a folder on another
+// device than the home (a disk image or a network share mounted inside it), a
+// path with a package, app library or virtual machine in it (by the endings of
+// the catalogue's file-kinds table, or by the package bit of the folder), and a
+// hidden folder (a name that starts with a dot) anywhere below the home.
+func CheckFilesFolder(p string) error {
+	if err := checkRoot(p); err != nil {
+		return err
+	}
+	home, err := paths.Expand("~")
+	if err != nil {
+		return refuseRoot("the home folder is unknown: %v", err)
+	}
+	homeDev, err := deviceOf(home)
+	if err != nil {
+		return refuseRoot("the home folder cannot be read: %v", err)
+	}
+	dev, err := deviceOf(p)
+	if err != nil {
+		return refuseRoot("%s cannot be read: %v", p, err)
+	}
+	if dev != homeDev {
+		return refuseRoot("%s is on another volume than the home folder", p)
+	}
+	if p == home {
+		return nil
+	}
+	filesCatOnce.Do(func() { filesCat, filesCatErr = catalogue.Default() })
+	if filesCatErr != nil {
+		return refuseRoot("the catalogue cannot be read: %v", filesCatErr)
+	}
+	cur := home
+	for _, c := range strings.Split(p[len(home)+1:], "/") {
+		cur = filepath.Join(cur, c)
+		if strings.HasPrefix(c, ".") {
+			return refuseRoot("%s is in a hidden folder", p)
+		}
+		if filesCat.IsPackageName(c) || filesCat.IsAppLibraryName(c) || filesCat.IsVMName(c) || hasPackageBit(cur) {
+			return refuseRoot("%s is inside a package, an app library or a virtual machine (%s)", p, c)
+		}
+	}
+	return nil
 }
 
 // checkFolder says whether p is a folder and not a link.
