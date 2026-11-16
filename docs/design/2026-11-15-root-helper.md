@@ -835,7 +835,7 @@ is "built, not run".
 | T13 | A standard test account opens Preen | `not-admin` |
 | T14 | Close the window, wait 20 seconds | no `preen-helper` process |
 | T15 | Select more than 300 system items | `too-large`; nothing moved |
-| R4-1 | `sudo preen root scan` (built, not run) | the log folder is made at `/private/var/root/Library/Application Support/preen`, mode 0700; `stat -f '%Sp %Su %Sg' /var/root` shows `drwxr-x--- root wheel` |
+| R4-1 | `sudo preen root scan` (run by the owner on 2026-11-16: the first run was refused because `Application Support` in root's home is 0755 on a real Mac; fixed in `6441759`; the second run listed 5 cache items, 64 crash reports and 7 logs, with the live stores of system accounts blocked; the mode of the log folder was not looked at) | the log folder is made at `/private/var/root/Library/Application Support/preen`, mode 0700; `stat -f '%Sp %Su %Sg' /var/root` shows `drwxr-x--- root wheel` |
 | R4-2 | `sudo SUDO_UID=<other admin uid> preen root moves` (built, not run) | refused with "SUDO_UID is not the user this session was started for", whether or not sudo lets the variable through |
 | R4-3 | The admin check for an account that is an administrator only through a nested group, and for a standard account that a sudoers rule lets use sudo (built, not run) | yes for the first; `not-admin` for the second |
 | R4-4 | `sudo -s`, then `su -`, then `preen root scan` (built, not run) | refused: no person |
