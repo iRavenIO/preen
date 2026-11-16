@@ -183,11 +183,16 @@ func readFloor(fd int) (uint64, error) {
 	return v, nil
 }
 
+// writeFloor writes the new build over the old content and then cuts the file
+// to the length of the new text. It never empties the file first: a crash
+// between the two steps leaves the new number (and maybe a stale tail), never
+// an empty file, which would read as 0 and lose the floor.
 func writeFloor(fd int, build uint64) error {
-	if err := unix.Ftruncate(fd, 0); err != nil {
+	text := []byte(fmt.Sprintf("%08d\n", build))
+	if _, err := unix.Pwrite(fd, text, 0); err != nil {
 		return fmt.Errorf("%w: %v", ErrFile, err)
 	}
-	if _, err := unix.Pwrite(fd, []byte(fmt.Sprintf("%08d\n", build)), 0); err != nil {
+	if err := unix.Ftruncate(fd, int64(len(text))); err != nil {
 		return fmt.Errorf("%w: %v", ErrFile, err)
 	}
 	if err := unix.Fsync(fd); err != nil {

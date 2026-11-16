@@ -36,6 +36,18 @@ func OwnTeam() (string, error) {
 	return "", errors.New("helper: this program has no valid signature of its own")
 }
 
+// CheckRequirement parses the requirement string with the Security framework,
+// so that a string the system would reject is found at the start and not by a
+// silent refusal of every peer.
+func CheckRequirement(req string) error {
+	cs := C.CString(req)
+	defer C.free(unsafe.Pointer(cs))
+	if rc := C.preen_check_requirement(cs); rc != 0 {
+		return fmt.Errorf("helper: the code-signing requirement does not parse (status %d)", int(rc))
+	}
+	return nil
+}
+
 // NewListener makes the XPC listener of the Mach service.
 func NewListener(cfg ListenConfig) (Listener, error) {
 	if cfg.Handler == nil || cfg.Service == "" || cfg.Requirement == "" {
@@ -46,7 +58,9 @@ func NewListener(cfg ListenConfig) (Listener, error) {
 
 type xpcListener struct{ cfg ListenConfig }
 
-// peers are the connections now open, by the address of their XPC object.
+// peers are the connections now open, by the address of their XPC object. A
+// peer is entered when the system hands it over (with its user id) and gets its
+// Conn at its first message.
 var (
 	peerMu sync.Mutex
 	peers  = map[uintptr]*peerState{}
@@ -54,7 +68,8 @@ var (
 )
 
 type peerState struct {
-	conn *Conn
+	uid  uint32
+	conn *Conn // made at the first message
 	wg   sync.WaitGroup
 }
 
@@ -82,30 +97,36 @@ func (l *xpcListener) Serve(ctx context.Context) error {
 func goOnConnect(conn C.uintptr_t, euid C.uint) {
 	peerMu.Lock()
 	h := active
+	if h != nil {
+		peers[uintptr(conn)] = &peerState{uid: uint32(euid)}
+	}
 	peerMu.Unlock()
 	if h == nil {
-		return
+		// No handler to serve it: give the retain of the C side up.
+		C.preen_xpc_release(conn)
 	}
-	// The C side calls this only after the system accepted the requirement on
-	// the peer, so the peer is trusted; its user id is the system's answer.
-	c, err := h.Connect(Peer{UID: uint32(euid), Trusted: true})
-	if err != nil {
-		return
-	}
-	peerMu.Lock()
-	peers[uintptr(conn)] = &peerState{conn: c}
-	peerMu.Unlock()
+	// Nothing is trusted here and nothing holds the helper: the system checks
+	// each message against the requirement as it arrives, and the Conn is made
+	// when the first one gets through (goOnMessage).
 }
 
 //export goOnMessage
 func goOnMessage(conn C.uintptr_t, data unsafe.Pointer, n C.size_t, reply C.uintptr_t) {
 	peerMu.Lock()
 	ps := peers[uintptr(conn)]
-	if ps != nil {
+	h := active
+	if ps != nil && ps.conn == nil && h != nil {
+		// A message reached us, so the system found the peer to meet the
+		// requirement. Only now does the peer count as holding the helper.
+		if c, err := h.Connect(Peer{UID: ps.uid, Trusted: true}); err == nil {
+			ps.conn = c
+		}
+	}
+	if ps != nil && ps.conn != nil {
 		ps.wg.Add(1)
 	}
 	peerMu.Unlock()
-	if ps == nil {
+	if ps == nil || ps.conn == nil {
 		C.preen_xpc_reply(reply, nil, 0)
 		return
 	}
@@ -139,7 +160,9 @@ func goOnClose(conn C.uintptr_t) {
 	if ps == nil {
 		return
 	}
-	ps.conn.Close()
+	if ps.conn != nil {
+		ps.conn.Close()
+	}
 	go func() {
 		// The connection object is given up only when no request of it is left
 		// that could still send on it.

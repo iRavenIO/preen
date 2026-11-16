@@ -24,6 +24,10 @@ import (
 // embedded Info.plist (design 12.2).
 var build = "0"
 
+// shutdownWait is how long a signal waits for the job that goes on to end
+// (launchd gives the program about 20 seconds).
+const shutdownWait = 15 * time.Second
+
 // flushWait is how long the program stays after the exit op was answered, so
 // that the reply leaves.
 const flushWait = 300 * time.Millisecond
@@ -73,6 +77,11 @@ type deps struct {
 	// personFor makes the person of a peer's user id.
 	personFor func(uint32) (root.Person, error)
 	listen    func(helper.ListenConfig) (helper.Listener, error)
+	// checkReq parses the requirement string as the system would.
+	checkReq func(string) error
+	// shutdown is how long a signal waits for a job to end; shutdownWait when
+	// zero.
+	shutdown time.Duration
 	// clock and tick are the idle clock and how often it is looked at.
 	clock func() time.Time
 	tick  time.Duration
@@ -97,8 +106,26 @@ func realDeps() deps {
 		},
 		personFor: personFor,
 		listen:    helper.NewListener,
+		checkReq:  helper.CheckRequirement,
 		tick:      time.Second,
 	}
+}
+
+// checkBuild reads the build number the program was linked with. It must be the
+// padded commit count: exactly 8 digits and not 0. A program built any other way
+// has a floor clause that would do nothing, so it does not start.
+func checkBuild(s string) (uint64, error) {
+	if len(s) != 8 {
+		return 0, fmt.Errorf("the build %q is not 8 digits (it is set when the program is linked)", s)
+	}
+	n, err := helper.ParseBuild(s)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, errors.New("the build is 0: the program was not built with a build number")
+	}
+	return n, nil
 }
 
 // bundleOf is the .app folder the executable is in, or "" when it is not in one.
@@ -115,7 +142,7 @@ func bundleOf(exe string) string {
 // run is the program after its checks: team, engine, floor, handler, listener,
 // and the wait for the end (idle, the exit op, or the context).
 func run(ctx context.Context, d deps) error {
-	buildN, err := helper.ParseBuild(d.build)
+	buildN, err := checkBuild(d.build)
 	if err != nil {
 		return err
 	}
@@ -137,6 +164,11 @@ func run(ctx context.Context, d deps) error {
 	if err != nil {
 		return err
 	}
+	if d.checkReq != nil {
+		if err := d.checkReq(req); err != nil {
+			return fmt.Errorf("the requirement on the app cannot be used, so no peer could ever connect: %w", err)
+		}
+	}
 	h, err := helper.New(helper.Config{Engine: eng, PersonFor: d.personFor, Build: d.build, Bundle: d.bundle, Floor: fl,
 		Clock: d.clock, IdleTime: d.idle})
 	if err != nil {
@@ -155,6 +187,10 @@ func run(ctx context.Context, d deps) error {
 		<-served
 		return err
 	}
+	wait := d.shutdown
+	if wait <= 0 {
+		wait = shutdownWait
+	}
 	tick := d.tick
 	if tick <= 0 {
 		tick = time.Second
@@ -167,12 +203,19 @@ func run(ctx context.Context, d deps) error {
 			stop()
 			return err
 		case <-ctx.Done():
+			// A signal: no new job, the job that goes on is cancelled and given
+			// time to end (a run stops after the item it is on).
+			if !h.Shutdown(wait) {
+				fmt.Fprintln(os.Stderr, "preen-helper: a job did not end in time")
+			}
 			return finish(nil)
 		case <-h.ExitRequested():
 			time.Sleep(flushWait)
 			return finish(nil)
 		case <-t.C:
-			if h.Idle().Expired() {
+			// Expired, then no new job, then a last look at what holds the
+			// helper: a request that came in between keeps it running.
+			if h.Idle().Expired() && h.TryClose() {
 				return finish(nil)
 			}
 		}

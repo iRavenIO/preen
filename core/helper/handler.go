@@ -84,10 +84,11 @@ type Handler struct {
 	cfg  Config
 	idle *Idle
 
-	mu    sync.Mutex
-	job   *job
-	owned map[string]ownedID
-	order []string
+	mu      sync.Mutex
+	job     *job
+	closing bool
+	owned   map[string]ownedID
+	order   []string
 
 	exitOnce sync.Once
 	exit     chan struct{}
@@ -107,6 +108,8 @@ type job struct {
 	session string
 	plan    string
 	cancel  context.CancelFunc
+	// done is closed when the job ends.
+	done chan struct{}
 }
 
 // New makes the handler.
@@ -146,9 +149,11 @@ type Conn struct {
 	once   sync.Once
 }
 
-// Connect makes the connection object for a peer. The transport calls it after
-// the requirement check and before it reads the first message. A peer that was
-// not checked gets none.
+// Connect makes the connection object for a peer and counts it as holding the
+// helper. The transport calls it when the first message of the peer reaches it,
+// and not before: the system delivers a message only from a peer that meets
+// the requirement, so a peer that never sends one (or that fails the
+// requirement) holds nothing. A peer that was not checked gets none.
 func (h *Handler) Connect(peer Peer) (*Conn, error) {
 	if !peer.Trusted {
 		return nil, ErrUntrusted
@@ -227,6 +232,14 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 	case OpCancel:
 		return h.cancel(c, p, req)
 	case OpExit:
+		// Not while a scan, run, Restore, Finish or free goes on: the process
+		// would die in the middle of an item.
+		h.mu.Lock()
+		busy := h.job != nil
+		h.mu.Unlock()
+		if busy {
+			return errReply(id, CodeBusy, "a scan or run is going on")
+		}
 		h.exitOnce.Do(func() { close(h.exit) })
 		return marshal(head{ID: id, Type: "ok"})
 	case OpFree:
@@ -291,11 +304,14 @@ func (h *Handler) hello(c *Conn, id string) []byte {
 func (h *Handler) begin(c *Conn, kind, reqID string) (*job, context.Context, *Error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closing {
+		return nil, nil, &Error{CodeBusy, "the helper is stopping"}
+	}
 	if h.job != nil {
 		return nil, nil, &Error{CodeBusy, "another scan or run is going on"}
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
-	j := &job{conn: c, kind: kind, reqID: reqID, cancel: cancel}
+	j := &job{conn: c, kind: kind, reqID: reqID, cancel: cancel, done: make(chan struct{})}
 	h.job = j
 	h.idle.Enter()
 	return j, ctx, nil
@@ -313,6 +329,44 @@ func (h *Handler) end(j *job) {
 	h.mu.Unlock()
 	j.cancel()
 	h.idle.Leave()
+	close(j.done)
+}
+
+// TryClose is the idle exit: it refuses new jobs, then looks once more at
+// whether anything holds the helper (a job, a connection that has sent a
+// message). When something does, the helper goes on, and new jobs are taken
+// again. It returns true when the program may stop.
+func (h *Handler) TryClose() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closing = true
+	if h.job != nil || h.idle.Holding() != 0 {
+		h.closing = false
+		return false
+	}
+	return true
+}
+
+// Shutdown is the end on a signal: no new job is taken, the job that goes on is
+// cancelled (a run stops after the item it is on), and Shutdown waits for it to
+// end, at most wait. It returns false when the job did not end in time.
+func (h *Handler) Shutdown(wait time.Duration) bool {
+	h.mu.Lock()
+	h.closing = true
+	j := h.job
+	h.mu.Unlock()
+	if j == nil {
+		return true
+	}
+	j.cancel()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-j.done:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 func (h *Handler) setJob(j *job, f func(*job)) {

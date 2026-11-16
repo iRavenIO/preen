@@ -306,6 +306,11 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 		return res, fmt.Errorf("%w: %w", ErrBusy, err)
 	}
 	defer end()
+	// An id that is unknown, or is another person's, writes nothing: the lines
+	// of a real request come only after the id is looked up for the person.
+	if _, pr := m.loadRestore(id, person); pr != nil && writesNothing(pr) {
+		return m.refuseQuietly(r, pr)
+	}
 	if ok, err := r.asked(); !ok {
 		return r.res, err
 	}
@@ -399,6 +404,18 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 		detail = joinDetail(detail, movedNote)
 	}
 	return r.end(StateDone, "", detail)
+}
+
+// writesNothing says whether a problem of the lookup of a move is one of an id
+// that is not the person's to ask about: no line is written for it.
+func writesNothing(pr *problem) bool {
+	return pr.reason == ReasonUnknownMove || pr.reason == ReasonNotYours
+}
+
+// refuseQuietly ends a request as refused with no line in root's log.
+func (m *Mover) refuseQuietly(r *run, pr *problem) (Result, error) {
+	r.res.State, r.res.Reason, r.res.Detail = StateRefused, pr.reason, pr.detail
+	return r.res, &MoveError{State: StateRefused, Reason: pr.reason, Detail: pr.detail}
 }
 
 func (m *Mover) endRestore(r *run, pr *problem) (Result, error) {
