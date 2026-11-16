@@ -150,7 +150,7 @@ func (g *golden) norm(v any) any {
 						continue
 					}
 				}
-			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size", "unused_size", "unknown_size", "step_bytes":
+			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size", "unused_size", "unknown_size", "step_bytes", "frees", "on_disk":
 				if f, ok := e.(float64); ok && f > 0 {
 					x[k] = "$SIZE"
 					continue
@@ -160,7 +160,7 @@ func (g *golden) norm(v any) any {
 					x[k] = "$SECONDS"
 					continue
 				}
-			case "last_used", "taken", "started", "ended", "at", "last_opened":
+			case "last_used", "taken", "started", "ended", "at", "last_opened", "added", "modified":
 				if e != nil {
 					x[k] = "$DATE"
 					continue

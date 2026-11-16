@@ -53,6 +53,13 @@ type stagedEngine interface {
 	ScanStaged(ctx context.Context, modules []string, emit func(scanner.Item), stage func(module, stage string)) (*scanner.Session, error)
 }
 
+// optionsEngine is an Engine that takes the options of a scan (the folder, the
+// least size and the recent window of the files module). *engine.Engine is one;
+// a stand-in that is not refuses a scan that carries options.
+type optionsEngine interface {
+	ScanWith(ctx context.Context, modules []string, opts scanner.ScanOptions, emit func(scanner.Item), stage func(module, stage string)) (*scanner.Session, error)
+}
+
 // progressEvery is the least time between two progress events of one scan.
 const progressEvery = 200 * time.Millisecond
 
@@ -405,6 +412,17 @@ func (s *server) scan(req request) {
 		s.sendError(req.RequestID, codeBadRequest, "skip is for an overview scan")
 		return
 	}
+	if req.hasFilesOptions() {
+		_, can := s.eng.(optionsEngine)
+		switch {
+		case req.Overview || !containsString(req.Modules, scanner.FilesModule):
+			s.sendError(req.RequestID, codeBadRequest, "folder, min_size and recent_days are options of a scan of the files module")
+			return
+		case !can:
+			s.sendError(req.RequestID, codeBadRequest, "this engine takes no scan options")
+			return
+		}
+	}
 	ctx, ok := s.start(req.RequestID, "scan")
 	if !ok {
 		return
@@ -451,13 +469,16 @@ func (s *server) doScan(ctx context.Context, req request) {
 	}
 	var sess *scanner.Session
 	var err error
-	if se, ok := s.eng.(stagedEngine); ok {
-		stage := func(_, st string) {
-			mu.Lock()
-			n, b := items, bytesSum
-			mu.Unlock()
-			s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b, Stage: st})
-		}
+	stage := func(_, st string) {
+		mu.Lock()
+		n, b := items, bytesSum
+		mu.Unlock()
+		s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b, Stage: st})
+	}
+	if oe, ok := s.eng.(optionsEngine); ok && req.hasFilesOptions() {
+		sess, err = oe.ScanWith(ctx, req.Modules, scanner.ScanOptions{Files: scanner.FilesOptions{
+			Folder: req.Folder, MinSize: req.MinSize, RecentDays: req.RecentDays}}, emit, stage)
+	} else if se, ok := s.eng.(stagedEngine); ok {
 		sess, err = se.ScanStaged(ctx, req.Modules, emit, stage)
 	} else {
 		sess, err = s.eng.Scan(ctx, req.Modules, emit)
@@ -471,6 +492,9 @@ func (s *server) doScan(ctx context.Context, req request) {
 	case cancelled:
 	case errors.Is(err, scanner.ErrUnknownModule):
 		s.sendError(id, codeUnknownModule, err.Error())
+		return
+	case errors.Is(err, scanner.ErrFilesOption):
+		s.sendError(id, codeBadRequest, err.Error())
 		return
 	case errors.Is(err, engine.ErrBusy):
 		s.sendError(id, codeBusy, err.Error())
@@ -530,7 +554,48 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 		t := it.LastUsed.UTC().Format(time.RFC3339)
 		b.LastUsed = &t
 	}
+	if scanner.IsFiles(it) {
+		s.filesFields(&b, it)
+	}
 	return b
+}
+
+// filesFields sets the fields of an item of the files module.
+func (s *server) filesFields(b *itemBody, it scanner.Item) {
+	b.Kind, b.Package, b.LastOpenedSource = it.Kind, it.Package, it.LastUsedSource
+	b.SharesBlocks, b.HardLinks, b.Synced = it.SharesBlocks, it.HardLinks, it.Synced
+	b.Recent, b.OpenBy, b.OpenUnknown, b.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
+	if it.Recent {
+		b.RecentDays = it.RecentDays
+	}
+	if !it.Added.IsZero() {
+		t := it.Added.UTC().Format(time.RFC3339)
+		b.Added = &t
+	}
+	if !it.Modified.IsZero() {
+		t := it.Modified.UTC().Format(time.RFC3339)
+		b.Modified = &t
+	}
+	if it.FreesKnown {
+		n := it.Frees
+		b.Frees = &n
+	} else {
+		b.FreesUnknown = true
+	}
+}
+
+// hasFilesOptions says whether the request carries an option of the files scan.
+func (r request) hasFilesOptions() bool {
+	return r.Folder != "" || r.MinSize != 0 || r.RecentDays != 0
+}
+
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 // canDeletePermanently is the display flag: the item is of a kind the design may
@@ -577,8 +642,11 @@ func (s *server) plan(req request) {
 		defer s.wg.Done()
 		id := req.RequestID
 		p, err := s.eng.Plan(plan.Request{Session: req.Session, Items: req.Items, Confirmed: req.Confirmed,
-			Removal: plan.Removal(req.Removal), QuitApps: req.QuitApps, SettingsApps: req.SettingsApps})
+			Removal: plan.Removal(req.Removal), QuitApps: req.QuitApps, SettingsApps: req.SettingsApps,
+			ConfirmedCount: req.ConfirmedCount})
 		switch {
+		case errors.Is(err, plan.ErrFilesTooMany):
+			s.sendError(id, codeTooMany, err.Error())
 		case errors.Is(err, plan.ErrQuitNeedsBundle), errors.Is(err, plan.ErrSettingsNeedsBundle):
 			s.sendError(id, codeBadRequest, err.Error())
 		case errors.Is(err, plan.ErrUnknownRemoval):
@@ -612,6 +680,10 @@ func (s *server) plan(req request) {
 				}
 			}
 			ev.Quits, ev.Settings = quitsOf(p), settingsOf(p)
+			if f := p.Files; f != nil {
+				ev.Files = &filesBody{Items: f.Items, Files: f.Files, OnDisk: f.OnDisk, Frees: f.Frees,
+					FreesAtLeast: f.FreesAtLeast, CountRequired: f.CountRequired, CountNeeded: f.CountNeeded}
+			}
 			s.send(ev)
 		}
 	}()
@@ -693,6 +765,9 @@ func (s *server) execute(req request) {
 			return
 		case errors.Is(err, engine.ErrConfirmMismatch):
 			s.sendError(id, codeConfirmMismatch, err.Error())
+			return
+		case errors.Is(err, engine.ErrCountMismatch):
+			s.sendError(id, codeCountMismatch, err.Error())
 			return
 		case errors.Is(err, engine.ErrQuitMismatch):
 			s.sendError(id, codeQuitMismatch, err.Error())

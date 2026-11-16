@@ -1,0 +1,5 @@
+# A file that changed within the window is listed as recent and refused by the
+# plan, whatever else holds.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"min_size":10000000,"recent_days":7}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]"]}

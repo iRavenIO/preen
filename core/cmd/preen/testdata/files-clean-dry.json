@@ -1,0 +1,36 @@
+{
+  "plan": "ID",
+  "session": "ID",
+  "dry_run": true,
+  "results": [
+    {
+      "item": "ID",
+      "path": "$HOME/Movies/film.mov",
+      "rule": "files.large-old",
+      "state": "trashed",
+      "reason": "",
+      "bytes": 10006528,
+      "dry_run": true
+    }
+  ],
+  "rejections": [],
+  "summary": {
+    "deleted": 0,
+    "trashed": 1,
+    "skipped": 0,
+    "failed": 0,
+    "freed_bytes": 0,
+    "trashed_bytes": 10006528
+  },
+  "files": {
+    "items": 1,
+    "files": 1,
+    "on_disk": 10006528,
+    "frees": 10006528,
+    "frees_at_least": false,
+    "count_required": false
+  },
+  "left_out": 0,
+  "left_out_bytes": 0,
+  "no_access": []
+}

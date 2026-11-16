@@ -1,0 +1,83 @@
+{
+  "session": "ID",
+  "modules": [
+    "files"
+  ],
+  "items": [
+    {
+      "id": "ID",
+      "path": "$HOME/Movies/clip.mov",
+      "rule": "files.large-old",
+      "module": "files",
+      "group": "large-old",
+      "title": "clip.mov",
+      "risk": "review",
+      "remove": "trash",
+      "preselected": false,
+      "size_on_disk": 10006528,
+      "nominal_size": 10004096,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false,
+      "kind": "video",
+      "last_opened_source": "modified",
+      "added": "TIME",
+      "modified": "TIME",
+      "shares_blocks": "none",
+      "frees": 10006528
+    },
+    {
+      "id": "ID",
+      "path": "$HOME/Movies/film.mov",
+      "rule": "files.large-old",
+      "module": "files",
+      "group": "large-old",
+      "title": "film.mov",
+      "risk": "review",
+      "remove": "trash",
+      "preselected": false,
+      "size_on_disk": 10006528,
+      "nominal_size": 10004096,
+      "last_used": "TIME",
+      "partial": false,
+      "is_link": false,
+      "owners": [],
+      "blocked": "",
+      "blocked_by": "",
+      "label": "",
+      "size_from_tool": false,
+      "tool_refuses": false,
+      "kind": "video",
+      "last_opened_source": "modified",
+      "added": "TIME",
+      "modified": "TIME",
+      "shares_blocks": "none",
+      "frees": 10006528
+    }
+  ],
+  "groups": [
+    {
+      "id": "large-old",
+      "title": "Large and old files",
+      "rules": [
+        "files.large-old"
+      ],
+      "items": 2,
+      "size": 20013056,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "ok"
+    }
+  ],
+  "notes": [],
+  "free_space": {
+    "raw_bytes": 100000000000,
+    "with_purgeable_bytes": 120000000000
+  }
+}

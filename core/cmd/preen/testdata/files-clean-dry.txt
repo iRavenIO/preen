@@ -1,0 +1,13 @@
+Dry run: nothing is removed. Add --apply to clean.
+
+  would trash   -                    10.0 MB  $HOME/Movies/film.mov
+  would trash   -                    10.0 MB  $HOME/Stuff/Thing.app
+
+Would delete: 0 items, 0 B freed
+Would move to the Trash: 2 items, 20.0 MB freed when the Trash is emptied
+Files: 2 items, 20.0 MB on disk; once the Trash is emptied they free 20.0 MB
+Skipped: 0
+Failed: 0
+Rejected: 0
+
+Dry run: nothing was removed.

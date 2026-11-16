@@ -1,0 +1,7 @@
+# What a plan of Files items refuses: a file that an app has open, one that nobody
+# can say is not open, and an installer that Cleanup offers in the same scan. The
+# one that is free goes to the Trash, and so does Cleanup's installer.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["cleanup","files"],"min_size":10000000}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]","$ITEM[3]","$ITEM[4]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false}
