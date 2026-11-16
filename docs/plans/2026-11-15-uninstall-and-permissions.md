@@ -2,7 +2,7 @@
 
 Date: 2026-11-15
 Design: [../design/2026-11-15-uninstall-and-permissions.md](../design/2026-11-15-uninstall-and-permissions.md)
-Status: not started. `.claude/rules/project.md` already carries the owner's rules
+Status: U1 to U11 built and committed. U12 is open (only if H3 asks for it). U13 is open: hand tests H1 to H10 are built, not run (design, Status). `.claude/rules/project.md` already carries the owner's rules
 
 ## Outcome
 

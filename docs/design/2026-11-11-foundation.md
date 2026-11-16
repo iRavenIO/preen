@@ -617,6 +617,17 @@ Delete permanently (design [2026-11-15-permanent-delete.md](2026-11-15-permanent
 | Default and option | The older guide: removal skips the Trash by default, with an option to use the Trash | The other way round: Trash by default, permanent as a choice for one run, never remembered. Owner's ruling | https://dl.macpaw.com/manuals/CleanMyMacUserGuide.pdf |
 | Uninstaller | Removes the app and its related files; Trash or delete not documented | Owner's decision: in a permanent run the app's exact-matched parts, its leftovers and a bundle the person can remove alone are deleted; name matches, shared parts, parts holding documents and bundles that need the Finder go to the Trash | https://macpaw.com/how-to/uninstall-apps-on-mac |
 
+Quit to uninstall and permissions (design [2026-11-15-uninstall-and-permissions.md](2026-11-15-uninstall-and-permissions.md)):
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| A running app during removal | Guides say it may ask to quit apps during cleaning and warn about unsaved files; the uninstaller's page does not document it | Quit and uninstall in one confirmation; polite first; Force Quit as a second yes | https://setapp.com/how-to/completely-uninstall-annoying-macos-apps ; https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
+| Helpers that start again | Its own helpers restart when force quit (user reports) | Launch agents of the app are stopped through launchd, not quit, so they do not come back | https://forums.macrumors.com/threads/cannot-kill-cleanmymac-x.2340857 |
+| Where permissions are shown | Protection, then Application Permissions: groups by permission, each with its count of apps; urgent ones (camera, microphone, recent) as tiles | A Permissions filter in Applications, sections by permission with counts; also per app in its row | https://macpaw.com/support/cleanmymac/knowledgebase/app-permissions |
+| Removing a permission | Select one or all, Revoke; how is not documented | One app at a time, reset with `tccutil`, read back; what cannot be reset opens System Settings. No "all" | https://macpaw.com/support/cleanmymac/knowledgebase/app-permissions |
+| Permissions on uninstall | Not documented | Removed with the app by default, as the owner asked; listed in the confirmation | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
+| App Store edition | Cannot manage app permissions | Not applicable | https://macpaw.com/support/cleanmymac-x/knowledgebase/privacy |
+
 ## Appendix: feature list for later parts
 
 Part 3, Developer:
