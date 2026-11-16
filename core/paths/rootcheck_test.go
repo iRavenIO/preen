@@ -114,13 +114,13 @@ func TestRootAllowListPathClasses(t *testing.T) {
 		{"/Library/LaunchDaemons/com.vendor.d.plist", true, true, ""},
 		{"/Library/LaunchAgents/com.vendor.a.plist", true, true, ""},
 		{"/Library/LaunchDaemons/notaplist.txt", true, false, RootReasonShape},
-		{"/Library/LaunchDaemons/com.apple.thing.plist", true, false, RootReasonShape},
+		{"/Library/LaunchDaemons/com.apple.thing.plist", true, false, RootReasonProtected},
 		// Helper tools and support folders: named by an app's id.
 		{"/Library/PrivilegedHelperTools/com.vendor.helper", true, true, ""},
 		{"/Library/PrivilegedHelperTools/helper", true, false, RootReasonShape},
 		{"/Library/Application Support/com.vendor.app", true, true, ""},
 		{"/Library/Application Support/Vendor", true, false, RootReasonShape},
-		{"/Library/Application Support/com.apple.TCC", true, false, RootReasonReadOnly},
+		{"/Library/Application Support/com.apple.TCC", true, false, RootReasonProtected},
 		// The read-only places: read through their readers, never acted on.
 		{"/Library/Application Support/com.apple.TCC/TCC.db", true, false, RootReasonReadOnly},
 		{"/Library/Application Support/com.apple.TCC/TCC.db", false, true, ""},
@@ -221,7 +221,7 @@ func TestRootProtectedBeatsAllowed(t *testing.T) {
 	// The real data: the privacy database sits in an allowed place and stays
 	// untouched, as does its whole folder.
 	rc := f.checker(func(string) (bool, error) { return false, nil })
-	want(t, rc, true, "/Library/Application Support/com.apple.TCC", false, RootReasonReadOnly)
+	want(t, rc, true, "/Library/Application Support/com.apple.TCC", false, RootReasonProtected)
 	want(t, rc, true, "/Library/Application Support/com.apple.TCC/TCC.db", false, RootReasonReadOnly)
 	want(t, rc, true, "/Library/Application Support", false, RootReasonReadOnly)
 }

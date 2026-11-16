@@ -1,0 +1,10 @@
+- id: x.t
+  module: applications
+  group: leftovers
+  title: T
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: gone-id

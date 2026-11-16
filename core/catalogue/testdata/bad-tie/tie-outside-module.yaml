@@ -1,0 +1,10 @@
+- id: x.t
+  module: dev
+  group: g
+  title: T
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: app-id

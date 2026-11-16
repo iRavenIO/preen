@@ -709,8 +709,10 @@ A bundle is `macos` when any one of these holds, read without following links an
 
 1. Its path, or the target of a link in an app root, lies under `/System`.
 2. It, or any folder from `/` down to it, carries `SF_RESTRICTED`.
-3. `statfs` of the bundle names a volume other than the one of `/System/Volumes/Data` (the sealed system volume, the
-   Preboot volume of the cryptex).
+3. `statfs` of the bundle names a volume macOS keeps: the volume of `/` (the sealed system volume) or a volume
+   mounted below `/System/` other than `/System/Volumes/Data` (the Preboot volume of the cryptex). Any other volume
+   (an external disk, a disk image, a network volume) is not `macos`; such an app keeps the reason `other-device`.
+   A volume that cannot be read counts as protected.
 
 Such a bundle is listed (nothing found is hidden), with "macOS keeps this app. It cannot be removed." It is never
 offered, its parts are never offered (as built for Apple's apps), and no root entry can name it (protected rows and
@@ -1002,6 +1004,13 @@ The owner asked for all three parts on 2026-11-16. The lead takes the designer's
 7. "Show in Finder" becomes an allowed window call, only for apps with a system extension.
 8. Ids of protected kinds (password managers, VPNs, security tools) may be reset in the leftover action once the app
    is gone.
+
+9. (2026-11-18, after the review of wave 1) Rule 3 of 6.7 counts only the volumes macOS keeps. The first wording
+   marked every app on another volume as kept by macOS, which is untrue for a home on an external disk.
+10. (2026-11-18) Preen's own id gets protected rows in `/Library/LaunchDaemons`, `/Library/LaunchAgents` and
+    `/Library/PrivilegedHelperTools`, although the helper is registered from inside the app and no such file
+    exists: the root entries now reach these folders.
+11. (2026-11-18) The root engine never reads the person's privacy database: the reader refuses when it runs as root.
 
 Reviews: the owner asked for fewer rounds. Each wave of the plan gets one independent review of everything the wave
 built, before its commits; blockers are fixed first, smaller points go to `docs/plans/todo.md`.

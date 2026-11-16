@@ -106,7 +106,7 @@ func TestBadRootEntryFiles(t *testing.T) {
 		"bare-star-apps":                 {[]error{ErrRoot}, "can not have the form /Applications allows (app)"},
 		"not-a-plist":                    {[]error{ErrRoot}, "allows (plist)"},
 		"bare-star-plist":                {[]error{ErrRoot}, "allows (plist)"},
-		"apple-plist":                    {[]error{ErrRoot}, "allows (plist)"},
+		"apple-plist":                    {[]error{ErrRoot}, "names /Library/LaunchDaemons/com.apple., a protected root path"},
 		"apple-wildcard-plist":           {[]error{ErrRoot}, "allows (plist)"},
 		"apple-wildcard-prefix":          {[]error{ErrRoot}, "allows (id)"},
 		"not-an-id":                      {[]error{ErrRoot}, "allows (id)"},

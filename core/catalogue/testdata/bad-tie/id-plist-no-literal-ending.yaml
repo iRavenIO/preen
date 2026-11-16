@@ -1,0 +1,10 @@
+- id: x.t
+  module: applications
+  group: installed-apps
+  title: T
+  scope: root
+  paths: ["/Library/LaunchDaemons/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: app-id

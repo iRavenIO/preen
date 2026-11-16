@@ -77,6 +77,7 @@ func NewRootChecker() (*RootChecker, error) {
 type rootStat struct {
 	dir     bool
 	regular bool
+	link    bool
 	nlink   uint64
 	dev     uint64
 }
@@ -111,7 +112,7 @@ func lstatOnDisk(p string) (rootStat, error) {
 	if !ok {
 		return rootStat{}, errors.New("paths: no file identity")
 	}
-	return rootStat{dir: fi.IsDir(), regular: fi.Mode().IsRegular(), nlink: uint64(st.Nlink), dev: uint64(st.Dev)}, nil
+	return rootStat{dir: fi.IsDir(), regular: fi.Mode().IsRegular(), link: fi.Mode()&fs.ModeSymlink != 0, nlink: uint64(st.Nlink), dev: uint64(st.Dev)}, nil
 }
 
 func (c *RootChecker) restrictedOnDisk(logical string) (bool, error) {
@@ -217,6 +218,12 @@ func (c *RootChecker) checkItem(path, place string) RootVerdict {
 		}
 		if pl.OnlyFiles && !st.regular {
 			return rootRefuse(RootReasonNotFile, place)
+		}
+		// The places of apps and their parts hold bundles, plists, tools and
+		// folders named by an id. A link there is never an item (Safari is a
+		// link into the cryptex), so it is refused, not moved as a link.
+		if st.link && pl.Shape != RootShapeAny {
+			return rootRefuse(RootReasonLink, cur)
 		}
 		if !st.dir && st.nlink > 1 {
 			return rootRefuse(RootReasonHardLink, cur)

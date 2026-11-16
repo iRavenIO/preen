@@ -1,0 +1,107 @@
+# The apps and the files they keep outside every home (part 8, 6.4). They are
+# scope root: only the root engine reads them, they remove by moving to the
+# person's Trash, and none of them is ticked in advance.
+#
+# A path here names a place, not an item. The root scanner offers an item only
+# when its tie holds (the `tie` field): a bundle of its own app index, a name
+# that exactly one installed app carries as an id, or an id of an app that is
+# gone. No other item of these folders is ever offered.
+
+- id: apps.system-bundle
+  module: applications
+  group: installed-apps
+  title: Apps of the whole Mac that need an administrator
+  scope: root
+  paths: ["/Applications/*.app", "/Applications/*/*.app"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+  tie: app-bundle
+
+- id: apps.system-part.daemon
+  module: applications
+  group: installed-apps
+  title: Launch daemons of an app
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: app-id
+
+- id: apps.system-part.agent
+  module: applications
+  group: installed-apps
+  title: Launch agents of an app
+  scope: root
+  paths: ["/Library/LaunchAgents/*.plist"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: app-id
+
+- id: apps.system-part.helper
+  module: applications
+  group: installed-apps
+  title: Privileged helper tools of an app
+  scope: root
+  paths: ["/Library/PrivilegedHelperTools/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: app-id
+
+- id: apps.system-part.support
+  module: applications
+  group: installed-apps
+  title: Support folders of an app for all users
+  scope: root
+  paths: ["/Library/Application Support/*"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+  tie: app-id
+
+- id: apps.system-leftover.daemon
+  module: applications
+  group: leftovers
+  title: Launch daemons left by an app that is gone
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [root]
+  tie: gone-id
+
+- id: apps.system-leftover.agent
+  module: applications
+  group: leftovers
+  title: Launch agents left by an app that is gone
+  scope: root
+  paths: ["/Library/LaunchAgents/*.plist"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [root]
+  tie: gone-id
+
+- id: apps.system-leftover.helper
+  module: applications
+  group: leftovers
+  title: Privileged helper tools left by an app that is gone
+  scope: root
+  paths: ["/Library/PrivilegedHelperTools/*"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [root]
+  tie: gone-id
+
+- id: apps.system-leftover.support
+  module: applications
+  group: leftovers
+  title: Support folders left by an app that is gone
+  scope: root
+  paths: ["/Library/Application Support/*"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [any]
+  tie: gone-id
