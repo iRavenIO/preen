@@ -827,6 +827,10 @@ Run so far, on the reference Mac, build `f77b98a` (bundle version `00000166`), 2
 - A newer build over the approved one: 0.1.0 (bundle version `00000170`) was installed over `f77b98a`
   (`00000166`) with the helper approved. Settings still says "The helper is on."; no new approval was asked for.
   This is the first half of T10; installing an older build after it was not tried.
+- The installer package of 0.1.1 was run by the owner on the same Mac (over 0.1.0, helper approved): the app is
+  0.1.1 (`00000173`), owned by root, running; the engine answers 0.1.1; the helper runs for it; the setup was
+  shown once and closed (`setupDone`). This is the upgrade path. The path of a Mac that never had Preen (no
+  Full Disk Access, no approved helper) has not been walked yet.
 - Not run yet: T4 to T9, the second half of T10, T11 to T16. The first install of this build had no engine in the bundle (the build wrote the window's
   binary over it); found before the owner used it, fixed in `f77b98a`.
 
