@@ -41,6 +41,9 @@ const (
 	// system folders: the lines of the actions it runs come between its asked
 	// line and its outcome line.
 	ActionStartupChange = "startup-change"
+	// ActionUninstallBundle is the line of a bundle that the root engine refused
+	// before the root mover was asked.
+	ActionUninstallBundle = "uninstall-bundle"
 )
 
 // States of a Result. StateWould comes only from a dry run and is never
@@ -241,6 +244,11 @@ type Result struct {
 	// App is the bundle id of the app the plist was tied to, "" for none.
 	App string
 	// ID names a move into the Trash in root's log; Restore is asked for it.
+	// Signature says what the check of a restored bundle found: "ok" when it has
+	// the identifier and the code directory hash it had and verifies, "mismatch"
+	// when it does not, "unsigned" when it had no signature to check, and "" for
+	// a restore of anything else.
+	Signature string
 	// Entries and Restorable say how many entries the moved item held and
 	// whether it can be restored.
 	ID         string

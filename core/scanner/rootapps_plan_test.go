@@ -22,10 +22,11 @@ type noSigner struct{}
 
 func (noSigner) Bundle(string) (codesig.Facts, error) { return codesig.Facts{}, codesig.ErrBusy }
 
-// Until step C4, the root planner refuses every item of the applications
-// module: the root scan only lists. A root plan that holds one of the new items,
-// a bundle or a file under /Library, is refused for it, and nothing is accepted.
-func TestRootPlanStillRefusesTheApplicationsItems(t *testing.T) {
+// The root planner takes the items of the applications module only by their
+// tie (step C4): a bundle and a file of that app in one plan are both accepted,
+// and the file alone, without its app's bundle, is refused. Nothing the scan
+// gives is ticked in advance.
+func TestRootPlanTakesAFileOnlyWithItsBundle(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(paths.SetRootForTest(home))
 	sys, err := filepath.EvalSymlinks(t.TempDir())
@@ -104,12 +105,27 @@ func TestRootPlanStillRefusesTheApplicationsItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(made.Accepted) != 0 || len(made.Rejected) != 2 {
-		t.Fatalf("accepted %+v rejected %+v", made.Accepted, made.Rejected)
+	if len(made.Accepted) != 2 || len(made.Rejected) != 0 {
+		t.Fatalf("the bundle with its file: accepted %+v rejected %+v", made.Accepted, made.Rejected)
 	}
-	for _, r := range made.Rejected {
-		if r.Reason != plan.ReasonPolicy {
-			t.Errorf("%s refused as %s (%s), want the policy of the applications module", r.ItemID, r.Reason, r.Detail)
+	// The file alone: its app's bundle is not in the plan.
+	var fileID string
+	for _, it := range sess.Items() {
+		if filepath.Ext(it.Path) != ".app" {
+			fileID = it.ID
 		}
+	}
+	if fileID == "" {
+		t.Fatal("the scan gave no file of the app")
+	}
+	alone, err := pl.Make(plan.Request{Session: sess.ID(), Items: []string{fileID}, Confirmed: map[string]bool{fileID: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alone.Accepted) != 0 || len(alone.Rejected) != 1 {
+		t.Fatalf("the file alone: accepted %+v rejected %+v", alone.Accepted, alone.Rejected)
+	}
+	if r := alone.Rejected[0]; string(r.Reason) != "needs-app" {
+		t.Errorf("the file alone is refused as %s (%s), want needs-app", r.Reason, r.Detail)
 	}
 }

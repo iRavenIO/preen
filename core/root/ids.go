@@ -10,10 +10,15 @@ import (
 )
 
 // problem is why a check refused: a reason word and a sentence.
-type problem struct{ reason, detail string }
+type problem struct {
+	reason, detail string
+	// tried says that a move was tried and did not end as asked, so it is a
+	// failure and not a refusal, although nothing is left in the Trash.
+	tried bool
+}
 
 func problemf(reason, format string, args ...any) *problem {
-	return &problem{reason, fmt.Sprintf(format, args...)}
+	return &problem{reason: reason, detail: fmt.Sprintf(format, args...)}
 }
 
 // minIDParts is the fewest dot-separated parts a bundle id may have here.

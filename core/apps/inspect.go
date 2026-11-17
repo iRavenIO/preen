@@ -84,6 +84,24 @@ type BundleFacts struct {
 // cannot be read, a handle that does not lead to the object the parent named.
 // A bundle with no usable plist is not an error: its ID is empty.
 func InspectBundle(path string) (BundleFacts, error) {
+	return inspectBundle(path, currentUID(), parentWritable)
+}
+
+// InspectBundleAs is InspectBundle for an engine that runs as root and acts for
+// the person s: OwnedByUser and ParentWritable say what the person could do (as
+// for the index built by BuildAsRoot), never what the process's own user id
+// could. The process's own user id is not read. The engine that runs as root
+// calls this and never InspectBundle.
+func InspectBundleAs(path string, s Subject) (BundleFacts, error) {
+	if err := s.check(); err != nil {
+		return BundleFacts{}, err
+	}
+	s.GIDs = append([]uint32(nil), s.GIDs...)
+	b := &builder{subject: &s}
+	return inspectBundle(path, b.uid(), b.writable)
+}
+
+func inspectBundle(path string, uid uint32, writable func(dir string) bool) (BundleFacts, error) {
 	var f BundleFacts
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexByte(path, 0) >= 0 {
 		return f, fmt.Errorf("apps: %q is not an absolute clean path", path)
@@ -128,8 +146,8 @@ func InspectBundle(path string) (BundleFacts, error) {
 
 	f.Identity, f.Dev, f.ParentDev = id, id.Dev, pid.Dev
 	f.OwnerUID = st.Uid
-	f.OwnedByUser = st.Uid == currentUID()
-	f.ParentWritable = parentWritable(parentPath)
+	f.OwnedByUser = st.Uid == uid
+	f.ParentWritable = writable(parentPath)
 
 	info, err := ReadInfo(bd)
 	switch {

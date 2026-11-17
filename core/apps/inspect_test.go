@@ -165,3 +165,45 @@ func TestInspectBundleAskedTwiceSeesAChange(t *testing.T) {
 		t.Errorf("replaced bundle has the old identity: %+v %v", c, err)
 	}
 }
+
+// InspectBundleAs says what the person could do, never what the process's own
+// user id could: the same bundle is "owned by the user" for the person that owns
+// it and not for another, and the process's own user id and write access are not
+// read. The subject must be valid.
+func TestInspectBundleAsReadsThePersonNotTheProcess(t *testing.T) {
+	f := newFake(t)
+	p := f.app(f.apps, "Notes Pro.app", "com.example.NotesPro")
+	var st unix.Stat_t
+	if err := unix.Stat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The process's own id is made to be someone else: it must not matter.
+	defer SetUIDForTest(st.Uid + 7)()
+	defer SetWritableForTest(func(string) bool { return false })()
+	own := Subject{Home: home, UID: st.Uid, GIDs: []uint32{st.Gid}}
+	got, err := InspectBundleAs(p, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "com.example.NotesPro" || !got.OwnedByUser || got.OwnerUID != st.Uid || !got.ParentWritable {
+		t.Errorf("for the owner: %+v", got)
+	}
+	other := Subject{Home: home, UID: st.Uid + 1, GIDs: []uint32{st.Gid + 1000}}
+	got, err = InspectBundleAs(p, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OwnedByUser || got.ID != "com.example.NotesPro" {
+		t.Errorf("for another person: %+v", got)
+	}
+	// A subject that is not a person is refused, and nothing is read.
+	for _, bad := range []Subject{{Home: home, UID: 0, GIDs: []uint32{20}}, {Home: home, UID: 501}, {Home: "home", UID: 501, GIDs: []uint32{20}}} {
+		if _, err := InspectBundleAs(p, bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}

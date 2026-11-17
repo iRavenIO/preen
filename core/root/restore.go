@@ -397,6 +397,15 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 	if err := crashAt(stageRestoreMoved); err != nil {
 		return r.res, err
 	}
+	// The set-id bits are put back only now, after the last rename.
+	if undone, serr := b.applySetID(t.parent.fd, l.pre.Name); serr != nil {
+		detail = joinDetail(detail, fmt.Sprintf("%d set-id bits could not be put back (%v)", undone, serr))
+	}
+	if l.pre.Signing != nil {
+		sentence, sig := restoredSignature(l.pre.Signing, l.pre.Place)
+		r.res.Signature = sig
+		detail = joinDetail(detail, sentence)
+	}
 	if left, cerr := clearStaging(st); cerr != nil {
 		detail = joinDetail(detail, fmt.Sprintf("the empty staging folder %s was left (%v, %d entries)", st.path, cerr, left))
 	}

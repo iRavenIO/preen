@@ -70,6 +70,11 @@ const (
 	ReasonAppInstalled  = "app-installed"
 	ReasonAppUnknown    = "app-unknown"
 	ReasonAppIncomplete = "app-incomplete"
+	// ReasonStopFailed is the root engine's: a job of an app that is uninstalled
+	// could not be stopped, so nothing of the app moves. ReasonAppManagement is
+	// the root engine's too: macOS refused the move of a bundle (App Management).
+	ReasonStopFailed    = "stop-failed"
+	ReasonAppManagement = "app-management"
 	// Reasons of bundles. They are the plan's, word for word, so that a
 	// person sees one name for one cause: ReasonProtected, ReasonChanged and
 	// ReasonOtherDevice above are used too.
@@ -237,6 +242,17 @@ type RootMover interface {
 	Move(ctx context.Context, req root.MoveRequest) (root.MoveResult, error)
 }
 
+// RootApps is what a root mover offers for the uninstall of an app (design part
+// 8, 6.3 steps 4 to 6): the stops of its jobs, the move of its bundle with every
+// check made again as root, and the move of the files under /Library its id
+// ties. *root.Mover is one. A root executor whose mover is none refuses every
+// item of the applications module.
+type RootApps interface {
+	StopJobs(ctx context.Context, req root.StopRequest) (root.StopResult, error)
+	MoveBundle(ctx context.Context, req root.BundleRequest) (root.MoveResult, error)
+	MovePart(ctx context.Context, req root.PartRequest) (root.MoveResult, error)
+}
+
 // Executor runs plans. It holds no state between runs.
 type Executor struct{ d Deps }
 
@@ -326,6 +342,9 @@ type run struct {
 	u  uninstall
 	// filesOpen holds the last look at the open files, for the Files items.
 	filesOpen *filesOpen
+	// rootApps is what became of each app of a root plan, by app key: the files of
+	// an app move only after its bundle did.
+	rootApps map[string]*rootAppState
 }
 
 // Run executes the accepted items of p in order. A cancelled ctx stops the
@@ -424,7 +443,13 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		r.quitPhase(ctx, p, dryRun)
 	}
 	logErr := r.logErr
-	for _, a := range plan.RunOrder(p.Accepted) {
+	order := plan.RunOrder(p.Accepted)
+	if e.d.RootMover != nil {
+		// A root plan is in the order of design 6.3 already (per app: its bundle, then
+		// its files); the person's order, which puts bundles last, is not used.
+		order = p.Accepted
+	}
+	for _, a := range order {
 		var res Result
 		var panicked bool
 		var pv any

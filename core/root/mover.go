@@ -58,6 +58,7 @@ const (
 	ReasonNoSpace         = "no-space"         // not enough free space for Restore's copy
 	ReasonNotUnfinished   = "not-unfinished"   // the move has an outcome line: there is no hand-over to finish
 	ReasonInterrupted     = "interrupted"      // an earlier Restore or hand-over stopped without an outcome
+	ReasonMoveDenied      = "move-denied"      // the system answered "Operation not permitted" to the rename
 )
 
 // ErrBusy is wrapped by the error of an action refused because another root run
@@ -105,6 +106,27 @@ type MoveRequest struct {
 	NeedRestore bool
 	// DryRun makes every check and changes and writes nothing.
 	DryRun bool
+	// Bundle says the item is an app bundle, and Signing how it is signed: the
+	// pre record keeps it, so that Restore can check the restored bundle (part 8,
+	// 6.8). Only MoveBundle sets them.
+	Bundle  bool
+	Signing *Signing
+}
+
+// Signing is what root's record keeps of how a bundle was signed, read just
+// before it moved: the kind, the identifier, the code directory hash and the
+// developer's name, and the team id, which is kept in root's record only and
+// is never shown, logged for the person or put in an error.
+type Signing struct {
+	Kind       string `json:"kind"`
+	Identifier string `json:"identifier,omitempty"`
+	CDHash     string `json:"cdhash,omitempty"`
+	SignedBy   string `json:"signed_by,omitempty"`
+	Team       string `json:"team,omitempty"`
+	Valid      bool   `json:"valid"`
+	// Inner is the bundle that holds the signature when it is not the bundle
+	// itself: Wrapper/<name>.app of an iPhone or iPad app.
+	Inner string `json:"inner,omitempty"`
 }
 
 // MoveResult is how a move went.
@@ -156,6 +178,10 @@ type Mover struct {
 	mu      sync.Mutex
 	run     *runToken // the run that holds the lock, if one does
 	release func()    // the lock, while a run or a request holds it
+	// bundles are the ids (lower case) of the app bundles this run moved, with
+	// the identity of each. Only a move made inside a run is written here, and
+	// the table goes when the run ends.
+	bundles map[string]Identity
 	// act is held by every request for as long as it acts: one at a time in
 	// this process, also among the requests of one run.
 	act sync.Mutex
@@ -205,7 +231,7 @@ func (m *Mover) lock(tok *runToken) (end func(), err error) {
 		}
 		return nil, err
 	}
-	m.release, m.run = rel, tok
+	m.release, m.run, m.bundles = rel, tok, nil
 	return func() {
 		// A request of the run that is still acting finishes first.
 		m.act.Lock()
@@ -214,7 +240,7 @@ func (m *Mover) lock(tok *runToken) (end func(), err error) {
 		defer m.mu.Unlock()
 		if m.release != nil && m.run == tok {
 			m.release()
-			m.release, m.run = nil, nil
+			m.release, m.run, m.bundles = nil, nil, nil
 		}
 	}, nil
 }
@@ -259,6 +285,40 @@ func (m *Mover) hold(ctx context.Context) (end func(), err error) {
 	}
 	m.act.Lock()
 	return func() { m.act.Unlock(); unlock() }, nil
+}
+
+// inRun says whether the context belongs to the run that holds the lock now.
+func (m *Mover) inRun(ctx context.Context) bool {
+	tok, _ := ctx.Value(runKey{}).(*runToken)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return tok != nil && m.run == tok && m.release != nil
+}
+
+// noteBundleMoved records that this run moved the bundle of the app with the
+// id. It does nothing outside a run.
+func (m *Mover) noteBundleMoved(ctx context.Context, id string, ident Identity) {
+	if !m.inRun(ctx) {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.bundles == nil {
+		m.bundles = map[string]Identity{}
+	}
+	m.bundles[strings.ToLower(id)] = ident
+}
+
+// bundleMovedInRun says whether this run moved the bundle of the app with the
+// id.
+func (m *Mover) bundleMovedInRun(ctx context.Context, id string) bool {
+	if !m.inRun(ctx) {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.bundles[strings.ToLower(id)]
+	return ok
 }
 
 func newMoveID() (string, error) {
@@ -462,6 +522,8 @@ type preRecord struct {
 	// Restore does not put back.
 	Attributes bool       `json:"attributes,omitempty"`
 	Entries    []entryRec `json:"entries,omitempty"`
+	// Signing is how a bundle was signed before it moved (only a bundle has it).
+	Signing *Signing `json:"signing,omitempty"`
 }
 
 type itemRecord struct {
@@ -494,7 +556,7 @@ func (i itemRecord) identity() Identity {
 // something failed, as against something that was refused before it began.
 func stateOf(reason string) string {
 	switch reason {
-	case ReasonCancelled, ReasonOtherVolume, ReasonMoveFailed, ReasonNotGiven, ReasonRecordFailed, ReasonLogFailed:
+	case ReasonCancelled, ReasonOtherVolume, ReasonMoveFailed, ReasonMoveDenied, ReasonNotGiven, ReasonRecordFailed, ReasonLogFailed:
 		return StateFailed
 	}
 	return StateRefused
@@ -593,7 +655,8 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveResult, error) {
 		ParentDev: uint64(uint32(last.Dev)), ParentIno: last.Ino,
 		Item: itemRecord{Dev: uint64(uint32(p.itemSt.Dev)), Ino: p.itemSt.Ino, Kind: kindOf(&p.itemSt),
 			BirthSec: int64(p.itemSt.Btim.Sec), BirthNsec: int64(p.itemSt.Btim.Nsec)},
-		Count: sv.count, Bytes: sv.bytes, Capped: sv.capped, Restorable: sv.restorable(), Why: sv.why, Attributes: sv.attrs, Entries: sv.entries}
+		Count: sv.count, Bytes: sv.bytes, Capped: sv.capped, Restorable: sv.restorable(), Why: sv.why, Attributes: sv.attrs, Entries: sv.entries,
+		Signing: req.Signing}
 	data, jerr := json.Marshal(pre)
 	if jerr == nil {
 		jerr = m.store.PutRestore(id, "pre", data)
@@ -644,6 +707,10 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveResult, error) {
 	r.res.Left, r.res.GiveStopped = h.left, h.stopped
 	if pr != nil {
 		if final == "" {
+			if pr.tried {
+				r.res.Restorable, out.Restorable = false, false
+				return out, r.endAs(StateFailed, pr)
+			}
 			return out, r.endProblem(pr)
 		}
 		// Something went into the Trash: this is a failure, and Restore is not
@@ -728,5 +795,12 @@ func (m *Mover) dryMove(req MoveRequest) (MoveResult, error) {
 	if !sv.restorable() {
 		res.Detail = "Restore would not be available for it: " + sv.why
 	}
+	if req.Bundle && sv.attrs {
+		res.Detail = joinDetail(res.Detail, attributesBundleText)
+	}
 	return res, nil
 }
+
+// attributesBundleText is what the dry run says about a bundle whose files carry
+// extended attributes: Restore does not put them back.
+const attributesBundleText = "its files carry extended attributes, which Restore does not put back, so a restored copy may not check out"

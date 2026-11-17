@@ -188,6 +188,31 @@ func openTrash(p Person, sourceVolume uint64) (fd int, trashPath string, trashID
 // then the list of installed apps and, when the entry is to be moved, the
 // person's Trash.
 func inspect(ctx context.Context, id, path string, person Person, needTrash bool) (*target, *problem) {
+	return inspectWith(ctx, id, path, person, needTrash, inspectOpts{})
+}
+
+// inspectOpts loosen the evidence rule of part 5 for a file of an app that is
+// being uninstalled in the same run (part 8, 6.3 step 6). The zero value is the
+// rule as it is for a leftover: nothing is loosened.
+type inspectOpts struct {
+	// programOK says that a program a plist names counts as gone although it is
+	// still there: it is a helper tool of the same app that goes in this run, after
+	// the plist.
+	programOK func(program string) bool
+	// skipRecent leaves out the rule about recent changes of a support folder: the
+	// folder of an app the person is uninstalling now was changed lately of course.
+	skipRecent bool
+	// skipGone leaves out the check that the app is gone: for a file of an app
+	// that is being uninstalled it is proven by the run itself (MovePart).
+	skipGone bool
+	// helperSkips are the plists of the same app in the plan, which name a helper
+	// tool and go before it. skipHelperRunning leaves out the check that the tool
+	// does not run, which can hold only after the jobs were stopped.
+	helperSkips       []plistSkip
+	skipHelperRunning bool
+}
+
+func inspectWith(ctx context.Context, id, path string, person Person, needTrash bool, o inspectOpts) (*target, *problem) {
 	cat, err := loadCatalogue()
 	if err != nil {
 		return nil, problemf(ReasonBadID, "the catalogue cannot be loaded: %v", err)
@@ -257,7 +282,7 @@ func inspect(ctx context.Context, id, path string, person Person, needTrash bool
 		if p != nil {
 			return nil, p
 		}
-		if p := checkProgramGone(progs, name); p != nil {
+		if p := checkProgramGoneExcept(progs, name, o.programOK); p != nil {
 			return nil, p
 		}
 		if folder == daemonFolder {
@@ -271,16 +296,27 @@ func inspect(ctx context.Context, id, path string, person Person, needTrash bool
 			t.label = label
 		}
 	case helperFolder:
-		if p := checkHelperUnused(name, phys+"/"+name, st); p != nil {
+		h := helperTarget{logical: helperFolder + "/" + name, phys: phys + "/" + name, name: name,
+			dev: uint64(uint32(st.Dev)), ino: st.Ino, more: o.helperSkips}
+		if p := checkHelperNotNamedIn(h, daemonFolder, agentFolder); p != nil {
 			return nil, p
+		}
+		if !o.skipHelperRunning {
+			if p := checkHelperNotRunning(h); p != nil {
+				return nil, p
+			}
 		}
 	case supportFolder:
-		if p := checkNotRecent(fd, name, time.Now()); p != nil {
-			return nil, p
+		if !o.skipRecent {
+			if p := checkNotRecent(fd, name, time.Now()); p != nil {
+				return nil, p
+			}
 		}
 	}
-	if p := checkGone(ctx, id, person); p != nil {
-		return nil, p
+	if !o.skipGone {
+		if p := checkGone(ctx, id, person); p != nil {
+			return nil, p
+		}
 	}
 	if !needTrash {
 		return t, nil
@@ -329,6 +365,8 @@ func renameAndGive(srcfd int, name string, want identity, tfd int, moved func(fi
 	switch {
 	case errors.Is(err, errOtherVolume):
 		return "", h, problemf(ReasonOtherVolume, "%s cannot be moved by a rename: the Trash is on another volume", name)
+	case errors.Is(err, unix.EPERM):
+		return "", h, problemf(ReasonMoveDenied, "%s could not be moved: the system answered \"Operation not permitted\" (%v)", name, err)
 	case err != nil:
 		return "", h, problemf(ReasonMoveFailed, "%s could not be moved: %v", name, err)
 	}
@@ -337,10 +375,12 @@ func renameAndGive(srcfd int, name string, want identity, tfd int, moved func(fi
 	herr := eintr(func() error { return unix.Fstat(efd, &held) })
 	at, aerr := statEntry(tfd, final)
 	if herr != nil || aerr != nil || identityOf(&at) != identityOf(&held) || identityOf(&held) != want {
-		return final, h, problemf(ReasonChanged, "the move put something into your Trash as %s, and it is not the object that was checked: "+
-			"the name was swapped around the moment of the move. Nothing was given to you and the checked item was not handed over. "+
-			"Where the checked item is now is not known: it may be in its old place or wherever the swap put it, and it may still "+
-			"belong to someone other than you. What is in your Trash under that name is not the checked item", final)
+		back, pr := putBack(srcfd, name, tfd, final, at, aerr)
+		pr.tried = true
+		if back {
+			final = ""
+		}
+		return final, h, pr
 	}
 	if moved != nil {
 		if err := moved(final); err != nil {
@@ -355,6 +395,32 @@ func renameAndGive(srcfd int, name string, want identity, tfd int, moved func(fi
 		return final, h, problemf(ReasonNotGiven, "%s was moved to the Trash but could not be given to you: %v", name, err)
 	}
 	return final, h, nil
+}
+
+// putBack undoes a rename that moved something other than the checked object:
+// the name was swapped between the check and the rename. The object now in the
+// Trash under final is put back at its old name with an exclusive rename, so
+// that nothing is ever overwritten, and only when the Trash name still leads to
+// the object that was just seen there. The result is always a changed problem.
+func putBack(srcfd int, name string, tfd int, final string, seen unix.Stat_t, seenErr error) (back bool, pr *problem) {
+	const head = "the name was swapped around the moment of the move, so something other than the checked item was moved. "
+	if seenErr != nil {
+		return false, problemf(ReasonChanged, "%sWhat is in your Trash as %s could not be looked at again (%v), so it was left there. "+
+			"Preen did not mean to move it. Nothing was given to you", head, final, seenErr)
+	}
+	now, err := statEntry(tfd, final)
+	if err != nil || identityOf(&now) != identityOf(&seen) {
+		return false, problemf(ReasonChanged, "%sThe name %s in your Trash was changed again, so nothing was put back. "+
+			"Preen did not mean to move what is there. Nothing was given to you", head, final)
+	}
+	err = eintr(func() error {
+		return renameat(tfd, final, srcfd, name, unix.RENAME_EXCL|unix.RENAME_NOFOLLOW_ANY)
+	})
+	if err != nil {
+		return false, problemf(ReasonChanged, "%sIt is in your Trash as %s and could not be put back (%v). "+
+			"Preen did not mean to move it. Nothing was given to you", head, final, err)
+	}
+	return true, problemf(ReasonChanged, "%sIt was put back at its old name and nothing was removed. Nothing was given to you", head)
 }
 
 // leftDetail says what giving a moved item to the person left undone, and
@@ -486,6 +552,9 @@ func RemoveSystemFile(ctx context.Context, log Logger, id, path string, o Option
 	if pr != nil {
 		if trashed != "" {
 			// Something went into the Trash: whatever the reason, that is a failure.
+			return r.fail(pr.reason, pr.detail)
+		}
+		if pr.tried {
 			return r.fail(pr.reason, pr.detail)
 		}
 		return r.refuseOrCancel(pr)

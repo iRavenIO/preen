@@ -12,39 +12,43 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/codesig"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
 var (
-	seamMu     sync.Mutex
-	euidStub   = uint32(501)
-	ruidStub   = uint32(501)
-	sudoStub   *string
-	personStub func(uid uint32) (UserEntry, error)
-	volStub    func(role string, dev uint64) uint64
-	giveStub   func(efd int, uid, gid uint32) (int, error)
-	beforeStub func()
-	bootStub   func(ctx context.Context, label string) (int, string, error)
-	agentStub  func(ctx context.Context, uid uint32, label string) (int, string, error)
-	loadedStub func(ctx context.Context, label string) (bool, string, error)
-	procStub   func() ([]string, int, error)
-	formStub   func(args []string) (int, string, error)
-	loadHook   func()
-	ownerStub  *uint32
-	folderStub func(folder string) uint32
-	flagStub   func(args []string) string
-	progStub   func(path string) uint32
-	treeSelf   = 4242
-	treeParent = map[int]int{4242: 4000, 4000: 1}
-	exeStub    *string
-	statHook   func(name string)
-	openHook   func(name string)
-	movedHook  func(name string)
-	renameHook func()
-	stepHook   func(stage string)
-	stageOwner *uint32
-	adminStub  func(uid uint32) (bool, error)
-	homeStub   *string
+	seamMu       sync.Mutex
+	euidStub     = uint32(501)
+	ruidStub     = uint32(501)
+	sudoStub     *string
+	personStub   func(uid uint32) (UserEntry, error)
+	volStub      func(role string, dev uint64) uint64
+	giveStub     func(efd int, uid, gid uint32) (int, error)
+	beforeStub   func()
+	bootStub     func(ctx context.Context, label string) (int, string, error)
+	agentStub    func(ctx context.Context, uid uint32, label string) (int, string, error)
+	signerStub   bundleSignerAPI
+	fdaStub      bool
+	loadedStub   func(ctx context.Context, label string) (bool, string, error)
+	procStub     func() ([]string, int, error)
+	rootProcStub func() []string
+	formStub     func(args []string) (int, string, error)
+	loadHook     func()
+	ownerStub    *uint32
+	folderStub   func(folder string) uint32
+	flagStub     func(args []string) string
+	progStub     func(path string) uint32
+	treeSelf     = 4242
+	treeParent   = map[int]int{4242: 4000, 4000: 1}
+	exeStub      *string
+	statHook     func(name string)
+	openHook     func(name string)
+	movedHook    func(name string)
+	renameHook   func()
+	stepHook     func(stage string)
+	stageOwner   *uint32
+	adminStub    func(uid uint32) (bool, error)
+	homeStub     *string
 
 	auditUserMode int
 	auditUserStub uint32
@@ -213,6 +217,26 @@ func runningExes() ([]string, int, error) {
 		return nil, 0, errors.New("root: no process list in a test build")
 	}
 	return f()
+}
+
+func rootRunningExes() []string {
+	seamMu.Lock()
+	f := rootProcStub
+	seamMu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f()
+}
+
+// SetRootProcessesForTest sets the executables of the processes that run as
+// root.
+func SetRootProcessesForTest(f func() []string) (restore func()) {
+	seamMu.Lock()
+	prev := rootProcStub
+	rootProcStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); rootProcStub = prev; seamMu.Unlock() }
 }
 
 func launchctlBootout(ctx context.Context, _ caller, label string) (int, string, error) {
@@ -457,6 +481,55 @@ func plistOwner() uint32 {
 		return uint32(os.Getuid())
 	}
 	return *ownerStub
+}
+
+// bundleSigner is the stand-in of a test build: the signer a test set, else one
+// that reads nothing (every bundle is "unknown").
+func bundleSigner() bundleSignerAPI {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if signerStub == nil {
+		return noSigner{}
+	}
+	return signerStub
+}
+
+type noSigner struct{}
+
+func (noSigner) Bundle(string) (codesig.Facts, error) {
+	return codesig.Facts{Kind: codesig.Unknown}, nil
+}
+func (noSigner) VerifyBundle(string) (codesig.Facts, error) {
+	return codesig.Facts{Kind: codesig.Unknown}, nil
+}
+
+// fullDiskAccess is what a test set; without a setting Preen has none.
+func fullDiskAccess() bool {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	return fdaStub
+}
+
+// SetBundleSignerForTest sets the signer of bundles. No test build ever reads a
+// real signature.
+func SetBundleSignerForTest(s interface {
+	Bundle(path string) (codesig.Facts, error)
+	VerifyBundle(path string) (codesig.Facts, error)
+}) (restore func()) {
+	seamMu.Lock()
+	prev := signerStub
+	signerStub = s
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); signerStub = prev; seamMu.Unlock() }
+}
+
+// SetFullDiskAccessForTest says whether Preen has Full Disk Access.
+func SetFullDiskAccessForTest(on bool) (restore func()) {
+	seamMu.Lock()
+	prev := fdaStub
+	fdaStub = on
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); fdaStub = prev; seamMu.Unlock() }
 }
 
 func selfExe() string {

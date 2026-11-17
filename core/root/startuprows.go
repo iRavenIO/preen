@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/startup"
 )
 
@@ -73,6 +74,14 @@ type StartupRow struct {
 	// NoAction says in a word why Actions is empty when it is not a lock: "name"
 	// for a plist whose file name is not its label.
 	NoAction string `json:"no_action,omitempty"`
+
+	// The fields below are read by the uninstall of an app (which jobs are tied
+	// to it) and never sent: Apps lists the installed apps a plist names when it
+	// names several, AppPath is the folder of the app it is tied to, and Domain
+	// is gui or system.
+	Apps    []string `json:"-"`
+	AppPath string   `json:"-"`
+	Domain  string   `json:"-"`
 }
 
 // rowFacts is a row with what the checks right before an action compare: the
@@ -106,9 +115,34 @@ func realSystemRows(ctx context.Context, p Person) (startupList, error) {
 	}
 	out := startupList{more: l.More, notes: l.Notes, indexIncomplete: l.IndexIncomplete}
 	for _, r := range l.Rows {
+		r.Plist, r.AppPath = logicalOf(r.Plist), logicalOf(r.AppPath)
 		out.rows = append(out.rows, rowFacts{row: rowOf(r), ident: Identity{Dev: r.Identity.Dev, Ino: r.Identity.Ino, Type: r.Identity.Type, Birth: r.Identity.Birth}})
 	}
 	return out, nil
+}
+
+// logicalOf turns a path that package startup read below the system root into
+// the plain logical form every check of this package works with: the same path
+// without the system root. In a release build the system root is "/" and the
+// path stays as it is. A path that is not below the root stays as it is.
+func logicalOf(p string) string {
+	if p == "" {
+		return p
+	}
+	root, err := paths.SystemRoot()
+	if err != nil || root == "/" {
+		return p
+	}
+	roots := []string{root}
+	if res, rerr := filepath.EvalSymlinks(root); rerr == nil && res != root {
+		roots = append(roots, res)
+	}
+	for _, r := range roots {
+		if strings.HasPrefix(p, r+"/") {
+			return p[len(r):]
+		}
+	}
+	return p
 }
 
 func rowOf(r startup.Row) StartupRow {
@@ -119,6 +153,7 @@ func rowOf(r startup.Row) StartupRow {
 		Enabled: r.Enabled, Loaded: r.Loaded, LoadedFrom: r.LoadedFrom, Running: r.Running, PID: r.PID,
 		Broken: r.Broken, BrokenWhy: r.BrokenWhy, Signature: r.Signature, SignedBy: r.SignedBy,
 		Change: startup.ChangeAdministrator, WhyNot: r.WhyNot, Locks: append([]string(nil), r.Locks...),
+		Apps: append([]string(nil), r.Apps...), AppPath: r.AppPath, Domain: r.Domain,
 	}
 }
 

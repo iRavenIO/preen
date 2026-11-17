@@ -294,7 +294,7 @@ func StopDaemon(ctx context.Context, log Logger, id, label string, o Options) (R
 // are failures; anything else is a refusal.
 func (r *run) refuseOrCancel(p *problem) (Result, error) {
 	switch p.reason {
-	case ReasonCancelled, ReasonOtherVolume, ReasonMoveFailed, ReasonNotGiven:
+	case ReasonCancelled, ReasonOtherVolume, ReasonMoveFailed, ReasonMoveDenied, ReasonNotGiven:
 		return r.fail(p.reason, p.detail)
 	}
 	return r.refuse(p.reason, p.detail)
