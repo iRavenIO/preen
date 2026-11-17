@@ -62,8 +62,18 @@ type Row struct {
 	Changed time.Time
 	Remove  string
 	Pane    string
+	// RemoveWhy says in a fixed word why a row is not removable, for Remove
+	// none.
+	RemoveWhy string
 	// Detail is a fixed word or the label of a startup item.
 	Detail string
+	// The fields of design 4.1: Tool is the state of the program of a path
+	// client, DB the database or list that gave the row, ReadBy who read it, and
+	// Bucket the group of design 4.6 the row is listed in besides its app.
+	Tool   string
+	DB     string
+	ReadBy string
+	Bucket string
 }
 
 // Snapshot is one reading of every source. Nothing in it is refreshed later: a
@@ -77,6 +87,10 @@ type Snapshot struct {
 	Apps []AppRef
 	// IndexIncomplete says why the app index is not complete, when it is not.
 	IndexIncomplete []string
+	// LeftoversWhy is "index-incomplete" when the group of leftover permissions
+	// is held back because the app index may be missing an app; the group is
+	// then empty and no row has the leftover bucket.
+	LeftoversWhy string
 	// Notes are fixed sentences about what is not read.
 	Notes []string
 	seq   uint64
@@ -93,7 +107,10 @@ type Inputs struct {
 	SysExt        func(ctx context.Context) ListResult
 	VPN           func(ctx context.Context) ListResult
 	Profiles      func(ctx context.Context) ProfilesResult
-	Startup       func(ctx context.Context) (*startup.Snapshot, error)
+	// Tool says whether the program of a path client is present, missing or
+	// unknown. Nil uses the rule of the startup list on this Mac.
+	Tool    func(path string) string
+	Startup func(ctx context.Context) (*startup.Snapshot, error)
 }
 
 const (
@@ -141,6 +158,9 @@ func TakeWith(ctx context.Context, in Inputs) (*Snapshot, error) {
 	if in.Profiles == nil {
 		in.Profiles = ReadProfiles
 	}
+	if in.Tool == nil {
+		in.Tool = defaultToolState
+	}
 	if in.Startup == nil {
 		in.Startup = startup.Take
 	}
@@ -175,16 +195,18 @@ func build(ctx context.Context, in Inputs) *Snapshot {
 		src := res.Source()
 		s.Sources = append(s.Sources, src)
 		for _, r := range res.Rows {
-			tccRows(t, src.Name, r, add)
+			tccRows(t, src.Name, r, in.Tool, add)
 		}
 	}
 
 	list := func(r ListResult, plain, group, service, pane, remove string) {
 		s.Sources = append(s.Sources, r.Source)
 		for _, a := range r.Apps {
-			tie := t.byID(a.BundleID)
-			add(withText(Row{Source: r.Source.Name, Service: service, Plain: plain, Group: group, State: a.State,
-				Client: a.BundleID, ClientKind: KindBundle, Tie: tie, Remove: remove, Pane: pane, Detail: a.Detail}))
+			g := GrantOfListed(r.Source.Name, a)
+			g.Tie = t.byID(a.BundleID)
+			add(withText(Row{Source: r.Source.Name, Service: service, Plain: plain, Group: group, State: g.State,
+				Client: g.Client, ClientKind: g.ClientKind, Tie: g.Tie, Remove: remove, Pane: pane, Detail: a.Detail,
+				DB: g.DB, ReadBy: g.ReadBy}))
 		}
 	}
 	list(in.Location(ctx), "Location Services", "Location Services", "location", PaneLocation, RemoveSettings)
@@ -211,6 +233,33 @@ func build(ctx context.Context, in Inputs) *Snapshot {
 		// decided after the last tie.
 		if r.Remove == RemoveTccutil && !resetEligible(r) {
 			r.Remove = RemoveSettings
+		}
+		// Every decision of a privacy database that is not reset by tccutil says
+		// why, and so does every row with no removal.
+		if r.RemoveWhy == "" {
+			switch {
+			case r.Source == SourcePersonTCC || r.Source == SourceSystemTCC:
+				if r.Remove != RemoveTccutil {
+					r.RemoveWhy = resetWhy(r)
+				}
+			case r.Remove == RemoveNone:
+				r.RemoveWhy = "no-supported-removal"
+			}
+		}
+	}
+
+	// The group of leftover permissions needs a complete index: with a partial
+	// one it shows nothing but the reason.
+	if in.Index.Complete() {
+		for _, r := range rows {
+			r.Bucket = classify(r)
+		}
+	} else {
+		s.LeftoversWhy = WhyIndexIncomplete
+		for _, r := range rows {
+			if b := classify(r); b == BucketTool {
+				r.Bucket = b
+			}
 		}
 	}
 
@@ -256,7 +305,8 @@ func sortKey(r *Row) [7]string {
 // tccRows turns one decision of a privacy database into rows. An Automation
 // decision gives a row for the app that sends and, when the target is an app,
 // one for the app that is controlled.
-func tccRows(t *tier, source string, r TCCRow, add func(Row) *Row) {
+func tccRows(t *tier, source string, r TCCRow, toolState func(string) string, add func(Row) *Row) {
+	g := GrantOfTCC(source, r, toolState)
 	plain, described := PlainKey(r.Service)
 	svc, known := ServiceByKey(r.Service)
 	group := plain
@@ -292,13 +342,13 @@ func tccRows(t *tier, source string, r TCCRow, add func(Row) *Row) {
 	}
 	add(withText(Row{Source: source, Service: r.Service, Plain: plain, Group: group, Role: role, Target: r.Target,
 		State: r.State, Client: r.Client, ClientKind: r.Kind, Tie: tie, Changed: r.Changed,
-		Remove: remove, Pane: pane, Detail: detail}))
+		Remove: remove, Pane: pane, Detail: detail, Tool: g.Tool, DB: g.DB, ReadBy: g.ReadBy}))
 	if r.Target != "" && r.Kind == KindBundle {
 		// The app that is controlled holds a permission it did not choose:
 		// it is the other app's, so Preen offers no reset here.
 		add(withText(Row{Source: source, Service: r.Service, Plain: plain, Group: group, Role: RoleControlledBy, Target: r.Client,
 			State: r.State, Client: r.Target, ClientKind: KindBundle, Tie: t.byID(r.Target), Changed: r.Changed,
-			Remove: RemoveNone, Pane: pane}))
+			Remove: RemoveNone, RemoveWhy: "controlled-by-another-app", Pane: pane, DB: g.DB, ReadBy: g.ReadBy}))
 	}
 }
 
@@ -321,7 +371,7 @@ func startupRows(ctx context.Context, in Inputs, t *tier, s *Snapshot, add func(
 		tie := t.byStartup(r.App, r.AppPath, len(r.Apps) > 0, r.GoneApp)
 		plain, remove, pane := startupKind(r)
 		add(withText(Row{Source: SourceStartup, Service: "startup-" + r.Kind, Plain: plain, Group: "Login items", State: StateHasSettings,
-			Client: r.App, ClientKind: KindBundle, Tie: tie, Remove: remove, Pane: pane, Detail: escapeText(r.Label)}))
+			Client: r.App, ClientKind: KindBundle, Tie: tie, Remove: remove, Pane: pane, Detail: escapeText(r.Label), DB: DBStartup, ReadBy: ReadByPerson}))
 	}
 }
 

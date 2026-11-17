@@ -476,6 +476,10 @@ type SimGrant struct {
 	State   string
 	// Path makes the client a program path instead of a bundle id.
 	Path string
+	// Tool is the state of the program of a path client (present, missing or
+	// unknown). With Orphan set the program belongs to no app.
+	Tool   string
+	Orphan bool
 }
 
 // SimPermissions builds the permissions snapshot of a fake Mac from grants. The
@@ -483,7 +487,7 @@ type SimGrant struct {
 func SimPermissions(grants ...SimGrant) *perms.Snapshot {
 	snap := &perms.Snapshot{ID: "sim-perms-1", Taken: time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC),
 		Sources: []perms.Source{
-			{Name: perms.SourcePersonTCC, State: perms.StateOK, Version: 37},
+			{Name: perms.SourcePersonTCC, State: perms.StateOK, Version: 37, Place: perms.PlaceContainer},
 			{Name: perms.SourceSystemTCC, State: perms.StateOK, Version: 37},
 			{Name: perms.SourceLocation, State: perms.StateOK},
 			{Name: perms.SourceNotifications, State: perms.StateOK},
@@ -491,17 +495,20 @@ func SimPermissions(grants ...SimGrant) *perms.Snapshot {
 		}}
 	keys := map[*SimApp]string{}
 	for _, g := range grants {
-		row := perms.Row{State: g.State, ClientKind: perms.KindBundle}
+		row := perms.Row{State: g.State, ClientKind: perms.KindBundle, ReadBy: perms.ReadByPerson, Tool: g.Tool}
 		switch g.Service {
 		case "location":
 			row.Source, row.Service, row.Plain, row.Group, row.Remove, row.Pane = perms.SourceLocation, "location", "Location Services", "Location Services", perms.RemoveSettings, perms.PaneLocation
+			row.DB = perms.DBLocation
 		case "notifications":
 			row.Source, row.Service, row.Plain, row.Group, row.Remove, row.Pane = perms.SourceNotifications, "notifications", "Notifications", "Notifications", perms.RemoveSettings, perms.PaneNotifications
+			row.DB = perms.DBNotifications
 		default:
 			svc, _ := perms.ServiceByKey(g.Service)
 			row.Source = perms.SourcePersonTCC
+			row.DB = perms.DBPerson
 			if svc.Where == perms.WhereSystem {
-				row.Source = perms.SourceSystemTCC
+				row.Source, row.DB = perms.SourceSystemTCC, perms.DBSystem
 			}
 			row.Service, row.Plain, row.Group, row.Remove, row.Pane = g.Service, svc.Plain, svc.Group, perms.RemoveTccutil, svc.PaneKey()
 			if g.Path != "" {
@@ -513,6 +520,17 @@ func SimPermissions(grants ...SimGrant) *perms.Snapshot {
 			row.Client = g.AppID
 			row.Tie = perms.Tie{Section: perms.SectionGone, AppID: g.AppID}
 			row.Remove = perms.RemoveSettings
+			row.Bucket = perms.BucketLeftover
+		case g.Orphan:
+			row.Client, row.ClientKind = g.Path, perms.KindPath
+			row.Tie = perms.Tie{Section: perms.SectionUntie, Why: perms.WhyNoBundle}
+			row.Remove, row.Pane = perms.RemoveSettings, perms.PanePrivacy
+			switch g.Tool {
+			case perms.ToolMissing:
+				row.Bucket = perms.BucketLeftover
+			case perms.ToolPresent:
+				row.Bucket = perms.BucketTool
+			}
 		default:
 			key, ok := keys[g.App]
 			if !ok {

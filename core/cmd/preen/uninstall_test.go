@@ -307,7 +307,8 @@ func TestPermissionsJSON(t *testing.T) {
 	}
 	allowed := map[string]bool{"source": true, "service": true, "plain": true, "group": true, "role": true, "target": true, "state": true,
 		"client": true, "client_kind": true, "section": true, "app": true, "app_id": true, "match": true, "why": true,
-		"remove": true, "pane": true, "detail": true}
+		"remove": true, "pane": true, "detail": true, "service_key": true, "tool": true, "db": true, "read_by": true,
+		"remove_why": true, "bucket": true}
 	for _, row := range j.Rows {
 		for k := range row {
 			if !allowed[k] {
@@ -330,6 +331,67 @@ func TestPermissionsUnreadableIsUnknown(t *testing.T) {
 	j := w.cmd(opts{}, "permissions", "--json")
 	if !strings.Contains(j.stdout, `"full_disk_access_needed": true`) {
 		t.Errorf("%s", j.stdout)
+	}
+}
+
+// --leftovers lists the grants of apps and tools that are gone and the command
+// line tools, read only; a source that is unknown is named, never left out.
+func TestPermissionsLeftovers(t *testing.T) {
+	w := uninstallWorld(t, false)
+	w.sim.SetPerms(engine.SimPermissions(
+		engine.SimGrant{App: w.app, Service: "kTCCServiceCamera", State: perms.AuthAllowed},
+		engine.SimGrant{AppID: "com.gone.old.app", Gone: true, Service: "kTCCServiceCamera", State: perms.AuthDenied},
+		engine.SimGrant{Orphan: true, Path: "/opt/gone/oldtool", Tool: perms.ToolMissing, Service: "kTCCServiceAccessibility", State: perms.AuthAllowed},
+		engine.SimGrant{Orphan: true, Path: "/opt/here/newtool", Tool: perms.ToolPresent, Service: "kTCCServiceAccessibility", State: perms.AuthAllowed},
+	))
+	before := snapshot(t, w.home)
+	r := w.cmd(opts{}, "permissions", "--leftovers")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+	lo := strings.Index(r.stdout, "Leftover permissions")
+	cl := strings.Index(r.stdout, "Command line tools")
+	if lo < 0 || cl < lo {
+		t.Fatalf("%s", r.stdout)
+	}
+	left, tools := r.stdout[lo:cl], r.stdout[cl:]
+	for _, want := range []string{"com.gone.old.app", "denied", "a program, oldtool"} {
+		if !strings.Contains(left, want) {
+			t.Errorf("leftovers lack %q:\n%s", want, left)
+		}
+	}
+	if !strings.Contains(tools, "a program, newtool") || strings.Contains(left, "newtool") || strings.Contains(tools, "oldtool") ||
+		strings.Contains(r.stdout, "Acme Foo") {
+		t.Errorf("%s", r.stdout)
+	}
+	j := w.cmd(opts{}, "permissions", "--leftovers", "--json")
+	var out struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal([]byte(j.stdout), &out); err != nil || len(out.Rows) != 3 {
+		t.Fatalf("%v\n%s", err, j.stdout)
+	}
+	// The buckets of the JSON are the ones the text lists were made from.
+	got := map[string]string{}
+	for _, row := range out.Rows {
+		got[row["client"].(string)] = row["bucket"].(string)
+	}
+	if got["com.gone.old.app"] != "leftover" || got["oldtool"] != "leftover" || got["newtool"] != "command-line-tool" {
+		t.Errorf("buckets %v", got)
+	}
+	if !same(before, snapshot(t, w.home)) || w.asked() != "" {
+		t.Errorf("a read changed the Mac: %v", w.sim.Log())
+	}
+	// There is no reset of leftovers in this step.
+	if bad := w.cmd(opts{}, "permissions", "reset-leftovers"); bad.code == 0 {
+		t.Errorf("reset-leftovers exists: %s", bad.stdout)
+	}
+
+	// An unreadable privacy database is named, not shown as an empty list.
+	w.sim.Unreadable = true
+	u := w.cmd(opts{}, "permissions", "--leftovers")
+	if !strings.Contains(u.stdout, "Not read in full, so these lists may be short") || !strings.Contains(u.stdout, "tcc-person: unknown") {
+		t.Errorf("%s", u.stdout)
 	}
 }
 

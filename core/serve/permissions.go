@@ -28,11 +28,14 @@ type permissionsEngine interface {
 
 // sourceBody says what became of one source: ok, or unknown with the reason.
 type sourceBody struct {
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	Reason      string `json:"reason,omitempty"`
-	Detail      string `json:"detail,omitempty"`
-	Version     int64  `json:"version,omitempty"`
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Reason  string `json:"reason,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	Version int64  `json:"version,omitempty"`
+	// Place says where the person's privacy database was read: legacy or
+	// container. Only that source has one.
+	Place       string `json:"place,omitempty"`
 	MayBeBehind bool   `json:"may_be_behind,omitempty"`
 	Skipped     int    `json:"skipped,omitempty"`
 	Note        string `json:"note,omitempty"`
@@ -73,6 +76,16 @@ type permRowBody struct {
 	Remove     string `json:"remove"`
 	Pane       string `json:"pane,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+	// The fields of part 8, design 4.1. ServiceKey is Apple's short name when
+	// the service is on Apple's tccutil list. Tool is, for a path client,
+	// present, missing or unknown. DB says which database or list gave the row
+	// and ReadBy who read it. RemoveWhy says in a fixed word why a row has no
+	// removal.
+	ServiceKey string `json:"service_key,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	DB         string `json:"db,omitempty"`
+	ReadBy     string `json:"read_by,omitempty"`
+	RemoveWhy  string `json:"remove_why,omitempty"`
 }
 
 // serviceGroupBody is the data of the view by permission: one group, its
@@ -96,6 +109,15 @@ type permissionsEvent struct {
 	ByService []serviceGroupBody `json:"by_service"`
 	Gone      []string           `json:"gone"`
 	Untied    []string           `json:"untied"`
+	// Leftovers lists the rows of grants whose app or tool is no longer on this
+	// Mac, and CommandLineTools the rows of programs that are there but belong
+	// to no app, each by row id. LeftoversReason is set when the group is held
+	// back (index-incomplete). LeftoversUnknown names the privacy sources that
+	// could not be read: the group is then not the whole list.
+	Leftovers        []string `json:"leftovers"`
+	CommandLineTools []string `json:"tools"`
+	LeftoversReason  string   `json:"leftovers_reason,omitempty"`
+	LeftoversUnknown []string `json:"leftovers_unknown,omitempty"`
 	// FullDiskAccessNeeded is set when a privacy database could not be read for
 	// want of Full Disk Access: those permissions are unknown, never none.
 	FullDiskAccessNeeded bool     `json:"full_disk_access_needed"`
@@ -111,7 +133,8 @@ func permRowOf(r perms.Row) permRowBody {
 	}
 	b := permRowBody{ID: r.ID, Source: r.Source, Service: r.Service, Plain: r.Plain, Group: r.Group, Role: r.Role,
 		Target: shownTarget(r.TargetShown), State: r.State, Client: client, ClientKind: r.ClientKind, Section: r.Section,
-		AppKey: r.AppKey, App: r.App, AppID: r.AppID, Match: r.Match, Why: r.Why, Remove: r.Remove, Pane: r.Pane, Detail: r.Detail}
+		AppKey: r.AppKey, App: r.App, AppID: r.AppID, Match: r.Match, Why: r.Why, Remove: r.Remove, Pane: r.Pane, Detail: r.Detail,
+		ServiceKey: r.Grant().ServiceKey, Tool: r.Tool, DB: r.DB, ReadBy: r.ReadBy, RemoveWhy: r.RemoveWhy}
 	if !r.Changed.IsZero() {
 		b.Changed = r.Changed.UTC().Format(time.RFC3339)
 	}
@@ -122,12 +145,16 @@ func permRowOf(r perms.Row) permRowBody {
 func permissionsOf(id string, snap *perms.Snapshot) permissionsEvent {
 	ev := permissionsEvent{Type: "permissions", RequestID: id, Snapshot: snap.ID, Taken: snap.Taken.UTC().Format(time.RFC3339),
 		Sources: []sourceBody{}, Apps: []permAppBody{}, Rows: []permRowBody{}, ByService: []serviceGroupBody{},
-		Gone: []string{}, Untied: []string{}, IndexIncomplete: snap.IndexIncomplete, Notes: append([]string{}, snap.Notes...)}
+		Gone: []string{}, Untied: []string{}, Leftovers: []string{}, CommandLineTools: []string{},
+		LeftoversReason: snap.LeftoversWhy, IndexIncomplete: snap.IndexIncomplete, Notes: append([]string{}, snap.Notes...)}
 	for _, src := range snap.Sources {
 		ev.Sources = append(ev.Sources, sourceBody{Name: src.Name, State: src.State, Reason: src.Reason, Detail: src.Detail,
-			Version: src.Version, MayBeBehind: src.MayBeBehind, Skipped: src.Skipped, Note: src.Note})
+			Version: src.Version, Place: src.Place, MayBeBehind: src.MayBeBehind, Skipped: src.Skipped, Note: src.Note})
 		if (src.Name == perms.SourcePersonTCC || src.Name == perms.SourceSystemTCC) && src.State != perms.StateOK && src.Reason == perms.ReasonNoAccess {
 			ev.FullDiskAccessNeeded = true
+		}
+		if src.State != perms.StateOK && perms.FeedsLeftovers(src.Name) {
+			ev.LeftoversUnknown = append(ev.LeftoversUnknown, src.Name)
 		}
 	}
 	for _, a := range snap.Apps {
@@ -137,6 +164,12 @@ func permissionsOf(id string, snap *perms.Snapshot) permissionsEvent {
 	var order []string
 	for _, r := range snap.Rows {
 		ev.Rows = append(ev.Rows, permRowOf(r))
+		switch r.Bucket {
+		case perms.BucketLeftover:
+			ev.Leftovers = append(ev.Leftovers, r.ID)
+		case perms.BucketTool:
+			ev.CommandLineTools = append(ev.CommandLineTools, r.ID)
+		}
 		switch r.Section {
 		case perms.SectionGone:
 			ev.Gone = append(ev.Gone, r.ID)

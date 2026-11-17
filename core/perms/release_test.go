@@ -38,6 +38,7 @@ var rules = relguard.Rules{
 		"gitlab.com/koushamad/preen/core/fsx":       true,
 		"gitlab.com/koushamad/preen/core/owner":     true,
 		"gitlab.com/koushamad/preen/core/paths":     true,
+		"gitlab.com/koushamad/preen/core/progpath":  true,
 		"gitlab.com/koushamad/preen/core/records":   true,
 		"gitlab.com/koushamad/preen/core/startup":   true,
 	},
@@ -53,7 +54,7 @@ var cgoFiles = map[string]bool{"sqlite.go": true, "plists.go": true, "tccproc.go
 
 // dataFiles hold the words of the design's vocabulary: a row says how it is
 // removed. They call nothing that removes.
-var dataFiles = map[string]bool{"snapshot.go": true}
+var dataFiles = map[string]bool{"snapshot.go": true, "grant.go": true}
 
 // bannedWords are names that a release file must not carry.
 var bannedWords = []string{"remove", "delete", "unlink", "rename", "trash", "rmdir", "chmod", "chown"}

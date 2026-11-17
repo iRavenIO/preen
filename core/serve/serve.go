@@ -333,7 +333,7 @@ func (s *server) hello(req request) {
 		caps = append(caps, "quit-to-uninstall")
 	}
 	if _, ok := s.eng.(permissionsEngine); ok {
-		caps = append(caps, "permissions")
+		caps = append(caps, "permissions", "permissions-leftovers")
 	}
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
