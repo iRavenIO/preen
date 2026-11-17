@@ -146,7 +146,7 @@ public enum OverviewText {
     static func share(_ s: Double) -> String {
         if abs(s - 0.10) < 0.0001 { return "a tenth" }
         if abs(s - 0.20) < 0.0001 { return "a fifth" }
-        return "\(Int((s * 100).rounded()))%"
+        return "\(ColumnMath.percent(s))%"
     }
 
     // MARK: Cards (design sections 4.2 and 5)
