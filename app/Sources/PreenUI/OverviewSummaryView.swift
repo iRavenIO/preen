@@ -371,16 +371,17 @@ struct MasonryLayout: Layout {
     var minColumn: CGFloat = 380
     var spacing: CGFloat = Gap.m
 
-    private func columns(_ width: CGFloat) -> Int { max(1, Int((width + spacing) / (minColumn + spacing))) }
-
-    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
-        let n = columns(width)
-        let w = (width - spacing * CGFloat(n - 1)) / CGFloat(n)
+    /// The width is whatever SwiftUI offers: missing, zero or without end when it asks for the ideal or the
+    /// largest size. ColumnMath turns every such offer into a width and a count that are safe to use.
+    private func arrange(_ offered: CGFloat?, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        let width = CGFloat(ColumnMath.usableWidth(offered.map(Double.init), minColumn: Double(minColumn)))
+        let n = ColumnMath.columns(width: Double(width), minColumn: Double(minColumn), spacing: Double(spacing))
+        let w = CGFloat(ColumnMath.columnWidth(width: Double(width), columns: n, spacing: Double(spacing)))
         var heights = [CGFloat](repeating: 0, count: n)
         var frames: [CGRect] = []
         for v in subviews {
             let col = heights.indices.min { heights[$0] < heights[$1] } ?? 0
-            let h = v.sizeThatFits(ProposedViewSize(width: w, height: nil)).height
+            let h = CGFloat(ColumnMath.height(Double(v.sizeThatFits(ProposedViewSize(width: w, height: nil)).height)))
             frames.append(CGRect(x: CGFloat(col) * (w + spacing), y: heights[col], width: w, height: h))
             heights[col] += h + spacing
         }
@@ -389,7 +390,7 @@ struct MasonryLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(proposal.width ?? minColumn, subviews).size
+        arrange(proposal.width, subviews).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
