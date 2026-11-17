@@ -586,3 +586,69 @@ func TestPersonIsSealed(t *testing.T) {
 		t.Errorf("getters: %+v", q)
 	}
 }
+
+// Groups: the person's groups, read by the engine from the user database, the
+// primary group first, no group twice; a list that cannot be read is an error.
+func TestThePersonsGroups(t *testing.T) {
+	w := newWorld(t)
+	p := personOf(t)
+	_ = w
+	admin := uint32(80)
+	t.Run("several groups with the admin group", func(t *testing.T) {
+		t.Cleanup(SetGroupsForTest(func(uid uint32) ([]uint32, error) {
+			if uid != p.UID() {
+				t.Errorf("asked for user %d, not the person's %d", uid, p.UID())
+			}
+			return []uint32{12, admin, p.GID(), 61, admin, 33}, nil
+		}))
+		got, err := p.Groups()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []uint32{p.GID(), 12, admin, 61, 33}
+		if len(got) != len(want) {
+			t.Fatalf("%v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%v, want %v", got, want)
+			}
+		}
+	})
+	t.Run("only the primary group", func(t *testing.T) {
+		t.Cleanup(SetGroupsForTest(func(uint32) ([]uint32, error) { return nil, nil }))
+		if got, err := p.Groups(); err != nil || len(got) != 1 || got[0] != p.GID() {
+			t.Errorf("%v %v", got, err)
+		}
+	})
+	t.Run("a failed read", func(t *testing.T) {
+		t.Cleanup(SetGroupsForTest(func(uint32) ([]uint32, error) { return nil, errors.New("no directory service") }))
+		got, err := p.Groups()
+		if err == nil || !errors.Is(err, ErrNoGroups) || got != nil {
+			t.Errorf("%v %v", got, err)
+		}
+	})
+	t.Run("no database in a test build", func(t *testing.T) {
+		if _, err := p.Groups(); !errors.Is(err, ErrNoGroups) {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("too many groups is an error, not a cut list", func(t *testing.T) {
+		t.Cleanup(SetGroupsForTest(func(uint32) ([]uint32, error) {
+			var l []uint32
+			for i := uint32(1000); i < 1000+MaxGroups+5; i++ {
+				l = append(l, i)
+			}
+			return l, nil
+		}))
+		if got, err := p.Groups(); !errors.Is(err, ErrNoGroups) || got != nil {
+			t.Errorf("%v %v", got, err)
+		}
+	})
+	t.Run("a person that is not valid", func(t *testing.T) {
+		t.Cleanup(SetGroupsForTest(func(uint32) ([]uint32, error) { return []uint32{20}, nil }))
+		if _, err := (Person{}).Groups(); !errors.Is(err, ErrNoGroups) {
+			t.Errorf("%v", err)
+		}
+	})
+}

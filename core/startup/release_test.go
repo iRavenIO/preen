@@ -252,7 +252,7 @@ var realNames = map[string]bool{
 	"readPlists": true, "parentOf": true, "logicalPath": true, "ask": true, "programResolve": true,
 	"beforeOpen": true,
 	// The system rows and the signer.
-	"SystemRows": true, "systemRowsWith": true, "newSigner": true, "launchctlRunFor": true,
+	"SystemRows": true, "SystemJobs": true, "systemRowsWith": true, "newSigner": true, "launchctlRunFor": true,
 	// The actions and what they read and run.
 	"Disable": true, "Enable": true, "Remove": true, "runAction": true, "freshen": true, "readRow": true,
 	"readLaunchd": true, "launchctlRunChange": true, "moveToTrash": true, "beforeMoving": true, "moveOverride": true, "startLaunchctl": true, "startStub": true, "startChangeStub": true,

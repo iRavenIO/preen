@@ -52,6 +52,27 @@ func lookupPerson(uid uint32) (UserEntry, error) {
 	return UserEntry{UID: uid, GID: uint32(gid), Name: u.Username, Home: u.HomeDir}, nil
 }
 
+// lookupGroups reads the ids of the groups of the user from the user database.
+func lookupGroups(uid uint32) ([]uint32, error) {
+	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+	if err != nil {
+		return nil, err
+	}
+	names, err := u.GroupIds()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint32, 0, len(names))
+	for _, n := range names {
+		g, err := strconv.ParseUint(n, 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, uint32(g))
+	}
+	return out, nil
+}
+
 // adminMember says whether the user is a member of the admin group: the group
 // of the people who may administer the Mac. The system's membership call
 // follows nested groups. A group database that cannot be read is an error, and

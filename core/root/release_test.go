@@ -772,8 +772,13 @@ func TestReleaseHooksDoNothing(t *testing.T) {
 	}
 }
 
-// Every test file but this one is built only for tests, so a plain go test
-// reaches nothing real.
+// realReadTests are the test files of a release build besides this one. Each
+// only reads, and only what belongs to the account the test runs as:
+// groups_real_test.go asks the user database for that account's own groups.
+var realReadTests = map[string]bool{"groups_real_test.go": true}
+
+// Every test file but this one and the named read-only ones is built only for
+// tests, so a plain go test changes nothing and reaches nothing of anyone else.
 func TestOtherTestsAreTagged(t *testing.T) {
 	entries, _ := os.ReadDir(".")
 	for _, e := range entries {
@@ -782,6 +787,12 @@ func TestOtherTestsAreTagged(t *testing.T) {
 			continue
 		}
 		b, _ := os.ReadFile(n)
+		if realReadTests[n] {
+			if !strings.HasPrefix(string(b), "//go:build !preentest\n") {
+				t.Errorf("%s must be built only without the preentest tag", n)
+			}
+			continue
+		}
 		if !strings.HasPrefix(string(b), "//go:build preentest\n") {
 			t.Errorf("%s is not built only with the preentest tag", n)
 		}
