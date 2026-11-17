@@ -266,8 +266,10 @@ A new group, shown in the Applications module's Permissions filter and as a sect
 
 A row is a leftover when one of these holds:
 
-1. Bundle client in section `gone`: no installed app carries the id, Launch Services does not know it, the index
-   is complete (part 4 section 4). With an incomplete index the group shows nothing but the reason.
+1. Bundle client in section `gone`: no installed app carries the id, no installed app's id owns it by part 5's
+   prefix rule (a helper `com.example.app.helper` of an installed `com.example.app` is not gone), Launch Services
+   does not know it, the index is complete (part 4 section 4). With an incomplete index the group shows nothing
+   but the reason.
 2. Path client with `tool: missing`. A path client whose tool is present but outside every app ("a command line
    tool") is listed in the same group under "Command line tools", not as a leftover.
 3. A system extension or VPN configuration whose provider id is in section `gone`.
@@ -299,7 +301,7 @@ Built only after H-A2 passes. Until then the group is read only with pane button
 - Request `permissions_reset_leftovers`: `snapshot`, `ids` (bundle ids from the snapshot's leftover rows), `dry_run`
   (required). At most 50 ids per action.
 - Fresh checks per id: the app index is read again and must be complete; no installed app carries the id as its own
-  or nested id; Launch Services does not know it; the id passes `CheckID`, is not `com.apple.`, is not Preen's. A
+  or nested id, or owns it by part 5's prefix rule; Launch Services does not know it; the id passes `CheckID`, is not `com.apple.`, is not Preen's. A
   protected kind's id is allowed here: the tool is gone, nothing of it runs, and the protected rule exists so that a
   running security tool is not weakened.
 - Per id, one `tccutil reset <Service> <id>` per service the fresh read still shows; never `All`, since the rows
@@ -463,7 +465,8 @@ uninstall its app").
 The order of a removal: stop (`bootout system/<label>`, or for an agent `bootout gui/<uid>/<label>` with the
 person's uid, a new fixed form of the root engine), then the plist to the person's Trash by the root mover, then the
 helper tool. A failed stop moves nothing. Restore is offered for each moved file (root helper 6.5); after a Restore
-the item is not loaded, and Switch On loads it. The result says both.
+the file is back in its folder and macOS loads it again at the next restart (an agent at the next login). The
+result says so.
 
 A daemon whose file name is not its label stays listed with no action (part 5 rule).
 
@@ -1011,6 +1014,35 @@ The owner asked for all three parts on 2026-11-16. The lead takes the designer's
     `/Library/PrivilegedHelperTools`, although the helper is registered from inside the app and no such file
     exists: the root entries now reach these folders.
 11. (2026-11-18) The root engine never reads the person's privacy database: the reader refuses when it runs as root.
+
+12. (2026-11-18, after the review of wave 2) An id that an installed app owns by part 5's prefix rule is never a
+    leftover permission (4.6 rule 1, 4.7.2).
+13. (2026-11-18) With an incomplete index the root scan holds back the `app-id` parts too, not only the leftovers:
+    "exactly one app carries this id" cannot be known then.
+14. (2026-11-18) For the root engine a folder that carries any access list counts as not writable for the person,
+    so an app in it is offered by root and cannot fall between the two engines.
+15. (2026-11-18) Launch Services asked as root reads root's store, not the person's. So the person's engine checks
+    every root leftover again: the relay drops a root `gone-id` item whose id the person's own Launch Services
+    knows, with a note (built with step C5). Root leftovers stay `never-auto` and are never ticked.
+16. (2026-11-18) A part of an app whose bundle cannot be offered is listed blocked with the bundle's reason. A
+    bundle whose folders cannot be read is listed as unreadable, not as kept by macOS. A startup item tied to an
+    app that cannot be stopped blocks the app's uninstall and says which lock holds it.
+
+17. (2026-11-18, after the review of the root Startup steps) Remove of a broken root row (its program is missing)
+    is offered only when the row has no installed app. A broken row of an installed app says "goes with its app".
+18. (2026-11-18) Before a real Remove of a row whose app is gone, the relay asks the person's own Launch Services
+    about that id too (ruling 15 for Startup). If it knows the id, nothing is sent to the helper.
+19. (2026-11-18) An agent of `/Library/LaunchAgents` keeps the person's own switch. The relay takes the facts and
+    Remove of the root row and the switch of the person's row, so the switch is not lost when the helper is ready.
+20. (2026-11-18) Accepted as built: Remove uses the root mover and the built stop, so every moved file has a
+    Restore record; a plist whose file name is not its label has no action, for agents as for daemons; Remove is
+    offered by the row's shape and Launch Services is asked at the change; one action per row per snapshot, and a
+    refused real change uses the row up too.
+21. (2026-11-18) Removing an agent stops it in the person's session only. The dry run and the result say that it
+    keeps running for other users who are logged in, until they log out.
+22. (2026-11-18) Whether the helper tool of a removal is named by another plist is checked before the stop, in the
+    dry run too; whether it still runs is checked after the stop and before anything moves. The `startup_rows`
+    reply is at most 4 MiB.
 
 Reviews: the owner asked for fewer rounds. Each wave of the plan gets one independent review of everything the wave
 built, before its commits; blockers are fixed first, smaller points go to `docs/plans/todo.md`.
