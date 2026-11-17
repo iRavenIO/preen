@@ -20,6 +20,7 @@ var startupReasons = map[string]string{
 	"index-unsure":     "The list of installed apps is not complete, so Preen cannot tell whether an app owns this item.",
 	"no-session":       "There is no login session for this user, so launchd has no place for this item.",
 	"not-yours":        "The plist is not owned by you, so Preen does not move it.",
+	"managed":          "An organisation manages this item, so Preen does not change it.",
 
 	// The answers of an action.
 	"changed":              "The item is not the one that was listed: it, its plist, its app or its state changed. Look again.",

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/codesig"
 	"gitlab.com/koushamad/preen/core/paths"
 )
 
@@ -87,6 +88,11 @@ func SetMoveForTest(f func(path string) (string, error)) (restore func()) {
 
 func launchctlRun(ctx context.Context, args []string) (runOutput, error) {
 	return runRead(ctx, args, startStub)
+}
+
+// launchctlRunFor is launchctlRun for the person whose user id is given.
+func launchctlRunFor(ctx context.Context, uid uint32, args []string) (runOutput, error) {
+	return runReadFor(ctx, uid, args, startStub)
 }
 
 func startStub(ctx context.Context, args []string) (runOutput, error) {
@@ -238,4 +244,32 @@ func SetFreshSnapshotForTest(f func(ctx context.Context) (*Snapshot, error)) (re
 	freshStub = f
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); freshStub = prev; seamMu.Unlock() }
+}
+
+var signerStub func(path string) (codesig.Facts, error)
+
+// stubSigner answers from the function a test set. With none set, every
+// answer is an error: a test build never reads a real signature.
+type stubSigner struct{}
+
+func (stubSigner) Program(path string) (codesig.Facts, error) {
+	seamMu.Lock()
+	f := signerStub
+	seamMu.Unlock()
+	if f == nil {
+		return codesig.Facts{Kind: codesig.Unknown}, errors.New("startup: no signer in a test build")
+	}
+	return f(path)
+}
+
+func newSigner() signer { return stubSigner{} }
+
+// SetSignerForTest sets the answer of the signer for every program, which sees
+// the path as the row has it. No test build ever reads a real signature.
+func SetSignerForTest(f func(path string) (codesig.Facts, error)) (restore func()) {
+	seamMu.Lock()
+	prev := signerStub
+	signerStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); signerStub = prev; seamMu.Unlock() }
 }

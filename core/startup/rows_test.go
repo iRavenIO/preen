@@ -822,7 +822,7 @@ func TestOuterBundleAndPaths(t *testing.T) {
 // design 6: the order of the table is the order of the reasons. Mutation
 // caught: two reasons swapped in lockOrder.
 func TestLockOrderIsTheTableOfTheDesign(t *testing.T) {
-	want := []string{"apple", "preen", "protected", "this-session", "loaded-elsewhere", "link", "state-unknown", "index-unsure", "no-session"}
+	want := []string{"apple", "preen", "protected", "this-session", "managed", "loaded-elsewhere", "link", "state-unknown", "index-unsure", "no-session"}
 	if !reflect.DeepEqual(lockOrder, want) {
 		t.Errorf("%v", lockOrder)
 	}

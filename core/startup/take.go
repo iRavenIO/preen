@@ -128,7 +128,7 @@ func takeWith(ctx context.Context, uid uint32, self selfInfo, ix appView, protec
 	}
 
 	a := &asker{ctx: ctx, uid: uid}
-	ld, lines, err := gather(a, items, helpers, records.Records)
+	ld, lines, err := gather(a, items, helpers, records.Records, gatherOpts{})
 	if err != nil {
 		return nil, err
 	}
@@ -164,22 +164,33 @@ func isServiceManagement(i svcInfo) bool {
 	return i.ManagedBy == smManager && strings.HasPrefix(i.Path, "(submitted by")
 }
 
+// gatherOpts says what gather leaves out.
+type gatherOpts struct {
+	// PlistsOnly asks about the labels of the plists alone: no list of running
+	// jobs, no listing of the system domain and no search for the services that
+	// no plist names. The rows of the system folders are made this way.
+	PlistsOnly bool
+}
+
 // gather asks launchctl everything the rows need. The error is only that of
 // the context. lines say in sentences what could not be read.
-func gather(a *asker, items []plistItem, helpers []helperItem, records map[string]string) (launchdData, []string, error) {
+func gather(a *asker, items []plistItem, helpers []helperItem, records map[string]string, opts gatherOpts) (launchdData, []string, error) {
 	var lines []string
-	ld := launchdData{GUIState: "unknown", Disabled: map[string]map[string]bool{}, Svc: map[string]svcAnswer{}}
+	ld := launchdData{GUIState: "unknown", Disabled: map[string]map[string]bool{}, Svc: map[string]svcAnswer{}, RunFromPrint: opts.PlistsOnly}
 
-	// The running jobs of the person.
-	if r, err := a.ask(formList, ""); err != nil {
-		return ld, nil, err
-	} else if r.Status == answerOK {
-		if m, ok := parseList(r.Text); ok {
-			ld.ListPIDs, ld.ListOK = m, true
+	// The running jobs of the person. An engine that is not the person asks
+	// nothing here: the list is that of its own domain, not the person's.
+	if !opts.PlistsOnly {
+		if r, err := a.ask(formList, ""); err != nil {
+			return ld, nil, err
+		} else if r.Status == answerOK {
+			if m, ok := parseList(r.Text); ok {
+				ld.ListPIDs, ld.ListOK = m, true
+			}
 		}
-	}
-	if !ld.ListOK {
-		lines = append(lines, "The list of running jobs could not be read, so whether a user item runs is unknown.")
+		if !ld.ListOK {
+			lines = append(lines, "The list of running jobs could not be read, so whether a user item runs is unknown.")
+		}
 	}
 	// The two domains.
 	if r, err := a.ask(formPrintGUI, ""); err != nil {
@@ -200,15 +211,17 @@ func gather(a *asker, items []plistItem, helpers []helperItem, records map[strin
 			lines = append(lines, "Your login session could not be read, so what is loaded for you is unknown.")
 		}
 	}
-	if r, err := a.ask(formPrintSystem, ""); err != nil {
-		return ld, nil, err
-	} else if r.Status == answerOK {
-		if m, ok := parseDomain(r.Text, domainSystem); ok {
-			ld.SysServices = m
+	if !opts.PlistsOnly {
+		if r, err := a.ask(formPrintSystem, ""); err != nil {
+			return ld, nil, err
+		} else if r.Status == answerOK {
+			if m, ok := parseDomain(r.Text, domainSystem); ok {
+				ld.SysServices = m
+			}
 		}
-	}
-	if ld.SysServices == nil {
-		lines = append(lines, "The services of the system could not be listed, so login items registered by apps may be missing.")
+		if ld.SysServices == nil {
+			lines = append(lines, "The services of the system could not be listed, so login items registered by apps may be missing.")
+		}
 	}
 	// The overrides.
 	for _, d := range []struct {
@@ -270,6 +283,9 @@ func gather(a *asker, items []plistItem, helpers []helperItem, records map[strin
 		name     string
 		services map[string]int
 	}{{"gui", ld.GUIServices}, {"system", ld.SysServices}} {
+		if opts.PlistsOnly {
+			break
+		}
 		var cands []string
 		for l := range d.services {
 			lower := strings.ToLower(l)

@@ -15,6 +15,7 @@ load-failed
 load-unknown
 loaded-elsewhere
 log-failed
+managed
 needs-root
 no-person
 no-session

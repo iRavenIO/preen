@@ -51,6 +51,7 @@ var rules = relguard.Rules{
 		relguard.UnixPkg:                            true,
 		"gitlab.com/koushamad/preen/core/apps":      true,
 		"gitlab.com/koushamad/preen/core/catalogue": true,
+		"gitlab.com/koushamad/preen/core/codesig":   true,
 		"gitlab.com/koushamad/preen/core/fsx":       true,
 		"gitlab.com/koushamad/preen/core/launchd":   true,
 		"gitlab.com/koushamad/preen/core/owner":     true,
@@ -194,7 +195,7 @@ func TestOneProgramInOneFile(t *testing.T) {
 	if !strings.Contains(string(runner), "owner.Run(") || !strings.Contains(string(runner), "owner.Resolve(") {
 		t.Error("the runner does not go through owner.Resolve and owner.Run")
 	}
-	for _, want := range []string{"return runRead(ctx, args, startLaunchctl)", "return runChange(ctx, args, startLaunchctl)"} {
+	for _, want := range []string{"return runRead(ctx, args, startLaunchctl)", "return runReadFor(ctx, uid, args, startLaunchctl)", "return runChange(ctx, args, startLaunchctl)"} {
 		if !strings.Contains(string(runner), want) {
 			t.Errorf("the runner does not go through the check: %q is missing", want)
 		}
@@ -204,7 +205,7 @@ func TestOneProgramInOneFile(t *testing.T) {
 	if !ok {
 		t.Fatal("runner.go is missing")
 	}
-	for _, c := range []struct{ vet, fn string }{{"vetArgs(args)", "runRead"}, {"vetChangeArgs(args)", "runChange"}} {
+	for _, c := range []struct{ vet, fn string }{{"vetArgs(args)", "runRead"}, {"vetArgsFor(args, uid)", "runReadFor"}, {"vetChangeArgs(args)", "runChange"}} {
 		body := string(checks)
 		i := strings.Index(body, "func "+c.fn+"(")
 		if i < 0 {
@@ -250,6 +251,8 @@ var realNames = map[string]bool{
 	"selfIdentity": true, "ownUID": true, "readSmallFile": true, "openBelow": true, "launchFolders": true,
 	"readPlists": true, "parentOf": true, "logicalPath": true, "ask": true, "programResolve": true,
 	"beforeOpen": true,
+	// The system rows and the signer.
+	"SystemRows": true, "systemRowsWith": true, "newSigner": true, "launchctlRunFor": true,
 	// The actions and what they read and run.
 	"Disable": true, "Enable": true, "Remove": true, "runAction": true, "freshen": true, "readRow": true,
 	"readLaunchd": true, "launchctlRunChange": true, "moveToTrash": true, "beforeMoving": true, "moveOverride": true, "startLaunchctl": true, "startStub": true, "startChangeStub": true,
@@ -581,4 +584,14 @@ func importsOutside(name, src string) []string {
 		}
 	}
 	return out
+}
+
+// The team id of a signature stays out of every row: no release file asks for
+// it.
+func TestNoReleaseFileAsksForTheTeamID(t *testing.T) {
+	for name, src := range sourceFiles(t) {
+		if strings.Contains(string(src), ".Team(") {
+			t.Errorf("%s asks for the team id", name)
+		}
+	}
 }

@@ -29,6 +29,11 @@ func launchctlRun(ctx context.Context, args []string) (runOutput, error) {
 	return runRead(ctx, args, startLaunchctl)
 }
 
+// launchctlRunFor is launchctlRun for the person whose user id is given.
+func launchctlRunFor(ctx context.Context, uid uint32, args []string) (runOutput, error) {
+	return runReadFor(ctx, uid, args, startLaunchctl)
+}
+
 // launchctlRunChange runs launchctl with one of the four forms that change a
 // login item of the person's own domain and nothing else.
 func launchctlRunChange(ctx context.Context, args []string) (runOutput, error) {

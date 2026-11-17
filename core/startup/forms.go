@@ -72,7 +72,11 @@ var (
 // vetArgs says whether args is exactly one of the seven forms. The runner
 // asks it right before it starts launchctl, so no other argument list can run
 // whatever the caller built.
-func vetArgs(args []string) error {
+func vetArgs(args []string) error { return vetArgsFor(args, ownUID()) }
+
+// vetArgsFor is vetArgs for the person whose user id is given. The root engine
+// asks it for the person it acts for, never for its own user id.
+func vetArgsFor(args []string, uid uint32) error {
 	bad := errors.New("startup: this argument list is not one of the read forms of launchctl")
 	switch len(args) {
 	case 1:
@@ -83,7 +87,7 @@ func vetArgs(args []string) error {
 		switch args[0] {
 		case verbPrint, verbPrintDisabled:
 			d := args[1]
-			if d == domainSystem || (guiRE.MatchString(d) && d == guiDomain(ownUID())) {
+			if d == domainSystem || (guiRE.MatchString(d) && d == guiDomain(uid)) {
 				return nil
 			}
 			if args[0] == verbPrint {
@@ -91,7 +95,7 @@ func vetArgs(args []string) error {
 					return nil
 				}
 				if m := guiServiceR.FindStringSubmatch(d); m != nil && launchd.ValidLabel(m[1]) == nil &&
-					strings.HasPrefix(d, guiDomain(ownUID())+"/") {
+					strings.HasPrefix(d, guiDomain(uid)+"/") {
 					return nil
 				}
 			}
@@ -142,6 +146,13 @@ type asker struct {
 	ctx   context.Context
 	uid   uint32
 	calls int
+	// forPerson is set only for the reading of the system folders by a root
+	// engine, which asks about a person who is not itself. The runner's check
+	// then pins person, which the caller took from its checked person and not
+	// from what built the argument list. Every other asker keeps the check
+	// pinned to the engine's own user id.
+	forPerson bool
+	person    uint32
 }
 
 // ask runs one form. The runner is the seam; it checks the argument list
@@ -158,7 +169,12 @@ func (a *asker) ask(f form, label string) (answer, error) {
 		return answer{Status: answerUnknown, Capped: true}, nil
 	}
 	a.calls++
-	out, err := launchctlRun(a.ctx, args)
+	var out runOutput
+	if a.forPerson {
+		out, err = launchctlRunFor(a.ctx, a.person, args)
+	} else {
+		out, err = launchctlRun(a.ctx, args)
+	}
 	if cerr := a.ctx.Err(); cerr != nil {
 		return answer{}, cerr
 	}
