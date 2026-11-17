@@ -87,12 +87,15 @@ const (
 	ReasonIndexUnsure     = "index-unsure"
 	ReasonNoSession       = "no-session"
 	ReasonNotYours        = "not-yours"
+	// ReasonManaged is the lock of an item that an organisation manages.
+	// Nothing sets it yet: the background items of a later step do.
+	ReasonManaged = "managed"
 )
 
 // lockOrder is the order of the table of design section 6. The first lock
 // that holds for a row is its WhyNot.
 var lockOrder = []string{
-	ReasonApple, ReasonPreen, ReasonProtected, ReasonThisSession, ReasonLoadedElsewhere,
+	ReasonApple, ReasonPreen, ReasonProtected, ReasonThisSession, ReasonManaged, ReasonLoadedElsewhere,
 	ReasonLink, ReasonStateUnknown, ReasonIndexUnsure, ReasonNoSession,
 }
 
@@ -143,6 +146,13 @@ type Row struct {
 
 	Broken    bool   `json:"broken"`
 	BrokenWhy string `json:"broken_why,omitempty"`
+
+	// Signature says how the program is signed (a kind of package codesig) and
+	// SignedBy the developer name of its certificate. Only the rows of the
+	// system folders have them (SystemRows), and a row with no program has
+	// neither. The team id is never kept in a row.
+	Signature string `json:"signature,omitempty"`
+	SignedBy  string `json:"signed_by,omitempty"`
 
 	Change string `json:"change"`
 	// WhyNot is the first lock that holds, and Locks all of them.

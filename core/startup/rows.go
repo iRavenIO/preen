@@ -47,6 +47,10 @@ type launchdData struct {
 	AppServices  []domainService
 	Svc          map[string]svcAnswer // "gui/<label>" and "system/<label>"
 	CandidateCut bool
+	// RunFromPrint says that whether a job of the person's domain runs is
+	// read from the answer for its label, as it is for the system domain,
+	// because the list of running jobs is not the person's.
+	RunFromPrint bool
 }
 
 // input is everything the rows are built from.
@@ -603,7 +607,7 @@ func (b *builder) second(c *cand, complete bool) {
 	case r.Loaded == No:
 		r.Running = No
 	case r.Loaded != Yes:
-	case r.Domain == "system":
+	case r.Domain == "system" || ld.RunFromPrint:
 		if ans.Info.HasPID {
 			r.Running, r.PID = Yes, ans.Info.PID
 		} else if ans.Info.State != "" && ans.Info.State != "running" {

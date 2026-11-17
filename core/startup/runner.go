@@ -25,3 +25,12 @@ func runChange(ctx context.Context, args []string, start startFunc) (runOutput, 
 	}
 	return start(ctx, append([]string(nil), args...))
 }
+
+// runReadFor is runRead for a person whose user id is given, not the engine's
+// own. The check comes first here too.
+func runReadFor(ctx context.Context, uid uint32, args []string, start startFunc) (runOutput, error) {
+	if err := vetArgsFor(args, uid); err != nil {
+		return runOutput{}, err
+	}
+	return start(ctx, append([]string(nil), args...))
+}
