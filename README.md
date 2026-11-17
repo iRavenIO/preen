@@ -4,8 +4,8 @@ Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choos
 reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
 that pile up there. It hides no finding.
 
-Preen is a preview (version 0.1.0). It is source-available; the terms are in the section Licence. It needs
-macOS 14 or later and runs on Apple silicon and Intel Macs.
+Preen is a preview (version 0.1.0). It is free to install and use, and its source can be read; the
+terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
 
 It comes as a window app, `Preen.app`, and as a command line, `preen`. Both use the same engine.
 The engine holds every rule and does every removal. The window only shows what the engine reports
@@ -522,5 +522,13 @@ the window says so.
 
 ## Licence
 
-Preen is source-available. The source code is under the Functional Source License, Version 1.1, ALv2
-Future License (SPDX id `FSL-1.1-Apache-2.0`). See `LICENSE`.
+Preen is source-available: it is free to install and use, and its source can be read.
+
+- The app and its installer: anyone may download the official installer or disk image, install Preen
+  and use it free of charge on a Mac they own or control. No one may redistribute, resell, change or
+  repackage it. See `LICENSE-APP.md`.
+- The source code: the Functional Source License, Version 1.1, ALv2 Future License (SPDX id
+  `FSL-1.1-Apache-2.0`). Anyone may use, change and share it for any purpose other than a competing
+  commercial product or service. Two years after a version is made available, that version can also be
+  used under the Apache License, Version 2.0. See `LICENSE`.
+- Parts made by others keep their own licences. See `THIRD-PARTY-NOTICES`.
