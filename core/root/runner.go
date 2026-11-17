@@ -40,3 +40,12 @@ func runForm(ctx context.Context, c caller, f daemonForm, label string, start st
 	}
 	return runVetted(ctx, c, args, start)
 }
+
+// runVettedAgent starts launchctl through start with the one form that stops an
+// agent of the person with the user id uid, and nothing else.
+func runVettedAgent(ctx context.Context, c caller, uid uint32, args []string, start startFunc) (runOutput, error) {
+	if err := vetAgentArgs(c, uid, args); err != nil {
+		return runOutput{}, err
+	}
+	return start(ctx, append([]string(nil), args...))
+}

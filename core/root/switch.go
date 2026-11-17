@@ -78,12 +78,16 @@ func readDaemonPlist(fd int, name string) ([]byte, unix.Stat_t, *problem) {
 // checkFolders makes sure that the folder of the launch daemons, through its
 // handle, and /Library are owned by root and closed to the group and to others:
 // only root can then put another file under the plist's name.
-func checkFolders(fd int) *problem {
+func checkFolders(fd int) *problem { return checkFoldersOf(fd, daemonFolder) }
+
+// checkFoldersOf is checkFolders for the folder of launch daemons or of launch
+// agents, whose handle is fd.
+func checkFoldersOf(fd int, folder string) *problem {
 	var st unix.Stat_t
 	if err := eintr(func() error { return unix.Fstat(fd, &st) }); err != nil {
-		return problemf(ReasonFolderNotSafe, "%s cannot be looked at: %v", daemonFolder, err)
+		return problemf(ReasonFolderNotSafe, "%s cannot be looked at: %v", folder, err)
 	}
-	if p := folderSafe(&st, daemonFolder); p != nil {
+	if p := folderSafe(&st, folder); p != nil {
 		return p
 	}
 	phys, p := resolveBelow(libraryFolder)
@@ -360,6 +364,12 @@ func EnableDaemon(ctx context.Context, log Logger, label string, o Options) (Res
 }
 
 func switchDaemon(ctx context.Context, log Logger, action, label string, o Options) (Result, error) {
+	return switchDaemonAs(ctx, log, nil, action, label, o)
+}
+
+// switchDaemonAs is switchDaemon for the person that was named by a
+// constructor (fixed), or for the person sudo named when fixed is nil.
+func switchDaemonAs(ctx context.Context, log Logger, fixed *Person, action, label string, o Options) (Result, error) {
 	if log == nil && !o.DryRun {
 		return Result{}, errors.New("root: no log to write to")
 	}
@@ -371,6 +381,7 @@ func switchDaemon(ctx context.Context, log Logger, action, label string, o Optio
 		path = plistPath(label)
 	}
 	r := newRun(log, action, "", path, label)
+	r.fixed = fixed
 	r.who = callerDisable
 	if action == ActionEnableDaemon {
 		r.who = callerEnable
@@ -429,7 +440,7 @@ func (r *run) drySwitch(ctx context.Context, action, label string) (Result, erro
 		r.res.State, r.res.Reason, r.res.Detail = StateRefused, reason, detail
 		return r.res, nil
 	}
-	person, why := resolvePerson()
+	person, why := r.person()
 	if why != "" {
 		return refuse(ReasonNoPerson, why)
 	}

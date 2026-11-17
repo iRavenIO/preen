@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"gitlab.com/koushamad/preen/core/launchd"
@@ -30,6 +31,20 @@ func bootoutArgs(label string) ([]string, error) {
 	return []string{verbBootout, systemDomain + label}, nil
 }
 
+// bootoutAgentArgs is the whole argument list of the one command that stops an
+// agent of /Library/LaunchAgents: its service is in the graphical domain of
+// the person, "gui/<uid>/<label>". The user id is the person's own, never one
+// that a request names, and it must be an ordinary account's.
+func bootoutAgentArgs(uid uint32, label string) ([]string, error) {
+	if err := validLabel(label); err != nil {
+		return nil, err
+	}
+	if uid < minPersonUID {
+		return nil, errors.New("root: the user id of an agent's domain is not an ordinary account's")
+	}
+	return []string{verbBootout, domainGUI + "/" + strconv.FormatUint(uint64(uid), 10) + "/" + label}, nil
+}
+
 // printArgs is the argument list of the question whether a service is loaded.
 func printArgs(label string) ([]string, error) {
 	if err := validLabel(label); err != nil {
@@ -48,6 +63,7 @@ const (
 	verbBootstrap     = "bootstrap"
 	verbPrintDisabled = "print-disabled"
 	domainSystem      = "system"
+	domainGUI         = "gui"
 )
 
 // daemonForm is one of the forms the switch actions run.
@@ -161,6 +177,41 @@ func vetArgs(c caller, args []string) error {
 		}
 	}
 	return bad
+}
+
+// vetAgentArgs says whether args is exactly the one form of the graphical
+// domain, "bootout gui/<uid>/<label>", for the user id uid and for the action
+// that stops. uid is the person's own: the form is never accepted for another
+// user id, however ordinary it looks, and vetArgs, which does not know the
+// person, accepts none of this shape.
+func vetAgentArgs(c caller, uid uint32, args []string) error {
+	bad := errors.New("root: this argument list is not the one form that stops an agent of the person")
+	if c != callerStop || uid < minPersonUID || len(args) != 2 || args[0] != verbBootout {
+		return bad
+	}
+	got, label, ok := agentTarget(args[1])
+	if !ok || got != uid || validLabel(label) != nil {
+		return bad
+	}
+	return nil
+}
+
+// agentTarget splits "gui/<uid>/<label>" into its user id and label. The user
+// id must be the plain decimal number: no sign, no leading zero, no space.
+func agentTarget(domain string) (uid uint32, label string, ok bool) {
+	rest, found := strings.CutPrefix(domain, domainGUI+"/")
+	if !found {
+		return 0, "", false
+	}
+	num, label, found := strings.Cut(rest, "/")
+	if !found || num == "" || label == "" {
+		return 0, "", false
+	}
+	n, err := strconv.ParseUint(num, 10, 32)
+	if err != nil || strconv.FormatUint(n, 10) != num {
+		return 0, "", false
+	}
+	return uint32(n), label, true
 }
 
 // parsePrintPath finds the path of the plist a service was loaded from in the

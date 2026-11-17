@@ -46,6 +46,12 @@ var startupReasons = map[string]string{
 	"folder-not-safe":  "A folder on the way to the plist can be changed by someone other than root.",
 	"program-not-safe": "The program, or its folder, can be replaced by another user.",
 
+	// The reasons of a startup change through the administrator helper.
+	"with-app":      "This item goes with its app. Uninstall the app to remove it.",
+	"person-action": "You switch this item on and off for yourself, so the administrator helper does not do it.",
+	"unreadable":    "The startup folders of the whole Mac could not be read again, so nothing was changed.",
+	"not-loaded":    "The item is not loaded, so there is nothing to stop.",
+
 	// The reasons of the older root actions that these two also give.
 	"needs-root":         "This needs an administrator: run it with sudo.",
 	"no-person":          "Preen cannot tell which user ran sudo.",
