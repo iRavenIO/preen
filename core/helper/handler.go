@@ -244,10 +244,14 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return marshal(head{ID: id, Type: "ok"})
 	case OpFree:
 		return h.free(c, p, req)
-	case OpStartup, OpStartupChange, OpRead:
-		// The root engine has no startup rows and no system reads yet
-		// (docs/plans/todo.md, Root helper). The request is decoded and checked
-		// like any other, so the protocol is final; it is not answered.
+	case OpStartup:
+		return h.startupRows(c, p, req)
+	case OpStartupChange:
+		return h.startupChange(c, p, req)
+	case OpRead:
+		// The root engine has no system reads yet (docs/plans/todo.md, Root
+		// helper). The request is decoded and checked like any other, so the
+		// protocol is final; it is not answered.
 		return errReply(id, CodeUnsupported, "the root engine does not do this yet")
 	}
 	return errReply(id, CodeBadRequest, codeUnknownOpMessage)
@@ -540,6 +544,44 @@ func (h *Handler) move(c *Conn, p root.Person, req Request) []byte {
 		Detail: r.Detail, Path: r.Path, TrashedTo: r.TrashedTo, Entries: r.Entries, Restorable: r.Restorable, Left: r.Left, Steps: steps})
 }
 
+// startupRows answers op startup: one reading of the two system folders for the
+// peer's person, kept as a snapshot of that person. It takes no job slot, as a
+// read does not. The request names nothing but itself.
+func (h *Handler) startupRows(c *Conn, p root.Person, req Request) []byte {
+	id := req.ID
+	v, err := h.cfg.Engine.StartupSnapshot(c.ctx, p)
+	if err != nil {
+		return errOf(id, mapErr(err, CodeUnknownSnapshot))
+	}
+	if len(v.Rows) > MaxStartupRows {
+		return errReply(id, CodeTooLarge, fmt.Sprintf("a snapshot holds at most %d rows", MaxStartupRows))
+	}
+	out := marshal(startupRowsOf(id, v))
+	if len(out) > MaxStartupReplyBytes {
+		return errReply(id, CodeTooLarge, fmt.Sprintf("a snapshot is at most %d bytes", MaxStartupReplyBytes))
+	}
+	return out
+}
+
+// startupChange answers op startup_change. It takes the one slot of a scan or a
+// run (a change and a run exclude each other), names a snapshot and a row of the
+// person's own and one of three actions, and carries nothing else. The
+// confirmation of a real change is checked by the root engine.
+func (h *Handler) startupChange(c *Conn, p root.Person, req Request) []byte {
+	id := req.ID
+	j, ctx, e := h.begin(c, OpStartupChange, id)
+	if e != nil {
+		return errOf(id, e)
+	}
+	defer h.end(j)
+	r, err := h.cfg.Engine.StartupChange(ctx, p, root.StartupChangeRequest{Snapshot: req.Snapshot, Row: req.Row, Action: req.Action,
+		Confirm: req.Confirm, DryRun: req.DryRun})
+	if err != nil && r.State == "" {
+		return errOf(id, mapErr(err, CodeUnknownSnapshot))
+	}
+	return marshal(startupDoneOf(id, req, r))
+}
+
 // free empties the file cache. It takes the one slot like a scan or a run, so
 // while one of them goes on it is busy, and the request has no field. The
 // reply is free_done, also when the command failed: its state says how it
@@ -627,8 +669,15 @@ func mapErr(err error, notYours string) *Error {
 		return &Error{CodePlanExpired, msg}
 	case errors.Is(err, plan.ErrRootTooLarge):
 		return &Error{CodeTooLarge, msg}
-	case errors.Is(err, engine.ErrRootConfirmMismatch):
+	case errors.Is(err, engine.ErrRootConfirmMismatch), errors.Is(err, root.ErrStartupConfirm):
 		return &Error{CodeConfirmMismatch, msg}
+	case errors.Is(err, root.ErrNoSnapshot):
+		// The same for a snapshot that is unknown, expired or another person's.
+		return &Error{CodeUnknownSnapshot, "no such startup snapshot for this person"}
+	case errors.Is(err, root.ErrUnknownRow):
+		return &Error{CodeUnknownRow, "no such row in this snapshot"}
+	case errors.Is(err, root.ErrBadAction):
+		return &Error{CodeBadRequest, "this is not an action of a startup row"}
 	case errors.Is(err, engine.ErrUnknownMove):
 		return &Error{CodeUnknownMove, msg}
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

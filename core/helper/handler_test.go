@@ -34,6 +34,25 @@ type fakeEngine struct {
 	moves   func(p root.Person) ([]root.MoveInfo, error)
 	restore func(ctx context.Context, p root.Person, id string, dry bool, confirm string) (root.Result, error)
 	free    func(ctx context.Context, p root.Person) (memory.FreeResult, error)
+
+	snapshot func(ctx context.Context, p root.Person) (root.StartupView, error)
+	change   func(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error)
+}
+
+func (f *fakeEngine) StartupSnapshot(ctx context.Context, p root.Person) (root.StartupView, error) {
+	f.note("startup", p)
+	if f.snapshot != nil {
+		return f.snapshot(ctx, p)
+	}
+	return root.StartupView{ID: "RS1"}, nil
+}
+
+func (f *fakeEngine) StartupChange(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error) {
+	f.note("startup_change", p)
+	if f.change != nil {
+		return f.change(ctx, p, req)
+	}
+	return root.StartupResult{State: "done"}, nil
 }
 
 func (f *fakeEngine) note(call string, p root.Person) {
@@ -867,8 +886,7 @@ func TestUnsupportedOpsAreDecodedAndRefused(t *testing.T) {
 	e := newEnv(t)
 	e.start()
 	c := e.dial(502)
-	for _, raw := range []string{`{"op":"startup"}`, `{"op":"read","read":"processes"}`,
-		`{"op":"startup_change","snapshot":"s","row":"r","action":"disable","dry_run":true}`} {
+	for _, raw := range []string{`{"op":"read","read":"processes"}`} {
 		wantErr(t, e.call(c, raw), CodeUnsupported)
 	}
 }

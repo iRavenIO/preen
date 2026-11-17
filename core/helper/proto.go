@@ -61,22 +61,27 @@ const (
 // Error codes (design section 10, plus Failed, Unsupported, ConfirmMismatch and
 // Cancelled).
 const (
-	CodeBadRequest       = "bad-request"
-	CodeBusy             = "busy"
-	CodeNotAdmin         = "not-admin"
-	CodeNoPerson         = "no-person"
-	CodeOlderThanBefore  = "older-than-before"
-	CodeNoAccess         = "no-access"
-	CodeUnsigned         = "unsigned"
-	CodeUnknownSession   = "unknown-session"
-	CodeUnknownPlan      = "unknown-plan"
-	CodeUnknownMove      = "unknown-move"
-	CodePlanExpired      = "plan-expired"
-	CodePlanUsed         = "plan-used"
-	CodeTooLarge         = "too-large"
-	CodeConfirmMismatch  = "confirm-mismatch"
-	CodeScanNotFinished  = "scan-not-finished"
-	CodeUnsupported      = "unsupported"
+	CodeBadRequest      = "bad-request"
+	CodeBusy            = "busy"
+	CodeNotAdmin        = "not-admin"
+	CodeNoPerson        = "no-person"
+	CodeOlderThanBefore = "older-than-before"
+	CodeNoAccess        = "no-access"
+	CodeUnsigned        = "unsigned"
+	CodeUnknownSession  = "unknown-session"
+	CodeUnknownPlan     = "unknown-plan"
+	CodeUnknownMove     = "unknown-move"
+	CodePlanExpired     = "plan-expired"
+	CodePlanUsed        = "plan-used"
+	CodeTooLarge        = "too-large"
+	CodeConfirmMismatch = "confirm-mismatch"
+	CodeScanNotFinished = "scan-not-finished"
+	CodeUnsupported     = "unsupported"
+	// CodeUnknownSnapshot and CodeUnknownRow are the codes of a startup change
+	// that names a snapshot that is not the person's, is unknown or has
+	// expired, or a row that is not in it.
+	CodeUnknownSnapshot  = "unknown-snapshot"
+	CodeUnknownRow       = "unknown-row"
 	CodeCancelled        = "cancelled"
 	CodeFailed           = "failed"
 	codeUnknownOpMessage = "unknown op"
@@ -165,7 +170,7 @@ var specs = map[string]spec{
 	OpPlan:          {required: []string{"session", "items"}, optional: []string{"confirmed"}},
 	OpExecute:       {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
 	OpStartup:       {},
-	OpStartupChange: {required: []string{"snapshot", "row", "action", "dry_run"}},
+	OpStartupChange: {required: []string{"snapshot", "row", "action", "dry_run"}, optional: []string{"confirm"}},
 	OpRestore:       {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
 	OpFinish:        {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
 	OpMoves:         {},
@@ -387,13 +392,20 @@ func (r *Request) fill(w *wire) *Error {
 	if r.Row, e = id("row", w.Row, false); e != nil {
 		return e
 	}
-	if r.Confirm, e = id("confirm", w.Confirm, true); e != nil {
+	// The confirmation of a startup change is "<snapshot>/<row>": two ids and a
+	// slash.
+	if s, e := str("confirm", w.Confirm, 2*MaxIDLen+1); e != nil {
 		return e
+	} else if w.Confirm != nil {
+		if s != "" && !idText(s) {
+			return bad("confirm has a character an id does not have")
+		}
+		r.Confirm = s
 	}
 	if r.Action, e = str("action", w.Action, MaxString); e != nil {
 		return e
 	}
-	if r.Action != "" && r.Action != "disable" && r.Action != "enable" && r.Action != "remove" {
+	if w.Action != nil && r.Action != "disable" && r.Action != "enable" && r.Action != "remove" {
 		return bad("action is disable, enable or remove")
 	}
 	if r.Read, e = str("read", w.Read, MaxString); e != nil {
