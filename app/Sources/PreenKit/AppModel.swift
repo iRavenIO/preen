@@ -330,6 +330,7 @@ public final class AppModel {
             for m in modules { m.supportsQuitToUninstall = canQuit }
             if h.capabilities.contains(permissionsCapability) {
                 let p = PermissionsModel(client: client, now: now)
+                p.leftoversEnabled = h.capabilities.contains(permissionsLeftoversCapability)
                 permissions = p
                 modules.first { $0.isApplications }?.permissions = p
             } else {

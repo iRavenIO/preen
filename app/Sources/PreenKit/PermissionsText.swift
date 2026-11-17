@@ -81,12 +81,75 @@ public enum PermissionsText {
         case "too-slow": "Reading it took too long."
         case "changed": "It changed while Preen read it. Refresh to try again."
         case "cancelled": "The reading was stopped."
+        case "ambiguous": "More than one list looks like yours, so Preen did not choose one."
+        case "vault": "The list is in a place macOS protects, so Preen cannot read it."
+        case "other-device": "The list is on another disk than expected, so Preen does not read it."
+        case "moved": "macOS 27 keeps these settings where Preen cannot read them."
+        case "root-engine": "Preen does not read your list while it runs as an administrator."
         default: "Preen could not read it."
         }
     }
 
-    /// "Your privacy settings: Give Preen Full Disk Access to see them."
-    public static func sourceLine(_ s: PermSourceBody) -> String { "\(source(s.name)): \(reason(s.reason))" }
+    /// "Your privacy settings: Give Preen Full Disk Access to see them." The engine's own sentence comes first when it
+    /// sends one, so a new reason is worded by the engine; a source with none is worded here.
+    public static func sourceLine(_ s: PermSourceBody) -> String {
+        var said = DisplayText.safe(s.detail)
+        if !said.isEmpty, !".!?".contains(said.last!) { said += "." }
+        return "\(source(s.name)): \(said.isEmpty ? reason(s.reason) : said)"
+    }
+
+    // MARK: Leftover permissions
+
+    public static let leftoversTitle = "Leftover permissions"
+    public static let leftoversDetail = "Grants of apps and tools that are no longer on this Mac."
+    public static let leftoversNone = "No leftover permissions were found."
+    public static let toolsTitle = "Command line tools"
+    public static let toolsDetail = "Programs outside every app that hold a permission. Preen cannot remove these."
+    public static let openPermissions = "Open Permissions"
+
+    /// The count of one permission's grants in the group: "2 grants".
+    public static func grants(_ n: Int) -> String { n == 1 ? "1 grant" : "\(n) grants" }
+
+    /// Why the group of leftover permissions is not listed, in a sentence.
+    public static func leftoversReason(_ r: String) -> String {
+        switch r {
+        case "index-incomplete":
+            "Preen could not read the whole list of installed apps, so it cannot tell which apps are gone. No leftover permissions are listed. Refresh to try again."
+        default: "Preen cannot list the leftover permissions now."
+        }
+    }
+
+    /// The quiet line that says the lists may be short, with the sources it could not read.
+    public static func leftoversUnknownLine(_ names: [String]) -> String {
+        "These lists may be short. Preen could not read: " + names.joined(separator: "; ") + "."
+    }
+
+    /// The name of a tool: the last part of its path. Only the window's text shows it, never a command.
+    public static func toolName(_ client: String) -> String {
+        let last = (client as NSString).lastPathComponent
+        return DisplayText.safe(last.isEmpty ? client : last)
+    }
+
+    /// What the window says for a program with a path: macOS has no way for Preen to remove its grant. A program that is
+    /// not on this Mac any more is not described as if it were.
+    public static func toolGuidance(tool: String, pane: String, missing: Bool = false) -> String {
+        if missing {
+            return "\(tool) is no longer on this Mac, but macOS still lists it. macOS gives no way for Preen to remove it. Open \(pane), select \(tool) in the list and press the minus button."
+        }
+        return "\(tool) is a command line tool, so macOS gives no way for Preen to remove it. Open \(pane), select \(tool) in the list and press the minus button."
+    }
+
+    /// What the window says for a leftover system extension: Preen cannot remove it either.
+    public static let extensionGuidance = "Preen cannot remove a system extension. Open Login Items and Extensions, choose By Category, press the info button next to the kind of extension, then choose Delete Extension where macOS offers it."
+
+    /// What the window says for a leftover VPN configuration.
+    public static let vpnGuidance = "Preen cannot remove a VPN configuration. Open VPN in System Settings and remove it there."
+
+    /// What the window says for a leftover of an app that is gone, by its bundle id. Only what is true for every pane:
+    /// some panes have no remove, so none is promised.
+    public static func bundleGuidance(pane: String) -> String {
+        "The app is gone, but macOS still lists it. Open \(pane) in System Settings and switch it off."
+    }
 
     /// The count line of a permission: "4 apps".
     public static func apps(_ n: Int) -> String { n == 1 ? "1 app" : "\(n) apps" }

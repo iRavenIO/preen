@@ -25,6 +25,10 @@ struct AppsReviewView: View {
         let leftoverNames = listing.leftoverNames
         VStack(spacing: 0) {
             header
+            // The leftover permissions are listed under Permissions: here is a card that leads there.
+            if model.appFilter == .leftovers, let perms = model.permissions, perms.leftoversEnabled {
+                LeftoverPermissionsLink(model: perms) { model.appFilter = .permissions }.padding(.bottom, Gap.s)
+            }
             if model.appFilter == .permissions, let perms = model.permissions {
                 PermissionsView(model: perms)
             } else if listing.entriesEmpty && (others.isEmpty || model.appFilter != .all) {

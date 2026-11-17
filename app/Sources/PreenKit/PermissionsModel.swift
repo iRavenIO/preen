@@ -63,6 +63,10 @@ public final class PermissionsModel {
         case failed(appName: String, text: String)
     }
 
+    /// True when the engine's hello listed `permissions-leftovers`: only then the groups of leftover permissions and of
+    /// command line tools exist. Set by the window's model.
+    public var leftoversEnabled = false
+
     public private(set) var phase: Phase = .idle
     public private(set) var snapshot: PermissionsEvent?
     public private(set) var takenAt: Date?
@@ -168,16 +172,20 @@ public final class PermissionsModel {
     public var sections: [PermissionSection] {
         guard let s = snapshot else { return [] }
         let byID = Dictionary(s.rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let tied = Set(s.gone + s.untied)
+        // A row is shown once. The rows of the leftover groups are listed there, whatever section they have: a missing
+        // program tied to an installed app by its path is in the group of leftovers and not under the app.
+        let tied = Set(s.gone + s.untied).union((s.gone + s.untied + s.leftovers + s.tools).filter { inLeftoverGroups($0) })
         return s.byService.compactMap { g in
             let r = g.rows.compactMap { byID[$0] }.filter { !tied.contains($0.id) }
             return r.isEmpty ? nil : PermissionSection(title: g.group, rows: r)
         }
     }
 
-    public var goneRows: [PermRowBody] { pick(snapshot?.gone ?? []) }
-    public var untiedRows: [PermRowBody] { pick(snapshot?.untied ?? []) }
-    private func pick(_ ids: [String]) -> [PermRowBody] {
+    /// The apps that are gone and the rows tied to no app. With the leftover groups on, the rows those groups
+    /// hold are listed there and not here.
+    public var goneRows: [PermRowBody] { pick(snapshot?.gone ?? []).filter { !inLeftoverGroups($0.id) } }
+    public var untiedRows: [PermRowBody] { pick(snapshot?.untied ?? []).filter { !inLeftoverGroups($0.id) } }
+    func pick(_ ids: [String]) -> [PermRowBody] {
         let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return ids.compactMap { byID[$0] }
     }
