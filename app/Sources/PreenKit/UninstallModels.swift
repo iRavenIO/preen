@@ -293,15 +293,19 @@ public struct PermSourceBody: Codable, Sendable, Equatable {
     public var detail: String
     public var mayBeBehind: Bool
     public var note: String
-    enum CodingKeys: String, CodingKey { case name, state, reason, detail, mayBeBehind = "may_be_behind", note }
-    public init(name: String, state: String = "ok", reason: String = "", detail: String = "", mayBeBehind: Bool = false, note: String = "") {
+    /// For the person's database only: where it was found, `legacy` or `container`. Empty from an older engine.
+    public var place: String
+    enum CodingKeys: String, CodingKey { case name, state, reason, detail, mayBeBehind = "may_be_behind", note, place }
+    public init(name: String, state: String = "ok", reason: String = "", detail: String = "", mayBeBehind: Bool = false, note: String = "",
+                place: String = "") {
         self.name = name; self.state = state; self.reason = reason; self.detail = detail
-        self.mayBeBehind = mayBeBehind; self.note = note
+        self.mayBeBehind = mayBeBehind; self.note = note; self.place = place
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.got(.name, ""); state = try c.got(.state, ""); reason = try c.got(.reason, "")
         detail = try c.got(.detail, ""); mayBeBehind = try c.got(.mayBeBehind, false); note = try c.got(.note, "")
+        place = try c.got(.place, "")
     }
 }
 
@@ -342,14 +346,28 @@ public struct PermRowBody: Codable, Sendable, Equatable, Identifiable {
     public var remove: String
     public var pane: String
     public var detail: String
+    // The fields below come with the capability `permissions-leftovers`. An older engine sends none.
+    /// Apple's short name for the service, when it is on the documented list.
+    public var serviceKey: String
+    /// For a path client: `present`, `missing` or `unknown`.
+    public var tool: String
+    /// The list the row was read from: person, system, location, notifications, extensions or vpn.
+    public var db: String
+    /// `person` or `administrator`.
+    public var readBy: String
+    /// A fixed word that says why the row cannot be removed.
+    public var removeWhy: String
     enum CodingKeys: String, CodingKey {
         case id, source, service, plain, group, role, target, state, client, clientKind = "client_kind", section
         case appKey = "app_key", app, appID = "app_id", match, why, remove, pane, detail
+        case serviceKey = "service_key", tool, db, readBy = "read_by", removeWhy = "remove_why"
     }
     public init(id: String, source: String = "tcc-person", service: String = "", plain: String, group: String = "", role: String = "",
                 target: String = "", state: String = "allowed", client: String = "", clientKind: String = "bundle",
                 section: String = "app", appKey: String = "", app: String = "", appID: String = "", match: String = "id",
-                why: String = "", remove: String = "tccutil", pane: String = "", detail: String = "") {
+                why: String = "", remove: String = "tccutil", pane: String = "", detail: String = "",
+                serviceKey: String = "", tool: String = "", db: String = "", readBy: String = "", removeWhy: String = "") {
+        self.serviceKey = serviceKey; self.tool = tool; self.db = db; self.readBy = readBy; self.removeWhy = removeWhy
         self.id = id; self.source = source; self.service = service; self.plain = plain; self.group = group.isEmpty ? plain : group
         self.role = role; self.target = target; self.state = state; self.client = client; self.clientKind = clientKind
         self.section = section; self.appKey = appKey; self.app = app; self.appID = appID; self.match = match
@@ -362,6 +380,8 @@ public struct PermRowBody: Codable, Sendable, Equatable, Identifiable {
         client = try c.got(.client, ""); clientKind = try c.got(.clientKind, ""); section = try c.got(.section, "")
         appKey = try c.got(.appKey, ""); app = try c.got(.app, ""); appID = try c.got(.appID, ""); match = try c.got(.match, "")
         why = try c.got(.why, ""); remove = try c.got(.remove, ""); pane = try c.got(.pane, ""); detail = try c.got(.detail, "")
+        serviceKey = try c.got(.serviceKey, ""); tool = try c.got(.tool, ""); db = try c.got(.db, "")
+        readBy = try c.got(.readBy, ""); removeWhy = try c.got(.removeWhy, "")
     }
 }
 
@@ -390,13 +410,24 @@ public struct PermissionsEvent: Codable, Sendable, Equatable {
     public var untied: [String]
     public var fullDiskAccessNeeded: Bool
     public var notes: [String]
+    /// The ids of the rows that are leftover permissions. Empty from an older engine.
+    public var leftovers: [String]
+    /// The ids of the rows of command line tools: a present tool outside every app.
+    public var tools: [String]
+    /// Why the group of leftovers is not listed (`index-incomplete`). Empty when it is.
+    public var leftoversReason: String
+    /// The sources that could not be read, so the lists of leftovers may be short.
+    public var leftoversUnknown: [String]
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", snapshot, taken, sources, apps, rows, byService = "by_service", gone, untied
         case fullDiskAccessNeeded = "full_disk_access_needed", notes
+        case leftovers, tools, leftoversReason = "leftovers_reason", leftoversUnknown = "leftovers_unknown"
     }
     public init(requestID: String = "x", snapshot: String = "s1", taken: String = "", sources: [PermSourceBody] = [],
                 apps: [PermAppBody] = [], rows: [PermRowBody] = [], byService: [PermGroupBody] = [], gone: [String] = [],
-                untied: [String] = [], fullDiskAccessNeeded: Bool = false, notes: [String] = []) {
+                untied: [String] = [], fullDiskAccessNeeded: Bool = false, notes: [String] = [],
+                leftovers: [String] = [], tools: [String] = [], leftoversReason: String = "", leftoversUnknown: [String] = []) {
+        self.leftovers = leftovers; self.tools = tools; self.leftoversReason = leftoversReason; self.leftoversUnknown = leftoversUnknown
         self.requestID = requestID; self.snapshot = snapshot; self.taken = taken; self.sources = sources; self.apps = apps
         self.rows = rows; self.byService = byService; self.gone = gone; self.untied = untied
         self.fullDiskAccessNeeded = fullDiskAccessNeeded; self.notes = notes
@@ -407,6 +438,8 @@ public struct PermissionsEvent: Codable, Sendable, Equatable {
         sources = try c.got(.sources, []); apps = try c.got(.apps, []); rows = try c.got(.rows, [])
         byService = try c.got(.byService, []); gone = try c.got(.gone, []); untied = try c.got(.untied, [])
         fullDiskAccessNeeded = try c.got(.fullDiskAccessNeeded, false); notes = try c.got(.notes, [])
+        leftovers = try c.got(.leftovers, []); tools = try c.got(.tools, [])
+        leftoversReason = try c.got(.leftoversReason, ""); leftoversUnknown = try c.got(.leftoversUnknown, [])
     }
 }
 

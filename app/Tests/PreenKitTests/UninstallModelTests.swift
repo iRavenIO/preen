@@ -179,8 +179,9 @@ private func toConfirmation(_ m: ModuleModel) async throws {
 
     @Test func thePermissionsAndTheirResetDecode() throws {
         guard case .permissions(let p)? = try recordedEvents("permissions").first(where: { if case .permissions = $0 { true } else { false } }) else { Issue.record("no list"); return }
-        #expect(p.snapshot == "snap1" && p.rows.count == 5 && p.gone == ["r5"] && !p.fullDiskAccessNeeded)
-        #expect(p.byService.map(\.group) == ["Camera", "Location Services", "Microphone", "Screen and system audio recording"])
+        #expect(p.snapshot == "snap1" && p.rows.count == 7 && p.gone == ["r5"] && !p.fullDiskAccessNeeded)
+        // The recorded reading now also holds two rows of a program with a path, in the section of rows tied to no app.
+        #expect(p.byService.map(\.group) == ["Accessibility", "Camera", "Location Services", "Microphone", "Screen and system audio recording"])
         guard case .permissions(let u)? = try recordedEvents("permissions-unreadable").first(where: { if case .permissions = $0 { true } else { false } }) else { return }
         #expect(u.fullDiskAccessNeeded && u.sources.filter { $0.state == "unknown" }.count == 2)
         let resets = try recordedEvents("permissions-reset").compactMap { ev -> PermissionsResetDoneEvent? in if case .permissionsResetDone(let r) = ev { r } else { nil } }
@@ -905,7 +906,7 @@ extension QuitToUninstallModelTests {
         #expect(m.sections.map(\.title) == ["Camera", "Location Services", "Microphone", "Screen and system audio recording"])
         #expect(m.sections[0].rows.map(\.id) == ["r1"], "the gone row is not in the permission's list")
         #expect(m.sections[0].appCount == 1)
-        #expect(m.goneRows.map(\.client) == ["com.gone.old.app"] && m.untiedRows.isEmpty)
+        #expect(m.goneRows.map(\.client) == ["com.gone.old.app"] && m.untiedRows.map(\.id) == ["r6", "r7"])
         #expect(m.age == "Read just now")
         uninstallClock.advance(150)
         #expect(m.age == "Read 2 minutes ago")

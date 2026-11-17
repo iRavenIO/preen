@@ -54,6 +54,7 @@ struct PermissionsView: View {
                 RowStack {
                     topLines
                     ForEach(model.sections) { PermissionSectionView(model: model, section: $0) }
+                    LeftoverGroupsView(model: model)
                     if !model.goneRows.isEmpty {
                         UnlistedSection(model: model, title: "Apps no longer installed",
                                         detail: "These apps are gone, but macOS still lists a permission for them.", rows: model.goneRows)
@@ -67,7 +68,7 @@ struct PermissionsView: View {
                             .padding(.horizontal, Gap.xs)
                     }
                     if model.snapshot != nil, model.sections.isEmpty, model.goneRows.isEmpty, model.untiedRows.isEmpty,
-                       model.unreadSources.isEmpty {
+                       model.unreadSources.isEmpty, !model.showsLeftovers {
                         Text("No app holds a permission that Preen can see.").font(Typo.lead).foregroundStyle(Palette.secondary)
                             .frame(maxWidth: .infinity).padding(Gap.xl)
                     }

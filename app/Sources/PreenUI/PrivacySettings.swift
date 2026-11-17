@@ -24,6 +24,7 @@ enum PrivacySettings {
         "full-disk-access": "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
         "developer-tools": "x-apple.systempreferences:com.apple.preference.security?Privacy_DevTools",
         "app-data": "x-apple.systempreferences:com.apple.preference.security?Privacy_AppContainer",
+        "app-management": "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles",
         "files-and-folders": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
         "automation": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
         "calendars": "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
