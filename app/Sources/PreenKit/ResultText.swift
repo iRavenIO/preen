@@ -37,6 +37,10 @@ public enum ResultText {
         // Apps
         "app-installed": "An app with this ID is installed now, so this is not a leftover.",
         "app-unknown": "Preen could not ask macOS whether this app is installed, so the data was left alone. Try again.",
+        "still-loaded": "macOS still has this startup item loaded, so Preen did not move its file.",
+        "bundle-not-moved": "The app was not moved, so its files stay where they are.",
+        "stop-failed": "A program of this app could not be stopped, so nothing of the app was moved.",
+        "app-management": "macOS did not let Preen move this app. Allow Preen under App Management in System Settings, Privacy and Security, then try again.",
         "app-incomplete": "Part of this app's data was not moved, so the app itself was left in place and still starts. Fix the cause and clean again.",
         "needs-admin": "macOS needs an administrator to remove this, so it was left alone.",
         "system-extension": "This app holds a system extension. Remove it in Finder, so that macOS removes the extension too.",

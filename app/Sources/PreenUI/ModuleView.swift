@@ -137,7 +137,7 @@ struct StartView: View {
             Scroller { content(compact: true) }
                 .task { await model.loadSearchFolders() }
         } else {
-            content(compact: false)
+            content(compact: false).scrolling()
         }
     }
 
@@ -301,7 +301,7 @@ struct ScanningView: View {
             .frame(minHeight: 96)
             if model.scanLooksStalled {
                 VStack(spacing: Gap.s) {
-                    Banner(kind: .warning, text: "macOS may be asking you something in another window. Answer it to go on.")
+                    Banner(kind: .note, text: OverviewText.stalled)
                     Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
                         .recordFrame("scan-allow-access")
                 }
@@ -314,6 +314,7 @@ struct ScanningView: View {
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
         .task {
             // Once a second the model compares the clock with the last event.
             while !Task.isCancelled {
@@ -365,6 +366,7 @@ struct RunningView: View {
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
         .testMark("run-phase", preparing ? "preparing" : "running")
     }
 }

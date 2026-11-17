@@ -56,11 +56,11 @@ struct OverviewSummaryView: View {
 
     @ViewBuilder private var banners: some View {
         if model.afterCleaning { Banner(kind: .info, text: OverviewText.afterCleaning) }
-        if let n = model.notice { Banner(kind: .warning, text: n) }
-        if let n = app.overviewNotice { Banner(kind: .warning, text: n) }
+        if let n = model.notice { Banner(kind: .note, text: n) }
+        if let n = app.overviewNotice { Banner(kind: .note, text: n) }
         if let s = model.adjustedSummary, !s.storage.noAccess.isEmpty {
             HStack(alignment: .center, spacing: Gap.m) {
-                Banner(kind: .warning, text: OverviewText.noAccessLine)
+                Banner(kind: .note, text: OverviewText.noAccessLine)
                 Button("Open System Settings") { FirstLaunchView.openSettings() }
                     .buttonStyle(ChipButtonStyle())
                     .accessibilityLabel("Open System Settings to give Preen Full Disk Access")
@@ -315,7 +315,7 @@ struct OverviewStartupRowView: View {
         }
         .padding(.horizontal, Gap.s).padding(.vertical, Gap.cozy)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .rowCard(tint: Palette.warn.opacity(0.06), interactive: interactive)
+        .rowCard(tint: nil, interactive: interactive)
     }
 
     @ViewBuilder private var detail: some View {

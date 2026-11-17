@@ -178,7 +178,7 @@ struct SetupStepView: View {
         case .done:
             Image(systemName: "checkmark.circle.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.good)
         case .waiting:
-            Image(systemName: "clock.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.warn)
+            Image(systemName: "clock.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
         case .todo:
             Image(systemName: "circle").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.tertiary)
         }

@@ -44,6 +44,8 @@ public final class RootRestoreModel {
     /// The record that is being checked or restored now.
     public private(set) var working: String?
     public private(set) var outcomes: [String: Outcome] = [:]
+    /// What the helper says after a restore that worked, in its own words (a startup file says when macOS loads it again).
+    public private(set) var notes: [String: String] = [:]
 
     @ObservationIgnored private let client: any EngineService
 
@@ -101,6 +103,8 @@ public final class RootRestoreModel {
         case .answer(let e):
             if e.state == "done" {
                 outcomes[q.record] = .putBack
+                let said = DisplayText.safe(e.detail)
+                if !said.isEmpty { notes[q.record] = said }
             } else {
                 outcomes[q.record] = .failed(SystemText.restoreWhy(reason: e.reason.isEmpty ? "no-answer" : e.reason, detail: e.detail))
             }

@@ -90,7 +90,7 @@ struct AppPlanCard: View {
                 AppIcon(path: app.path, name: app.name, size: Metrics.appIcon)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.headline).font(Typo.heading)
-                        .foregroundStyle(app.mode == .staysInstalled ? Palette.warn : Palette.text)
+                        .foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if app.showsIdentity { Identity(appID: app.appID, path: app.path) }
                 }

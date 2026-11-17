@@ -21,6 +21,23 @@ public struct StartupOutcome: Equatable, Sendable {
     public var detail: String
     /// Where the file went, for a removal, or "".
     public var trashedTo: String
+    /// "administrator" when the helper made the change.
+    public var by: String = ""
+    /// What the helper did, in order, as it says it. Shown under a disclosure.
+    public var steps: [String] = []
+    /// The files the helper moved to the Trash and its records of those moves: each can be put back.
+    public var moved: [String] = []
+    public var records: [String] = []
+    public var restore: RestoreFacts?
+
+    /// The moved files as results of the helper, so that the Restore views take them: one for each record.
+    public var restorable: [ItemOutcome] {
+        guard by == "administrator", state == "done", action == .remove else { return [] }
+        return records.enumerated().map { i, record in
+            ItemOutcome(itemID: "\(rowID)-\(i)", path: i < moved.count ? moved[i] : "", state: "trashed", reason: "", bytes: restore?.bytes ?? 0,
+                        trashedTo: trashedTo, by: "administrator", record: record, restore: restore)
+        }
+    }
 }
 
 /// A confirmation that waits for the person: one action on one row.
@@ -94,6 +111,10 @@ public final class StartupModel {
     public func restart() async { await onRestart?() }
 
     public private(set) var visible = false
+    /// True when the engine's hello listed `startup-root`: only then rows of the helper are taken in. Set by the window's model.
+    public var rootEnabled = false
+    /// Puts back what the helper moved. Nil where there is none: no Restore is offered.
+    @ObservationIgnored public var restores: RootRestoreModel?
     /// The confirmation of the batch, while it waits for the person.
     public private(set) var batchPending: StartupBatch?
     /// What each row of the last batch came to, in the order they were sent.
@@ -185,7 +206,9 @@ public final class StartupModel {
                     // A confirmation is about the list on screen: it stays
                     // as it is until it is closed, and a new snapshot waits.
                     if pending == nil && batchPending == nil {
-                        snapshot = StartupSnapshot(id: s.snapshot, taken: s.taken, rows: s.rows, notes: s.notes)
+                        // Rows of the helper count only when the engine said it can carry them.
+                        let rows = rootEnabled ? s.rows : s.rows.filter { !StartupText.isRoot($0) }
+                        snapshot = StartupSnapshot(id: s.snapshot, taken: s.taken, rows: rows, notes: s.notes)
                         fromOverviewAt = nil
                     }
                 case .error(let e):
@@ -307,8 +330,12 @@ public final class StartupModel {
 
     /// True when the controls allow the action.
     public static func offers(_ control: StartupText.Control, _ action: StartupAction) -> Bool {
-        guard case .person(let toggle, let remove) = control else { return false }
-        return action == .remove ? remove : toggle == action
+        switch control {
+        case .person(let toggle, let remove), .root(let toggle, let remove):
+            return action == .remove ? remove : toggle == action
+        default:
+            return false
+        }
     }
 
     /// Closes the confirmation. Nothing is sent.
@@ -386,7 +413,9 @@ public final class StartupModel {
         if StartupText.isOutOfDate(d) { return true }
         outcome = StartupOutcome(rowID: p.row.id, action: p.action, state: d.state,
                                  text: StartupText.outcome(d, name: name),
-                                 detail: StartupText.capitalised(StartupText.visible(d.detail)), trashedTo: d.trashedTo)
+                                 detail: StartupText.capitalised(StartupText.visible(d.detail)), trashedTo: d.trashedTo,
+                                 by: d.by, steps: d.steps.map(StartupText.visible), moved: d.moved.map(StartupText.visible),
+                                 records: d.records, restore: d.restore)
         return false
     }
 
@@ -404,7 +433,8 @@ public final class StartupModel {
     /// none. This is the Overview's rule (design section 19); the engine
     /// checks each row again when it is asked.
     public static func isBatchRemovable(_ r: StartupRowBody) -> Bool {
-        guard passes(r, filter: .broken), r.state == "ok", r.app.isEmpty, r.apps.isEmpty, r.locks.isEmpty else { return false }
+        // A row of the helper is changed on its own, with its own result and a new list after it: it is not in the batch.
+        guard !StartupText.isRoot(r), passes(r, filter: .broken), r.state == "ok", r.app.isEmpty, r.apps.isEmpty, r.locks.isEmpty else { return false }
         return offers(StartupText.control(r), .remove)
     }
 

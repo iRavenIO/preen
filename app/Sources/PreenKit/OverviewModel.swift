@@ -399,7 +399,7 @@ public final class OverviewModel {
     }
 
     /// Seconds without a scan event before the screen mentions a system prompt.
-    public static let stallAfter: TimeInterval = 5
+    public static let stallAfter: TimeInterval = 20
 
     /// Recomputes `scanLooksStalled` from the clock. The view calls it every second.
     public func refreshStall() {

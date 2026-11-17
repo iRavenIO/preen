@@ -55,8 +55,8 @@ struct MemoryView: View {
 
     @ViewBuilder private var messages: some View {
         if let gone = model.engineGone { StoppedBanner(text: gone, canRestart: model.canRestart) { await model.restart() } }
-        if let f = model.readFailure { Banner(kind: .warning, text: f) }
-        if let n = model.notice { Banner(kind: .warning, text: n) }
+        if let f = model.readFailure { Banner(kind: .note, text: f) }
+        if let n = model.notice { Banner(kind: .note, text: n) }
         if case .quitting(let name, let force) = model.activity {
             HStack(spacing: Gap.m) {
                 Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
@@ -160,7 +160,7 @@ struct MemoryFigures: View {
     private var pressureColour: Color {
         switch stats.pressure {
         case "normal": Palette.good
-        case "warning": Palette.warn
+        case "warning": Palette.secondary
         case "critical": Palette.bad
         default: Palette.secondary
         }
@@ -230,7 +230,7 @@ struct MemoryRowView: View {
                     Text(row.name.shownName).font(Typo.rowTitle)
                         .foregroundStyle(Palette.text).lineLimit(1)
                     if heavy {
-                        StatusChip(text: "Heavy", symbol: "exclamationmark.triangle.fill", tint: Palette.warn)
+                        StatusChip(text: "Heavy", symbol: "chart.pie", tint: Palette.secondary)
                             .accessibilityLabel("Uses more than a fifth of installed memory")
                     }
                 }
@@ -241,13 +241,13 @@ struct MemoryRowView: View {
                 Text(MemoryText.size(row.footprint)).font(Typo.rowFigure)
                     .foregroundStyle(Palette.text).monospacedDigit()
                 Text(MemoryText.share(row.share)).font(Typo.caption).monospacedDigit()
-                    .foregroundStyle(heavy ? Palette.warn : Palette.secondary)
+                    .foregroundStyle(Palette.secondary)
             }
             .frame(width: 90, alignment: .trailing)
             trailing.frame(width: 190, alignment: .trailing)
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.cozy)
-        .rowCard(tint: heavy ? Palette.warn.opacity(0.08) : nil, interactive: false)
+        .rowCard(tint: nil, interactive: false)
         .accessibilityElement(children: .contain)
     }
 
@@ -298,7 +298,7 @@ struct QuitOutcomeCard: View {
         case "quit": Palette.good
         case "gone": Palette.secondary
         case "failed": Palette.bad
-        default: Palette.warn
+        default: Palette.secondary
         }
     }
 
@@ -307,7 +307,7 @@ struct QuitOutcomeCard: View {
         case "quit": "checkmark.circle.fill"
         case "gone": "info.circle.fill"
         case "failed": "xmark.octagon.fill"
-        default: "exclamationmark.triangle.fill"
+        default: "info.circle.fill"
         }
     }
 
@@ -349,7 +349,7 @@ struct FreeOutcomeCard: View {
                     Image(systemName: "info.circle").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
                 }
                 Text(outcome.text).font(outcome.kind == .needsAdmin ? Typo.body : Typo.rowFigure)
-                    .foregroundStyle(outcome.kind == .notEmptied ? Palette.warn : Palette.text)
+                    .foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())

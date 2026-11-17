@@ -100,7 +100,7 @@ struct FilesStartView: View {
                 }
                 if let m = model.startMessage {
                     VStack(spacing: Gap.s) {
-                        Banner(kind: .warning, text: m).recordFrame("files-start-message")
+                        Banner(kind: .note, text: m).recordFrame("files-start-message")
                         if model.startNeedsAccess {
                             Button(FilesText.allowAccess) { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
                                 .recordFrame("files-start-allow-access")
@@ -253,7 +253,7 @@ struct FilesScanningView: View {
             .frame(minHeight: 96)
             if model.scanLooksStalled {
                 VStack(spacing: Gap.s) {
-                    Banner(kind: .warning, text: "macOS may be asking you something in another window. Answer it to go on.")
+                    Banner(kind: .note, text: OverviewText.stalled)
                     Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
                         .recordFrame("files-allow-access")
                 }
@@ -266,6 +266,7 @@ struct FilesScanningView: View {
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
         .task {
             while !Task.isCancelled {
                 model.refreshStall()
@@ -313,6 +314,7 @@ struct FilesRunningView: View {
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
         .testMark("run-phase", preparing ? "preparing" : "running")
     }
 }

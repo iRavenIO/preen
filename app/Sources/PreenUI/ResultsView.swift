@@ -128,13 +128,13 @@ struct ResultsView: View {
         VStack(alignment: .leading, spacing: Gap.s) {
             Button { toggle($showNotes) } label: {
                 HStack(spacing: Gap.xs) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.s, .regular)).accessibilityHidden(true)
+                    Image(systemName: "info.circle").font(Typo.icon(.s, .regular)).accessibilityHidden(true)
                     Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold))
                         .rotationEffect(.degrees(showNotes ? 90 : 0))
                         .motion(.snappy, value: showNotes)
                     Text(Format.count(model.unreadNotes.count, "place could not be fully read", "places could not be fully read"))
                 }
-                .font(Typo.buttonSmall).foregroundStyle(Palette.warn)
+                .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
@@ -304,7 +304,7 @@ struct GroupTile: View {
             }
             if let t = row.stateText {
                 if row.state == .noAccess {
-                    StatusChip(text: t, symbol: "lock.fill", tint: Palette.warn)
+                    StatusChip(text: t, symbol: "lock.fill", tint: Palette.secondary)
                 } else if row.state == .needsHelper {
                     Text(t).font(Typo.body).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
