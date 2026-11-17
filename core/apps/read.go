@@ -24,6 +24,9 @@ type builder struct {
 	states     []RootState
 	incomplete []string
 	links      []Link
+	// subject is the person the index is read for when the engine runs as
+	// root. With none, ownership and write access are the process's own.
+	subject *Subject
 }
 
 func (b *builder) fail(reason string) { b.incomplete = append(b.incomplete, reason) }
@@ -387,13 +390,13 @@ func (b *builder) readApp(s appSource) (app App, ok bool) {
 		RootDev:  s.rootDev,
 		System:   s.r.System,
 	}
-	app.OwnedByUser = s.uid == currentUID()
+	app.OwnedByUser = s.uid == b.uid()
 	linkPath := ""
 	if s.path != filepath.Join(s.r.Path, s.relName) {
 		linkPath = filepath.Join(s.r.Path, s.relName)
 	}
 	app.MacOS = s.r.System || protectedByMacOS(s.path, linkPath)
-	app.ParentWritable = parentWritable(filepath.Dir(s.path))
+	app.ParentWritable = b.writable(filepath.Dir(s.path))
 	bd, err := s.parent.OpenDir(s.entry)
 	if err != nil {
 		b.idProblem(&app, "the bundle folder cannot be read: "+err.Error())
