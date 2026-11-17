@@ -547,7 +547,7 @@ twice.
 | `needs-admin`: holds a launch daemon or a privileged helper (also when the person owns the bundle) | zoom here | The whole app goes to the root engine: its jobs are stopped, its bundle and its id-tied files under `/Library` are moved (6.2, 6.3) | 0.2.0 |
 | Files under `/Library` named by the app's id (daemon and agent plists, helper tools, support folders) | 1 helper tool of an installed app, 2 of gone apps | `scope: root` entries tied to the app by part 5's id rule; moved after the bundle, once the app is gone (6.3) | 0.2.0 |
 | Files under `/Library` of a vendor folder not named by an id (`org.pqrs`, `Google`) | Karabiner here | Listed under the app as "stays: not tied by id" in 0.2.0; later tied by the receipt rule (6.4.4) | later |
-| Jobs registered by `SMAppService` from inside the bundle | Karabiner, Preen | Stopped as root (`bootout system/<label>`) when tied by startup rules 1, 2 or 4, before the bundle moves. Their Login Items record may stay; the result says so | 0.2.0 |
+| Jobs registered by `SMAppService` from inside the bundle | Karabiner, Preen | Not stopped by root in 0.2.0 (ruling 25): such jobs are not in the system rows. If one still runs, the bundle is refused with `owner-running` and the steps to switch the app off in Login Items and Extensions. Stopping them as root (`bootout system/<label>`) comes later | later |
 | `system-extension` | the hidden manager app here | Refused with steps (6.6). Its home parts can still be reset | 0.2.0 (steps) |
 | A network extension inside the bundle (`.appex`) | Tailscale | Not a refusal: it goes with the bundle. The VPN configuration is "left for you in System Settings" | 0.2.0 |
 | Installer receipts | about 70 | Read only, to say "installed by a package". `pkgutil --forget` is never run: it deletes as root, which the owner's rules forbid | never |
@@ -797,7 +797,7 @@ These rows move into foundation section 17 when the work is built.
 | 1 | A process of the person runs a fake `tccd` to point Preen at a database it wrote | Exact executable path from `proc_pidpath`, parent launchd, exact path shape, folder owners, file checks, read only | A fake list can only show wrong rows; a reset still re-checks each id against the installed apps (uninstall 6.1) |
 | 2 | The simulator's `tccd` is taken for the person's | Its executable path is not the system one | none |
 | 3 | A wrong `app-id` tie moves another app's daemon or tool | Exact ids only, shared ids refused, fresh index at run, app gone at run, dry run in the confirmation, caps | A vendor reusing an id across two products, one installed: the shared rule refuses it only if both carry the id; the other's file is then listed under the one the person chose. Each file is named in the confirmation |
-| 4 | A bundle is swapped between plan and run | Identity check at run, id read again, survey refuses hard links, set-id, other devices, other persons | none known |
+| 4 | A bundle is swapped between plan and run | Identity check at run, id read again, survey refuses hard links, set-id, other devices, other persons. After the rename the moved object is compared with the judged one; another object is put back under its old name with an exclusive rename, and the result says nothing was removed | `/Applications` can be written by any administrator, so a process of the person can swap a name between root's checks and root's rename. The swap is caught after the rename. If the put-back fails, the object stays in the person's Trash and the result says where it is |
 | 5 | Root moves a person-owned bundle and gives the person more than before | The hand-over gives only to the person, clears set-id bits and access lists | none |
 | 6 | A daemon keeps running from a moved bundle | Stops come first in `Q`; root checks nothing runs before the bundle moves | A job macOS restarts at once is caught by the root re-check: the bundle is skipped |
 | 7 | `sfltool` is run with a destructive verb | Fixed argument list `["dumpbtm"]` in Go, source check on the one call | none |
@@ -1043,6 +1043,25 @@ The owner asked for all three parts on 2026-11-16. The lead takes the designer's
 22. (2026-11-18) Whether the helper tool of a removal is named by another plist is checked before the stop, in the
     dry run too; whether it still runs is checked after the stop and before anything moves. The `startup_rows`
     reply is at most 4 MiB.
+
+23. (2026-11-18, after the review of the root uninstall) A name swap in `/Applications` between root's checks
+    and root's rename is caught after the rename; the object is put back with an exclusive rename (threat 4).
+24. (2026-11-18) For a part of an installed app, "the app is gone now" is proven by the run itself: the root
+    engine moved that bundle in this run and a fresh index holds no other bundle with the id. Root's Launch
+    Services is not asked for such a part. Leftovers keep part 5's rules whole; a loaded leftover is stopped
+    first, as part 5 does, and a plist whose job launchd still holds never moves.
+25. (2026-11-18) Jobs an app registers from inside its bundle are not stopped by root in 0.2.0. A bundle with
+    such a job still running is refused with the steps to switch it off in System Settings.
+26. (2026-11-18) The bundle's dry run does not ask whether the app runs: the person quits it and root stops its
+    jobs between the plan and the move. The real run asks. Whether another plist names a helper tool is asked in
+    the dry run too.
+
+27. (2026-11-18, after the review of the Startup relay) On a merged agent row every lock of either engine binds
+    the person's switch, and the relay refuses a switch it did not offer. A person's row of the two system folders
+    is dropped only when a root row of the same plist took its place.
+28. (2026-11-18) For an interpreter job the `program` grants are those of the script, never of the interpreter
+    (5.4). Root rows carry no script yet, so such a root row shows its app's grants only. The Overview's startup
+    rows show no grants in 0.2.0.
 
 Reviews: the owner asked for fewer rounds. Each wave of the plan gets one independent review of everything the wave
 built, before its commits; blockers are fixed first, smaller points go to `docs/plans/todo.md`.

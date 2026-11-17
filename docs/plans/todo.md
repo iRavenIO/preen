@@ -87,6 +87,18 @@ points are listed here with where they came from.
   - `apps.Inspect` still uses the process's own user id and `parentWritable`; the root engine must not call it
     without a subject.
 
+- Part 8, from the reviews of the root uninstall and the Startup relay (2026-11-18):
+  - Root stops the background jobs an app registers from inside its bundle before the bundle moves (design 6.1;
+    ruling 25 moved it out of 0.2.0).
+  - Root startup rows carry the script of an interpreter job, so its grants can be shown (ruling 28).
+  - The Overview's startup rows show what each item may do, as the Startup screen does.
+  - A broken root row of an installed app can be removed without uninstalling the app (ruling 17 refuses it).
+  - The root check "nothing of the app runs" looks at programs inside the bundle. A copy of the app that macOS
+    runs from another place (a translocated app) carries the bundle id but another path; count processes by id
+    too (needs the running ids on the app index).
+  - The record of a root move keeps no file flags and no access lists, so a Restore does not put them back.
+  - Root's own log says `move-denied` where the result says `app-management`.
+
 ## Engine wording and names
 
 - The remark for a failed tool command still says "the item is still there"; part of it may be
