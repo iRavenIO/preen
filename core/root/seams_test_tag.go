@@ -22,6 +22,7 @@ var (
 	ruidStub     = uint32(501)
 	sudoStub     *string
 	personStub   func(uid uint32) (UserEntry, error)
+	groupsStub   func(uid uint32) ([]uint32, error)
 	volStub      func(role string, dev uint64) uint64
 	giveStub     func(efd int, uid, gid uint32) (int, error)
 	beforeStub   func()
@@ -164,6 +165,25 @@ func lookupPerson(uid uint32) (UserEntry, error) {
 	return f(uid)
 }
 
+func lookupGroups(uid uint32) ([]uint32, error) {
+	seamMu.Lock()
+	f := groupsStub
+	seamMu.Unlock()
+	if f == nil {
+		return nil, errors.New("root: no group database in a test build")
+	}
+	return f(uid)
+}
+
+// SetGroupsForTest sets the group database: the group ids of a user id.
+func SetGroupsForTest(f func(uid uint32) ([]uint32, error)) (restore func()) {
+	seamMu.Lock()
+	prev := groupsStub
+	groupsStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); groupsStub = prev; seamMu.Unlock() }
+}
+
 func volumeID(role string, st *unix.Stat_t) uint64 {
 	seamMu.Lock()
 	f := volStub
@@ -245,6 +265,27 @@ func SetEntryUIDForTest(from, to uint32) (restore func()) {
 	}
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); entryUID = prev; seamMu.Unlock() }
+}
+
+// SetChownForTest lets every change of owner that the mover makes, the one back
+// to root when a Restore builds the item and the hand-over to the person, go to
+// the owner that `as` names instead of the one asked for. A test that runs as an
+// ordinary user maps root (0, 0) to its own user and group, and so completes a
+// real Restore of a root record on the fake system root. It exists only in a test
+// build. The returned function puts the previous functions back.
+func SetChownForTest(as func(uid, gid uint32) (uint32, uint32)) (restore func()) {
+	seamMu.Lock()
+	prevFd, prevLink := chownFd, chownLinkAt
+	chownFd = func(fd int, uid, gid uint32) error {
+		u, g := as(uid, gid)
+		return prevFd(fd, u, g)
+	}
+	chownLinkAt = func(dir int, name string, uid, gid uint32) error {
+		u, g := as(uid, gid)
+		return prevLink(dir, name, u, g)
+	}
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); chownFd, chownLinkAt = prevFd, prevLink; seamMu.Unlock() }
 }
 
 // SetRootProcessesForTest sets the executables of the processes that run as

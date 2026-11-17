@@ -4,6 +4,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -175,11 +176,68 @@ func TestAMemberWithNoPathNeverPasses(t *testing.T) {
 	if app.rootPass(55, "") {
 		t.Error("a process with no path passed")
 	}
-	if rest, passed := app.splitRoot([]SetMember{{PID: 55}}); len(rest) != 1 || len(passed) != 0 {
+	if rest, passed := app.splitRoot([]SetMember{{PID: 55}}, 501); len(rest) != 1 || len(passed) != 0 {
 		t.Errorf("rest %v passed %v", rest, passed)
 	}
 	app.RootJobs[0].Exe = ""
 	if app.rootPass(55, rootDaemonExe) {
 		t.Error("a job with no path passed a process")
+	}
+}
+
+// A job whose program launchd did not print (Exe empty) is "program unknown": the
+// process passes by its pid alone, and only when its user is root or a service
+// user that is not the person. It is neither a mismatch nor a free pass.
+func TestAJobWithNoProgramPassesByPidAndRootUserOnly(t *testing.T) {
+	rootDaemonWorld(t)
+	app := notesWithRoot([]string{"org.example.notes.daemon"}, RootJob{Label: "org.example.notes.daemon", PID: 55})
+	ask := func(name string, user func(pid int) (Process, bool, error), job RootJob, passes bool) {
+		t.Helper()
+		defer SetInspectForTest(user)()
+		a := notesWithRoot([]string{"org.example.notes.daemon"}, job)
+		left, err1 := StillRunning(context.Background(), a)
+		set, err2 := RunningSet(context.Background(), a)
+		if passes {
+			if err1 != nil || err2 != nil || len(left) != 0 || set.Refusal != nil || len(set.RootStopped) != 1 {
+				t.Errorf("%s: should pass: %v %v %v %+v", name, left, err1, err2, set.Refusal)
+			}
+			return
+		}
+		if len(left) != 1 || set.Refusal == nil {
+			t.Errorf("%s: should refuse: %v %+v", name, left, set.Refusal)
+		}
+	}
+	as := func(uid uint32) func(int) (Process, bool, error) {
+		return func(pid int) (Process, bool, error) {
+			return Process{PID: pid, UID: uid, Exe: rootDaemonExe}, true, nil
+		}
+	}
+	job := app.RootJobs[0]
+	ask("root", as(0), job, true)
+	ask("a service user", as(241), job, true)
+	ask("another person", as(503), job, false)
+	ask("the person's own user", as(501), job, false)
+	ask("the user cannot be told", func(int) (Process, bool, error) { return Process{}, false, errors.New("no") }, job, false)
+	ask("the process is gone", func(int) (Process, bool, error) { return Process{}, false, nil }, job, false)
+	other := job
+	other.PID = 56
+	ask("another pid", as(0), other, false)
+	// A job that names its program is still compared with it (not a free pass).
+	named := job
+	named.Exe = "/usr/libexec/other"
+	ask("a named program that is another", as(0), named, false)
+	// A label that is not among the stops never passes, program or not.
+	if a := notesWithRoot([]string{"org.example.notes.other"}, job); a.rootProgramUnknown(55) {
+		t.Error("a label that is not among the stops passed")
+	}
+}
+
+// A member that the person's own list saw carries its user, so no question is
+// asked of the system.
+func TestAMemberOfThePersonsListIsJudgedByItsOwnUser(t *testing.T) {
+	app := notesWithRoot([]string{"l"}, RootJob{Label: "l", PID: 55})
+	rest, passed := app.splitRoot([]SetMember{{PID: 55, Exe: rootDaemonExe, UID: 0, Matched: MatchBundle}, {PID: 55, Exe: rootDaemonExe, UID: 503, Matched: MatchBundle}}, 501)
+	if len(passed) != 1 || passed[0].UID != 0 || len(rest) != 1 || rest[0].UID != 503 {
+		t.Errorf("rest %v passed %v", rest, passed)
 	}
 }

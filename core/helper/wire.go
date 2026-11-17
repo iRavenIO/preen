@@ -7,6 +7,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/launchd"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/root"
@@ -64,7 +65,25 @@ type itemMsg struct {
 	AppName   string `json:"app_name,omitempty"`
 	LastUsed  string `json:"last_used,omitempty"`
 	Preselect bool   `json:"preselected"`
+	// The fields of an item of the applications module, by which the relay links
+	// an app to its parts: where the app's bundle is, which part this is and how it
+	// was tied, the labels of the system jobs the root plan stops, how the bundle
+	// is signed and by whom, and the identity of the bundle (device, inode,
+	// creation time). All are left out when empty, and none is sent for an item of
+	// another module. No team id is ever sent.
+	AppPath   string   `json:"app_path,omitempty"`
+	Part      string   `json:"part,omitempty"`
+	Match     string   `json:"match,omitempty"`
+	Stops     []string `json:"stops,omitempty"`
+	Signature string   `json:"signature,omitempty"`
+	SignedBy  string   `json:"signed_by,omitempty"`
+	Dev       uint64   `json:"dev,omitempty"`
+	Ino       uint64   `json:"ino,omitempty"`
+	Birth     string   `json:"birth,omitempty"`
 }
+
+// MaxItemStops is the most job labels one item carries.
+const MaxItemStops = 50
 
 func itemOf(id string, it scanner.Item) itemMsg {
 	m := itemMsg{head: head{ID: id, Type: "item"}, Session: it.Session, Item: it.ID, Path: it.Path, Rule: it.RuleID,
@@ -74,6 +93,9 @@ func itemOf(id string, it scanner.Item) itemMsg {
 		Preselect: false}
 	if !it.LastUsed.IsZero() {
 		m.LastUsed = it.LastUsed.UTC().Format(time.RFC3339)
+	}
+	if it.Module == "applications" {
+		m.addApp(it)
 	}
 	return m
 }
@@ -168,6 +190,37 @@ type planReadyMsg struct {
 	Accepted []acceptedBody `json:"accepted"`
 	Refused  []refusedBody  `json:"refused"`
 	Dry      []lineBody     `json:"dry"`
+	// Apps has one entry per accepted bundle of the applications module, so that
+	// the relay can compare the root plan with what it linked at plan time. It is
+	// left out for a plan with no such bundle.
+	Apps []planAppBody `json:"apps,omitempty"`
+}
+
+// planAppBody is one accepted bundle of a root plan: the app's id, the item, the
+// bundle's path and identity (as on the item message) and the labels of the
+// system jobs this plan stops for it, at most MaxItemStops, each a valid label.
+type planAppBody struct {
+	App   string   `json:"app"`
+	Item  string   `json:"item"`
+	Path  string   `json:"path"`
+	Dev   uint64   `json:"dev"`
+	Ino   uint64   `json:"ino"`
+	Birth string   `json:"birth,omitempty"`
+	Stops []string `json:"stops,omitempty"`
+}
+
+func planAppOf(it scanner.Item) planAppBody {
+	b := planAppBody{App: clipTo(it.App, MaxFieldBytes), Item: it.ID, Path: clipTo(it.Path, MaxFieldBytes), Dev: it.Identity.Dev, Ino: it.Identity.Ino}
+	if !it.Identity.Birth.IsZero() {
+		b.Birth = it.Identity.Birth.UTC().Format(time.RFC3339Nano)
+	}
+	for _, l := range it.Stops {
+		if len(b.Stops) >= MaxItemStops || launchd.ValidLabel(l) != nil {
+			continue
+		}
+		b.Stops = append(b.Stops, l)
+	}
+	return b
 }
 
 func planReadyOf(id string, rp *engine.RootPlan) planReadyMsg {
@@ -178,6 +231,9 @@ func planReadyOf(id string, rp *engine.RootPlan) planReadyMsg {
 		for _, a := range rp.Plan.Accepted {
 			m.Accepted = append(m.Accepted, acceptedBody{Item: a.Item.ID, Path: a.Item.Path, Title: a.Item.Title,
 				Size: a.Item.SizeOnDisk, Restore: restoreOf(a.Restore)})
+			if plan.IsBundle(a.Item) {
+				m.Apps = append(m.Apps, planAppOf(a.Item))
+			}
 		}
 		for _, r := range rp.Plan.Rejected {
 			m.Refused = append(m.Refused, refusedBody{Item: r.ItemID, Path: r.Path, Reason: string(r.Reason), Detail: r.Detail})
@@ -308,6 +364,41 @@ const (
 	// its rows. The relay (step B5) reads the same number.
 	MaxStartupReplyBytes = 4 << 20
 )
+
+// addApp adds the fields of an item of the applications module. The identity is
+// the bundle's: for a bundle its own, for a part the app's bundle as the scan saw
+// it. A job label that is not a valid label, and any label past the 50th, is
+// dropped; the item is then marked blocked as unreadable ("a job label of the
+// app cannot be named safely"), so that no bundle goes to root with a stop list
+// that is not the whole list.
+func (m *itemMsg) addApp(it scanner.Item) {
+	m.AppPath = clipTo(it.AppPath, MaxFieldBytes)
+	m.Part = clipTo(it.Part, MaxFieldBytes)
+	m.Match = clipTo(it.Match, MaxFieldBytes)
+	m.Signature = clipTo(it.Signature, MaxFieldBytes)
+	m.SignedBy = clipTo(it.SignedBy, MaxFieldBytes)
+	id := it.AppIdentity
+	if id.Ino == 0 && it.Part == "bundle" {
+		id = it.Identity
+	}
+	if id.Ino != 0 {
+		m.Dev, m.Ino = id.Dev, id.Ino
+		if !id.Birth.IsZero() {
+			m.Birth = id.Birth.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	dropped := false
+	for _, l := range it.Stops {
+		if len(m.Stops) >= MaxItemStops || launchd.ValidLabel(l) != nil {
+			dropped = true
+			continue
+		}
+		m.Stops = append(m.Stops, l)
+	}
+	if dropped && m.Blocked == "" {
+		m.Blocked, m.BlockedBy = scanner.BlockedUnreadable, "a job label of the app cannot be named safely"
+	}
+}
 
 // clipTo makes a string fit: valid text, no control characters, at most n bytes.
 func clipTo(s string, n int) string {

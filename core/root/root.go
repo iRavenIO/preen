@@ -165,6 +165,44 @@ func (p Person) UID() uint32 { return p.uid }
 // GID is the primary group id of the person.
 func (p Person) GID() uint32 { return p.gid }
 
+// MaxGroups is the most groups Groups gives. A person in more is an error, not
+// a cut list: a missing group would make a folder look not writable.
+const MaxGroups = 128
+
+// ErrNoGroups is wrapped by the error of Groups when the person's groups cannot
+// be read. The caller then does not know whether the person can write a folder
+// and must not guess: it refuses the root route for that scan, with a note.
+var ErrNoGroups = errors.New("root: the groups of the person cannot be read")
+
+// Groups are all the groups the person belongs to, the primary group first, no
+// group twice, at most MaxGroups. They are read now from the user database for the
+// user id this Person was made for, by the engine itself; a request never names
+// them. An error (wrapping ErrNoGroups) means the list is not known: a person that
+// is not Valid, a database that cannot be read, an answer that does not parse or
+// holds more than MaxGroups. A list that is not the whole list is never returned.
+func (p Person) Groups() ([]uint32, error) {
+	if !p.Valid() {
+		return nil, fmt.Errorf("%w: no valid person", ErrNoGroups)
+	}
+	ids, err := lookupGroups(p.uid)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNoGroups, err)
+	}
+	out := []uint32{p.gid}
+	seen := map[uint32]bool{p.gid: true}
+	for _, g := range ids {
+		if seen[g] {
+			continue
+		}
+		seen[g] = true
+		out = append(out, g)
+		if len(out) > MaxGroups {
+			return nil, fmt.Errorf("%w: more than %d groups", ErrNoGroups, MaxGroups)
+		}
+	}
+	return out, nil
+}
+
 // Name is the account name the user database gives for the user id.
 func (p Person) Name() string { return p.name }
 

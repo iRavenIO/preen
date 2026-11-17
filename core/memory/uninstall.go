@@ -150,17 +150,56 @@ func containsExact(list []string, s string) bool {
 	return false
 }
 
+// rootProgramUnknown says whether launchd gave a job of RootStops with the pid
+// no program (a job with ProgramArguments only, no absolute program line): the
+// program is unknown, which is neither a mismatch nor a free pass.
+func (a UninstallApp) rootProgramUnknown(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	for _, j := range a.RootJobs {
+		if j.PID == pid && j.Label != "" && j.Exe == "" && containsExact(a.RootStops, j.Label) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootServiceUser says whether a user id is root or a service user: below 500
+// and not the person's.
+func rootServiceUser(uid, me uint32) bool { return uid != me && uid < 500 }
+
 // splitRoot takes the members that the root engine stops out of a list: the
-// first result holds the others, the second those that pass.
-func (a UninstallApp) splitRoot(in []SetMember) (rest, passed []SetMember) {
+// first result holds the others, the second those that pass. A member passes
+// when it is the program of a job of RootStops (rootPass), or, when launchd named
+// no program for that job, by its pid alone and only when its user is root or a
+// service user that is not the person (rootServiceUser). The user of a member
+// that only the system-wide list saw is asked of the system now; when that cannot
+// be told it does not pass.
+func (a UninstallApp) splitRoot(in []SetMember, me uint32) (rest, passed []SetMember) {
 	for _, m := range in {
-		if a.rootPass(m.PID, m.Exe) {
+		switch {
+		case a.rootPass(m.PID, m.Exe):
 			passed = append(passed, m)
-		} else {
+		case a.rootProgramUnknown(m.PID) && a.rootUnknownPasses(m, me):
+			passed = append(passed, m)
+		default:
 			rest = append(rest, m)
 		}
 	}
 	return rest, passed
+}
+
+func (a UninstallApp) rootUnknownPasses(m SetMember, me uint32) bool {
+	uid := m.UID
+	if m.Matched == MatchProcs {
+		cur, ok, err := inspectPID(m.PID)
+		if err != nil || !ok {
+			return false
+		}
+		uid = cur.UID
+	}
+	return rootServiceUser(uid, me)
 }
 
 // SetMember is one process of the running set.
@@ -527,8 +566,8 @@ func RunningSet(ctx context.Context, app UninstallApp) (QuitSet, error) {
 	}
 	// The programs of the jobs that the root engine stops are not the person's to
 	// quit and do not refuse the app.
-	mine, passedMine := app.splitRoot(mine)
-	extra, passedExtra := app.splitRoot(extra)
+	mine, passedMine := app.splitRoot(mine, me.UID)
+	extra, passedExtra := app.splitRoot(extra, me.UID)
 	members, ref := app.classify(me, mine)
 	if ref == nil && len(extra) > 0 {
 		ref = &Refusal{Reason: UninstallRefused, PID: extra[0].PID, Name: extra[0].Name,
@@ -641,12 +680,12 @@ func StillRunning(ctx context.Context, app UninstallApp) ([]SetMember, error) {
 	mine := app.members(procs)
 	extra, err := app.seenBySystem(me.UID, mine)
 	if err != nil {
-		mine, _ = app.splitRoot(mine)
+		mine, _ = app.splitRoot(mine, me.UID)
 		return mine, err
 	}
 	// Exactly the programs of the jobs that the root engine stops are left out.
-	mine, _ = app.splitRoot(mine)
-	extra, _ = app.splitRoot(extra)
+	mine, _ = app.splitRoot(mine, me.UID)
+	extra, _ = app.splitRoot(extra, me.UID)
 	return append(mine, extra...), nil
 }
 

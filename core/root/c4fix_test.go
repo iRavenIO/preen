@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -506,5 +507,36 @@ func TestSetEntryUIDForTestMapsAnOwnerAndRestores(t *testing.T) {
 	restore()
 	if got := entryUID(&st); got != own {
 		t.Errorf("owner %d after restore, want %d", got, own)
+	}
+}
+
+// SetChownForTest sends every change of owner to the owner the test names, and
+// puts the previous functions back.
+func TestSetChownForTestMapsTheOwnerAndRestores(t *testing.T) {
+	var gotU, gotG []uint32
+	prevFd, prevLink := chownFd, chownLinkAt
+	chownFd = func(fd int, u, g uint32) error { gotU, gotG = append(gotU, u), append(gotG, g); return nil }
+	chownLinkAt = func(dir int, name string, u, g uint32) error {
+		gotU, gotG = append(gotU, u), append(gotG, g)
+		return nil
+	}
+	t.Cleanup(func() { chownFd, chownLinkAt = prevFd, prevLink })
+	restore := SetChownForTest(func(u, g uint32) (uint32, uint32) {
+		if u == 0 {
+			return 501, 20
+		}
+		return u, g
+	})
+	chownFd(3, 0, 0)
+	chownLinkAt(3, "x", 0, 0)
+	chownFd(3, 7, 8)
+	if !reflect.DeepEqual(gotU, []uint32{501, 501, 7}) || !reflect.DeepEqual(gotG, []uint32{20, 20, 8}) {
+		t.Errorf("owners %v %v", gotU, gotG)
+	}
+	restore()
+	gotU = nil
+	chownFd(3, 0, 0)
+	if !reflect.DeepEqual(gotU, []uint32{0}) {
+		t.Errorf("not restored: %v", gotU)
 	}
 }
