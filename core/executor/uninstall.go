@@ -302,23 +302,40 @@ func (u *uninstall) notePart(key string, res Result) {
 // its app: the jobs it stopped, the permissions it reset, and where the data
 // that was removed went. It is empty when nothing was done.
 func (u *uninstall) bundleNote(key string) string {
+	return doneText(u.jobsStopped[key], u.resetDone[key], u.trashed[key], u.deleted[key])
+}
+
+// doneText says what a run really did to an app that did not go: the jobs it
+// stopped, the permissions it reset, and where the data that was removed went.
+// It is empty when nothing was done.
+func doneText(jobs, resets []string, trashed, deleted bool) string {
+	return doneTextWith(jobs, resets, trashed, deleted, false)
+}
+
+// doneTextWith is doneText; always says where the data went even when no job
+// was stopped and no permission reset, for an app whose only summary is this
+// line (a root app).
+func doneTextWith(jobs, resets []string, trashed, deleted, always bool) string {
 	var parts []string
-	if jobs := u.jobsStopped[key]; len(jobs) > 0 {
+	if len(jobs) > 0 {
 		parts = append(parts, "its jobs were stopped: "+strings.Join(jobs, ", "))
 	}
-	if resets := u.resetDone[key]; len(resets) > 0 {
+	if len(resets) > 0 {
 		parts = append(parts, "its permissions were reset ("+strings.Join(resets, ", ")+"), so it will ask again when opened")
 	}
 	// Without a stop or a reset the bundle's result is what it always was; where
 	// the data went is added only to a note that exists.
-	if len(parts) == 0 {
+	if len(parts) == 0 && !always {
 		return ""
 	}
-	if u.trashed[key] {
+	if trashed {
 		parts = append(parts, "part of its data is in the Trash")
 	}
-	if u.deleted[key] {
+	if deleted {
 		parts = append(parts, "part of its data was deleted")
+	}
+	if len(parts) == 0 {
+		return ""
 	}
 	return "not uninstalled; " + strings.Join(parts, "; ")
 }
@@ -419,13 +436,31 @@ func bundleItem(p *plan.Plan, key string) (plan.Accepted, bool) {
 			return a, true
 		}
 	}
+	// The bundle of an app that goes to root is not accepted here: the plan keeps
+	// it as the bundle "by administrator". This engine reads from it and never
+	// moves it.
+	for _, ra := range p.RootApps {
+		if ra.AppKey == key {
+			return plan.Accepted{Item: ra.Item, Action: plan.ActionTrash}, true
+		}
+	}
 	return plan.Accepted{}, false
+}
+
+// rootApp returns the plan's root app of an app key.
+func rootAppOf(p *plan.Plan, key string) (plan.RootAppPlan, bool) {
+	for _, ra := range p.RootApps {
+		if ra.AppKey == key {
+			return ra, true
+		}
+	}
+	return plan.RootAppPlan{}, false
 }
 
 // uninstallApp builds the app the memory functions work with, from the plan and
 // a fresh read of its programs. The parts are those of the plan that are still
 // accepted.
-func (r *run) uninstallApp(p *plan.Plan, qp plan.QuitPlan, b plan.Accepted) memory.UninstallApp {
+func (r *run) uninstallApp(ctx context.Context, p *plan.Plan, qp plan.QuitPlan, b plan.Accepted) memory.UninstallApp {
 	accepted := map[string]bool{}
 	for _, a := range p.Accepted {
 		accepted[a.Item.Path] = true
@@ -439,6 +474,15 @@ func (r *run) uninstallApp(p *plan.Plan, qp plan.QuitPlan, b plan.Accepted) memo
 	}
 	if progs, err := r.e.d.Apps.Programs(app); err == nil {
 		app.Programs = progs
+	}
+	// An app that goes to root: the programs of the jobs that the root engine
+	// stops are not the person's to quit and do not hold the app back. launchd is
+	// asked now for their pids; a read that fails passes nothing.
+	if ra, ok := rootAppOf(p, qp.AppKey); ok && len(ra.Stops) > 0 && r.e.d.RootJobs != nil {
+		if jobs, err := r.e.d.RootJobs(ctx, ra.Stops); err == nil {
+			app.RootStops = append([]string(nil), ra.Stops...)
+			app.RootJobs = jobs
+		}
 	}
 	return app
 }
@@ -487,7 +531,7 @@ func (r *run) dryQuit(ctx context.Context, p *plan.Plan, qp plan.QuitPlan, b pla
 	var running []memory.SetMember
 	var ask []string
 	if r.e.d.Apps != nil {
-		app := r.uninstallApp(p, qp, b)
+		app := r.uninstallApp(ctx, p, qp, b)
 		set, err := r.e.d.Apps.RunningSet(ctx, app)
 		switch {
 		case err != nil:
@@ -560,11 +604,19 @@ func (r *run) quitOne(ctx context.Context, p *plan.Plan, qp plan.QuitPlan, b pla
 	if act == plan.ActionDeletePermanently {
 		act = plan.ActionTrash
 	}
-	if reason := r.bundleRecheck(b.Item, act); reason != "" {
+	if ra, toRoot := rootAppOf(p, key); toRoot {
+		// The root engine moves this bundle: only the needs-admin verdict and the
+		// Finder route are lifted, every other doubt refuses before anything of the
+		// app is asked.
+		if reason, detail := r.rootRecheck(ra); reason != "" {
+			r.refuseApp(key, rep, "refused", reason, detail)
+			return
+		}
+	} else if reason := r.bundleRecheck(b.Item, act); reason != "" {
 		r.refuseApp(key, rep, "refused", reason, bundleReasonText(reason))
 		return
 	}
-	app := r.uninstallApp(p, qp, b)
+	app := r.uninstallApp(ctx, p, qp, b)
 	lines := quitLines{l: r.e.d.Ledger, plan: p.ID, appKey: key}
 	seen := func(m memory.SetMember) bool {
 		for _, f := range qp.Running {

@@ -86,6 +86,11 @@ type QuitPlan struct {
 	Parts    []string
 	Owners   []string
 	Programs []string
+	// RootStops are the labels of the jobs of the system domain that the root
+	// plan stops for this app, when it goes to root: the running program of such a
+	// job does not refuse the app (design 6.5). RootStopped names those programs.
+	RootStops   []string
+	RootStopped []RunFact
 	// Running is what runs of the app now; Ask names the applications that
 	// will be asked to quit politely, Jobs the jobs that will be stopped.
 	Running []RunFact
@@ -187,6 +192,9 @@ type quitApp struct {
 	done   bool
 	set    memory.QuitSet
 	err    error
+	// rootStops are the labels of the system jobs the root plan stops for this
+	// app, when it goes to root.
+	rootStops []string
 }
 
 // quitState is the quit and settings part of one Make.
@@ -207,7 +215,7 @@ type quitState struct {
 
 // newQuitState checks quit_apps and settings_apps against the items of the
 // request. It returns nil when the request names neither.
-func (p *Planner) newQuitState(req Request, list []scanner.Item) (*quitState, error) {
+func (p *Planner) newQuitState(req Request, list []scanner.Item, rs *rootState) (*quitState, error) {
 	if len(req.QuitApps) == 0 && len(req.SettingsApps) == 0 {
 		return nil, nil
 	}
@@ -234,6 +242,11 @@ func (p *Planner) newQuitState(req Request, list []scanner.Item) (*quitState, er
 	for _, k := range q.order {
 		b := q.bundles[k]
 		qa := &quitApp{key: k, bundle: b, owners: map[string]bool{}}
+		if rs != nil {
+			if ra, ok := rs.apps[k]; ok {
+				qa.rootStops = ra.Stops
+			}
+		}
 		for _, o := range append([]string{b.App}, b.Owners...) {
 			if o != "" {
 				qa.owners[strings.ToLower(o)] = true
@@ -317,6 +330,10 @@ func (a *quitApp) resolve(p *Planner) {
 		app.Programs = programs
 	}
 	app.Protected = p.protectedApp
+	if len(a.rootStops) > 0 {
+		app.RootStops = append([]string(nil), a.rootStops...)
+		app.RootJobs = p.rootJobsFor(a.rootStops)
+	}
 	a.app = app
 	a.set, a.err = p.d.QuitSet(app)
 }
@@ -367,7 +384,9 @@ func (a *quitApp) accept(p *Planner) (r Reason, detail string, ok bool) {
 		return ref.Reason, ref.Detail, false
 	}
 	if len(a.set.Members) == 0 {
-		return "", "", false
+		// Only the programs of jobs that the root engine stops run: nothing for the
+		// person's engine to quit, and nothing that holds the item back.
+		return "", "", len(a.set.RootStopped) > 0
 	}
 	return "", "", true
 }
@@ -433,7 +452,7 @@ func (q *quitState) fill(pl *Plan) {
 		qp := QuitPlan{AppKey: k, Name: qa.app.Name, BundleID: qa.app.BundleID, BundlePath: qa.app.BundlePath,
 			BundleItem: qa.bundle.ID, Identity: qa.bundle.Identity,
 			Parts: append([]string(nil), qa.app.Parts...), Owners: append([]string(nil), qa.app.Owners...),
-			Programs: append([]string(nil), qa.app.Programs...)}
+			Programs: append([]string(nil), qa.app.Programs...), RootStops: append([]string(nil), qa.rootStops...)}
 		if refused {
 			qp.Refused = &QuitRefusal{Reason: ref.Reason, Detail: ref.Detail}
 		} else {
@@ -443,6 +462,10 @@ func (q *quitState) fill(pl *Plan) {
 				if m.Kind == memory.MemberApplication {
 					qp.Ask = append(qp.Ask, m.Name)
 				}
+			}
+			for _, m := range qa.set.RootStopped {
+				qp.RootStopped = append(qp.RootStopped, RunFact{Name: m.Name, PID: m.PID, Start: m.Start, Exe: m.Exe, UID: m.UID,
+					Kind: m.Kind, Main: m.Main, BundlePath: m.BundlePath, BundleID: m.BundleID})
 			}
 			qp.Jobs = q.jobsOf(k)
 		}
@@ -526,6 +549,8 @@ func cloneQuit(c *Plan, p *Plan) {
 			q.Owners = append([]string(nil), q.Owners...)
 			q.Programs = append([]string(nil), q.Programs...)
 			q.Running = append([]RunFact(nil), q.Running...)
+			q.RootStops = append([]string(nil), q.RootStops...)
+			q.RootStopped = append([]RunFact(nil), q.RootStopped...)
 			q.Ask = append([]string(nil), q.Ask...)
 			q.Jobs = append([]JobFact(nil), q.Jobs...)
 			if q.Refused != nil {

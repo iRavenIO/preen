@@ -139,6 +139,8 @@ type makeState struct {
 	// app runs.
 	quit      *quitState
 	needsQuit bool
+	// root is set when the request names apps that go to root.
+	root *rootState
 	// files is set when the request holds Files items: what was looked up for
 	// them once, and the paths seen.
 	files *filesState

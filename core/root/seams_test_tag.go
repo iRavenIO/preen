@@ -229,6 +229,24 @@ func rootRunningExes() []string {
 	return f()
 }
 
+// SetEntryUIDForTest makes the mover see an entry owned by the user `from` as
+// owned by the user `to`, in every look at an owner: the owners an entry expects,
+// the survey, the hand-over. A test in another package uses it to let a fixture
+// file that the test user owns count as root's (to is 0). The returned function
+// puts the previous reading back. It exists only in a test build.
+func SetEntryUIDForTest(from, to uint32) (restore func()) {
+	seamMu.Lock()
+	prev := entryUID
+	entryUID = func(st *unix.Stat_t) uint32 {
+		if st.Uid == from {
+			return to
+		}
+		return prev(st)
+	}
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); entryUID = prev; seamMu.Unlock() }
+}
+
 // SetRootProcessesForTest sets the executables of the processes that run as
 // root.
 func SetRootProcessesForTest(f func() []string) (restore func()) {
