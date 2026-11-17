@@ -17,6 +17,13 @@ type AppIndex interface {
 	Installed(id string) bool
 	Complete() bool
 	Incomplete() []string
+	// HasPrefixOwner says whether an installed id is a leading part of id that
+	// ends at a dot (com.foo.bar owns com.foo.bar.helper, not com.foo.barbaz),
+	// and returns that id. IsPrefixOfInstalled is the other direction: id is a
+	// leading part, ending at a dot, of an installed id. Both are the rule of
+	// part 5's root engine (core/root/ids.go) over the same app index.
+	HasPrefixOwner(id string) (string, bool)
+	IsPrefixOfInstalled(id string) bool
 }
 
 // Sections a row is listed under.
@@ -31,6 +38,7 @@ const (
 const (
 	MatchID      = "id"
 	MatchNested  = "nested"
+	MatchPrefix  = "prefix"
 	MatchPath    = "path"
 	MatchStartup = "startup"
 )
@@ -47,6 +55,9 @@ const (
 	WhyNotAnID         = "not-an-id"
 	WhyAppUnknown      = "app-unknown"
 	WhyApple           = "apple"
+	// WhyBelongsToInstalled says the id is a part of an installed app's id, or
+	// has one as its start: a tool of an installed app, never a leftover.
+	WhyBelongsToInstalled = "belongs-to-installed"
 )
 
 // Tie says which app a row belongs to.
@@ -135,6 +146,25 @@ func (t *tier) byID(id string) Tie {
 	if t.ix.Installed(id) {
 		return untied(WhyElsewhere)
 	}
+	// An id that has an installed id as its start at a dot (a helper tool that a
+	// package installed), or that is the start of one, belongs to an installed
+	// app (part 5's rule): never gone. It is tied to the app when exactly one
+	// app carries the owning id, else not tied.
+	if owner, ok := t.ix.HasPrefixOwner(id); ok {
+		var own []int
+		for _, a := range t.ix.ByID(owner) {
+			if i, found := t.byPath[a.Path]; found {
+				own = append(own, i)
+			}
+		}
+		if len(own) == 1 {
+			return t.tied(own[0], MatchPrefix)
+		}
+		return untied(WhyBelongsToInstalled)
+	}
+	if t.ix.IsPrefixOfInstalled(id) {
+		return untied(WhyBelongsToInstalled)
+	}
 	if isAppleID(id) {
 		// Apple's own ids are never called gone: the app may be part of the system.
 		return untied(WhyApple)
@@ -199,7 +229,7 @@ func (t *tier) settle(ties []*Tie) {
 	for _, tie := range ties {
 		// An app that may be installed is never called gone, and a nested id is
 		// not trusted when the index may be missing the bundle that shares it.
-		if tie.Section == SectionGone || (tie.Section == SectionApp && tie.Match == MatchNested) {
+		if tie.Section == SectionGone || (tie.Section == SectionApp && (tie.Match == MatchNested || tie.Match == MatchPrefix)) {
 			*tie = Tie{Section: SectionUntie, AppID: tie.AppID, Why: WhyIndexIncomplete}
 		}
 	}

@@ -4,7 +4,8 @@
     {
       "name": "tcc-person",
       "state": "ok",
-      "version": 37
+      "version": 37,
+      "place": "container"
     },
     {
       "name": "tcc-system",
@@ -39,7 +40,10 @@
       "app_id": "com.acme.foo",
       "match": "id",
       "remove": "tccutil",
-      "pane": "camera"
+      "pane": "camera",
+      "service_key": "Camera",
+      "db": "person",
+      "read_by": "person"
     },
     {
       "source": "tcc-system",
@@ -54,7 +58,10 @@
       "app_id": "com.acme.foo",
       "match": "id",
       "remove": "tccutil",
-      "pane": "screen-recording"
+      "pane": "screen-recording",
+      "service_key": "ScreenCapture",
+      "db": "system",
+      "read_by": "person"
     },
     {
       "source": "location",
@@ -69,7 +76,9 @@
       "app_id": "com.acme.foo",
       "match": "id",
       "remove": "settings",
-      "pane": "location"
+      "pane": "location",
+      "db": "location",
+      "read_by": "person"
     },
     {
       "source": "tcc-person",
@@ -84,7 +93,10 @@
       "app_id": "com.acme.foo",
       "match": "path",
       "remove": "settings",
-      "pane": "privacy"
+      "pane": "privacy",
+      "service_key": "Microphone",
+      "db": "person",
+      "read_by": "person"
     },
     {
       "source": "tcc-person",
@@ -97,7 +109,11 @@
       "section": "gone",
       "app_id": "com.gone.old.app",
       "remove": "settings",
-      "pane": "camera"
+      "pane": "camera",
+      "service_key": "Camera",
+      "db": "person",
+      "read_by": "person",
+      "bucket": "leftover"
     }
   ],
   "notes": [

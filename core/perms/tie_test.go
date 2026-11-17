@@ -37,6 +37,54 @@ func (f *fakeIndex) Installed(id string) bool {
 	}
 	return false
 }
+
+// owned are the ids the index holds, as the real index keeps them: bundle ids
+// and nested ids, by lower-case name.
+func (f *fakeIndex) owned() map[string]string {
+	m := map[string]string{}
+	for _, a := range f.list {
+		if a.BundleID != "" {
+			m[strings.ToLower(a.BundleID)] = a.BundleID
+		}
+		for _, n := range a.NestedIDs {
+			m[strings.ToLower(n)] = n
+		}
+	}
+	return m
+}
+
+// HasPrefixOwner mirrors apps.Index.HasPrefixOwner (the rule of core/root/ids.go).
+func (f *fakeIndex) HasPrefixOwner(id string) (string, bool) {
+	o := f.owned()
+	for i := len(id) - 1; i > 0; i-- {
+		if id[i] != '.' {
+			continue
+		}
+		p := id[:i]
+		if v, ok := o[strings.ToLower(p)]; ok {
+			return v, true
+		}
+		if strings.Contains(p, ".") && f.known[strings.ToLower(p)] {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// IsPrefixOfInstalled mirrors apps.Index.IsPrefixOfInstalled.
+func (f *fakeIndex) IsPrefixOfInstalled(id string) bool {
+	if id == "" {
+		return false
+	}
+	p := strings.ToLower(id) + "."
+	for k := range f.owned() {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeIndex) Complete() bool       { return len(f.incomplete) == 0 }
 func (f *fakeIndex) Incomplete() []string { return f.incomplete }
 
@@ -86,11 +134,17 @@ func TestTieSeveralAppsWithOneID(t *testing.T) {
 
 func TestTieNoPrefixNoName(t *testing.T) {
 	tr := newTier(testIndex())
-	for _, id := range []string{"com.example.alph", "com.example.alpha.other", "com.example", "Alpha"} {
+	// No half-word prefix and no name ties anything.
+	for _, id := range []string{"com.example.alph", "com.example", "Alpha"} {
 		g := tr.byID(id)
 		if g.Section == SectionApp {
 			t.Errorf("%s was tied: %+v", id, g)
 		}
+	}
+	// An id that an installed app's id starts, at a dot, is tied to that app by
+	// the prefix rule of part 5 (see TestPrefixRuleOfInstalledIDs).
+	if g := tr.byID("com.example.alpha.other"); g.Section != SectionApp || g.Match != MatchPrefix || g.AppKey != "a1" {
+		t.Errorf("prefix: %+v", g)
 	}
 }
 

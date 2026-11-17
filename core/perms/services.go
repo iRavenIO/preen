@@ -49,6 +49,7 @@ const (
 	PaneVPN           = "vpn"
 	PaneExtensions    = "extensions"
 	PaneProfiles      = "profiles"
+	PaneAppManagement = "app-management"
 )
 
 // PaneKey is the pane of the service, or PanePrivacy when it has none.
@@ -86,7 +87,7 @@ var services = []Service{
 	svc("PostEvent", "Send keystrokes", "Accessibility", "accessibility", WhereSystem, true),
 	svc("SystemPolicyAllFiles", "Full Disk Access", "Full Disk Access", "full-disk-access", WhereSystem, true),
 	svc("DeveloperTool", "Developer Tools", "Developer Tools", "developer-tools", WhereSystem, true),
-	svc("SystemPolicyAppBundles", "App Management", "App Management", "", WhereEither, true),
+	svc("SystemPolicyAppBundles", "App Management", "App Management", PaneAppManagement, WhereEither, true),
 	svc("SystemPolicyAppData", "Data of other apps", "Data of other apps", "app-data", WhereEither, true),
 	svc("SystemPolicyDesktopFolder", "Desktop folder", "Files and Folders", "files-and-folders", WherePerson, true),
 	svc("SystemPolicyDocumentsFolder", "Documents folder", "Files and Folders", "files-and-folders", WherePerson, true),

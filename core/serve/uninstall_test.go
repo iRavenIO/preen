@@ -94,7 +94,8 @@ func TestNoSecretFieldInTheUninstallBodies(t *testing.T) {
 func TestPermissionRowsHoldOnlyTheListedFields(t *testing.T) {
 	allowed := map[string]bool{"id": true, "source": true, "service": true, "plain": true, "group": true, "role": true, "target": true,
 		"state": true, "client": true, "client_kind": true, "section": true, "app_key": true, "app": true, "app_id": true,
-		"match": true, "why": true, "changed": true, "remove": true, "pane": true, "detail": true}
+		"match": true, "why": true, "changed": true, "remove": true, "pane": true, "detail": true,
+		"service_key": true, "tool": true, "db": true, "read_by": true, "remove_why": true}
 	for _, name := range []string{"permissions", "permissions-unreadable", "permissions-reset", "permissions-errors"} {
 		b, err := os.ReadFile(filepath.Join("testdata", "uninstall", name+".out.jsonl"))
 		if err != nil {

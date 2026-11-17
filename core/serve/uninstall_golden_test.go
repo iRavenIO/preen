@@ -52,8 +52,10 @@ func uninstallMac(t *testing.T, o macOptions, out **engine.UninstallSim) func(ho
 				engine.SimGrant{App: app, Service: "kTCCServiceCamera", State: perms.AuthAllowed},
 				engine.SimGrant{App: app, Service: "kTCCServiceScreenCapture", State: perms.AuthAllowed},
 				engine.SimGrant{App: app, Service: "location", State: perms.StateHasSettings},
-				engine.SimGrant{App: app, Service: "kTCCServiceMicrophone", State: perms.AuthDenied, Path: "/Users/x/bin/tool"},
+				engine.SimGrant{App: app, Service: "kTCCServiceMicrophone", State: perms.AuthDenied, Path: "/Users/x/bin/tool", Tool: perms.ToolPresent},
 				engine.SimGrant{AppID: "com.gone.old.app", Gone: true, Service: "kTCCServiceCamera", State: perms.AuthAllowed},
+				engine.SimGrant{Orphan: true, Path: "/opt/gone/tool", Tool: perms.ToolMissing, Service: "kTCCServiceAccessibility", State: perms.AuthAllowed},
+				engine.SimGrant{Orphan: true, Path: "/opt/here/tool", Tool: perms.ToolPresent, Service: "kTCCServiceAccessibility", State: perms.AuthAllowed},
 			))
 			sim.Unreadable = o.unreadable
 		}

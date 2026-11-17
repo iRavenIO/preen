@@ -33,6 +33,7 @@ type jsonPermSource struct {
 	Reason      string `json:"reason,omitempty"`
 	Detail      string `json:"detail,omitempty"`
 	Version     int64  `json:"version,omitempty"`
+	Place       string `json:"place,omitempty"`
 	MayBeBehind bool   `json:"may_be_behind,omitempty"`
 	Note        string `json:"note,omitempty"`
 }
@@ -56,6 +57,13 @@ type jsonPermRow struct {
 	Remove     string `json:"remove"`
 	Pane       string `json:"pane,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+	ServiceKey string `json:"service_key,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	DB         string `json:"db,omitempty"`
+	ReadBy     string `json:"read_by,omitempty"`
+	RemoveWhy  string `json:"remove_why,omitempty"`
+	// Bucket is leftover or command-line-tool for a row of those groups.
+	Bucket string `json:"bucket,omitempty"`
 }
 
 type jsonPermissions struct {
@@ -64,6 +72,9 @@ type jsonPermissions struct {
 	FullDiskAccessNeeded bool             `json:"full_disk_access_needed"`
 	Rows                 []jsonPermRow    `json:"rows"`
 	Notes                []string         `json:"notes"`
+	// LeftoversReason is set when the group of leftover permissions is held
+	// back (index-incomplete).
+	LeftoversReason string `json:"leftovers_reason,omitempty"`
 }
 
 func permRowOf(r perms.Row) jsonPermRow {
@@ -73,7 +84,8 @@ func permRowOf(r perms.Row) jsonPermRow {
 	}
 	return jsonPermRow{Source: r.Source, Service: r.Service, Plain: r.Plain, Group: r.Group, Role: r.Role, Target: r.TargetShown,
 		State: r.State, Client: client, ClientKind: r.ClientKind, Section: r.Section, App: r.App, AppID: r.AppID, Match: r.Match,
-		Why: r.Why, Remove: r.Remove, Pane: r.Pane, Detail: r.Detail}
+		Why: r.Why, Remove: r.Remove, Pane: r.Pane, Detail: r.Detail, ServiceKey: r.Grant().ServiceKey, Tool: r.Tool,
+		DB: r.DB, ReadBy: r.ReadBy, RemoveWhy: r.RemoveWhy, Bucket: r.Bucket}
 }
 
 // permFilter picks the rows of --app and --service.
@@ -157,8 +169,8 @@ func clientText(r perms.Row) string {
 
 func (a *app) newPermissionsCmd() *cobra.Command {
 	var (
-		asJSON, byService bool
-		appName, service  string
+		asJSON, byService, leftovers bool
+		appName, service             string
 	)
 	cmd := &cobra.Command{
 		Use:   "permissions",
@@ -170,6 +182,8 @@ func (a *app) newPermissionsCmd() *cobra.Command {
 			"  preen permissions --by-service    per permission: which apps hold it\n" +
 			"  --app NAME                        one app, by name, bundle id or folder\n" +
 			"  --service NAME                    one permission, by its name (Camera, ScreenCapture, ...)\n" +
+			"  --leftovers                       the grants of apps and tools that are no longer on this Mac, and the\n" +
+			"                                    command line tools that hold grants (read only)\n" +
 			"  --json                            one JSON object\n\n" +
 			"  preen permissions reset NAME      reset the permissions of one app that stays installed (a dry run\n" +
 			"                                    unless --apply)",
@@ -185,11 +199,18 @@ func (a *app) newPermissionsCmd() *cobra.Command {
 			}
 			f := permFilter{app: appName, service: service}
 			rows := f.rows(snap)
+			if leftovers {
+				rows = leftoverRows(rows)
+			}
 			if (appName != "" || service != "") && len(rows) == 0 {
 				return usageErr("no permission matches%s; preen permissions lists them", filterText(f))
 			}
 			if asJSON {
 				return writeJSON(a.stdout, permissionsJSON(snap, rows))
+			}
+			if leftovers {
+				a.printLeftovers(snap, rows)
+				return nil
 			}
 			a.printPermissions(snap, rows, byService, f)
 			return nil
@@ -197,6 +218,7 @@ func (a *app) newPermissionsCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one JSON object")
 	cmd.Flags().BoolVar(&byService, "by-service", false, "list by permission instead of by app")
+	cmd.Flags().BoolVar(&leftovers, "leftovers", false, "only the leftover permissions and the command line tools")
 	cmd.Flags().StringVar(&appName, "app", "", "only this app, by name, bundle id or folder")
 	cmd.Flags().StringVar(&service, "service", "", "only this permission, by name")
 	cmd.AddCommand(a.newPermissionsResetCmd())
@@ -216,10 +238,10 @@ func filterText(f permFilter) string {
 
 func permissionsJSON(snap *perms.Snapshot, rows []perms.Row) jsonPermissions {
 	out := jsonPermissions{Taken: snap.Taken.UTC().Format("2006-01-02T15:04:05Z"), Sources: []jsonPermSource{}, Rows: []jsonPermRow{},
-		Notes: append([]string{}, snap.Notes...)}
+		Notes: append([]string{}, snap.Notes...), LeftoversReason: snap.LeftoversWhy}
 	for _, s := range snap.Sources {
 		out.Sources = append(out.Sources, jsonPermSource{Name: s.Name, State: s.State, Reason: s.Reason, Detail: s.Detail,
-			Version: s.Version, MayBeBehind: s.MayBeBehind, Note: s.Note})
+			Version: s.Version, Place: s.Place, MayBeBehind: s.MayBeBehind, Note: s.Note})
 		if (s.Name == perms.SourcePersonTCC || s.Name == perms.SourceSystemTCC) && s.State != perms.StateOK && s.Reason == perms.ReasonNoAccess {
 			out.FullDiskAccessNeeded = true
 		}
@@ -228,6 +250,64 @@ func permissionsJSON(snap *perms.Snapshot, rows []perms.Row) jsonPermissions {
 		out.Rows = append(out.Rows, permRowOf(r))
 	}
 	return out
+}
+
+// leftoverRows keeps the rows of the two groups of design 4.6.
+func leftoverRows(rows []perms.Row) []perms.Row {
+	var out []perms.Row
+	for _, r := range rows {
+		if r.Bucket == perms.BucketLeftover || r.Bucket == perms.BucketTool {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// printLeftovers lists the leftover permissions and the command line tools. It
+// reads and prints only. A source that could not be read is named, so that a
+// short list is never taken for "nothing found".
+func (a *app) printLeftovers(snap *perms.Snapshot, rows []perms.Row) {
+	w := a.stdout
+	var left, tools []perms.Row
+	for _, r := range rows {
+		if r.Bucket == perms.BucketTool {
+			tools = append(tools, r)
+		} else {
+			left = append(left, r)
+		}
+	}
+	fmt.Fprintln(w, "Leftover permissions: grants of apps and tools that are no longer on this Mac")
+	switch {
+	case snap.LeftoversWhy == perms.WhyIndexIncomplete:
+		fmt.Fprintln(w, "  Not shown: Preen could not list every installed app, so it cannot tell which apps are gone.")
+	case len(left) == 0:
+		fmt.Fprintln(w, "  None found in what Preen could read.")
+	}
+	for _, r := range left {
+		who := clientText(r)
+		fmt.Fprintf(w, "  %-32s %-13s %s (%s)\n", visible(r.Plain), permStateText(r.State), permRemoveText(r), who)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Command line tools: programs that hold grants and belong to no app")
+	if len(tools) == 0 {
+		fmt.Fprintln(w, "  None found in what Preen could read.")
+	}
+	for _, r := range tools {
+		fmt.Fprintf(w, "  %-32s %-13s %s (%s)\n", visible(r.Plain), permStateText(r.State), permRemoveText(r), clientText(r))
+	}
+	var unread []string
+	for _, s := range snap.Sources {
+		if s.State != perms.StateOK && perms.FeedsLeftovers(s.Name) {
+			unread = append(unread, fmt.Sprintf("  %s: unknown (%s)", s.Name, s.Detail))
+		}
+	}
+	if len(unread) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "Not read in full, so these lists may be short")
+		for _, l := range unread {
+			fmt.Fprintln(w, l)
+		}
+	}
 }
 
 // printPermissions lists the rows by app, or by permission.
