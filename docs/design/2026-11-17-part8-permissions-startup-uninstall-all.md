@@ -1063,5 +1063,21 @@ The owner asked for all three parts on 2026-11-16. The lead takes the designer's
     (5.4). Root rows carry no script yet, so such a root row shows its app's grants only. The Overview's startup
     rows show no grants in 0.2.0.
 
+29. (2026-11-18) The root part of an uninstall runs only when every chosen app that goes to root had all of its
+    own files removed and its settings step done. If one did not, the whole root part is skipped for that run
+    with the reason `app-incomplete`, naming that app. No request carries a list of items to skip; a finer
+    per-app rule comes later.
+
+30. (2026-11-18, after the review of the person's side of a root uninstall) The settings step of an app that goes
+    to root comes after every check, never before: all its own files went, it does not run again, and its bundle
+    is still the one that was planned (the id and identity are read again; only the `needs-admin` verdict is
+    lifted for such an app). It runs in two passes: first every such app is judged, and only when all are ready
+    are any permissions reset. So an app that is not ready never costs another app its permissions.
+31. (2026-11-18) The relay names an app to the root part only after the root planner's dry run accepted its
+    bundle, and before a run it checks that the person's plan and the root plan still name the same apps, bundles
+    and stops. A difference refuses the whole plan.
+32. (2026-11-18) A root process whose program cannot be read passes the person's quit check as a job root will
+    stop only when it belongs to root or to a system user.
+
 Reviews: the owner asked for fewer rounds. Each wave of the plan gets one independent review of everything the wave
 built, before its commits; blockers are fixed first, smaller points go to `docs/plans/todo.md`.
