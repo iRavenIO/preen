@@ -53,7 +53,7 @@ struct StillOpenCard: View {
         let busy = answering != nil
         VStack(alignment: .leading, spacing: Gap.s) {
             HStack(alignment: .center, spacing: Gap.m) {
-                Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.xl)).foregroundStyle(Palette.warn).accessibilityHidden(true)
+                Image(systemName: "info.circle").font(Typo.icon(.xl)).foregroundStyle(Palette.secondary).accessibilityHidden(true)
                 Text(UninstallText.stillOpenTitle(card.name)).font(Typo.heading).foregroundStyle(Palette.text)
             }
             Text(UninstallText.stillOpenBody(card.name)).font(Typo.body).foregroundStyle(Palette.secondary)
@@ -64,7 +64,7 @@ struct StillOpenCard: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let left = card.secondsLeft(now: renderNow ?? ctx.date)
                 Text(left > 0 ? UninstallText.timeLeft(left, name: card.name) : UninstallText.timeUp(name: card.name))
-                    .font(Typo.caption).foregroundStyle(Palette.warn).monospacedDigit()
+                    .font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: Gap.s) {

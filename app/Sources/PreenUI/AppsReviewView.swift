@@ -38,7 +38,7 @@ struct AppsReviewView: View {
             } else {
                 Scroller {
                     RowStack {
-                        if let n = model.planNotice { Banner(kind: .warning, text: n).padding(.bottom, Gap.xs) }
+                        if let n = model.planNotice { Banner(kind: .note, text: n).padding(.bottom, Gap.xs) }
                         if !model.notes.isEmpty { notes }
                         if !query.isEmpty {
                             Text(apps.isEmpty ? "No app matches the search."
@@ -81,6 +81,27 @@ struct AppsReviewView: View {
         }
     }
 
+    private var filterGroup: some View {
+        SegmentedGroup {
+            ForEach(AppFilter.allCases.filter { $0 != .permissions || model.permissions != nil }) { f in
+                ChipChoice(title: f.title, chosen: model.appFilter == f) { model.appFilter = f }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private var sortChoice: some View {
+        if model.appFilter != .permissions {
+            Text("Sort by").font(Typo.caption).foregroundStyle(Palette.secondary)
+            SegmentedGroup {
+                ForEach(AppSort.allCases) { s in
+                    ChipChoice(title: s.rawValue, chosen: model.appSort == s) { model.appSort = s }
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: Gap.cozy) {
             HStack(alignment: .firstTextBaseline, spacing: Gap.m) {
@@ -94,20 +115,16 @@ struct AppsReviewView: View {
             }
             Text("Select an app to uninstall it. Choose Reset to remove only its data and keep the app. Both go to the Trash.")
                 .font(Typo.body).foregroundStyle(Palette.secondary)
-            HStack(spacing: Gap.s) {
-                SegmentedGroup {
-                    ForEach(AppFilter.allCases.filter { $0 != .permissions || model.permissions != nil }) { f in
-                        ChipChoice(title: f.title, chosen: model.appFilter == f) { model.appFilter = f }
-                    }
+            // One line when the window is wide; when it is narrow the sort choice takes a line of its own.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Gap.s) {
+                    filterGroup
+                    Spacer(minLength: Gap.m)
+                    sortChoice
                 }
-                Spacer(minLength: Gap.m)
-                if model.appFilter != .permissions {
-                    Text("Sort by").font(Typo.caption).foregroundStyle(Palette.secondary)
-                    SegmentedGroup {
-                        ForEach(AppSort.allCases) { s in
-                            ChipChoice(title: s.rawValue, chosen: model.appSort == s) { model.appSort = s }
-                        }
-                    }
+                VStack(alignment: .leading, spacing: Gap.s) {
+                    filterGroup
+                    HStack(spacing: Gap.s) { sortChoice }
                 }
             }
         }
@@ -362,7 +379,7 @@ struct AppPartRow: View {
                         .foregroundStyle(Palette.text)
                     let how = TieWords.plain(item.match)
                     if TieWords.isWeak(item.match) {
-                        StatusChip(text: how, symbol: "questionmark.circle", tint: Palette.warn)
+                        StatusChip(text: how, symbol: "questionmark.circle", tint: Palette.secondary)
                     } else if !how.isEmpty {
                         Text(how).font(Typo.small).foregroundStyle(Palette.secondary)
                     }

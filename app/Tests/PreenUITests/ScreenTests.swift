@@ -117,7 +117,7 @@ struct ScreenTests {
         let (app, m) = await ready(e, clock: clock)
         let task = Task { await m.scan() }
         try await waitUntil("scanning items") { if case .scanning(let n, _) = m.state { n == Recorded.items.count } else { false } }
-        clock.advance(6)
+        clock.advance(21)
         m.refreshStall()
         #expect(m.scanLooksStalled)
         try await snapshot("02b-scanning-waiting", window(app))

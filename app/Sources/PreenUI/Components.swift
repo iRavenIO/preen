@@ -67,13 +67,34 @@ struct DialogOverlay<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
+    /// The card as it is, or, when it would be taller than the window, the same card with its content scrolling.
+    /// A card that sizes itself to the window (`edgeMargin` above zero) has its own scroll view.
+    @ViewBuilder private var fitted: some View {
+        if staticRender || edgeMargin > 0 {
+            content.dialogCard(width: width)
+        } else {
+            GeometryReader { g in
+                ViewThatFits(in: .vertical) {
+                    content.dialogCard(width: width)
+                    ScrollView(.vertical, showsIndicators: false) { content.padding(Gap.l).frame(width: width) }
+                        .scrollIndicators(.hidden)
+                        .frame(width: width, height: max(200, g.size.height - 2 * Gap.xl))
+                        .background(RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous).fill(Palette.surfaceDialog))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.5), radius: 30, y: 14)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
     var body: some View {
         let on = shown || staticRender
         ZStack {
             Scrim()
                 .opacity(on ? 1 : 0)
                 .animation(reduceMotion ? Motion.fade : Motion.scrimIn, value: shown)
-            content.dialogCard(width: width)
+            fitted
                 .padding(.vertical, edgeMargin)
                 .opacity(on ? 1 : 0)
                 .scaleEffect(on || reduceMotion ? 1 : Motion.dialogScale)
@@ -537,13 +558,31 @@ struct RemovalChoice: View {
 // MARK: Messages and chips
 
 struct Banner: View {
-    enum Kind { case info, warning, bad }
+    /// `note` is the calm kind: plain secondary text with a small neutral glyph, no box and no colour. Most lines that
+    /// tell the person something belong here. `warning` is only for what costs data or changed the Mac in a way they
+    /// must know; `bad` is for a failure.
+    enum Kind { case note, info, warning, bad }
     var kind: Kind
     var text: String
     var body: some View {
-        let colour: Color = switch kind { case .info: Palette.info; case .warning: Palette.warn; case .bad: Palette.bad }
-        let symbol = switch kind { case .info: "info.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .bad: "xmark.octagon.fill" }
-        HStack(alignment: .top, spacing: Gap.cozy) {
+        if kind == .note {
+            HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+                Image(systemName: "info.circle").font(Typo.icon(.s, .regular)).foregroundStyle(Palette.secondary)
+                    .accessibilityHidden(true)
+                Text(text).font(Typo.small).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            boxed
+        }
+    }
+
+    private var boxed: some View {
+        let colour: Color = switch kind { case .note, .info: Palette.info; case .warning: Palette.warn; case .bad: Palette.bad }
+        let symbol = switch kind { case .note, .info: "info.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .bad: "xmark.octagon.fill" }
+        return HStack(alignment: .top, spacing: Gap.cozy) {
             Image(systemName: symbol).font(Typo.icon(.l, .regular)).foregroundStyle(colour).padding(.top, 1)
                 .accessibilityHidden(true)
             Text(text).font(Typo.body).foregroundStyle(Palette.text)
@@ -563,7 +602,7 @@ struct Banner: View {
 struct StatusChip: View {
     var text: String
     var symbol: String? = nil
-    var tint: Color = Palette.warn
+    var tint: Color = Palette.secondary
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Gap.xs) {
             if let symbol {
@@ -581,7 +620,7 @@ struct StatusChip: View {
 enum ReasonTier {
     /// A fact: shared, asked one at a time, held back by name.
     case note
-    /// Something to act on: quit the app, a part that could not be read.
+    /// Something to act on: quit the app, a part that could not be read. Shown calmly, like a note.
     case caution
     /// Needs an administrator, protected, a system file.
     case locked
@@ -591,7 +630,7 @@ enum ReasonTier {
     var symbol: String {
         switch self {
         case .note: "info.circle"
-        case .caution: "exclamationmark.triangle.fill"
+        case .caution: "arrow.right.circle"
         case .locked: "lock.fill"
         case .failed: "xmark.octagon.fill"
         }
@@ -600,7 +639,7 @@ enum ReasonTier {
     var tint: Color {
         switch self {
         case .note, .locked: Palette.secondary
-        case .caution: Palette.warn
+        case .caution: Palette.secondary
         case .failed: Palette.bad
         }
     }
@@ -609,7 +648,7 @@ enum ReasonTier {
     var spoken: String {
         switch self {
         case .note: ""
-        case .caution: "Warning. "
+        case .caution: "Note. "
         case .locked: "Locked. "
         case .failed: "Failed. "
         }
@@ -909,14 +948,23 @@ private struct DragStripView: NSViewRepresentable {
 }
 
 /// Remembers the window's place and size between launches: the system saves
-/// and restores the frame under one name.
+/// and restores the frame under one name. The window can never be made smaller than its minimum, and a
+/// saved frame that is smaller than that, or that lies off the screen, is grown or moved back.
 private struct WindowFrameKeeper: NSViewRepresentable {
     let name: String
     final class Keeper: NSView {
         var name = ""
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let w = window, !name.isEmpty, w.frameAutosaveName != name { w.setFrameAutosaveName(name) }
+            guard let w = window else { return }
+            if !name.isEmpty, w.frameAutosaveName != name { w.setFrameAutosaveName(name) }
+            let content = NSSize(width: Metrics.minWidth, height: Metrics.minHeight)
+            w.contentMinSize = content
+            let frameMin = w.frameRect(forContentRect: NSRect(origin: .zero, size: content)).size
+            w.minSize = frameMin
+            let visible = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let fitted = WindowFrameMath.fit(frame: w.frame, minSize: frameMin, visible: visible)
+            if fitted != w.frame { w.setFrame(fitted, display: true) }
         }
     }
     func makeNSView(context: Context) -> Keeper { let k = Keeper(); k.name = name; return k }
@@ -964,29 +1012,128 @@ extension EnvironmentValues {
     }
 }
 
-/// A ScrollView that becomes a clipped, top-aligned stack for image tests.
-/// With `centered` the content stands in the middle of the space when it is
-/// shorter than the screen, and scrolls when it is longer.
+private struct ScrollFadeForceKey: EnvironmentKey { static let defaultValue: ScrollFadeForce? = nil }
+private struct ScrollProbeKey: EnvironmentKey { static let defaultValue: (@Sendable (CGFloat, CGFloat) -> Void)? = nil }
+
+/// A test hook: shows the soft fades at the edges of a page that is drawn as a picture, where nothing scrolls.
+struct ScrollFadeForce: Sendable { var top = false; var bottom = false }
+
+extension EnvironmentValues {
+    var scrollFadeForce: ScrollFadeForce? {
+        get { self[ScrollFadeForceKey.self] }
+        set { self[ScrollFadeForceKey.self] = newValue }
+    }
+
+    /// A test hook: told the width of the page's viewport and the width its content really takes, so a test
+    /// can prove that a page never needs to scroll sideways.
+    var scrollProbe: (@Sendable (CGFloat, CGFloat) -> Void)? {
+        get { self[ScrollProbeKey.self] }
+        set { self[ScrollProbeKey.self] = newValue }
+    }
+}
+
+/// Where the content of a page lies in its scroll view: its top edge and its height.
+private struct ScrollContentKey: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+/// Turns the scroll bars of the scroll view around it off, whatever the system setting "Show scroll bars" says,
+/// and keeps it from moving sideways. Scrolling with the wheel, the trackpad and the keyboard is not touched.
+private struct ScrollBarsOff: NSViewRepresentable {
+    final class Finder: NSView {
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); apply() }
+        override func layout() { super.layout(); apply() }
+        func apply() {
+            var v: NSView? = superview
+            while let cur = v {
+                if let sv = cur as? NSScrollView {
+                    sv.hasVerticalScroller = false
+                    sv.hasHorizontalScroller = false
+                    sv.horizontalScrollElasticity = .none
+                    sv.autohidesScrollers = true
+                    return
+                }
+                v = cur.superview
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ nsView: Finder, context: Context) { nsView.apply() }
+}
+
+/// A page that scrolls up and down and never sideways, with no scroll bar. A soft fade at the top and bottom edge
+/// says that more lies beyond; it shows only while there is more, and it never takes a click. In image tests the
+/// scroll view becomes a clipped, top-aligned stack. With `centered` the content stands in the middle of the
+/// space when it is shorter than the screen, and scrolls when it is longer.
 struct Scroller<Content: View>: View {
     @Environment(\.staticRender) private var staticRender
     @Environment(\.staticFullHeight) private var fullHeight
+    @Environment(\.scrollFadeForce) private var forced
+    @Environment(\.scrollProbe) private var probe
+    @State private var fade = (top: false, bottom: false)
     var centered = false
     @ViewBuilder var content: Content
+
     var body: some View {
         if staticRender && fullHeight {
             VStack(spacing: 0) { content }.frame(maxWidth: .infinity)
         } else if staticRender {
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+            let page = Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: centered ? .center : .top) { content.fixedSize(horizontal: false, vertical: true) }
                 .clipped()
-        } else if centered {
-            GeometryReader { g in
-                ScrollView { content.frame(maxWidth: .infinity, minHeight: g.size.height) }
+            if let forced {
+                page.modifier(EdgeFade(top: forced.top, bottom: forced.bottom))
+            } else {
+                page
             }
         } else {
-            ScrollView { content }
+            GeometryReader { g in
+                ScrollView(.vertical, showsIndicators: false) {
+                    content
+                        .frame(maxWidth: .infinity, minHeight: centered ? g.size.height : nil)
+                        .background(GeometryReader { c in
+                            Color.clear.preference(key: ScrollContentKey.self, value: c.frame(in: .named("scroller")))
+                        })
+                }
+                .scrollIndicators(.hidden)
+                .coordinateSpace(name: "scroller")
+                .background(ScrollBarsOff())
+                .onPreferenceChange(ScrollContentKey.self) { r in
+                    let e = ScrollFadeMath.edges(offset: Double(-r.minY), content: Double(r.height), viewport: Double(g.size.height))
+                    if e.top != fade.top || e.bottom != fade.bottom { fade = (e.top, e.bottom) }
+                    probe?(g.size.width, r.width)
+                }
+                .modifier(EdgeFade(top: fade.top, bottom: fade.bottom))
+            }
         }
     }
+}
+
+/// The soft fade: the page's own pixels fade out over a few points at an edge, so it suits any background. It is
+/// a mask, so it takes no click and draws no line. The mask is always there and only its colours change, so the
+/// page below it keeps its identity (and its scroll position) when a fade comes or goes. Where nothing lies
+/// beyond, the edge is left whole.
+private struct EdgeFade: ViewModifier {
+    var top: Bool
+    var bottom: Bool
+    func body(content: Content) -> some View {
+        let d = CGFloat(ScrollFadeMath.depth)
+        content.mask(
+            VStack(spacing: 0) {
+                LinearGradient(colors: top ? [.clear, .black] : [.black, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: d)
+                Color.black
+                LinearGradient(colors: bottom ? [.black, .clear] : [.black, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: d)
+            }
+        )
+    }
+}
+
+extension View {
+    /// This page scrolls up and down when it is taller than the window, and stays in the middle when it is not.
+    func scrolling() -> some View { Scroller(centered: true) { self } }
 }
 
 private struct ForceFocusRingKey: EnvironmentKey { static let defaultValue = false }

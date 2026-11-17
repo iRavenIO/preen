@@ -65,7 +65,7 @@ struct AccessGateTests {
 
 @MainActor
 @Suite(.timeLimit(.minutes(2))) struct ScanStallTests {
-    @Test func stallsAfterFiveQuietSecondsAndClearsOnEvent() async {
+    @Test func stallsAfterTwentyQuietSecondsAndClearsOnEvent() async {
         let e = ScriptedEngine()
         e.script("scan", [.hold])
         let clock = Clock()
@@ -74,7 +74,7 @@ struct AccessGateTests {
         await waitUntil("scanning") { if case .scanning = m.state { true } else { false } }
         m.refreshStall()
         #expect(!m.scanLooksStalled)
-        clock.advance(4)
+        clock.advance(19)
         m.refreshStall()
         #expect(!m.scanLooksStalled)
         clock.advance(1)
@@ -82,7 +82,7 @@ struct AccessGateTests {
         #expect(m.scanLooksStalled)
         e.push(.progress(ProgressEvent(requestID: "x", items: 1, bytes: 1)))
         await waitUntil("event seen") { !m.scanLooksStalled }
-        clock.advance(6)
+        clock.advance(21)
         m.refreshStall()
         #expect(m.scanLooksStalled)
         e.push(.item(ItemEvent(requestID: "x", item: item("a", size: 7))))

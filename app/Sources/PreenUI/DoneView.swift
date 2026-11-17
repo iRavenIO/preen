@@ -54,13 +54,13 @@ struct DoneView: View {
                     if report.dryRun {
                         Banner(kind: .info, text: "Dry run: nothing was removed. This is what a real clean would have done.")
                     }
-                    if let w = report.warning { Banner(kind: .warning, text: w) }
+                    if let w = report.warning { Banner(kind: report.cancelledBeforeRun ? .note : .warning, text: w) }
                     if let s = report.stoppedLine { Banner(kind: .info, text: s) }
                     if !report.partlyDeleted.isEmpty {
                         Banner(kind: .bad, text: DoneText.partlyDeleted(report.partlyDeleted.count))
                     }
                     if !report.notDeleted.isEmpty {
-                        Banner(kind: .warning, text: DoneText.notDeleted(report.notDeleted.count))
+                        Banner(kind: .note, text: DoneText.notDeleted(report.notDeleted.count))
                     }
                     if let n = ctx.notice { Banner(kind: .bad, text: n) }
                     if spaceNoteShown, let n = ctx.spaceNote { Banner(kind: .info, text: n) }

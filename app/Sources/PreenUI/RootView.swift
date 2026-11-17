@@ -293,6 +293,7 @@ struct LaunchFailedView: View {
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
     }
 }
 

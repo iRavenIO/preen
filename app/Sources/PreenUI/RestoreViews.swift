@@ -12,9 +12,14 @@ struct RestoreRow: View {
             if let done = restores.outcome(for: outcome.record), outcome.isSystem {
                 switch done {
                 case .putBack:
-                    HStack(spacing: Gap.xs) {
-                        Image(systemName: "arrow.uturn.backward.circle").font(Typo.icon(.s)).accessibilityHidden(true)
-                        Text(done.text)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: Gap.xs) {
+                            Image(systemName: "arrow.uturn.backward.circle").font(Typo.icon(.s)).accessibilityHidden(true)
+                            Text(done.text)
+                        }
+                        if let note = restores.notes[outcome.record] {
+                            Text(note).font(Typo.small).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .font(Typo.caption).foregroundStyle(Palette.secondary)
                 case .failed(let why):

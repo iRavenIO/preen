@@ -157,7 +157,7 @@ struct OverviewStartView: View {
 
     private var access: some View {
         VStack(spacing: Gap.s) {
-            Banner(kind: .warning, text: OverviewText.noAccessLine).frame(maxWidth: 520)
+            Banner(kind: .note, text: OverviewText.noAccessLine).frame(maxWidth: 520)
             Button("Open System Settings") { FirstLaunchView.openSettings() }
                 .buttonStyle(ChipButtonStyle())
                 .accessibilityLabel("Open System Settings to give Preen Full Disk Access")
@@ -208,7 +208,7 @@ struct OverviewScanningView: View {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     header
                     if model.scanLooksStalled {
-                        Banner(kind: .warning, text: OverviewText.stalled)
+                        Banner(kind: .note, text: OverviewText.stalled)
                     }
                     VStack(spacing: Gap.tight) {
                         ForEach(model.steps) { step in
@@ -329,7 +329,7 @@ struct OverviewStepRowView: View {
     private var tone: Color {
         switch step.state {
         case .failed: Palette.bad
-        case .timedOut, .busy: Palette.warn
+        case .timedOut, .busy: Palette.secondary
         case .waiting, .skipped, .cancelled: Palette.tertiary
         default: Palette.secondary
         }
@@ -347,11 +347,11 @@ struct OverviewStepRowView: View {
         case .failed:
             Image(systemName: "xmark.octagon.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.bad)
         case .timedOut:
-            Image(systemName: "clock.badge.exclamationmark.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.warn)
+            Image(systemName: "clock.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
         case .skipped:
             Image(systemName: "forward.end.fill").font(Typo.icon(.l, .regular)).foregroundStyle(Palette.secondary)
         case .busy:
-            Image(systemName: "hourglass").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.warn)
+            Image(systemName: "hourglass").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
         case .cancelled:
             Image(systemName: "slash.circle").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.secondary)
         case .unrecognised:
@@ -405,6 +405,7 @@ struct OverviewRunningView: View {
         }
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
     }
 }
 

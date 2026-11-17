@@ -100,7 +100,7 @@ enum CategorySymbol {
         "deleted": CategoryStyle(symbol: "trash.fill", tint: Tint.slate),
         "deleted-permanently": CategoryStyle(symbol: "trash.slash.fill", tint: Palette.warn),
         "trashed": CategoryStyle(symbol: "arrow.uturn.backward", tint: Tint.blue),
-        "skipped": CategoryStyle(symbol: "forward.end.fill", tint: Palette.warn),
+        "skipped": CategoryStyle(symbol: "forward.end.fill", tint: Palette.secondary),
         "failed": CategoryStyle(symbol: "xmark.octagon.fill", tint: Palette.bad),
         "rejected": CategoryStyle(symbol: "hand.raised.fill", tint: Tint.slate),
     ]

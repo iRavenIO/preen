@@ -221,7 +221,7 @@ public final class FilesModel {
 
     // MARK: Scan
 
-    public static let stallAfter: TimeInterval = 5
+    public static let stallAfter: TimeInterval = 20
 
     public func refreshStall() {
         guard case .scanning = state, let t = lastEventAt else {

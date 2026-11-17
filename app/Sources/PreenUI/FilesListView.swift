@@ -23,7 +23,7 @@ struct FilesListView: View {
         VStack(spacing: 0) {
             header
             if let n = model.listNotice {
-                Banner(kind: .warning, text: n).padding(.horizontal, Gap.l).padding(.bottom, Gap.s)
+                Banner(kind: .note, text: n).padding(.horizontal, Gap.l).padding(.bottom, Gap.s)
                     .recordFrame("files-list-notice")
             }
             Scroller {
@@ -233,7 +233,7 @@ struct FilesRow: View {
     private func tint(_ t: FilesText.Mark.Tier) -> Color {
         switch t {
         case .note: Palette.secondary
-        case .caution: Palette.warn
+        case .caution: Palette.secondary
         case .locked: Palette.secondary
         }
     }

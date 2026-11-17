@@ -35,7 +35,7 @@ struct PaneButton: View {
 struct FullDiskBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Banner(kind: .warning, text: "Preen cannot read which apps hold some permissions, so they are shown as unknown, not as none. Give Preen Full Disk Access to see them.")
+            Banner(kind: .note, text: "Preen cannot read which apps hold some permissions, so they are shown as unknown, not as none. Give Preen Full Disk Access to see them.")
             Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
                 .recordFrame("permissions-allow-access")
         }

@@ -4,6 +4,9 @@ import Foundation
 /// (core/cmd/preen/startup_texts.go) the window means the same, in fewer words.
 /// The engine decides every state, lock and reason; these only word them.
 public enum StartupText {
+    /// The capability of the engine's hello that says the whole Mac's startup items come through the helper.
+    public static let rootCapability = "startup-root"
+
     // MARK: Screen
 
     public static let title = "Startup"
@@ -90,6 +93,7 @@ public enum StartupText {
 
     /// The chips of a row, in the order they are drawn.
     public enum Chip: String, Sendable {
+        case administrator = "Administrator"
         case running = "Running"
         case off = "Off"
         case unknown = "Status unknown"
@@ -99,6 +103,7 @@ public enum StartupText {
 
     public static func chips(_ row: StartupRowBody) -> [Chip] {
         var out: [Chip] = []
+        if isRoot(row) { out.append(.administrator) }
         if row.running == "yes" { out.append(.running) }
         switch row.enabled {
         case "off": out.append(.off)
@@ -108,6 +113,72 @@ public enum StartupText {
         if row.broken { out.append(.broken) }
         if row.programState == "missing" { out.append(.missing) }
         return out
+    }
+
+    // MARK: Administrator rows
+
+    /// True for a row of the whole Mac that the helper read: it is changed as administrator, by what its `actions` list.
+    public static func isRoot(_ row: StartupRowBody) -> Bool { row.by == "administrator" }
+
+    /// "Signed by <name>", "Not signed", or nil when the engine did not check or could not tell.
+    public static func signedLine(_ row: StartupRowBody) -> String? {
+        let name = visible(row.signedBy)
+        switch row.signature {
+        case "unsigned": return "Not signed"
+        case "apple": return "Signed by Apple"
+        case "developer-id", "app-store": return name.isEmpty ? nil : "Signed by \(name)"
+        case "ad-hoc": return "Signed, but not by a developer"
+        case "broken": return "Its signature is broken"
+        default: return nil
+        }
+    }
+
+    /// The permissions in the order the window names them first (design 5.4).
+    static let grantOrder = ["Full Disk Access", "Accessibility", "Input Monitoring", "Screen Recording", "App Management",
+                             "Developer Tools", "Camera", "Microphone"]
+
+    /// The sentence of one grant: "Its program has Full Disk Access."
+    static func grantSentence(_ g: StartupGrant) -> String {
+        let who = g.from == "app" ? "Its app" : "Its program"
+        let name = visible(g.name)
+        switch g.state {
+        case "allowed": return "\(who) has \(name)."
+        case "denied": return "\(who) is denied \(name)."
+        case "limited": return "\(who) has limited \(name)."
+        default: return "\(who) has settings for \(name)."
+        }
+    }
+
+    /// What the row's program and app may do: the first three grants in the design's order, then "and N more", or
+    /// the unknown line when a privacy list could not be read. Nil when there is nothing to say.
+    public static func grantsLine(_ row: StartupRowBody) -> String? {
+        if row.grantsState == "unknown" { return "What it may do: unknown (Give Preen Full Disk Access)" }
+        guard !row.grants.isEmpty else { return nil }
+        func rank(_ g: StartupGrant) -> Int { grantOrder.firstIndex(of: g.name) ?? grantOrder.count }
+        let sorted = row.grants.enumerated().sorted { a, b in
+            if rank(a.element) != rank(b.element) { return rank(a.element) < rank(b.element) }
+            if a.element.from != b.element.from { return a.element.from == "program" }
+            return a.offset < b.offset
+        }.map(\.element)
+        var parts = sorted.prefix(3).map(grantSentence)
+        if sorted.count > 3 { parts.append("and \(sorted.count - 3) more.") }
+        return parts.joined(separator: " ")
+    }
+
+    /// For a root row that offers no Remove although it is broken: why, in words. Nil otherwise.
+    public static func removeNote(_ row: StartupRowBody) -> String? {
+        guard isRoot(row), row.broken, row.whyNot.isEmpty, !row.actions.contains("remove") else { return nil }
+        if let who = appNames(row).first { return "Remove is not offered: it goes with its app. Uninstall \(who) to remove it." }
+        if row.programState == "present" { return "Remove is not offered: its program is still there. Switch it off, or uninstall its app." }
+        return nil
+    }
+
+    /// Why a root row has no control at all, in words.
+    static func noControlText(_ row: StartupRowBody) -> String {
+        if row.noAction == "name" { return "Its file name is not its label, so Preen offers no action for it." }
+        if row.broken, let who = appNames(row).first { return "Goes with its app. Uninstall \(who) to remove it." }
+        if row.broken, row.programState == "present" { return "Its program is still there: switch it off, or uninstall its app." }
+        return "macOS offers no way to change this item."
     }
 
     /// The apps a row belongs to: its app, or all of those it was declared for.
@@ -158,18 +229,26 @@ public enum StartupText {
         case "index-unsure": "The list of installed apps is not complete, so Preen cannot tell who owns it."
         case "no-session": "There is no login session for this user."
         case "not-yours": "Its file is not owned by you."
+        case "managed": "An organisation manages this item, so Preen does not change it."
         default: ResultText.unknownReason
         }
     }
 
     /// The lock reasons the window has words for (design section 6).
     public static let lockCodes = ["apple", "preen", "protected", "this-session", "loaded-elsewhere", "link",
-                                   "state-unknown", "index-unsure", "no-session", "not-yours"]
+                                   "state-unknown", "index-unsure", "no-session", "not-yours", "managed"]
 
     /// The answers of a change that the window has words for.
     public static let answerCodes = ["changed", "not-offered", "disable-failed", "stop-failed", "enable-failed",
                                      "load-failed", "unverified", "cancelled", "log-failed", "trash-failed",
-                                     "changed-during-trash", "shape"]
+                                     "changed-during-trash", "shape", "bad-label", "not-root", "writable", "hard-links", "too-big",
+                                     "program-unknown", "folder-not-safe", "program-not-safe", "with-app", "person-action",
+                                     "unreadable", "not-loaded", "needs-root", "no-person", "gone", "wrong-name", "plist", "label",
+                                     "not-file-or-folder", "run-error", "load-unknown"]
+
+    /// Reasons the window words that the engine's list of reasons does not hold yet: the relay's own refusals and the
+    /// helper's `program-present`.
+    public static let relayCodes = ["app-known", "app-unsure", "program-present", "no-answer", "busy", "no-helper", "bad-reply"]
 
     // MARK: What can be done
 
@@ -178,6 +257,8 @@ public enum StartupText {
     public enum Control: Equatable, Sendable {
         /// A switch, and perhaps Remove.
         case person(toggle: StartupAction?, remove: Bool)
+        /// A row of the whole Mac read by the helper: what its `actions` list, and nothing else. A removal runs as administrator.
+        case root(toggle: StartupAction?, remove: Bool)
         /// An administrator's change: the line to run, or nil when the label
         /// is one that cannot be put into a command safely.
         case administrator(command: String?, action: StartupAction?)
@@ -193,6 +274,12 @@ public enum StartupText {
 
     public static func control(_ row: StartupRowBody) -> Control {
         if !row.whyNot.isEmpty { return .locked(row.whyNot) }
+        if isRoot(row) {
+            guard row.kind == "agent" || row.kind == "daemon" else { return .info(unknownItem) }
+            let toggle: StartupAction? = row.actions.contains("disable") ? .disable : (row.actions.contains("enable") ? .enable : nil)
+            let remove = row.actions.contains("remove")
+            return toggle != nil || remove ? .root(toggle: toggle, remove: remove) : .info(noControlText(row))
+        }
         // An unknown kind, scope or change value gets words and no action.
         guard knownKinds.contains(row.kind),
               ["you", "administrator", "system-settings", "with-app", "nobody"].contains(row.change),
@@ -294,8 +381,25 @@ public enum StartupText {
         if n.loginRecordsUnread > 0 {
             out.append("\(n.loginRecordsUnread) login items could not be read.")
         }
-        out.append(contentsOf: n.lines.map(visible))
+        // The helper's own rows could not be read: one quiet line in the window's words. The engine's sentence for it is not repeated.
+        if !n.rootReason.isEmpty { out.append(rootReasonLine(n.rootReason)) }
+        out.append(contentsOf: n.lines.map(visible).filter { n.rootReason.isEmpty || !$0.hasPrefix("The startup items of the whole Mac could not be read as administrator") })
         return out
+    }
+
+    /// Why the administrator's rows are missing, in a sentence.
+    public static func rootReasonLine(_ code: String) -> String {
+        let why: String
+        switch code {
+        case "busy": why = "the helper is busy with another job"
+        case "no-answer": why = "the helper did not answer in time"
+        case "no-helper": why = "the helper is not ready"
+        case "bad-reply": why = "the helper's answer was not one Preen can use"
+        case "not-admin": why = "you are not an administrator of this Mac"
+        case "older-than-before": why = "this copy of Preen is older than one that ran here before"
+        default: why = "the helper could not read them"
+        }
+        return "The startup items of the whole Mac could not be read as administrator: \(why). The items in your own folders are listed as before."
     }
 
     // MARK: Confirmation
@@ -319,6 +423,7 @@ public enum StartupText {
     /// The lines of a confirmation, after the item's name: what it is, which
     /// app, which program, and what the action does.
     public static func confirmLines(_ row: StartupRowBody, _ action: StartupAction) -> [String] {
+        if isRoot(row) { return rootConfirmLines(row, action) }
         var out: [String] = []
         switch action {
         case .disable: out.append("It stops \(program(row)).")
@@ -329,8 +434,33 @@ public enum StartupText {
         return out
     }
 
+    /// True when the program of a row is a helper tool of an app that is gone, and goes to the Trash with the plist.
+    static func hasHelperTool(_ row: StartupRowBody) -> Bool {
+        !row.goneApp.isEmpty && row.programState == "present" && row.program.hasPrefix("/Library/PrivilegedHelperTools/")
+    }
+
+    /// The lines of the confirmation of a row of the whole Mac: what is changed, which app, which program stops, and what happens to
+    /// the file. A removal goes to the Trash, and Preen can restore it.
+    static func rootConfirmLines(_ row: StartupRowBody, _ action: StartupAction) -> [String] {
+        var out: [String] = []
+        switch action {
+        case .disable: out.append("It stops \(program(row)).")
+        case .enable: out.append("It starts \(program(row)).")
+        case .remove:
+            out.append("It stops \(program(row)).")
+            out.append("It goes to your Trash; Preen can restore it.")
+            if hasHelperTool(row) { out.append("Its helper tool goes to your Trash too, after its file.") }
+        }
+        if hasApp(row) { out.append("Part of \(appNames(row).joined(separator: ", ")).") }
+        else if !row.goneApp.isEmpty { out.append("Its app, \(visible(row.goneApp)), is no longer on this Mac.") }
+        // Who it is for: a daemon is for every user of this Mac.
+        if row.kind == "daemon" { out.append("This changes it for every user of this Mac. Preen's helper does it as administrator.") }
+        return out
+    }
+
     /// The warnings of a confirmation.
     public static func confirmWarnings(_ row: StartupRowBody, _ action: StartupAction) -> [String] {
+        if isRoot(row) { return rootConfirmWarnings(row, action) }
         var out: [String] = []
         if action != .enable, row.running == "yes" { out.append("It is running now and will be stopped.") }
         if action != .enable, hasApp(row) {
@@ -346,6 +476,25 @@ public enum StartupText {
             out.append("You can switch it on again here.")
         case .enable:
             out.append("It is switched on and loaded now.")
+        }
+        return out
+    }
+
+    static func rootConfirmWarnings(_ row: StartupRowBody, _ action: StartupAction) -> [String] {
+        var out: [String] = []
+        if action != .enable, row.running == "yes" { out.append("It is running now and will be stopped.") }
+        if action != .enable, hasApp(row) {
+            out.append("Some apps need their items to work. If \(appNames(row).joined(separator: " or ")) stops working properly, switch it on again.")
+        }
+        if row.kind == "agent" {
+            // An agent of the folder for all users: its switch is yours, its removal stops it only in your session.
+            if action == .remove { out.append("It keeps running for other users who are logged in, until they log out.") }
+            else { out.append("This changes it only for you. Other users on this Mac are not changed.") }
+        }
+        switch action {
+        case .remove: if hasApp(row) { out.append("The app may write the file again the next time it starts.") }
+        case .disable: out.append("You can switch it on again here.")
+        case .enable: out.append("It is switched on and loaded now.")
         }
         return out
     }
@@ -377,6 +526,34 @@ public enum StartupText {
         case "trash-failed": "The file could not be moved to the Trash and is where it was."
         case "changed-during-trash": "What is in the Trash is not the file that was listed. Look in your Trash."
         case "shape": "This file is not the one kind of file Preen may move."
+        case "bad-label": "The label is not one Preen may pass on, so nothing was done."
+        case "not-root": "Its file is not owned by the administrator, so Preen does not touch it."
+        case "writable": "Its file can be changed by other users, so Preen does not touch it."
+        case "hard-links": "Its file has more than one link, so Preen does not move it."
+        case "too-big": "Its file is larger than Preen reads, so it was left alone."
+        case "program-unknown": "Preen cannot tell what it runs, so it cannot judge it."
+        case "folder-not-safe": "A folder on the way to its file can be changed by other users, so Preen left it alone."
+        case "program-not-safe": "Its program, or the folder of its program, can be replaced by other users, so Preen left it alone."
+        case "with-app": "It goes with its app. Uninstall the app to remove it."
+        case "person-action": "You switch this item on and off for yourself, so the helper does not do it."
+        case "unreadable": "The startup items of the whole Mac could not be read again, so nothing was changed."
+        case "not-loaded": "It is not loaded, so there was nothing to stop."
+        case "needs-root": "This needs an administrator."
+        case "no-person": "Preen could not tell which user to act for."
+        case "gone": "The file is not there any more."
+        case "wrong-name": "Its file name is not the name this action needs."
+        case "plist": "Its file could not be read."
+        case "label": "The name inside its file is not the file's name."
+        case "not-file-or-folder": "It is not a plain file."
+        case "run-error": "macOS could not be asked to do it."
+        case "load-unknown": "Preen cannot tell whether it is loaded."
+        case "app-known": "Its app is installed on this Mac, so Preen does not remove it."
+        case "app-unsure": "Preen could not tell whether its app is installed, so it did not remove it."
+        case "program-present": "Its program is still there, so it is not removed. Switch it off, or uninstall its app."
+        case "no-answer": "The helper did not answer in time, so it is not known what changed. Look at the list again."
+        case "busy": "The helper was busy with another job, so nothing was changed."
+        case "no-helper": "The helper is not ready, so nothing was changed."
+        case "bad-reply": "The helper's answer was not one Preen can use, so it is not known what changed. Look at the list again."
         default: lock(r)
         }
     }

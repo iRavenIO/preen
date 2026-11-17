@@ -18,10 +18,10 @@ public enum OverviewText {
     public static let backToSummaryButton = "Back to Summary"
     public static let scanAgainButton = "Scan Again"
     public static let scanning = "Looking at your Mac"
-    public static let stalled = "This is taking a while. macOS may be asking whether Preen can read a folder: look for a message from macOS."
+    public static let stalled = "Still scanning. If macOS asks whether Preen may read a folder, choose Allow."
 
     /// The line under the title of the Start screen when Full Disk Access is missing.
-    public static let noAccessLine = "Without Full Disk Access, Preen cannot read the Trash, Mail downloads and iOS backups. Scan still works for the rest."
+    public static let noAccessLine = "Without Full Disk Access, Preen does not read the Trash, Mail downloads and iOS backups. The scan still covers the rest."
 
     /// The list of steps the Start screen shows before a scan: the names only.
     public static func startSteps(ids: [String], titles: [String: String]) -> [String] {

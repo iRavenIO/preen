@@ -27,9 +27,9 @@ struct FirstLaunchView: View {
                     if !unreadable.isEmpty {
                         FlowLayout(spacing: Gap.s, lineSpacing: Gap.s) {
                             ForEach(unreadable, id: \.self) { name in
-                                Text(name).font(Typo.rowTitle).foregroundStyle(Palette.warn)
+                                Text(name).font(Typo.rowTitle).foregroundStyle(Palette.text)
                                     .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
-                                    .background(Capsule().fill(Palette.warn.opacity(0.14)))
+                                    .background(Capsule().fill(Palette.secondary.opacity(0.14)))
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .center)

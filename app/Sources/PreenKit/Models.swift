@@ -963,12 +963,30 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
     /// The first lock that holds. Empty when the row is not locked.
     public var whyNot: String
     public var locks: [String]
+    // The fields below are sent with the capability `startup-root`. An older engine sends none of them.
+    /// "administrator" for a row of the whole Mac that the helper read; empty for the person's own.
+    public var by: String
+    /// apple, developer-id, app-store, ad-hoc, unsigned, broken or unknown. Empty when the engine did not check.
+    public var signature: String
+    /// The organisation of the program's certificate, when it has one.
+    public var signedBy: String
+    /// What a root row offers: disable, enable and remove. Only these are offered by the window.
+    public var actions: [String]
+    /// A word for why a row offers nothing when it is not locked: `name` for a file whose name is not its label.
+    public var noAction: String
+    /// What the program and the app of the row may do (privacy grants), shown and never changed here.
+    public var grants: [StartupGrant]
+    /// `ok`, or `unknown` when a privacy source could not be read.
+    public var grantsState: String
+    public var grantsReason: String
 
     enum CodingKeys: String, CodingKey {
         case id, kind, scope, label, plist, state, detail, app, appName = "app_name", apps, match
         case goneApp = "gone_app", program, script, programHidden = "program_hidden", programState = "program_state"
         case starts, enabled, loaded, loadedFrom = "loaded_from", running, pid, broken
         case brokenWhy = "broken_why", change, whyNot = "why_not", locks
+        case by, signature, signedBy = "signed_by", actions, noAction = "no_action", grants
+        case grantsState = "grants_state", grantsReason = "grants_reason"
     }
 
     public init(id: String, kind: String = "agent", scope: String = "user", label: String = "", plist: String = "",
@@ -977,7 +995,11 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
                 programHidden: Bool = false, programState: String = "present", starts: [String] = [],
                 enabled: String = "on", loaded: String = "yes", loadedFrom: String = "", running: String = "no",
                 pid: Int = 0, broken: Bool = false, brokenWhy: String = "", change: String = "you",
-                whyNot: String = "", locks: [String] = []) {
+                whyNot: String = "", locks: [String] = [], by: String = "", signature: String = "", signedBy: String = "",
+                actions: [String] = [], noAction: String = "", grants: [StartupGrant] = [], grantsState: String = "",
+                grantsReason: String = "") {
+        self.by = by; self.signature = signature; self.signedBy = signedBy; self.actions = actions; self.noAction = noAction
+        self.grants = grants; self.grantsState = grantsState; self.grantsReason = grantsReason
         self.id = id; self.kind = kind; self.scope = scope; self.label = label; self.plist = plist
         self.state = state; self.detail = detail; self.app = app; self.appName = appName; self.apps = apps
         self.match = match; self.goneApp = goneApp; self.program = program; self.script = script
@@ -1016,6 +1038,30 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
         change = try c.value(.change, "")
         whyNot = try c.value(.whyNot, "")
         locks = try c.value(.locks, [])
+        by = try c.value(.by, "")
+        signature = try c.value(.signature, "")
+        signedBy = try c.value(.signedBy, "")
+        actions = try c.value(.actions, [])
+        noAction = try c.value(.noAction, "")
+        grants = try c.value(.grants, [])
+        grantsState = try c.value(.grantsState, "")
+        grantsReason = try c.value(.grantsReason, "")
+    }
+}
+
+/// One privacy grant of the program or of the app of a startup row: shown, never changed from the Startup screen.
+public struct StartupGrant: Codable, Sendable, Equatable {
+    /// `program` or `app`.
+    public var from: String
+    /// Apple's name for the permission, as System Settings shows it.
+    public var name: String
+    /// allowed, denied, limited, has-settings or unknown.
+    public var state: String
+    enum CodingKeys: String, CodingKey { case from, name, state }
+    public init(from: String, name: String, state: String = "allowed") { self.from = from; self.name = name; self.state = state }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        from = try c.value(.from, ""); name = try c.value(.name, ""); state = try c.value(.state, "")
     }
 }
 
@@ -1030,14 +1076,19 @@ public struct StartupNotes: Codable, Sendable, Equatable {
     public var indexIncomplete: [String]
     public var loginRecordsUnread: Int
     public var lines: [String]
+    /// Why the helper's rows could not be read (`busy`, `no-answer`, ...). Empty when they were, or when no helper was asked.
+    public var rootReason: String
 
     enum CodingKeys: String, CodingKey {
         case appleJobs = "apple_jobs", appleJobsKnown = "apple_jobs_known", staleOverrides = "stale_overrides"
         case staleOverridesKnown = "stale_overrides_known", openAtLogin = "open_at_login"
         case indexIncomplete = "index_incomplete", loginRecordsUnread = "login_records_unread", lines
+        case rootReason = "root_reason"
     }
     public init(appleJobs: Int = 0, appleJobsKnown: Bool = false, staleOverrides: Int = 0, staleOverridesKnown: Bool = false,
-                openAtLogin: String = "", indexIncomplete: [String] = [], loginRecordsUnread: Int = 0, lines: [String] = []) {
+                openAtLogin: String = "", indexIncomplete: [String] = [], loginRecordsUnread: Int = 0, lines: [String] = [],
+                rootReason: String = "") {
+        self.rootReason = rootReason
         self.appleJobs = appleJobs; self.appleJobsKnown = appleJobsKnown; self.staleOverrides = staleOverrides
         self.staleOverridesKnown = staleOverridesKnown; self.openAtLogin = openAtLogin
         self.indexIncomplete = indexIncomplete; self.loginRecordsUnread = loginRecordsUnread; self.lines = lines
@@ -1052,6 +1103,7 @@ public struct StartupNotes: Codable, Sendable, Equatable {
         indexIncomplete = try c.value(.indexIncomplete, [])
         loginRecordsUnread = try c.value(.loginRecordsUnread, 0)
         lines = try c.value(.lines, [])
+        rootReason = try c.value(.rootReason, "")
     }
 }
 
@@ -1115,15 +1167,34 @@ public struct StartupDoneEvent: Codable, Sendable, Equatable {
     public var enabled: String
     public var loaded: String
     public var trashedTo: String
+    // The fields below come with a change made by the helper (`startup-root`).
+    /// "administrator" when the helper made the change.
+    public var by: String
+    public var running: String
+    /// What was done, in order, as the helper says it.
+    public var steps: [String]
+    /// The files that went to the Trash.
+    public var moved: [String]
+    /// The helper's records of those moves: what a restore names.
+    public var records: [String]
+    public var restore: RestoreFacts?
+    public var stopped: Bool
+    /// True when the list is old after this change: read it again before any further action.
+    public var refresh: Bool
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", action, state, reason, detail, dryRun = "dry_run", label, kind, scope, app
         case appName = "app_name", program, script, would, runs, enabled, loaded, trashedTo = "trashed_to"
+        case by, running, steps, moved, records, restore, stopped, refresh
     }
     public init(requestID: String, action: String = "", state: String = "", reason: String = "", detail: String = "",
                 dryRun: Bool = false, label: String = "", kind: String = "", scope: String = "", app: String = "",
                 appName: String = "", program: String = "", script: String = "", would: [String] = [],
-                runs: [StartupRun] = [], enabled: String = "", loaded: String = "", trashedTo: String = "") {
+                runs: [StartupRun] = [], enabled: String = "", loaded: String = "", trashedTo: String = "",
+                by: String = "", running: String = "", steps: [String] = [], moved: [String] = [], records: [String] = [],
+                restore: RestoreFacts? = nil, stopped: Bool = false, refresh: Bool = false) {
+        self.by = by; self.running = running; self.steps = steps; self.moved = moved; self.records = records
+        self.restore = restore; self.stopped = stopped; self.refresh = refresh
         self.requestID = requestID; self.action = action; self.state = state; self.reason = reason
         self.detail = detail; self.dryRun = dryRun; self.label = label; self.kind = kind; self.scope = scope
         self.app = app; self.appName = appName; self.program = program; self.script = script; self.would = would
@@ -1149,6 +1220,14 @@ public struct StartupDoneEvent: Codable, Sendable, Equatable {
         enabled = try c.value(.enabled, "")
         loaded = try c.value(.loaded, "")
         trashedTo = try c.value(.trashedTo, "")
+        by = try c.value(.by, "")
+        running = try c.value(.running, "")
+        steps = try c.value(.steps, [])
+        moved = try c.value(.moved, [])
+        records = try c.value(.records, [])
+        restore = try c.decodeIfPresent(RestoreFacts.self, forKey: .restore)
+        stopped = try c.value(.stopped, false)
+        refresh = try c.value(.refresh, false)
     }
 }
 

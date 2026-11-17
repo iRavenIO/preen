@@ -21,7 +21,7 @@ struct OverviewDoneView: View {
             Scroller {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     hero
-                    if let w = report.warning { Banner(kind: .warning, text: w) }
+                    if let w = report.warning { Banner(kind: report.cancelledBeforeRun ? .note : .warning, text: w) }
                     if let s = storage.stoppedLine { Banner(kind: .info, text: s) }
                     counts
                     if !report.startupHandled.isEmpty { startupSection }
@@ -79,7 +79,7 @@ struct OverviewDoneView: View {
                     symbol: "arrow.uturn.backward")
             Counter(label: dry ? "Startup to remove" : "Startup removed",
                     value: dry ? (t?.wouldRemove ?? 0) : (t?.removed ?? 0), tint: Palette.good, symbol: "power")
-            Counter(label: "Left alone", value: report.leftAloneCount, tint: Palette.warn, symbol: "forward.end")
+            Counter(label: "Left alone", value: report.leftAloneCount, tint: Palette.secondary, symbol: "forward.end")
             Counter(label: "Failed", value: report.failedCount, tint: Palette.bad, symbol: "xmark.circle")
         }
     }
@@ -90,7 +90,7 @@ struct OverviewDoneView: View {
         switch state {
         case "done": ("checkmark.circle.fill", Palette.good)
         case "would": ("doc.text.magnifyingglass", Palette.info)
-        case "refused", "not-run": ("exclamationmark.triangle.fill", Palette.warn)
+        case "refused", "not-run": ("info.circle", Palette.secondary)
         default: ("xmark.octagon.fill", Palette.bad)
         }
     }

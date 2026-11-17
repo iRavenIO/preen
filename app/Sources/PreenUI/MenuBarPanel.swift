@@ -118,13 +118,13 @@ public struct MenuBarPanel: View {
     private func pressureChip(_ m: MenuMemoryLine) -> some View {
         let tint: Color = switch m.pressure {
         case "normal": Palette.good
-        case "warning": Palette.warn
+        case "warning": Palette.secondary
         case "critical": Palette.bad
         default: Palette.tertiary
         }
         let symbol: String = switch m.pressure {
         case "normal": "checkmark.circle.fill"
-        case "warning": "exclamationmark.triangle.fill"
+        case "warning": "gauge.with.dots.needle.50percent"
         case "critical": "exclamationmark.octagon.fill"
         default: "questionmark.circle.fill"
         }
@@ -157,7 +157,7 @@ public struct MenuBarPanel: View {
                 line(text, Palette.text)
                 line(MenuBarText.temporary, Palette.secondary)
             case .needsHelper:
-                line(MenuBarText.needsHelper, Palette.warn)
+                line(MenuBarText.needsHelper, Palette.secondary)
                 Button(MenuBarText.setUpHelper) { go(.settings) }
                     .buttonStyle(ChipButtonStyle())
                     .recordFrame("menu:set-up-helper")
@@ -203,7 +203,7 @@ public struct MenuBarPanel: View {
                     Text(s.title).font(Typo.statValue).foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail = s.detail {
-                        Text(detail).font(Typo.caption).foregroundStyle(s.old ? Palette.warn : Palette.secondary)
+                        Text(detail).font(Typo.caption).foregroundStyle(Palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

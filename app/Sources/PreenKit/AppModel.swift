@@ -351,6 +351,8 @@ public final class AppModel {
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
             startup = h.capabilities.contains("startup") ? StartupModel(client: client, now: now) : nil
+            startup?.rootEnabled = h.capabilities.contains(StartupText.rootCapability)
+            startup?.restores = restores
             memory?.onRestart = { [weak self] in await self?.restartEngine() }
             startup?.onRestart = { [weak self] in await self?.restartEngine() }
             if h.capabilities.contains(overviewCapability) {
