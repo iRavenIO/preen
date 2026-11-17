@@ -313,6 +313,97 @@ field besides the call). The reply `startup_rows` is decoded strictly (at most 1
 - **Cancel.** A `startup` that the person cancels while serve waits for the helper answers the error `cancelled`
   at once; the helper's late reply meets a finished call and is dropped (`unknown-call`).
 
+## 4c. The root uninstall (capability `uninstall-root`)
+
+Part 8 design 6.2, 6.3, 6.10 and 6.11. The root scan of the applications module goes through the same call as
+every other root scan (a plain scan and the Overview both ask for it when the helper is ready).
+
+**What serve needs from the helper's `item` event.** On items of the applications module: `app` (the bundle id,
+for a leftover the id its name carries), `app_name`, `app_path` (the logical path of the bundle), `part` (`bundle`,
+`system`, ...), `match`, on a bundle `stops` (labels of system jobs), `signature` and `signed_by`, and the
+identity of the item as the scan saw it: `dev`, `ino` and `birth` (RFC 3339 with nanoseconds). The helper sends them.
+The decoder takes them as optional fields and checks them: `part` and `match` are words, each stop passes the
+label rule (at most 50, none twice), `app_path` is absolute and clean, and an item of another module may not carry
+them. The helper's `plan_ready` carries `apps`, one entry per accepted bundle (`app`, `item`, `path`, `dev`, `ino`,
+`birth`, `stops`); serve decodes it strictly and compares it with its link at plan time.
+
+**The person's groups.** The root engine reads the person's full group list (`root.Person.Groups`) for the
+applications scan, because an administrator is in the admin group only as a supplementary group. When the list
+cannot be read the engine leaves the applications module out of that scan: no app is offered to the root route.
+The helper then sends no group of that module; serve sees it, shows every row as the person's engine made it, and adds
+one note `app-groups`.
+
+**Linking (6.2).** Root items of the module are not shown as they come. While the root scan covers the applications
+module, every bundle row of the person's own list waits until the end of the scan, so that it is sent once with its
+final facts. Serve joins each root bundle to the row of the same app by the bundle's path and identity (device,
+inode, creation time):
+- Same path and identity, bundle offered: the root bundle takes the id of the person's bundle row (the window never
+  sees a second row for it), and the row says what happens. It loses `needs-admin`, `via_finder` and
+  `can_delete_permanently` and gains `administrator`: `{"files":2,"bytes":12288,"bundle_bytes":1100000,
+  "stops":["us.zoom.ZoomDaemon"],"signature":"developer-id","signed_by":"...","text":"The app and 2 files are removed
+  as administrator."}`. The window chooses the app by its own row id, as for any app.
+- Same path and identity, bundle blocked by the root scan (`macos`, `system-extension`, `startup-locked`,
+  `unreadable`, `owner-unexpected`, `not-allowed`): the row gets that `blocked` and its `blocked_by` sentence, also when
+  the person's engine did not block it. Choosing it is refused in the plan with the root reason (`by: "administrator"`);
+  the person's route does not take it.
+- Other identity, or no row at that path: nothing of the root part of that app is shown, and one note says why
+  (`app-identity` with the path, `no-app-row`, `no-app-link` for files left without their app).
+- A row that is not linked goes out as the person's engine made it, at the end of the scan. An app goes to root only
+  when the root scan offered its bundle; a person-owned app with no root part stays entirely the person's.
+- If the root scan fails or times out, every held row goes out unchanged.
+- The root parts (`part` other than `bundle`) of a linked app are shown as items `by: "administrator"` with the
+  person's `app_key` and the fields above. Root leftovers (`rule` `apps.leftover`) are shown as they are.
+- Ruling 15: a root leftover whose id the person's own Launch Services knows (or cannot tell: the engine has no
+  answer) is dropped; one note, reason `app-known` or `app-unsure`.
+
+**Plan.** The parts come with the app: when the person chooses an app that goes to root, the root plan Q holds its
+bundle and every root item tied to it by id (not the ones only its name finds), whether or not the window listed their
+ids. Q is made first. An app goes to root only when Q accepted its bundle and every one of those parts. If Q refused
+a part (blocked, ignored, protected), the app is refused for this plan with that part's reason and sentence
+(partial removal is refused): it is not named to root, Q is made again without it, and each other file of it is
+refused `bundle-refused`. The person's plan is made with `RootApps` (path, identity and stops taken from the root scan
+session, never from the window) for the apps that go. If the person's plan refuses an app that Q holds, Q is made again
+without it. The helper's `apps` entry of each accepted bundle (id, path, identity, stops) is compared with serve's link;
+a difference refuses the plan with `root-plan-mismatch` and nothing is stored. The person's ignore lists are applied
+before anything goes to the helper.
+
+```json
+{"accepted":[{"action":"trash","item":"p1"},{"action":"trash","by":"administrator","item":"b1","restore":{...}},{"action":"trash","by":"administrator","item":"r2","restore":{...}}],"administrator":{"apps":[{"app_key":"k1","bundle":"by administrator","bundle_id":"us.zoom.xos","item":"b1","name":"zoom.us","parts":["r2","r3"]}],"bytes":1112288,"dry":[...],"items":3,"stops":[{"app_key":"k1","labels":["us.zoom.ZoomDaemon"],"name":"zoom.us"}]},"expires_in_seconds":600,"person":{"bytes":4096,"items":1},"plan":"P1","rejected":[],"type":"plan_ready"}
+```
+
+The bundle is in `accepted` under the id of its row with `by: "administrator"` and its `restore` facts (the person's
+plan holds no entry for it). `quits[]` of the person's plan gains `root_stops` (labels) and `root_stopped` (the names
+of the running programs that are such jobs): they do not refuse the app (6.5). The engine reads each job's pid and
+program from launchd (`startup.SystemJobs`); a program launchd does not print stays empty, which the memory package
+treats as unknown. The dry run of Q is in `administrator.dry` and in the one confirmation, as before. A permanent run
+keeps every root item in the Trash. A combined plan that leaves the store (more than 64 are kept) is spent for good,
+like a used one: its person's part can never run alone (`plan-used`).
+
+**Run.** Order: the person's part (quit phase, home parts, settings step), then the root plan. Before anything runs,
+serve checks as a second look that the person's plan and Q still agree with the link made at plan time: every app of
+the person's plan has its bundle in Q (same path and identity), every bundle in Q belongs to such an app, and the
+stops are the same. A difference refuses the whole run, spent, with the error `root-plan-mismatch` and the sentence of
+the first difference. The root plan runs only when every app that goes to root had its own side done (ruling 29):
+otherwise every root item is `skipped` with reason `app-incomplete` and the detail `executor.RootSkipDetail` makes.
+Results of root items come as `result` events `by: "administrator"` under the window's ids (the bundle under its
+row's id), with the reasons of the helper (`app-management`, `macos`, `stop-failed`, `still-loaded`,
+`bundle-not-moved`, `owner-running` with its detail, ...) passed through. After the results, one `app_done` per app:
+`uninstalled`, `would-uninstall` for a dry run, `not-uninstalled` with a `note` made by `executor.RootNote` (what this
+run did to the app all the same), or `unknown` when the helper call of a real run ended without an answer: the note
+is "Preen got no answer from the administrator helper. Part of <App> may have been moved: look in your Trash, then
+scan again." A part that fails after the bundle moved leaves the app `uninstalled`; the result lines name what stayed.
+`run_done` has `rescan: true` after a real run of a plan with apps: the window scans again.
+
+```json
+{"app_key":"k1","bundle_id":"us.zoom.xos","dry_run":false,"item":"b1","name":"zoom.us","request_id":"x1","state":"uninstalled","type":"app_done"}
+```
+
+**Overview (5.7).** The Overview's scan asks for the applications module's root items too. Its plan takes root
+leftovers (not apps, which the Overview has no scope for). A broken startup row of an app that is gone is also a root
+leftover: when the person chose the leftover and Q accepted it, the startup row is left out of the Overview's startup
+part (`startup.rejected` reason `in-root-plan`), so one file is never named twice. A leftover that Q refuses leaves the
+startup row as it was.
+
 ## 5. Tests
 
 - Goldens in `core/serve/testdata/rootrelay` (`*.in.jsonl`, `*.out.jsonl`): the script is the app. Rewrite

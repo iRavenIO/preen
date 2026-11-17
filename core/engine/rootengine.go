@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/paths"
@@ -330,9 +331,22 @@ func (e *RootEngine) Scan(ctx context.Context, p root.Person, modules []string, 
 	// entry expects, or, for any, root, the accounts of the system and this
 	// person, never another person's account.
 	sc := *e.scanner
-	sc.OwnerOK = func(expected []string, uid uint32) bool { return root.OwnerAllowed(expected, uid, p) }
+	sc.OwnerOK = func(expected []string, uid uint32) bool { return root.OwnerAllowed(expected, scanOwner(uid), p) }
 	// An item of another person's account is never listed or measured.
-	sc.OtherPerson = func(uid uint32) bool { return uid >= 500 && uid != p.UID() }
+	sc.OtherPerson = func(uid uint32) bool { uid = scanOwner(uid); return uid >= 500 && uid != p.UID() }
+	// The scan of the applications module is for this person: their home, user id
+	// and every group they are in, never read from the process. Whether the person
+	// can write an app's folder depends on all their groups (an administrator is in
+	// the admin group only as a supplementary one). When the list cannot be read,
+	// nothing is known about it and the module is left out of this scan: no app is
+	// offered to the root route.
+	groups, gerr := p.Groups()
+	home, herr := paths.SystemPath(p.Home()) // the home as the file system has it
+	if gerr != nil || herr != nil {
+		modules = withoutModule(modules, "applications")
+	} else {
+		sc.Person = &apps.Subject{Home: home, UID: p.UID(), GIDs: groups}
+	}
 	sess, err := sc.Scan(ctx, modules, emit)
 	if sess != nil {
 		e.sessions.Add(sess)
@@ -695,4 +709,15 @@ func (e *RootEngine) moveRequest(ctx context.Context, p root.Person, id string, 
 	}
 	defer release()
 	return do(m)
+}
+
+// withoutModule returns the modules without the named one.
+func withoutModule(modules []string, name string) []string {
+	out := make([]string, 0, len(modules))
+	for _, m := range modules {
+		if m != name {
+			out = append(out, m)
+		}
+	}
+	return out
 }

@@ -235,6 +235,7 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 		mu.Unlock()
 		s.send(ev)
 	}
+	var rs *rootScan
 	// tick counts one item of the root helper in the totals of the progress.
 	tick := func(size int64) {
 		mu.Lock()
@@ -261,13 +262,16 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 		}
 		rootMods = s.rootModules(mods)
 	}
-	var rs *rootScan
 	if len(rootMods) > 0 && s.relay.ready() {
 		rs = s.startRootScan(id, rootMods, tick)
 	}
 	hooks := engine.OverviewHooks{
 		Item: func(it scanner.Item) {
-			s.send(itemEvent{Type: "item", RequestID: id, Item: s.itemOf(it)})
+			body := s.itemOf(it)
+			if rs.personItem(it, body) {
+				return
+			}
+			s.send(itemEvent{Type: "item", RequestID: id, Item: body})
 			mu.Lock()
 			items++
 			bytesSum += it.SizeOnDisk
@@ -316,8 +320,10 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 	if rs != nil {
 		if err != nil && !cancelled {
 			s.abandonRootScan(rs)
+			s.flushRootApps(ctx, rs, false)
 		} else {
 			rootOut = s.finishRootScan(ctx, rs)
+			rootOut.notes = append(rootOut.notes, s.flushRootApps(ctx, rs, rootOut.ok)...)
 		}
 		if ctx.Err() != nil && err == nil {
 			cancelled = true
@@ -382,11 +388,15 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 // startup rows the engine accepts. Items of the root helper are split off and
 // planned there, as in the plain plan.
 func (s *server) planOverview(req request, oe overviewEngine) {
-	pp := overviewPlanner{s: s, req: req, oe: oe}
-	if rs, root, own := s.splitPlan(req); len(root) > 0 {
-		s.planCombined(req, rs, root, own, pp)
+	if rs, root, own, _, _ := s.splitPlan(req); len(root) > 0 {
+		// A broken startup row of an app that is gone is also a root leftover of the
+		// applications scan. When the person chose the leftover and the root plan
+		// accepts it, the root plan takes the file and the startup row is left out,
+		// so one file is never named twice (see rootAccepted).
+		s.planCombined(req, rs, root, own, &overviewPlanner{s: s, req: req, oe: oe}, nil, nil)
 		return
 	}
+	pp := &overviewPlanner{s: s, req: req, oe: oe}
 	id := req.RequestID
 	ev, _, _, ok := pp.plan(id, req.Items, req.Confirmed)
 	if ok {
@@ -399,20 +409,73 @@ type overviewPlanner struct {
 	s   *server
 	req request
 	oe  overviewEngine
+	// dropped are the startup rows that were left out because the root plan takes
+	// their file.
+	dropped []rejectedRowBody
 }
 
-func (op overviewPlanner) scope() []string { return overview.StorageModules }
-func (op overviewPlanner) overview() bool  { return true }
-func (op overviewPlanner) needed(own []string) bool {
+// dropStartupRowsOf takes out of the plan request the startup rows whose plist is a
+// root leftover that the person chose. It returns the request without them (the
+// count follows) and the rows it left out.
+func dropStartupRowsOf(req request, root []*rootItem) (request, []rejectedRowBody) {
+	if req.Startup == nil || len(req.Startup.Rows) == 0 {
+		return req, nil
+	}
+	taken := map[string]bool{}
+	for _, it := range root {
+		if it.isLeftover() {
+			taken[logicalSystemPath(it.path)] = true
+		}
+	}
+	snap, ok := findStartup(req.Startup.Snapshot)
+	if len(taken) == 0 || !ok {
+		return req, nil
+	}
+	plist := map[string]string{}
+	for _, r := range snap.Rows {
+		plist[r.ID] = logicalSystemPath(r.Plist)
+	}
+	st := *req.Startup
+	st.Rows = nil
+	var dropped []rejectedRowBody
+	for _, id := range req.Startup.Rows {
+		if p := plist[id]; p != "" && taken[p] {
+			dropped = append(dropped, rejectedRowBody{Row: id, Reason: "in-root-plan",
+				Detail: "this file is in the part of the plan that runs as administrator"})
+			continue
+		}
+		st.Rows = append(st.Rows, id)
+	}
+	st.Count -= len(dropped)
+	if st.Count < 0 {
+		st.Count = 0
+	}
+	req.Startup = &st
+	return req, dropped
+}
+
+// allows takes the root items of the four storage modules and the root leftovers
+// of removed apps (a broken startup item of a gone app is one; the Overview's one
+// plan takes it from there).
+func (op *overviewPlanner) allows(it *rootItem) bool {
+	return containsString(overview.StorageModules, it.module) || it.isLeftover()
+}
+
+// rootAccepted drops the startup rows whose file the root plan accepted.
+func (op *overviewPlanner) rootAccepted(items []*rootItem) {
+	op.req, op.dropped = dropStartupRowsOf(op.req, items)
+}
+func (op *overviewPlanner) overview() bool { return true }
+func (op *overviewPlanner) needed(own []string) bool {
 	return len(own) > 0 || op.req.Startup != nil && len(op.req.Startup.Rows) > 0
 }
-func (op overviewPlanner) absent(string) bool { return false }
-func (op overviewPlanner) empty(id string) planReadyEvent {
+func (op *overviewPlanner) absent(string) bool { return false }
+func (op *overviewPlanner) empty(id string) planReadyEvent {
 	return planReadyEvent{Type: "plan_ready", RequestID: id, Plan: randomID("rp"), Accepted: []acceptedBody{}, Rejected: []rejectedBody{},
-		Startup: &planStartupBody{Accepted: []acceptedRowBody{}, Rejected: []rejectedRowBody{}}}
+		Startup: &planStartupBody{Accepted: []acceptedRowBody{}, Rejected: append([]rejectedRowBody{}, op.dropped...)}}
 }
 
-func (op overviewPlanner) plan(id string, own []string, confirmed map[string]bool) (planReadyEvent, time.Time, partTotalsBody, bool) {
+func (op *overviewPlanner) plan(id string, own []string, confirmed map[string]bool) (planReadyEvent, time.Time, partTotalsBody, bool) {
 	req := op.req
 	oreq := engine.OverviewPlanRequest{Session: req.Session, Items: own, Confirmed: confirmed,
 		Removal: plan.Removal(req.Removal)}
@@ -444,6 +507,7 @@ func (op overviewPlanner) plan(id string, own []string, confirmed map[string]boo
 	for _, r := range p.Refused {
 		ev.Startup.Rejected = append(ev.Startup.Rejected, rejectedRowBody{Row: r.Row, Reason: r.Reason, Detail: r.Detail})
 	}
+	ev.Startup.Rejected = append(ev.Startup.Rejected, op.dropped...)
 	return ev, op.s.now().Add(p.ExpiresIn), tot, true
 }
 

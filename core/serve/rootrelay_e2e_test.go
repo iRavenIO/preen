@@ -6,18 +6,20 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
-	"gitlab.com/koushamad/preen/core/catalogue/cattest"
 	"gitlab.com/koushamad/preen/core/codesig"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/helper"
@@ -34,17 +36,6 @@ import (
 // engine, on a fake system root), and feeds each event and the reply back as
 // root_event and root_reply. The person's engine is the real one on a fake home.
 // Nothing here touches the real home or the real system.
-
-const e2eRootYAML = `- id: sys.caches
-  module: cleanup
-  group: system-caches
-  title: System caches
-  scope: root
-  paths: ["/Library/Caches/*"]
-  risk: review
-  remove: trash
-  expected_owners: [any]
-`
 
 type e2eEvent map[string]any
 
@@ -110,13 +101,9 @@ func newE2E(t *testing.T) *e2e {
 	}))
 	t.Cleanup(root.SetAdminForTest(func(uint32) (bool, error) { return true, nil }))
 	t.Cleanup(root.SetRootHomeForTest("/var/root"))
-	// The root engine reads a small catalogue of its own: the test files belong to
-	// the test's user, and the built-in rules ask for owners the test cannot be.
-	rootCat, err := catalogue.Load(cattest.FS(e2eRootYAML), catalogue.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(engine.SetRootCatalogueForTest(rootCat))
+	// The root engine reads the built-in catalogue with one change: its entries
+	// expect any owner, since the test files belong to the test's user.
+	t.Cleanup(engine.SetRootCatalogueForTest(e2eRootCatalogue(t)))
 	var reads int
 	t.Cleanup(engine.SetFreeForTest(func() (int64, error) { reads++; return int64(reads) * 1000, nil }))
 
@@ -599,6 +586,11 @@ func TestRelayEndToEndOverview(t *testing.T) {
 	if done.str("type") != "scan_done" || done.str("state") != "finished" {
 		t.Fatalf("overview: %v", done)
 	}
+	for _, n := range done["notes"].([]any) {
+		if m := n.(map[string]any); strings.Contains(fmt.Sprint(m["detail"]), "system places") || m["reason"] == "app-identity" {
+			t.Logf("note: %v", m)
+		}
+	}
 	ov, _ := done["overview"].(map[string]any)
 	sys, _ := ov["system"].(map[string]any)
 	if sys == nil || sys["items"] != float64(2) || sys["size"].(float64) <= 0 {
@@ -683,6 +675,10 @@ func newStartupWorld(t *testing.T) *startupWorld {
 		return codesig.Facts{Kind: codesig.DeveloperID, SignedBy: "Example Ltd"}, nil
 	}))
 	t.Cleanup(startup.SetSelfForTest(os.Getpid(), "/tmp/preen-e2e/preen", nil, true))
+	// The test user owns the fixture files; for the root mover they are root's.
+	t.Cleanup(root.SetEntryUIDForTest(uint32(os.Getuid()), 0))
+	// The mover gives a restored file back to root: the test user stands in for root.
+	t.Cleanup(root.SetChownForTest(func(uint32, uint32) (uint32, uint32) { return uint32(os.Getuid()), uint32(os.Getgid()) }))
 	t.Cleanup(apps.SetLaunchServicesForTest(func(id string) (bool, error) { return id == "com.apple.finder", nil }))
 	a := newE2E(t)
 	// The folders of the app index exist, so that the index is complete.
@@ -744,23 +740,14 @@ func TestRelayEndToEndStartupRowsAndRefusal(t *testing.T) {
 	}
 }
 
-// The part that is guarded. It expects the whole Remove: a dry run that says done, a
-// real one that says done with one record and the plist gone, and a root_restore of
-// that record that brings it back. The plist-name check of core/root now accepts the
-// path of the fake system root. What still stops it: the mover wants the plist to
-// belong to root, and the test runs as an ordinary user, so the dry run says
-// owner-unexpected. core/root has no exported seam for the owner an entry has
-// (entryUID in walk.go is a package variable). The test is skipped for that one
-// answer only. To switch it on: let core/root export a test seam for it (for
-// example root.SetEntryUIDForTest) and call it, as root.SetPlistOwnerForTest is
-// called, in newStartupWorld; no other change is needed here.
+// The whole Remove through the real helper handler and the real root engine on the
+// fake system root: a dry run that says done, a real one that says done with one
+// record and the plist gone, and a root_restore of that record that brings it
+// back.
 func TestRelayEndToEndStartupRemoveRuns(t *testing.T) {
 	w := newStartupWorld(t)
 	dry := w.change("remove", true)
-	if dry["state"] == "refused" && (dry["reason"] == "wrong-name" || dry["reason"] == "owner-unexpected") {
-		t.Skipf("core/root refuses the fake system root's plist (%v); see the comment above for how to switch this test on", dry["reason"])
-	}
-	if dry["state"] != "done" || dry["by"] != "administrator" || !exists(w.plist) {
+	if dry["state"] != "would" || dry["by"] != "administrator" || !exists(w.plist) {
 		t.Fatalf("dry remove: %v, plist there: %v", dry, exists(w.plist))
 	}
 	real := w.change("remove", false)
@@ -775,12 +762,170 @@ func TestRelayEndToEndStartupRemoveRuns(t *testing.T) {
 	if again := w.change("remove", false); again["state"] != "refused" || again["reason"] != "changed" {
 		t.Errorf("a second change of the row: %v", again)
 	}
-	// The existing root_restore takes the record of the removal, unchanged.
+	// The existing root_restore takes the record of the removal, unchanged: a dry
+	// restore of it is answered as a restore.
+	w.a.send(map[string]any{"type": "root_restore", "request_id": "r0", "record": rec, "dry_run": true})
+	if e := last(w.a.until("root_restore_done")); e.str("type") != "root_restore_done" || e["state"] != "would" {
+		t.Fatalf("dry restore: %v", e)
+	}
 	w.a.send(map[string]any{"type": "root_restore", "request_id": "r1", "record": rec, "dry_run": false})
-	if e := last(w.a.until("root_restore_done")); e["state"] != "done" {
+	e := last(w.a.until("root_restore_done"))
+	if e["state"] != "done" {
 		t.Fatalf("restore: %v", e)
 	}
 	if !exists(w.plist) {
 		t.Error("the plist is not back")
 	}
+}
+
+// The root uninstall through the real helper handler and the real root engine on
+// the fake system root, with the person's own engine on a fake home. The app is
+// one that needs root: its bundle is the test user's (the root engine is told it
+// is root's), it has a launch daemon and a helper tool under /Library tied to its
+// id. The whole way: scan (the row is joined to the root bundle), plan (the
+// parts come with the app), the digest stays in serve, a dry run, the real run,
+// app_done uninstalled, and Restore of the bundle with the signature sentence.
+func TestRelayEndToEndUninstall(t *testing.T) {
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
+	t.Cleanup(root.SetEntryUIDForTest(uid, 0))
+	t.Cleanup(engine.SetRootScanOwnerForTest(uid, 0))
+	t.Cleanup(root.SetProcessesForTest(func() ([]string, int, error) { return nil, 0, nil }))
+	t.Cleanup(root.SetChownForTest(func(uint32, uint32) (uint32, uint32) { return uid, gid }))
+	t.Cleanup(root.SetGroupsForTest(func(uint32) ([]uint32, error) { return []uint32{gid}, nil }))
+	t.Cleanup(startup.SetLaunchctlForTest(func(args []string) (int, string, error) {
+		if len(args) >= 1 && args[0] == "print-disabled" {
+			return 0, "disabled services = {\n}\n", nil
+		}
+		return 113, "", nil
+	}))
+	t.Cleanup(startup.SetLaunchctlChangeForTest(func([]string) (int, error) { return 0, nil }))
+	t.Cleanup(startup.SetSignerForTest(func(string) (codesig.Facts, error) { return codesig.Facts{Kind: codesig.Unsigned}, nil }))
+	t.Cleanup(startup.SetSelfForTest(os.Getpid(), "/tmp/preen-e2e/preen", nil, true))
+	t.Cleanup(apps.SetLaunchServicesForTest(func(id string) (bool, error) { return id == "com.apple.finder", nil }))
+	sim := engine.NewUninstallSim(t)
+	a := newE2E(t)
+	for _, d := range []string{"System/Applications", "System/Applications/Utilities", "Applications/Utilities", "System/Library/CoreServices"} {
+		if err := os.MkdirAll(filepath.Join(a.sys, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bundle := filepath.Join(a.sys, "Applications/Zoom.app")
+	if err := os.MkdirAll(filepath.Join(bundle, "Contents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "Contents/Info.plist"), []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>`+
+		`<key>CFBundleIdentifier</key><string>us.zoom.xos</string><key>CFBundleName</key><string>zoom.us</string></dict></plist>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	daemon := a.file("Library/LaunchDaemons/us.zoom.xos.plist", `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>`+
+		`<key>Label</key><string>us.zoom.xos</string></dict></plist>`)
+	tool := a.file("Library/PrivilegedHelperTools/us.zoom.xos", "tool")
+	sim.AddApp("zoom.us", "us.zoom.xos", bundle, false)
+	sim.SetPerms(engine.SimPermissions())
+
+	a.send(map[string]any{"type": "scan", "request_id": "scan", "modules": []string{"applications"}})
+	evs := a.until("scan_done")
+	var rowID string
+	var rootItems int
+	for _, e := range evs {
+		if e.str("type") != "item" {
+			continue
+		}
+		it := e["item"].(map[string]any)
+		if it["by"] == "administrator" {
+			rootItems++
+		}
+		if it["path"] == bundle || it["app"] == "us.zoom.xos" && it["part"] == "bundle" {
+			if it["administrator"] == nil {
+				t.Fatalf("the row of the app has no administrator facts: %v (notes %v)", it, last(evs)["notes"])
+			}
+			rowID = it["id"].(string)
+		}
+	}
+	if rowID == "" || rootItems != 2 {
+		t.Fatalf("row %q, %d root items; events %v", rowID, rootItems, evs)
+	}
+	session := last(evs).str("session")
+
+	// The window names only the row: the parts come with the app.
+	a.send(map[string]any{"type": "plan", "request_id": "plan", "session": session, "items": []string{rowID}})
+	ready := last(a.until("plan_ready"))
+	adm, _ := ready["administrator"].(map[string]any)
+	if ready.str("type") != "plan_ready" || adm == nil || adm["apps"] == nil || adm["stops"] == nil || adm["items"].(float64) != 3 {
+		t.Fatalf("plan_ready: %v", ready)
+	}
+	if _, has := ready["digest"]; has {
+		t.Error("the digest went to the window")
+	}
+	// A dry run changes nothing.
+	a.send(map[string]any{"type": "execute", "request_id": "dry", "plan": ready.str("plan"), "dry_run": true})
+	if d := last(a.until("run_done")); d.str("type") != "run_done" || !exists(bundle) {
+		t.Fatalf("a dry run: %v", d)
+	}
+	// The dry run used the plan up: a new plan for the real run.
+	a.send(map[string]any{"type": "plan", "request_id": "plan2", "session": session, "items": []string{rowID}})
+	ready = last(a.until("plan_ready"))
+	if ready.str("type") != "plan_ready" {
+		t.Fatalf("second plan: %v", ready)
+	}
+	a.send(map[string]any{"type": "execute", "request_id": "run", "plan": ready.str("plan"), "dry_run": false})
+	run := a.until("run_done")
+	rd := last(run)
+	if rd.str("type") != "run_done" || rd["rescan"] != true {
+		t.Fatalf("run_done: %v", rd)
+	}
+	for _, p := range []string{bundle, daemon, tool} {
+		if exists(p) {
+			t.Errorf("%s is still in its place", p)
+		}
+	}
+	var bundleRecord string
+	for _, e := range run {
+		switch e.str("type") {
+		case "result":
+			if e.str("item") == rowID {
+				bundleRecord, _ = e["record"].(string)
+			}
+		case "app_done":
+			if e.str("state") != "uninstalled" {
+				t.Errorf("app_done: %v", e)
+			}
+		}
+	}
+	if countType(run, "app_done") != 1 || bundleRecord == "" {
+		t.Fatalf("app_done %d, bundle record %q: %v", countType(run, "app_done"), bundleRecord, run)
+	}
+	a.send(map[string]any{"type": "root_restore", "request_id": "back", "record": bundleRecord, "dry_run": false})
+	back := last(a.until("root_restore_done"))
+	if back["state"] != "done" || !strings.Contains(back.str("detail"), root.SignatureUnread) || !exists(bundle) {
+		t.Fatalf("restore: %v (bundle back: %v)", back, exists(bundle))
+	}
+}
+
+// e2eRootCatalogue is the built-in catalogue with every owner an entry expects
+// turned into "any".
+func e2eRootCatalogue(t *testing.T) *catalogue.Catalogue {
+	t.Helper()
+	dir := filepath.Join("..", "catalogue", "entries")
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := fstest.MapFS{}
+	for _, f := range list {
+		b, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		txt := string(b)
+		if f.Name() != "system-apps.yaml" { // the load refuses any owner for the folders of the apps
+			txt = regexp.MustCompile(`(?m)^(\s*expected_owners:).*$`).ReplaceAllString(txt, "$1 [any]")
+		}
+		m[f.Name()] = &fstest.MapFile{Data: []byte(txt)}
+	}
+	cat, err := catalogue.Load(m, catalogue.DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
 }

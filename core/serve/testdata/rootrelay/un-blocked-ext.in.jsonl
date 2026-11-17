@@ -1,0 +1,7 @@
+# The root scan blocks the app (system-extension).
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","modules":["applications"],"$until":"root_call"}
+{"type":"root_event","request_id":"e0","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"hb1","path":"/Applications/zoom.us.app","rule":"apps.system-bundle","module":"applications","group":"installed-apps","title":"Apps of the whole Mac that need an administrator","risk":"review","size":1100000,"nominal_size":900,"app":"us.zoom.xos","app_name":"zoom.us","app_path":"/Applications/zoom.us.app","part":"bundle","match":"bundle","preselected":false,"signature":"developer-id","signed_by":"Zoom Video Communications, Inc.","stops":["us.zoom.ZoomDaemon"],"dev":16,"ino":100,"birth":"2026-01-02T03:04:05.000000006Z","blocked":"system-extension","blocked_by":"the app holds a system extension"},"$until":"quiet"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"scan_done","session":"R1","items":1,"bytes":1,"notes":[]},"$until":"quiet"}
+{"$gate":true,"$until":"scan_done"}

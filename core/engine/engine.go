@@ -320,6 +320,12 @@ func build(o Options, s seams) (*Engine, error) {
 		ProtectedApp: e.protectedApp,
 		Jobs:         e.planJobs,
 		Settings:     e.planSettings,
+		// The running program of each system job of an app that goes to root.
+		RootJobs: func(labels []string) ([]memory.RootJob, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), rootJobsWait)
+			defer cancel()
+			return systemRootJobs(ctx, labels)
+		},
 		// Files: the open files are looked up once for a plan, and a Files item
 		// inside a package, an app library or a virtual machine is refused.
 		OpenBy:      e.openBy,
@@ -596,6 +602,7 @@ func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan
 		EngineExe:     engineExe,
 		IsRoot:        isRoot,
 		InstalledNow:  e.installedFunc(ctx),
+		RootJobs:      systemRootJobs,
 		// The quit, the stop of jobs and the reset of permissions are always
 		// wired: a launch agent never moves without its job being looked at, and
 		// every quit, stop and reset is written to the operations log.
@@ -713,4 +720,25 @@ func (e *Engine) installedFunc(ctx context.Context) func(id string) (bool, error
 		}
 		return false, nil
 	}
+}
+
+// rootJobsWait bounds the planner's read of the system jobs.
+const rootJobsWait = 20 * time.Second
+
+// systemRootJobs reads from launchd, for each label, the job's pid and running
+// program. A job that is not loaded or does not run has no pid, and a program
+// launchd does not print stays empty: the memory package treats it as unknown.
+func systemRootJobs(ctx context.Context, labels []string) ([]memory.RootJob, error) {
+	if len(labels) > startup.MaxSystemJobLabels {
+		return nil, fmt.Errorf("engine: more than %d system jobs", startup.MaxSystemJobLabels)
+	}
+	jobs, err := startup.SystemJobs(ctx, labels)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memory.RootJob, 0, len(jobs))
+	for _, j := range jobs {
+		out = append(out, memory.RootJob{Label: j.Label, PID: j.PID, Exe: j.Program})
+	}
+	return out, nil
 }

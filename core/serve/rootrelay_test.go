@@ -441,6 +441,9 @@ func TestRelayAnUnknownIdGoesToThePersonsEngine(t *testing.T) {
 	if items := call["items"].([]any); len(items) != 1 || items[0] != "h1" {
 		t.Errorf("the helper was sent %v", items)
 	}
+	// The person's plan is made after the helper's: answer it first.
+	c.sendRelay(map[string]any{"type": "root_reply", "request_id": "pr", "call": call.str("call"), "reply": json.RawMessage(planReply("h1"))})
+	c.until("plan_ready")
 	if strings.Join(asked, ",") != "r9,i1" {
 		t.Errorf("the person's engine was asked for %v", asked)
 	}
@@ -484,18 +487,34 @@ func TestHelperMessagesAreDecodedStrictly(t *testing.T) {
 		"bad expiry":            strings.Replace(planReply("h1"), "2026-11-17T09:10:00Z", "tomorrow", 1),
 		"oversize message":      `{"type":"ok","id":"` + strings.Repeat("a", maxHelperMsg) + `"}`,
 		"free with a bad state": `{"type":"free_done","state":"maybe","exit":0}`,
+		"bad part":              strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","part":"daemon"`, 1),
+		"bad match":             strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","match":"guess"`, 1),
+		"relative app path":     strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","app_path":"Applications/a.app"`, 1),
+		"unclean app path":      strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","app_path":"/Applications/../a.app"`, 1),
+		"stop with a space":     strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","stops":["a b"]`, 1),
+		"stop twice":            strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","stops":["com.acme.d","com.acme.d"]`, 1),
+		"51 stops":              strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","stops":[`+strings.TrimSuffix(strings.Repeat(`"com.acme.d",`, 51), ",")+`]`, 1),
+		"bad signature":         strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","signature":"trusted"`, 1),
+		"birth not a date":      strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","birth":"yesterday"`, 1),
+		"NUL in app path":       strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","app_path":"/Applications/\u0000a.app"`, 1),
+		"app field elsewhere":   strings.Replace(hItem1, `"preselected"`, `"part":"system","preselected"`, 1),
+		"apps entry unknown":    strings.Replace(planReply("h1"), `"accepted"`, `"apps":[{"app":"a","item":"h1","path":"/A.app","dev":1,"ino":1,"stops":[],"shell":"x"}],"accepted"`, 1),
+		"apps entry bad path":   strings.Replace(planReply("h1"), `"accepted"`, `"apps":[{"app":"a","item":"h1","path":"A.app","dev":1,"ino":1,"stops":[]}],"accepted"`, 1),
+		"apps entry bad label":  strings.Replace(planReply("h1"), `"accepted"`, `"apps":[{"app":"a","item":"h1","path":"/A.app","dev":1,"ino":1,"stops":["a b"]}],"accepted"`, 1),
 	} {
 		if _, err := decodeHelper([]byte(raw)); err == nil {
 			t.Errorf("%s: the message was taken", name)
 		}
 	}
 	for name, raw := range map[string]string{
-		"item":      hItem1,
-		"scan_done": hDone1,
-		"plan":      planReply("h1"),
-		"free":      `{"type":"free_done","state":"done","exit":0}`,
-		"error":     `{"type":"error","code":"busy","message":"x"}`,
-		"ok":        `{"type":"ok"}`,
+		"item":           hItem1,
+		"app item":       strings.Replace(hItem1, `"module":"cleanup"`, `"module":"applications","app_path":"/Applications/a.app","part":"system","match":"id","stops":["com.acme.d"],"signature":"developer-id","dev":1,"ino":2,"birth":"2026-01-02T03:04:05.000000006Z"`, 1),
+		"plan with apps": strings.Replace(planReply("h1"), `"accepted"`, `"apps":[{"app":"a","item":"h1","path":"/A.app","dev":1,"ino":1,"birth":"2026-01-02T03:04:05.5Z","stops":["com.acme.d"]}],"accepted"`, 1),
+		"scan_done":      hDone1,
+		"plan":           planReply("h1"),
+		"free":           `{"type":"free_done","state":"done","exit":0}`,
+		"error":          `{"type":"error","code":"busy","message":"x"}`,
+		"ok":             `{"type":"ok"}`,
 	} {
 		if _, err := decodeHelper([]byte(raw)); err != nil {
 			t.Errorf("%s: %v", name, err)

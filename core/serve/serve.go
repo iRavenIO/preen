@@ -335,7 +335,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root"}
+	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
 	}
@@ -499,14 +499,19 @@ func (s *server) doScan(ctx context.Context, req request) {
 			s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b})
 		}
 	}
+	var rs *rootScan
 	emit := func(it scanner.Item) {
-		s.send(itemEvent{Type: "item", RequestID: id, Item: s.itemOf(it)})
+		body := s.itemOf(it)
+		// The row of an app that only an administrator can move waits for the root part.
+		if rs.personItem(it, body) {
+			return
+		}
+		s.send(itemEvent{Type: "item", RequestID: id, Item: body})
 		tick(it.SizeOnDisk)
 	}
 	// The root part of the scan goes to the helper at the same time, when the
 	// helper is ready and a module of this scan has system entries.
 	rootMods := s.rootModules(req.Modules)
-	var rs *rootScan
 	if len(rootMods) > 0 && s.relay.ready() {
 		rs = s.startRootScan(id, rootMods, tick)
 	}
@@ -536,8 +541,10 @@ func (s *server) doScan(ctx context.Context, req request) {
 	if rs != nil {
 		if err != nil && !cancelled {
 			s.abandonRootScan(rs)
+			s.flushRootApps(ctx, rs, false)
 		} else {
 			rootOut = s.finishRootScan(ctx, rs)
+			rootOut.notes = append(rootOut.notes, s.flushRootApps(ctx, rs, rootOut.ok)...)
 		}
 		// A cancel that came while the root part was awaited counts too: the
 		// answer must not depend on whether it came before or after the
@@ -702,11 +709,11 @@ func (s *server) plan(req request) {
 		return
 	}
 	// Items of the root helper are planned there; the rest is the person's own.
-	if rs, root, own := s.splitPlan(req); len(root) > 0 {
+	if rs, root, own, apps, refusedRows := s.splitPlan(req); len(root) > 0 || len(refusedRows) > 0 {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.planCombined(req, rs, root, own, plainPlanner{s, req})
+			s.planCombined(req, rs, root, own, &plainPlanner{s: s, req: req}, apps, refusedRows)
 		}()
 		return
 	}

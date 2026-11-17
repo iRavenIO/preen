@@ -283,10 +283,22 @@ func TestEachEngineSeesItsOwnEntriesOnly(t *testing.T) {
 	for _, typ := range []any{Options{}, ExecuteOptions{}, plan.Request{}} {
 		rt := reflect.TypeOf(typ)
 		for i := 0; i < rt.NumField(); i++ {
+			// plan.Request.RootApps is the one allowed field: it names, for the relay,
+			// an app that the root engine finishes (part 8, 6.2). It does not turn
+			// the person's engine into a root one, and the root planner refuses it
+			// (ErrRootAppRoot, below).
+			if rt == reflect.TypeOf(plan.Request{}) && rt.Field(i).Name == "RootApps" {
+				continue
+			}
 			if n := strings.ToLower(rt.Field(i).Name); strings.Contains(n, "root") || strings.Contains(n, "admin") {
 				t.Errorf("%s has the field %s", rt, rt.Field(i).Name)
 			}
 		}
+	}
+	// The root planner refuses a request that carries RootApps.
+	if _, err := w.e.Plan(context.Background(), w.person, plan.Request{Session: s.ID(), Items: []string{s.Items()[0].ID},
+		RootApps: []plan.RootApp{{AppKey: "k", Path: "/Applications/X.app"}}}); !errors.Is(err, plan.ErrRootAppRoot) {
+		t.Errorf("a root request with RootApps: %v", err)
 	}
 	if _, ok := reflect.TypeOf(pe).Elem().FieldByName("mover"); ok {
 		t.Error("the person's engine holds a mover")
