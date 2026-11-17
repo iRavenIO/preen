@@ -105,6 +105,7 @@ type fakeApps struct {
 	nQuit, nClear, nForce, nSet int
 	nPrograms                   int
 	lastApp                     memory.UninstallApp
+	allApps                     []memory.UninstallApp
 	accepted                    []bool
 	acceptWhy                   []string
 	forceLines                  int
@@ -124,6 +125,7 @@ func (a *fakeApps) Programs(app memory.UninstallApp) ([]string, error) {
 func (a *fakeApps) Quit(_ context.Context, l memory.Logger, app memory.UninstallApp, opt memory.UninstallOptions) (memory.UninstallResult, error) {
 	a.nQuit++
 	a.lastApp = app
+	a.allApps = append(a.allApps, app)
 	if a.onCancel != nil {
 		a.onCancel()
 	}

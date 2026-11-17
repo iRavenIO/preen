@@ -167,6 +167,10 @@ type Plan struct {
 	// ConfirmedCount is the count the plan request carried.
 	Files          *FilesPlan
 	ConfirmedCount *int
+	// RootApps says, per app that goes to root, what the plan says of it: the
+	// bundle is "by administrator" and not in Accepted (part 8, 6.2). Empty for
+	// a request that named none.
+	RootApps []RootAppPlan
 }
 
 // Request names the items to plan. Confirmed holds the per-item
@@ -187,6 +191,11 @@ type Request struct {
 	// Each key needs the app's bundle among Items, or the request is refused.
 	QuitApps     []string
 	SettingsApps []string
+	// RootApps names the apps whose bundle and files under /Library the root
+	// engine moves. For such an app this plan holds the quit, the home parts and
+	// the settings step only. Each needs the app's bundle among Items, with the
+	// path and identity named here, or the request is refused (see RootApp).
+	RootApps []RootApp
 	// ConfirmedCount is the number of Files items the person typed or was shown
 	// as removed. A plan that needs it (25 or more Files items, or 10 GB or more
 	// on disk) cannot be run for real without the number of its accepted items.
@@ -269,6 +278,12 @@ type Deps struct {
 	ProtectedApp func(id string) bool
 	Jobs         func(appID, appPath string) ([]startup.AppJob, error)
 	Settings     func(q SettingsQuery) (SettingsFacts, error)
+	// RootJobs reads, from launchd, the running program of each job of the
+	// system domain in labels (the pid and the program's path). It is asked only
+	// for an app of RootApps, with the labels the caller named for it, and lets
+	// the running program of such a job pass the quit check (part 8, 6.5). Nil,
+	// or an error, passes nothing.
+	RootJobs func(labels []string) ([]memory.RootJob, error)
 }
 
 // SnapshotOwners takes one process snapshot and returns an owner check over
@@ -399,7 +414,11 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if n := filesCount(items); n > MaxFilesItems {
 		return nil, fmt.Errorf("%w (%d named)", ErrFilesTooMany, n)
 	}
-	qs, err := p.newQuitState(req, items)
+	rs, err := p.newRootState(req, items)
+	if err != nil {
+		return nil, err
+	}
+	qs, err := p.newQuitState(req, items, rs)
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +455,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		removal = RemovalTrash
 	}
 	pl := &Plan{ID: id, Session: req.Session, Created: now, Removal: removal}
-	st := &makeState{quit: qs}
+	st := &makeState{quit: qs, root: rs}
 	if filesCount(items) > 0 {
 		h, herr := st.homeForms()
 		if herr != nil {
@@ -468,6 +487,9 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 			continue
 		}
 		act = p.permanentAction(f.item, act, removal)
+		if _, toRoot := st.goesToRoot(f.item); toRoot {
+			act = ActionTrash // the root engine moves it; nothing here is deleted
+		}
 		pl.Accepted = append(pl.Accepted, Accepted{Item: f.item, Action: act, NeedsQuit: needsQuit})
 	}
 	stops.dropBundles(pl)
@@ -491,6 +513,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if qs != nil {
 		qs.fill(pl)
 	}
+	st.moveRootBundles(pl)
 	pl.filesPlan(req)
 	if p.d.RootEngine {
 		if err := rootCaps(pl); err != nil {
@@ -572,6 +595,12 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 	var ent catalogue.Entry
 	var tool catalogue.Tool
 	switch {
+	case IsBundle(it) && st != nil && func() bool { _, ok := st.goesToRoot(it); return ok }():
+		// The root engine moves this bundle: this engine only checks that it is not
+		// a bundle that is never moved.
+		if r, detail := p.rootBundleChecks(it); r != "" {
+			return rej(r, "%s", detail)
+		}
 	case IsBundle(it):
 		// A bundle may lie outside the home, so the general check, which
 		// refuses everything there, is replaced by the bundle's own.
@@ -805,5 +834,6 @@ func clonePlan(p *Plan) *Plan {
 		c.ConfirmedCount = &n
 	}
 	cloneQuit(&c, p)
+	cloneRoot(&c, p)
 	return &c
 }

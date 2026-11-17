@@ -477,3 +477,34 @@ func TestTheWholeUninstallOnlyEverRenames(t *testing.T) {
 		t.Error("the restored bundle lost bytes")
 	}
 }
+
+// SetEntryUIDForTest lets an entry of the test user count as root's, and puts
+// the reading back. (The release guard shows that no setter of a test build is
+// in a release file.)
+func TestSetEntryUIDForTestMapsAnOwnerAndRestores(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(f, &st); err != nil {
+		t.Fatal(err)
+	}
+	prev := entryUID
+	entryUID = func(st *unix.Stat_t) uint32 { return st.Uid }
+	t.Cleanup(func() { entryUID = prev })
+	own := uint32(os.Getuid())
+	restore := SetEntryUIDForTest(own, 0)
+	if got := entryUID(&st); got != 0 {
+		t.Errorf("owner %d, want 0", got)
+	}
+	other := st
+	other.Uid = own + 1
+	if got := entryUID(&other); got != own+1 {
+		t.Errorf("another owner changed to %d", got)
+	}
+	restore()
+	if got := entryUID(&st); got != own {
+		t.Errorf("owner %d after restore, want %d", got, own)
+	}
+}

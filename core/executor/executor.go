@@ -18,6 +18,7 @@ import (
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/owner"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -145,6 +146,11 @@ type Summary struct {
 	// the apps whose permissions and settings were handled. Both are 0 for a run
 	// that has none, and for a dry run.
 	Quits, Settings int
+	// RootApps says, for each app of the plan that goes to root, in plan order,
+	// whether its side here ended well enough for the root engine to take its
+	// bundle and its files under /Library (see RootAppReport). Empty for a plan
+	// with no such app.
+	RootApps []RootAppReport
 }
 
 // Deps are what an Executor needs. Every field is required.
@@ -232,6 +238,12 @@ type Deps struct {
 	// nil.
 	OnQuit     func(QuitReport)
 	OnSettings func(SettingsReport)
+	// RootJobs reads, from launchd, the running program of each job of the system
+	// domain in labels. It is asked, at run time, only for an app of the plan's
+	// RootApps and only with the labels the plan names for it, so that the quit
+	// phase and its re-check leave out exactly the programs of the jobs the root
+	// engine stops (design 6.5). Nil, or an error, passes nothing.
+	RootJobs func(ctx context.Context, labels []string) ([]memory.RootJob, error)
 }
 
 // RootMover is the root mover of package root, as an executor sees it. Begin
@@ -392,6 +404,9 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		if len(p.QuitApps) > 0 || len(p.SettingsApps) > 0 || len(p.Quits) > 0 || len(p.Settings) > 0 {
 			return sum, errors.New("executor: a root executor takes no quits and no settings")
 		}
+		if len(p.RootApps) > 0 {
+			return sum, errors.New("executor: a root executor takes no root apps")
+		}
 		if !dryRun {
 			runCtx, end, err := e.d.RootMover.Begin(ctx)
 			if err != nil {
@@ -423,6 +438,14 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		return sum, fmt.Errorf("executor: ignore lists: %w", err)
 	}
 	r := &run{ignored: ignored, e: e, plain: plain, home: home, checker: checker, dryRun: dryRun, planID: p.ID, removal: p.Removal, pl: p}
+	for _, ra := range p.RootApps {
+		// The bundle of a root app does not go with its home parts, whatever the
+		// plan says of the parts: a second guard beside the planner.
+		if r.keepBundle == nil {
+			r.keepBundle = map[string]bool{}
+		}
+		r.keepBundle[ra.AppKey] = true
+	}
 	for _, a := range p.Accepted {
 		if plan.IsBundle(a.Item) && a.Action == plan.ActionDeletePermanently && a.Item.AppKey != "" {
 			if r.permBundle == nil {
@@ -449,10 +472,20 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		// its files); the person's order, which puts bundles last, is not used.
 		order = p.Accepted
 	}
+	rootDone := false
 	for _, a := range order {
 		var res Result
 		var panicked bool
 		var pv any
+		// The settings step of the apps that go to root comes after the home parts
+		// of every app, and before the first bundle that is the person's own.
+		if !rootDone && len(p.RootApps) > 0 && plan.IsBundle(a.Item) && a.Action != plan.ActionDeletePermanently {
+			rootDone = true
+			sum.RootApps = r.rootSide(ctx, p, logErr)
+			if r.logErr != nil && logErr == nil {
+				logErr = r.logErr
+			}
+		}
 		switch {
 		case logErr != nil:
 			res = r.skip(a.Item, ReasonLogFailed)
@@ -498,6 +531,12 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		if panicked {
 			// The result is logged and reported; the panic goes on.
 			panic(pv)
+		}
+	}
+	if len(p.RootApps) > 0 && !rootDone {
+		sum.RootApps = r.rootSide(ctx, p, logErr)
+		if r.logErr != nil && logErr == nil {
+			logErr = r.logErr
 		}
 	}
 	if !dryRun {

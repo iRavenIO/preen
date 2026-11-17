@@ -86,6 +86,81 @@ type UninstallApp struct {
 	// Protected says whether an id belongs to an app of the protected-apps
 	// catalogue. A nil function protects nothing, which is for tests only.
 	Protected func(id string) bool
+	// RootStops are the labels of the jobs of the system domain that the root
+	// engine stops for this app, and RootJobs the running program of each job,
+	// as launchd says now. Only for an app that goes to root (part 8, 6.5): a
+	// process of the running set that is the program of one of these jobs does not
+	// refuse the app and is left out of the set and of the re-check, because the
+	// root engine stops the job and checks as root that nothing runs before the
+	// bundle moves. A job whose label is not in RootStops is ignored. Both empty
+	// leave every rule as it was.
+	RootStops []string
+	RootJobs  []RootJob
+}
+
+// RootJob is the running program of one job of the system domain: the label,
+// the pid launchd gives for it and the program's path.
+type RootJob struct {
+	Label string
+	PID   int
+	Exe   string
+}
+
+// rootPass says whether a process whose path could be read is the running
+// program of a job that the root engine stops for this app: its label is among
+// RootStops, the pid is the job's and the path is the job's path. Neither path
+// may be empty.
+func (a UninstallApp) rootPass(pid int, exe string) bool {
+	if pid <= 0 || exe == "" || len(a.RootStops) == 0 {
+		return false
+	}
+	for _, j := range a.RootJobs {
+		if j.PID != pid || j.Label == "" || j.Exe == "" || !containsExact(a.RootStops, j.Label) {
+			continue
+		}
+		if filepath.Clean(exe) == filepath.Clean(j.Exe) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootPassUnseen is rootPass for a process whose path cannot be read: it passes
+// by the pid that launchd names for the job when the process table knows its
+// owner, and that owner is root or a service user (a user id below 500) that is
+// not the person. Never another person's process, never the person's own.
+func (a UninstallApp) rootPassUnseen(u procs.Unseen, me uint32) bool {
+	if !u.OwnerKnown || u.UID == me || u.UID >= 500 || u.PID <= 0 || len(a.RootStops) == 0 {
+		return false
+	}
+	for _, j := range a.RootJobs {
+		if j.PID == u.PID && j.Label != "" && containsExact(a.RootStops, j.Label) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsExact(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// splitRoot takes the members that the root engine stops out of a list: the
+// first result holds the others, the second those that pass.
+func (a UninstallApp) splitRoot(in []SetMember) (rest, passed []SetMember) {
+	for _, m := range in {
+		if a.rootPass(m.PID, m.Exe) {
+			passed = append(passed, m)
+		} else {
+			rest = append(rest, m)
+		}
+	}
+	return rest, passed
 }
 
 // SetMember is one process of the running set.
@@ -132,6 +207,10 @@ type QuitSet struct {
 	// Unread counts processes whose memory could not be read. They are
 	// counted and never guessed.
 	Unread int
+	// RootStopped are the processes left out of the set because the root engine
+	// stops their job (UninstallApp.RootJobs). They are listed for the person's
+	// words only: nothing is ever asked of them.
+	RootStopped []SetMember
 }
 
 // Applications returns the members that are asked to quit.
@@ -376,11 +455,28 @@ func (a UninstallApp) seenBySystem(me uint32, have []SetMember) ([]SetMember, er
 			extra = append(extra, SetMember{PID: m.PID, Exe: m.Exe, Name: m.Name, Kind: MemberOther, Matched: MatchProcs})
 		}
 	}
+	// A job's program whose path the person cannot read is still that job's
+	// program when the process table knows its owner and launchd names its pid.
+	for _, u := range snap.Unseen {
+		if a.rootPassUnseen(u, me) {
+			seen = append(seen, u.PID)
+		}
+	}
 	// A process whose program could not be read counts only when it could be
 	// the app (procs.Snap.CouldBelong): it is another person's, or the
 	// process table does not answer for it, or it has the name of a program of
 	// the bundle, or it is a child of something of the set.
-	if maybe := snap.CouldBelong(me, seen, a.programNames(), len(a.Programs) == 0); len(maybe) > 0 {
+	maybe := snap.CouldBelong(me, seen, a.programNames(), len(a.Programs) == 0)
+	// The program of a job that the root engine stops is not unknown: launchd
+	// names its pid and the process table its owner.
+	kept := maybe[:0:0]
+	for _, u := range maybe {
+		if a.rootPassUnseen(u, me) {
+			continue
+		}
+		kept = append(kept, u)
+	}
+	if maybe = kept; len(maybe) > 0 {
 		return extra, fmt.Errorf("%w: %d process(es) could not be read and could belong to the app", procs.ErrIncomplete, len(maybe))
 	}
 	return extra, nil
@@ -429,13 +525,17 @@ func RunningSet(ctx context.Context, app UninstallApp) (QuitSet, error) {
 	if err != nil {
 		return QuitSet{}, err
 	}
+	// The programs of the jobs that the root engine stops are not the person's to
+	// quit and do not refuse the app.
+	mine, passedMine := app.splitRoot(mine)
+	extra, passedExtra := app.splitRoot(extra)
 	members, ref := app.classify(me, mine)
 	if ref == nil && len(extra) > 0 {
 		ref = &Refusal{Reason: UninstallRefused, PID: extra[0].PID, Name: extra[0].Name,
 			Detail: extra[0].Name + " runs as another user, or could not be read in full"}
 	}
 	members = append(members, extra...)
-	return QuitSet{Members: members, Refusal: ref, Unread: unread}, nil
+	return QuitSet{Members: members, Refusal: ref, Unread: unread, RootStopped: append(passedMine, passedExtra...)}, nil
 }
 
 // classify applies every never rule to the app and to the members, and decides
@@ -541,8 +641,12 @@ func StillRunning(ctx context.Context, app UninstallApp) ([]SetMember, error) {
 	mine := app.members(procs)
 	extra, err := app.seenBySystem(me.UID, mine)
 	if err != nil {
+		mine, _ = app.splitRoot(mine)
 		return mine, err
 	}
+	// Exactly the programs of the jobs that the root engine stops are left out.
+	mine, _ = app.splitRoot(mine)
+	extra, _ = app.splitRoot(extra)
 	return append(mine, extra...), nil
 }
 
