@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -235,6 +236,9 @@ func openStaging(id string, vol uint64) (*staging, *problem) {
 // record made before the move. Without a staging folder it only reads and
 // checks: the dry run of a Restore.
 type builder struct {
+	// setid are the entries whose record has a set-id bit: the new copy has none
+	// until the last rename is made (applySetID).
+	setid   []setidEntry
 	st      *staging
 	entries map[string]entryRec
 	kids    map[string][]string
@@ -366,7 +370,7 @@ func (b *builder) file(sfd int, sst *unix.Stat_t, want entryRec, dst int, name s
 	if err := eintr(func() error { return unix.Fsync(dfd) }); err != nil {
 		return &os.PathError{Op: "fsync", Path: label, Err: err}
 	}
-	return setRecorded(dfd, want)
+	return b.setRecordedFor(dfd, want)
 }
 
 func writeAll(fd int, p []byte) error {
@@ -381,15 +385,90 @@ func writeAll(fd int, p []byte) error {
 	return nil
 }
 
+// setidEntry is an entry that was recorded with a set-id bit, and the object
+// that was built for it.
+type setidEntry struct {
+	rel  string
+	mode uint32
+	key  fileKey
+}
+
+// setRecordedFor is setRecorded for a builder, which keeps the entries that were
+// recorded with a set-id bit, so that the bit is put back only after the last
+// rename (applySetID).
+func (b *builder) setRecordedFor(fd int, want entryRec) error {
+	if err := setRecorded(fd, want); err != nil {
+		return err
+	}
+	if want.Mode&(unix.S_ISUID|unix.S_ISGID) == 0 {
+		return nil
+	}
+	var st unix.Stat_t
+	if err := eintr(func() error { return unix.Fstat(fd, &st) }); err != nil {
+		return &os.PathError{Op: "fstat", Path: relOrItem(want.Path), Err: err}
+	}
+	b.setid = append(b.setid, setidEntry{rel: want.Path, mode: want.Mode & modeBits, key: keyOf(&st)})
+	return nil
+}
+
+// applySetID puts the set-id bits back, after the last rename: each entry is
+// found again below the restored item through handles with no link followed, must
+// be the object that was built, and gets its recorded mode. It returns how many it
+// could not put back.
+func (b *builder) applySetID(parent int, name string) (undone int, err error) {
+	for _, e := range b.setid {
+		fd, ferr := openBelow(parent, name, e.rel)
+		if ferr != nil {
+			undone++
+			err = ferr
+			continue
+		}
+		var st unix.Stat_t
+		if serr := eintr(func() error { return unix.Fstat(fd, &st) }); serr != nil || keyOf(&st) != e.key {
+			unix.Close(fd)
+			undone++
+			err = fmt.Errorf("%s is not the file that was built", relOrItem(e.rel))
+			continue
+		}
+		if cerr := eintr(func() error { return chmodFd(fd, e.mode) }); cerr != nil {
+			undone++
+			err = &os.PathError{Op: "fchmod", Path: relOrItem(e.rel), Err: cerr}
+		}
+		unix.Close(fd)
+	}
+	return undone, err
+}
+
+// openBelow opens the entry rel of the item called name in the folder parent,
+// one name at a time, with no link followed.
+func openBelow(parent int, name, rel string) (int, error) {
+	cur, _, err := openEntry(parent, name)
+	if err != nil {
+		return -1, err
+	}
+	if rel == "" {
+		return cur, nil
+	}
+	for _, n := range strings.Split(rel, "/") {
+		next, _, err := openEntry(cur, n)
+		unix.Close(cur)
+		if err != nil {
+			return -1, err
+		}
+		cur = next
+	}
+	return cur, nil
+}
+
 // setRecorded gives a new file or folder, by its descriptor, the owner, mode
-// and times of the record. The owner first, so that the mode (setuid
-// included) is the recorded one whatever a change of owner clears.
+// and times of the record, without a set-id bit: that is put back after the
+// last rename.
 func setRecorded(fd int, want entryRec) error {
 	label := relOrItem(want.Path)
 	if err := eintr(func() error { return chownFd(fd, want.UID, want.GID) }); err != nil {
 		return &os.PathError{Op: "fchown", Path: label, Err: err}
 	}
-	if err := eintr(func() error { return chmodFd(fd, want.Mode&modeBits) }); err != nil {
+	if err := eintr(func() error { return chmodFd(fd, want.Mode&modeBits&^(unix.S_ISUID|unix.S_ISGID)) }); err != nil {
 		return &os.PathError{Op: "fchmod", Path: label, Err: err}
 	}
 	tv := []unix.Timeval{
@@ -477,7 +556,7 @@ func (b *builder) folder(sfd int, want entryRec, rel string, dst int, name strin
 	if dfd < 0 {
 		return nil
 	}
-	return setRecorded(dfd, want)
+	return b.setRecordedFor(dfd, want)
 }
 
 // link makes one link anew, with the recorded target, which the link in the

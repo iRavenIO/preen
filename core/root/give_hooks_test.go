@@ -238,21 +238,22 @@ func TestGiveOfTheMovedItemFollowsItsHandle(t *testing.T) {
 					t.Fatalf("problem %+v, want changed", pr)
 				}
 				g.victimUnchanged()
-				if g.given(g.trash, itemIno) {
+				if g.given(filepath.Dir(g.trash), itemIno) {
 					t.Error("the item was given although the name in the Trash did not lead to it")
 				}
-				if kind == "folder" && g.given(g.trash, childIno) {
+				if kind == "folder" && g.given(filepath.Dir(g.trash), childIno) {
 					t.Error("the item's child was given")
 				}
-				if decoy != "symbolic link" && g.given(g.trash, decoyIno) {
+				if decoy != "symbolic link" && g.given(filepath.Dir(g.trash), decoyIno) {
 					t.Error("the decoy now named as the item was given")
 				}
 				if decoy == "symbolic link" {
-					if st := statOf(t, filepath.Join(g.trash, g.name)); st.Gid == g.otherGid {
+					// The swapped-in link was put back at the old name.
+					if st := statOf(t, filepath.Join(g.src, g.name)); st.Gid == g.otherGid {
 						t.Error("the link now named as the item was given")
 					}
 				}
-				if decoyChildIno != 0 && g.given(g.trash, decoyChildIno) {
+				if decoyChildIno != 0 && g.given(filepath.Dir(g.trash), decoyChildIno) {
 					t.Error("the decoy's child was given")
 				}
 			})

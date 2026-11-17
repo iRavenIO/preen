@@ -9,6 +9,7 @@ import (
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/root"
+	"gitlab.com/koushamad/preen/core/scanner"
 )
 
 // DetailRootNeverDeletes is the detail of an item a root executor refuses
@@ -30,6 +31,13 @@ func (r *run) rootItem(ctx context.Context, a plan.Accepted) Result {
 	}
 	if a.Action != plan.ActionTrash {
 		return refuse(DetailRootNeverDeletes)
+	}
+	// An item of the applications module that the catalogue ties to an app is the
+	// uninstall of design part 8, with its own steps (apps.go in this package).
+	if it.Module == "applications" && r.e.d.Entry != nil {
+		if ent, ok := r.e.d.Entry(it.RuleID); ok && ent.Scope == catalogue.ScopeRoot && ent.Tie != "" {
+			return r.rootApp(ctx, a, ent)
+		}
 	}
 	if plan.KindGuard(it) != "" || plan.IsBundle(it) || it.Remove != catalogue.RemoveTrash {
 		return refuse("a root item is a plain entry of scope root that goes to the Trash")
@@ -69,6 +77,11 @@ func (r *run) rootItem(ctx context.Context, a plan.Accepted) Result {
 		NeedRestore: a.Restore != nil && a.Restore.Available,
 		DryRun:      r.dryRun,
 	})
+	return r.rootOutcome(ctx, it, mr, err)
+}
+
+// rootOutcome turns what the root mover said about one item into its result.
+func (r *run) rootOutcome(ctx context.Context, it scanner.Item, mr root.MoveResult, err error) Result {
 	withFacts := func(res Result) Result {
 		if res.State == Trashed && !r.dryRun && mr.ID != "" {
 			res.MoveID = mr.ID

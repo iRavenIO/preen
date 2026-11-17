@@ -110,13 +110,17 @@ func TestMoveSwapAtTheRenameGivesNothing(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(aside, "f")); string(b) != "real" {
 		t.Error("the checked item is not where the swap put it")
 	}
-	if b, _ := os.ReadFile(filepath.Join(mw.trashPath("com.example.cache"), "f")); string(b) != "decoy" {
-		t.Error("the decoy is not what went into the Trash")
+	// The decoy that went into the Trash was put back at its old name.
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "decoy" {
+		t.Error("the decoy was not put back at the old name")
 	}
-	if res.TrashedTo == "" || res.Restorable {
-		t.Errorf("result %+v", res)
+	if _, err := os.Lstat(mw.trashPath("com.example.cache")); err == nil {
+		t.Error("something is left in the Trash")
 	}
-	mw.wantLines("move:asked:", "move:moved:changed", "move:failed:changed")
+	if !strings.Contains(me.Detail, "put back") || res.Restorable {
+		t.Errorf("result %+v detail %q", res, me.Detail)
+	}
+	mw.wantLines("move:asked:", "move:failed:changed")
 }
 
 // S1 for part 5: the same swap in RemoveSystemFile gives nothing either.
@@ -133,7 +137,7 @@ func TestRemoveSystemFileSwapAtTheRenameGivesNothing(t *testing.T) {
 	if len(w.given) != 0 {
 		t.Errorf("given %v", w.given)
 	}
-	if !exists(filepath.Join(p+".aside", "a")) || res.TrashedTo == "" {
+	if !exists(filepath.Join(p+".aside", "a")) || res.TrashedTo != "" || !exists(filepath.Join(p, "b")) {
 		t.Errorf("%+v", res)
 	}
 	if w.log.states() != "remove-system-file:asked,remove-system-file:failed" {

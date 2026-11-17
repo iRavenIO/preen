@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/codesig"
 	"gitlab.com/koushamad/preen/core/procs"
 )
 
@@ -106,6 +107,22 @@ func runningExes() (exes []string, unreadable int, err error) {
 	return exes, snap.Unreadable, nil
 }
 
+// rootRunningExes lists the executables of the processes that root runs, to
+// tell a background item of an app from the app the person has open. An error
+// or a process that could not be read gives an empty answer: the sentence that
+// needs it is then left out, nothing else changes.
+func rootRunningExes() []string {
+	snap, err := procs.SnapshotFor([]uint32{0})
+	if err != nil {
+		return nil
+	}
+	var exes []string
+	for _, p := range snap.Procs {
+		exes = append(exes, p.Exe)
+	}
+	return exes
+}
+
 // beforeMove is called right before an item is renamed. It does nothing.
 func beforeMove() {}
 
@@ -153,6 +170,21 @@ func launchctlForm(ctx context.Context, c caller, f daemonForm, label string) (r
 
 // beforeLoad is called right before the plist of an enabled daemon is looked at
 // again for the last time before it is loaded. It does nothing.
+// bundleSigner reads and checks the signature of a bundle (package codesig).
+func bundleSigner() bundleSignerAPI { return codesig.New() }
+
+// fullDiskAccess says whether Preen has Full Disk Access on this Mac: whether
+// the folder macOS keeps its own privacy database in can be opened, which not
+// even root may do without the grant. It only opens the folder for reading.
+func fullDiskAccess() bool {
+	fd, err := openFolder("/Library/Application Support/com.apple.TCC")
+	if err != nil {
+		return false
+	}
+	unix.Close(fd)
+	return true
+}
+
 func beforeLoad() {}
 
 // plistOwner is the user a launch daemon's plist must belong to: root.

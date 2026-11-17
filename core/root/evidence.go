@@ -74,7 +74,16 @@ func logicalForm(clean string) string { return progpath.LogicalForm(clean) }
 
 // checkProgramGone refuses a plist whose program is still there.
 func checkProgramGone(progs []string, name string) *problem {
+	return checkProgramGoneExcept(progs, name, nil)
+}
+
+// checkProgramGoneExcept is checkProgramGone with programs that count as gone
+// although they are there, the ones ok says yes to.
+func checkProgramGoneExcept(progs []string, name string, ok func(string) bool) *problem {
 	for _, pr := range progs {
+		if ok != nil && ok(pr) {
+			continue
+		}
 		if programPresent(pr) {
 			return problemf(ReasonProgramPresent, "%s names %s, which is still there, so the app is not gone", name, pr)
 		}
@@ -132,6 +141,27 @@ type helperTarget struct {
 	// file (same name in that folder, same identity).
 	skipFolder, skipName string
 	skip                 identity
+	// more are further plists left out the same way: the other plists of the
+	// same app in the plan, which go before the helper does.
+	more []plistSkip
+}
+
+// plistSkip names one plist that a look through the folders leaves out.
+type plistSkip struct {
+	folder, name string
+	id           identity
+}
+
+func (h helperTarget) skips(folder, name string, st *unix.Stat_t) bool {
+	if h.skipName != "" && folder == h.skipFolder && name == h.skipName && identityOf(st) == h.skip {
+		return true
+	}
+	for _, k := range h.more {
+		if folder == k.folder && name == k.name && identityOf(st) == k.id {
+			return true
+		}
+	}
+	return false
 }
 
 func (h helperTarget) sameObject(st *unix.Stat_t) bool {
@@ -213,8 +243,8 @@ func checkHelperNotNamedInFolder(h helperTarget, folder string, looked *int) *pr
 		if err != nil {
 			return problemf(ReasonHelperInUse, "%s cannot be looked at: %v", n, err)
 		}
-		if h.skipName != "" && folder == h.skipFolder && n == h.skipName && identityOf(&st) == h.skip {
-			continue // the plist of the row that goes with the helper
+		if h.skips(folder, n, &st) {
+			continue // a plist that goes with the helper
 		}
 		switch kindOf(&st) {
 		case unix.S_IFDIR:
@@ -257,29 +287,36 @@ func checkHelperNotNamedInFolder(h helperTarget, folder string, looked *int) *pr
 }
 
 func checkHelperNotRunning(h helperTarget) *problem {
+	_, pr := runningProgram(h)
+	return pr
+}
+
+// runningProgram is checkHelperNotRunning that also says which program runs,
+// when one does: the empty string for a problem that is not a program.
+func runningProgram(h helperTarget) (string, *problem) {
 	exes, unreadable, err := runningExes()
 	switch {
 	case err != nil:
-		return problemf(ReasonHelperRunning, "the running programs could not be listed: %v", err)
+		return "", problemf(ReasonHelperRunning, "the running programs could not be listed: %v", err)
 	case unreadable > 0:
-		return problemf(ReasonHelperRunning, "%d running programs could not be inspected, so one of them may be %s", unreadable, h.logical)
+		return "", problemf(ReasonHelperRunning, "%d running programs could not be inspected, so one of them may be %s", unreadable, h.logical)
 	}
 	for _, exe := range exes {
 		if h.isHelperPath(exe) {
-			return problemf(ReasonHelperRunning, "%s is running", exe)
+			return exe, problemf(ReasonHelperRunning, "%s is running", exe)
 		}
 		if !filepath.IsAbs(exe) {
-			return problemf(ReasonHelperRunning, "a running program is named %q, which is not a full path", exe)
+			return "", problemf(ReasonHelperRunning, "a running program is named %q, which is not a full path", exe)
 		}
 		st, f := lookUp(exe, true)
 		switch {
 		case f == foundYes && h.sameObject(&st):
-			return problemf(ReasonHelperRunning, "%s is running, and it is %s", exe, h.logical)
+			return exe, problemf(ReasonHelperRunning, "%s is running, and it is %s", exe, h.logical)
 		case f == foundUnsure:
-			return problemf(ReasonHelperRunning, "whether the running program %s is %s cannot be told", exe, h.logical)
+			return "", problemf(ReasonHelperRunning, "whether the running program %s is %s cannot be told", exe, h.logical)
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // checkNotRecent refuses an entry of which anything changed in the last 30

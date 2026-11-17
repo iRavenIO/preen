@@ -480,7 +480,14 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		partsFollowBundle(pl, selected)
 	}
 	dropOrphanQuits(pl)
-	pl.Accepted = RunOrder(pl.Accepted)
+	if p.d.RootEngine {
+		// The apps of the whole Mac: a file of an app only with its app's bundle, and
+		// the order of design 6.3 (per app: the bundle, then its files).
+		keepOnlyWithTheirApp(pl)
+		pl.Accepted = rootOrder(pl.Accepted)
+	} else {
+		pl.Accepted = RunOrder(pl.Accepted)
+	}
 	if qs != nil {
 		qs.fill(pl)
 	}

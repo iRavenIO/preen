@@ -320,6 +320,7 @@ var allowedImports = map[string]bool{
 	unixPkg:                                true,
 	"gitlab.com/koushamad/preen/core/apps": true,
 	"gitlab.com/koushamad/preen/core/catalogue": true,
+	"gitlab.com/koushamad/preen/core/codesig":   true,
 	"gitlab.com/koushamad/preen/core/memory":    true,
 	"gitlab.com/koushamad/preen/core/owner":     true,
 	"gitlab.com/koushamad/preen/core/launchd":   true,
@@ -1621,5 +1622,51 @@ func TestFromPeerReadsNoSudoOrAuditUser(t *testing.T) {
 	}
 	for name := range want {
 		t.Errorf("%s was not found: the guard would see nothing", name)
+	}
+}
+
+// The team id is read by one call, in the file that moves a bundle, into the
+// record; no other file of the package names it, and the sentences of a Restore
+// are fixed text.
+func TestTheTeamIDHasOnePlaceInTheSource(t *testing.T) {
+	calls := 0
+	for name, b := range sources(t) {
+		n := strings.Count(string(b), ".Team()")
+		calls += n
+		if n > 0 && name != "uninstall.go" {
+			t.Errorf("%s reads the team id", name)
+		}
+		if name != "uninstall.go" && name != "mover.go" && strings.Contains(string(b), "Team") && !strings.Contains(name, "seams") {
+			t.Errorf("%s names Team", name)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the team id is read %d times, want once", calls)
+	}
+	for _, sentence := range []string{SignatureOK, SignatureMismatch, signatureNone, SignatureUnread, AppManagementText} {
+		if strings.Contains(strings.ToLower(sentence), "team") {
+			t.Errorf("%q", sentence)
+		}
+	}
+}
+
+// Nothing in the uninstall steps unlinks an item: the guard that walks every file of the
+// package sees the files of these steps (step C4 and the startup changes), and none of
+// them names a call that removes.
+func TestTheNewActionsNeverUnlinkAnItemInTheSource(t *testing.T) {
+	src := sources(t)
+	for _, name := range []string{"uninstall.go", "startupchange.go", "restore.go"} {
+		b, ok := src[name]
+		if !ok {
+			t.Fatalf("the guard does not see %s", name)
+		}
+		for _, bad := range []string{"os.Remove", "unix.Unlink", "unix.Unlinkat", "unix.Rmdir", "os.RemoveAll", "unix.Rename(", "exec.Command"} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("%s names %s", name, bad)
+			}
+		}
+		if p := problems(name, b); len(p) != 0 {
+			t.Errorf("%s: %v", name, p)
+		}
 	}
 }

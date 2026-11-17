@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
-
-	"gitlab.com/koushamad/preen/core/records"
 )
 
 // The tests of the second review of R3 (docs/research/review-r3-second.md).
@@ -265,10 +263,9 @@ func TestRestoreTextAlwaysSaysAttributesAreNotPutBack(t *testing.T) {
 }
 
 // Note 8: the name in the Trash is swapped after the rename and before the check
-// of it. Nothing is given. The message does not say the item is still in its
-// place; the log gets a moved line with the name that was moved to, so that
-// nothing is lost, and then the failed line.
-// Mutation caught: the old text ("still in its place"); no moved line.
+// of it. Nothing is given. What the Trash name led to is put back at the old
+// name; the log gets the asked line and the failed line, no moved line.
+// Mutation caught: the old text ("still in its place"); no put-back.
 func TestTheNameInTheTrashSwappedAfterTheRename(t *testing.T) {
 	mw := newMWorld(t)
 	p := mw.cache("com.example.cache", "real")
@@ -289,7 +286,7 @@ func TestTheNameInTheTrashSwappedAfterTheRename(t *testing.T) {
 			t.Errorf("the message says %q: %s", bad, me.Detail)
 		}
 	}
-	for _, want := range []string{"Nothing was given to you", "not handed over", "com.example.cache", "is not known"} {
+	for _, want := range []string{"Nothing was given to you", "put back at its old name"} {
 		if !strings.Contains(me.Detail, want) {
 			t.Errorf("the message does not say %q: %s", want, me.Detail)
 		}
@@ -300,15 +297,14 @@ func TestTheNameInTheTrashSwappedAfterTheRename(t *testing.T) {
 	if b, _ := os.ReadFile(aside); string(b) != "real" {
 		t.Error("the checked item is not where the swap put it")
 	}
-	mw.wantLines("move:asked:", "move:moved:changed", "move:failed:changed")
+	mw.wantLines("move:asked:", "move:failed:changed")
 	lines, _ := mw.store.RootLines(res.ID)
-	if len(lines) != 3 || lines[1].State != records.RootMoved || lines[1].TrashedTo != trashed("com.example.cache") ||
-		lines[1].Restorable || !strings.Contains(lines[1].Detail, "Nothing was given to you") {
+	if len(lines) != 2 || lines[1].Restorable || !strings.Contains(lines[1].Detail, "put back") {
 		t.Errorf("lines %+v", lines)
 	}
 	// Restore is not offered for it.
 	_, err = mw.restore(res.ID)
-	wantMoveError(t, err, StateRefused, ReasonNoRecord)
+	wantMoveError(t, err, StateRefused, ReasonUnknownMove)
 }
 
 // Point 9: the old place's parent is swapped for another folder between the first
