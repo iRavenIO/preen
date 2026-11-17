@@ -35,6 +35,11 @@ app, and resetting an app (remove its data, keep the app).
   engine with the same checks, plans, confirmations and records, never a channel that runs a command or a path
   a client hands it. The window itself does not run as root. Later parts build on this helper: watching files as
   they change and holding back harmful ones, as security tools do.
+- The window stays calm (owner's decision, 2026-11-18). A warning look (yellow, a triangle, a boxed banner) is
+  only for something that costs the person data or that failed and changed the Mac. Everything else is a quiet
+  line in plain words. A confirmation keeps every fact it must state; only its look is calm.
+- The window never gets smaller than the size at which every screen works. A page whose content does not fit
+  scrolls up and down, never sideways, and no scroll bar is shown; a soft fade at the edge says there is more.
 - On a design question, find what CleanMyMac does and do the same. Copy behaviour only, never name, logo,
   icons, wording or code. Record the decision in the design document (section 17). A Preen safety rule wins.
 
