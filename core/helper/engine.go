@@ -32,6 +32,11 @@ type Engine interface {
 	// means nothing ran (busy, no person, not an administrator); a result says
 	// how the command ended, a failed one included.
 	Free(ctx context.Context, p root.Person) (memory.FreeResult, error)
+	// StartupSnapshot reads the two system folders for the person and keeps the
+	// reading; StartupChange makes one change of a row of a snapshot of the
+	// person (root.StartupKeeper).
+	StartupSnapshot(ctx context.Context, p root.Person) (root.StartupView, error)
+	StartupChange(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error)
 }
 
 // Adapt makes the real root engine an Engine.
@@ -84,4 +89,12 @@ func (a adapter) Free(ctx context.Context, p root.Person) (memory.FreeResult, er
 		return out, nil
 	}
 	return out, err
+}
+
+func (a adapter) StartupSnapshot(ctx context.Context, p root.Person) (root.StartupView, error) {
+	return a.e.StartupSnapshot(ctx, p)
+}
+
+func (a adapter) StartupChange(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error) {
+	return a.e.StartupChange(ctx, p, req)
 }

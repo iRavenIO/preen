@@ -114,6 +114,10 @@ type RootEngine struct {
 	plans   map[string]*rootPlan
 	movers  map[uint32]*root.Mover
 	running bool // a run or a request that holds the root lock is going on
+
+	// startup keeps the snapshots of the two system folders and makes the
+	// changes of their rows (root.StartupKeeper).
+	startup *root.StartupKeeper
 }
 
 // dryItem is what the dry run said about one accepted item, kept with the plan.
@@ -168,6 +172,11 @@ func newRootWith(s rootSeams) (*RootEngine, error) {
 	e := &RootEngine{cat: cat, store: store, sessions: &scanner.Registry{}, now: s.now, checker: s.checker,
 		execOwners: s.execOwners, planOwners: s.planOwners,
 		owners: map[string]uint32{}, plans: map[string]*rootPlan{}, movers: map[uint32]*root.Mover{}}
+	keeper, kerr := root.NewStartupKeeper(store)
+	if kerr != nil {
+		return nil, fmt.Errorf("engine: %w", kerr)
+	}
+	e.startup = keeper
 	if e.now == nil {
 		e.now = time.Now
 	}
@@ -614,6 +623,32 @@ func (e *RootEngine) Free(ctx context.Context, p root.Person, dryRun bool) (root
 	}
 	defer release()
 	return root.FreeFor(ctx, e.store, p, root.Options{DryRun: dryRun})
+}
+
+// StartupSnapshot reads /Library/LaunchDaemons and /Library/LaunchAgents for the
+// person, who must be an administrator, and keeps the reading for them
+// (root.StartupKeeper). It only reads, so it does not wait for a run.
+func (e *RootEngine) StartupSnapshot(ctx context.Context, p root.Person) (root.StartupView, error) {
+	if err := e.authorize(p); err != nil {
+		return root.StartupView{}, err
+	}
+	return e.startup.Snapshot(ctx, p)
+}
+
+// StartupChange makes one change of a row of a snapshot of the person. It holds
+// the lock of the one root run, as Restore does, so while a run goes on it is
+// ErrBusy, and a run is busy while a change goes on. A dry run holds it too: it
+// reads again what only root can read.
+func (e *RootEngine) StartupChange(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error) {
+	if err := e.authorize(p); err != nil {
+		return root.StartupResult{}, err
+	}
+	release, err := e.reserve()
+	if err != nil {
+		return root.StartupResult{}, err
+	}
+	defer release()
+	return e.startup.Change(ctx, p, req)
 }
 
 // RestoreOptions say what is asked of Restore and Finish. A real one needs the

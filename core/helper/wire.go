@@ -2,6 +2,7 @@ package helper
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/engine"
@@ -292,4 +293,169 @@ func marshal(v any) []byte {
 		b, _ = json.Marshal(errorMsg{head: head{Type: "error"}, Code: CodeFailed, Message: "the reply could not be made"})
 	}
 	return b
+}
+
+// The bounds of the replies of the startup ops (design 5.2).
+const (
+	// MaxStartupRows is the most rows one startup_rows reply holds.
+	MaxStartupRows = 1000
+	// MaxStartupNotes is the most notes of one startup_rows reply, and
+	// MaxFieldBytes the longest string of a row or a note.
+	MaxStartupNotes = 50
+	MaxFieldBytes   = 1024
+	// MaxStartupReplyBytes is the most bytes one startup_rows reply holds, as
+	// it is sent (JSON). A snapshot that would be larger is too-large, whatever
+	// its rows. The relay (step B5) reads the same number.
+	MaxStartupReplyBytes = 4 << 20
+)
+
+// clipTo makes a string fit: valid text, no control characters, at most n bytes.
+func clipTo(s string, n int) string {
+	s = strings.ToValidUTF8(s, "?")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[:n], "")
+	}
+	return s
+}
+
+// startupRowBody is one row of startup_rows. It is written out field by field
+// (the row of package root is not marshalled as it is), so that a field added
+// there is not sent by accident. It holds nothing of a plist beyond what the
+// rows of the person's own list show, and no team id.
+type startupRowBody struct {
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	Scope         string   `json:"scope"`
+	Label         string   `json:"label"`
+	Plist         string   `json:"plist,omitempty"`
+	State         string   `json:"state"`
+	Detail        string   `json:"detail,omitempty"`
+	App           string   `json:"app,omitempty"`
+	AppName       string   `json:"app_name,omitempty"`
+	Match         string   `json:"match,omitempty"`
+	GoneApp       string   `json:"gone_app,omitempty"`
+	Program       string   `json:"program,omitempty"`
+	ProgramHidden bool     `json:"program_hidden,omitempty"`
+	ProgramState  string   `json:"program_state"`
+	Enabled       string   `json:"enabled"`
+	Loaded        string   `json:"loaded"`
+	LoadedFrom    string   `json:"loaded_from,omitempty"`
+	Running       string   `json:"running"`
+	PID           int      `json:"pid,omitempty"`
+	Broken        bool     `json:"broken"`
+	BrokenWhy     string   `json:"broken_why,omitempty"`
+	Signature     string   `json:"signature,omitempty"`
+	SignedBy      string   `json:"signed_by,omitempty"`
+	Change        string   `json:"change"`
+	WhyNot        string   `json:"why_not,omitempty"`
+	Locks         []string `json:"locks,omitempty"`
+	Actions       []string `json:"actions"`
+	NoAction      string   `json:"no_action,omitempty"`
+}
+
+type startupRowsMsg struct {
+	head
+	Snapshot string           `json:"snapshot"`
+	Rows     []startupRowBody `json:"rows"`
+	Notes    []string         `json:"notes"`
+}
+
+func startupRowOf(r root.StartupRow) startupRowBody {
+	c := func(s string) string { return clipTo(s, MaxFieldBytes) }
+	b := startupRowBody{ID: c(r.ID), Kind: c(r.Kind), Scope: c(r.Scope), Label: c(r.Label), Plist: c(r.Plist), State: c(r.State),
+		Detail: c(r.Detail), App: c(r.App), AppName: c(r.AppName), Match: c(r.Match), GoneApp: c(r.GoneApp), Program: c(r.Program),
+		ProgramHidden: r.ProgramHidden, ProgramState: c(r.ProgramState), Enabled: c(r.Enabled), Loaded: c(r.Loaded),
+		LoadedFrom: c(r.LoadedFrom), Running: c(r.Running), PID: r.PID, Broken: r.Broken, BrokenWhy: c(r.BrokenWhy),
+		Signature: c(r.Signature), SignedBy: c(r.SignedBy), Change: c(r.Change), WhyNot: c(r.WhyNot), NoAction: c(r.NoAction),
+		Actions: []string{}}
+	for _, l := range r.Locks {
+		b.Locks = append(b.Locks, c(l))
+	}
+	for _, a := range r.Actions {
+		b.Actions = append(b.Actions, c(a))
+	}
+	return b
+}
+
+// startupRowsOf makes the reply of a snapshot. The notes are the snapshot's, then
+// one for what makes the list of installed apps incomplete.
+func startupRowsOf(id string, v root.StartupView) startupRowsMsg {
+	m := startupRowsMsg{head: head{ID: id, Type: "startup_rows"}, Snapshot: clipTo(v.ID, MaxIDLen), Rows: make([]startupRowBody, 0, len(v.Rows)), Notes: []string{}}
+	for _, r := range v.Rows {
+		m.Rows = append(m.Rows, startupRowOf(r))
+	}
+	notes := append([]string(nil), v.Notes...)
+	for _, why := range v.IndexIncomplete {
+		notes = append(notes, "The list of installed apps is not complete: "+why)
+	}
+	for _, n := range notes {
+		if len(m.Notes) >= MaxStartupNotes {
+			break
+		}
+		m.Notes = append(m.Notes, clipTo(n, MaxFieldBytes))
+	}
+	return m
+}
+
+type startupAfterBody struct {
+	Enabled string `json:"enabled"`
+	Loaded  string `json:"loaded"`
+	Running string `json:"running"`
+}
+
+type startupRestoreBody struct {
+	Available bool  `json:"available"`
+	Bytes     int64 `json:"bytes"`
+	Entries   int   `json:"entries"`
+}
+
+// startupDoneMsg ends a startup_change. Records and Restore are set for a
+// removal that moved something; Moved and Steps say which files and, for a dry
+// run, what would be done. RowID, Snapshot and DryRun echo the request, so that
+// a reply for another row or another kind of run is told from this one.
+type startupDoneMsg struct {
+	head
+	Action   string              `json:"action"`
+	Snapshot string              `json:"snapshot"`
+	RowID    string              `json:"row_id"`
+	DryRun   bool                `json:"dry_run"`
+	State    string              `json:"state"`
+	Reason   string              `json:"reason"`
+	Detail   string              `json:"detail"`
+	Row      startupAfterBody    `json:"row"`
+	Records  []string            `json:"records,omitempty"`
+	Restore  *startupRestoreBody `json:"restore,omitempty"`
+	Moved    []string            `json:"moved,omitempty"`
+	Steps    []string            `json:"steps,omitempty"`
+	Stopped  bool                `json:"stopped,omitempty"`
+}
+
+func startupDoneOf(id string, req Request, r root.StartupResult) startupDoneMsg {
+	c := func(s string) string { return clipTo(s, MaxFieldBytes) }
+	m := startupDoneMsg{head: head{ID: id, Type: "startup_done"}, Action: req.Action, Snapshot: req.Snapshot, RowID: req.Row, DryRun: req.DryRun,
+		State: c(r.State), Reason: c(r.Reason), Detail: clipTo(r.Detail, 2048),
+		Row:     startupAfterBody{Enabled: c(r.After.Enabled), Loaded: c(r.After.Loaded), Running: c(r.After.Running)},
+		Stopped: r.Stopped}
+	for _, x := range r.Steps {
+		m.Steps = append(m.Steps, c(x))
+	}
+	if req.Action != "remove" {
+		return m
+	}
+	for _, x := range r.Records {
+		m.Records = append(m.Records, c(x))
+	}
+	for _, x := range r.Moved {
+		m.Moved = append(m.Moved, c(x))
+	}
+	if r.Restore != nil {
+		m.Restore = &startupRestoreBody{Available: r.Restore.Available, Bytes: r.Restore.Bytes, Entries: r.Restore.Entries}
+	}
+	return m
 }

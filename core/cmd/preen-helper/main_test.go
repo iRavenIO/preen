@@ -104,6 +104,14 @@ func (fakeEng) Finish(context.Context, root.Person, string, bool, string) (root.
 	return root.Result{}, errors.New("no")
 }
 
+func (fakeEng) StartupSnapshot(context.Context, root.Person) (root.StartupView, error) {
+	return root.StartupView{}, errors.New("no")
+}
+
+func (fakeEng) StartupChange(context.Context, root.Person, root.StartupChangeRequest) (root.StartupResult, error) {
+	return root.StartupResult{}, errors.New("no")
+}
+
 func (fakeEng) Free(context.Context, root.Person) (memory.FreeResult, error) {
 	return memory.FreeResult{}, errors.New("no")
 }
