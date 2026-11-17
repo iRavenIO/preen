@@ -628,6 +628,18 @@ Quit to uninstall and permissions (design [2026-11-15-uninstall-and-permissions.
 | Permissions on uninstall | Not documented | Removed with the app by default, as the owner asked; listed in the confirmation | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
 | App Store edition | Cannot manage app permissions | Not applicable | https://macpaw.com/support/cleanmymac-x/knowledgebase/privacy |
 
+Part 8, permissions of every app, Startup extended, uninstall every app (design [2026-11-17-part8-permissions-startup-uninstall-all.md](2026-11-17-part8-permissions-startup-uninstall-all.md)):
+
+| Question | CleanMyMac | Preen | Source |
+|---|---|---|---|
+| Permissions view | Protection, Application Permissions: groups by permission with counts; select one or all, Revoke | Groups by permission, plus "Leftover permissions" for apps and tools that are gone and a list of command line tools; one app per reset. A reset of leftovers waits for a hand test | https://macpaw.com/support/cleanmymac/knowledgebase/app-permissions |
+| Permissions of gone apps | Not documented | Listed as leftovers with the System Settings button; reset only if `tccutil` accepts the id of a gone app (hand test H-A2) | https://macpaw.com/support/cleanmymac/knowledgebase/app-permissions |
+| Background items | One list, Select All, Remove; "Some apps need their background items to work properly" | Rows per kind with a switch; the system's items through the helper; one row per action; the same warning | https://macpaw.com/support/cleanmymac/knowledgebase/manage-background-items |
+| System apps | Cannot be removed because of macOS; on the ignore list, hidden | Listed with "macOS keeps this app", never offered | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
+| Files outside Applications | Removed with the app | Removed with the app when tied by its id; vendor folders later by installer receipt | https://macpaw.com/support/cleanmymac/knowledgebase/uninstaller |
+| Apps that need an administrator | Its helper removes them after one administrator approval | The helper moves them to the person's Trash, with their daemons stopped first and their files under `/Library`; Restore within its bounds | https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-agent |
+| System extensions | Not documented | Refused with steps; Apple's supported way is the Finder | https://developer.apple.com/forums/thread/132992 |
+
 ## Appendix: feature list for later parts
 
 Part 3, Developer:

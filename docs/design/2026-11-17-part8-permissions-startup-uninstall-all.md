@@ -1,7 +1,9 @@
 # Part 8 design: the permissions of every app, Startup extended, and uninstalling every app
 
 Date: 2026-11-17
-Status: design, nothing built
+Status: built for 0.2.0: steps A1 to A3, B1 to B6 and C1 to C6 (section 9). Not built: A4 to A6, B7, C7 to C9.
+Tested with the engine's and the window's tests; not run on a real Mac except one read-only run of the privacy
+database locator (section 11). The body follows the lead's rulings 9 to 37 at the end.
 Builds on: [uninstall and permissions](2026-11-15-uninstall-and-permissions.md) sections 4 to 10,
 [root helper](2026-11-15-root-helper.md) sections 5, 6, 9, 10, 11 and 16, "R6 and R7 as built",
 [root relay](2026-11-17-root-relay.md), [startup](2026-11-15-part6-startup.md),
@@ -35,9 +37,9 @@ In short:
 Every rule of the existing designs holds. Where this document widens Preen's reach, section 6.4 and section 8 say
 why it stays safe.
 
-## 2. What exists
+## 2. What existed before part 8
 
-| Area | Today | Where |
+| Area | Before part 8 | Where |
 |---|---|---|
 | Privacy reader | Reads the person's database at `~/Library/Application Support/com.apple.TCC/TCC.db` and the system database, read only, schema version 37 only, fixed queries | `core/perms/tcc.go`, `sqlite.go` |
 | Other sources | Location Services (`clients.plist`), Notifications (`ncprefs.plist`), system extensions (`systemextensionsctl list`), VPN (`scutil --nc list`), profiles, startup rows | `core/perms/sources.go`, `plists.go`, `cmdtext.go` |
@@ -219,7 +221,12 @@ New reasons and their sentences:
 
 The source carries `place`: `legacy` or `container`, so a report says which was read.
 
-The root engine never reads the person's database. The helper has no op for it.
+The root engine never reads the person's database: the reader refuses when it runs as root (ruling 11). The
+helper has no op for it.
+
+As built, the process list is filtered with the user id as `libproc` reports it (the effective one), the locator
+keeps every open file that has one of the two path shapes, and the database is at most 64 MiB. The list of small
+differences from the text above is in `docs/plans/todo.md` (review of wave 1).
 
 The access probe (`core/access`) may add the container path as one more Full Disk Access probe once H-A1 shows
 Full Disk Access opens it.
@@ -268,8 +275,8 @@ A row is a leftover when one of these holds:
 
 1. Bundle client in section `gone`: no installed app carries the id, no installed app's id owns it by part 5's
    prefix rule (a helper `com.example.app.helper` of an installed `com.example.app` is not gone), Launch Services
-   does not know it, the index is complete (part 4 section 4). With an incomplete index the group shows nothing
-   but the reason.
+   does not know it, the index is complete (part 4 section 4) (ruling 12). With an incomplete index the group shows
+   nothing but the reason.
 2. Path client with `tool: missing`. A path client whose tool is present but outside every app ("a command line
    tool") is listed in the same group under "Command line tools", not as a leftover.
 3. A system extension or VPN configuration whose provider id is in section `gone`.
@@ -339,24 +346,32 @@ System Settings" with the pane button. Proof: H3, then H-A3.
 - Root reading the person's database.
 - Any reset as root other than 4.7.4's seven services.
 
-### 4.9 Protocol (additive)
+### 4.9 Protocol (as built, additive)
 
-- `hello` capabilities: `permissions-leftovers` (the group), `permissions-leftovers-reset` (only once 4.7.2 is
-  built).
-- Event `permissions`: each row gains the fields of 4.1 that it did not carry (`client_kind`, `tool`, `db`,
-  `read_by`); each source gains `place` (person database only) and the new reasons. A section `leftovers` lists
-  row ids.
-- Request `permissions_reset_leftovers`, event `permissions_reset_done` (as built, with `leftover: true`).
-- New pane keys: `app-management`, `extensions`, `vpn` (if not there), `login-items`.
+The fields are those of `core/serve/permissions.go`.
+
+- `hello` capabilities: `permissions-leftovers`, offered with `permissions`. `permissions-leftovers-reset` does not
+  exist yet: it comes with step A4.
+- Event `permissions`: each row (`rows[]`) carries, besides the fields of the uninstall design, `client_kind`
+  (`bundle`, `path`, `unknown-kind`), `service_key`, `tool` (`present`, `missing`, `unknown`, path clients only),
+  `db`, `read_by` and `remove_why`. A path client's `client` is the program's file name, never its full path. Each
+  source (`sources[]`) may carry `place` (`legacy` or `container`, the person's database only) and the reasons
+  `not-found`, `ambiguous`, `vault`, `moved`.
+- The event lists `leftovers` (row ids of the group of 4.6) and `tools` (row ids of the command line tools). When
+  the group is held back, `leftovers_reason` says why (`index-incomplete`); `leftovers_unknown` names the privacy
+  sources that could not be read, so the group is then not the whole list.
+- Request `permissions_reset_leftovers`: not built (step A4).
+- Pane keys built: `app-management`, `extensions`, `vpn`, `profiles` and the rest of the uninstall design's table;
+  `login-items` opens the page through `SMAppService.openSystemSettingsLoginItems()`.
 
 ### 4.10 Window and command line
 
 - Applications, Permissions filter: a section "Leftover permissions" with counts per permission, then "Command line
   tools". A source that is `unknown` shows its sentence, never an empty list.
-- Each row: plain name, client (app name, or the tool's name with its path in small text), state, and the button
-  of 4.7.1.
-- `preen permissions --leftovers` lists the group; `preen permissions reset-leftovers` is a dry run;
-  `--apply` asks at the terminal (`--yes` stands for it, as for `permissions reset`).
+- Each row: plain name, client (the app's name, or the tool's file name), state, and the button of 4.7.1. The full
+  path of a tool is not shown.
+- `preen permissions --leftovers` lists the group and the command line tools. `preen permissions reset-leftovers`
+  comes with step A4 and does not exist in 0.2.0.
 
 ## 5. Part B: Startup, extended
 
@@ -365,8 +380,9 @@ System Settings" with the pane button. Proof: H3, then H-A3.
 | Rows | Without a ready helper | With a ready helper |
 |---|---|---|
 | `~/Library/LaunchAgents`, app services and login helpers of the person | The person's engine (as built) | The same |
-| `/Library/LaunchDaemons`, `/Library/LaunchAgents` | The person's engine lists them (they are readable), `change: administrator`, the `sudo preen root` line and Set Up | The root engine's snapshot replaces these rows (`by: administrator`); actions run as root |
-| App services in the `system` domain (an app's daemon registered by `SMAppService`) | The person's engine (as built) | The same rows, plus the root facts of 5.3 |
+| `/Library/LaunchDaemons` | The person's engine lists them (they are readable), `change: administrator`, the `sudo preen root` line and Set Up | A root row of the same plist and label replaces the person's row (`by: administrator`); its actions run as root. A person's row with no such root row stays, and a note says the administrator's list is not complete (ruling 27) |
+| `/Library/LaunchAgents` | The person's engine (as built) | One merged row: the facts and Remove of the root row, the state and the switch of the person's row (ruling 19) |
+| App services in the `system` domain (an app's daemon registered by `SMAppService`) | The person's engine (as built) | The same rows; no root facts in 0.2.0 |
 | Background items as macOS lists them | Not listed; a note and the Login Items button | Read only, from the helper (5.5), in a later version |
 
 One line why the person's engine keeps listing `/Library` rows: the folders and `launchctl print system` are
@@ -381,11 +397,15 @@ The root engine builds its snapshot with the same `core/startup` code, in a mode
   rules 3.3 (from the root engine's own app index), the locks of startup section 6, and launchd state from the
   fixed forms. For an agent of `/Library/LaunchAgents`, the domain is `gui/<uid>` with `<uid>` the person's user
   id from `root.Person`, never from a request.
-- Fields per row: those of `startup.Row`, plus `signed_by` and `signature` (5.3) and `actions` (5.6).
+- Fields per row: those of `startup.Row`, plus `signed_by` and `signature` (5.3), `actions` and `no_action` (5.6).
+  A root row carries no `script` in 0.2.0 (ruling 28).
 - Snapshots: at most eight per person, 15 minutes, ids made by the root engine and bound to the person, as sessions
-  are.
-- The helper answers op `startup` with `startup_rows`. Bounds: at most 1,000 rows; a row's strings within the
-  helper's bounds.
+  are. A snapshot of another person is answered as an unknown one.
+- The helper answers op `startup` with `startup_rows`. Bounds: at most 1,000 rows, the reply at most 4 MiB
+  (ruling 22), a row's strings within the helper's bounds.
+- The person's own rows are not signed in 0.2.0: only `SystemRows` asks `codesig`. So "Signed by" shows on the
+  root rows, which the window gets from the helper, and not on the person's own rows or on the command line (known
+  gap 12a).
 
 ### 5.3 Signed by
 
@@ -398,7 +418,8 @@ A new package `core/codesig`, used by `startup` and later by Restore (6.8):
 - It returns `signature`: `apple` (an Apple anchor), `developer-id`, `app-store`, `ad-hoc`, `unsigned`, `broken`,
   `unknown`; and `signed_by`: the organisation of the leaf certificate, the same developer name System Settings
   shows in Login Items. The team id is not shown in the window and is not logged.
-- Bounds: one program at a time, 2 seconds per program, 200 programs per snapshot (then `unknown`).
+- Bounds: one program at a time, 2 seconds per program, 200 programs per snapshot, a program of at most 512 MiB
+  (beyond any of them: `unknown`).
 - A program inside an app bundle is checked as part of its bundle (`SecStaticCodeCreateWithPath` on the bundle,
   resources not validated).
 - It only reads. It never changes a signature, an attribute or a quarantine flag.
@@ -409,11 +430,15 @@ A new package `core/codesig`, used by `startup` and later by Restore (6.8):
 
 Each row shows the privacy grants of its program and of its app, from part A:
 
-- `program`: grants whose path client equals the row's program (or script, for an interpreter);
+- `program`: grants whose path client equals the row's program. For an interpreter job these are the grants of its
+  script, never of the interpreter; a job with an interpreter and no known script gets no program grants. Root rows
+  carry no script yet, so a root interpreter job shows its app's grants only (ruling 28);
 - `app`: grants whose bundle client is the row's app id (rules 1 to 4 of startup 3.3 tied it).
 
 The join is made in `core/engine`, from the startup snapshot and a permissions snapshot taken in the same request,
-by exact equality only. Shown first: Full Disk Access, Accessibility, Input Monitoring, Screen Recording, App
+by exact equality only. `grants_state` is `ok` only when both privacy databases were read; otherwise it is
+`unknown` with `grants_reason` (`not-read` when a source is missing from the snapshot). The Overview's startup rows
+carry no grants in 0.2.0 (ruling 28). Shown first: Full Disk Access, Accessibility, Input Monitoring, Screen Recording, App
 Management, Developer Tools, Camera, Microphone. The row reads, for example: "Starts at login. Its program has Full
 Disk Access." or "Runs as administrator. Its app has Accessibility." When the permissions source is `unknown`, the
 row says "What it may do: unknown (Give Preen Full Disk Access)". Grants are shown, never changed from the Startup
@@ -447,32 +472,47 @@ confirmation, an asked line before and an outcome line after, `changed` when any
 | Row | Switch off | Switch on | Remove |
 |---|---|---|---|
 | Daemon, `/Library/LaunchDaemons`, not locked | root: `disable-daemon` (part 5, built) | root: `enable-daemon` (built) | root, only when broken (below) |
-| Agent, `/Library/LaunchAgents`, not locked | the person, for themselves (built) | the person (built) | root, only when broken |
+| Agent, `/Library/LaunchAgents`, not locked | the person, for themselves (built), on the merged row (ruling 19) | the person (built) | root, only when broken |
 | App service in `system` | System Settings (as built) | System Settings | goes with its app (section 6) |
 | Background item (5.5) | System Settings | System Settings | none |
 | Locked (`apple`, `preen`, `protected`, `this-session`, `managed`, `state-unknown`, `index-unsure`, `loaded-elsewhere`) | none | none | none |
 
-Remove of a root row, as root, is allowed only when one of these holds, checked fresh:
+On a merged agent row every lock of either engine binds the person's switch, and serve refuses a change the row did
+not offer (`refused`, reason the lock word or `not-offered`) before it reaches either engine (ruling 27).
 
-1. Its program is `missing` (part 5's `program-present` rule then passes).
-2. Its app is gone (index complete, Launch Services does not know the id) and its program is an entry of
-   `/Library/PrivilegedHelperTools` named by the same id. Then the helper tool goes in the same root plan, after the
-   plist, and the confirmation names both.
+Remove of a root row, as root, is offered by the row's shape and checked fresh at the change (ruling 20). It is
+offered only when the row is broken and one of these holds:
 
-Otherwise the row says "goes with its app" or gives the refusal ("its program is still there: switch it off, or
-uninstall its app").
+1. Its program is `missing` and the row has no installed app (ruling 17). A broken row of an installed app says
+   "goes with its app".
+2. Its app is gone and its program is an entry of `/Library/PrivilegedHelperTools` named by the same id. Then the
+   helper tool goes after the plist, in the same change, and the confirmation names both. Before the stop, also in
+   the dry run, root checks that no other plist names that tool; after the stop and before anything moves, it
+   checks that the tool does not run (ruling 22).
+
+Before a Remove, dry or real, of a row with a gone app, serve asks the person's own Launch Services about the id
+(ruling 18). If it knows the id the answer is `refused`, reason `app-known`; if it cannot tell, `app-unsure`. Nothing
+is sent to the helper then.
+
+Otherwise the row says "goes with its app" or gives the refusal ("its program is still there, so Remove is not
+offered: switch it off, or uninstall its app").
 
 The order of a removal: stop (`bootout system/<label>`, or for an agent `bootout gui/<uid>/<label>` with the
 person's uid, a new fixed form of the root engine), then the plist to the person's Trash by the root mover, then the
-helper tool. A failed stop moves nothing. Restore is offered for each moved file (root helper 6.5); after a Restore
-the file is back in its folder and macOS loads it again at the next restart (an agent at the next login). The
-result says so.
+helper tool. A failed stop moves nothing. Removing an agent stops it in the person's session only: the dry run and
+the result say that it keeps running for other users who are logged in, until they log out (ruling 21). Every moved
+file has a Restore record (root helper 6.5) (ruling 20). After a Restore the file is back in its folder; a daemon is
+loaded again when the Mac restarts, an agent at the next login. The result says so.
 
-A daemon whose file name is not its label stays listed with no action (part 5 rule).
+One action per row per snapshot: a real change that was sent uses the row up, refused or not, and the next change
+of it is refused with `changed` and a new list is read (ruling 20).
+
+A plist whose file name is not its label stays listed with no action, for agents as for daemons (part 5 rule,
+ruling 20).
 
 ### 5.7 How the relay carries it
 
-All additive, in the style of the root relay design.
+All additive. The root relay design, section 4b, holds the full rules as built; this section gives the shapes.
 
 **`hello`** gains `startup-root`.
 
@@ -488,53 +528,60 @@ All additive, in the style of the root relay design.
 {"id":"c1","type":"startup_rows","snapshot":"RS1","rows":[{"actions":["disable"],"app":"com.example.app","app_name":"Example","broken":false,"change":"administrator","enabled":"on","id":"d1","kind":"daemon","label":"com.example.app.helper","loaded":"yes","match":"id","pid":914,"plist":"/Library/LaunchDaemons/com.example.app.helper.plist","program":"/Library/PrivilegedHelperTools/com.example.app.helper","program_state":"present","running":"yes","scope":"system","signature":"developer-id","signed_by":"Example Ltd","state":"ok"}],"notes":[]}
 ```
 
-Serve decodes it into fixed shapes (the relay's rules: unknown field refused, strings at most 4,096 bytes, at most
-1,000 rows, no NUL), drops its own rows of the two folders, and sends one `startup` event to the window with the root
-rows under ids it makes (`r1`, `r2`, ...) and `"by":"administrator"`. Each row may carry `grants` (5.4):
+Serve decodes it into fixed shapes (unknown field refused, strings at most 4,096 bytes, at most 1,000 rows, the
+reply at most 4 MiB, no NUL; two rows with one plist refuse the whole reply) and sends one `startup` event to the
+window. The person's own rows keep their ids `r1`, `r2`, ...; the helper's rows get `rt1`, `rt2`, ... and
+`"by":"administrator"`. A person's row of the two system folders is dropped only when a root row of the same plist
+(and label) took its place (ruling 27); for every other one a line in `notes.lines` says the administrator's rows
+are not complete. Each row may carry `grants` (5.4):
 
 ```json
 {"grants":[{"from":"program","name":"Full Disk Access","state":"allowed"}],"grants_state":"ok"}
 ```
 
-When the helper fails, the person's own rows of the two folders stay, and a note says why
-(`"reason":"busy"`). Without a ready helper, nothing changes from today.
+When the helper fails, the person's own rows stay, `notes.root_reason` holds the code (`busy`, `no-answer`,
+`bad-reply`, ...) and `notes.lines` a sentence. Without a ready helper, nothing changes.
 
-**`startup_change` of an `r` row** (window to serve, as today):
-
-```json
-{"type":"startup_change","request_id":"x1","snapshot":"S3","row":"r1","action":"disable","dry_run":false}
-```
-
-Serve sends:
+**`startup_change` of an `rt` row** (window to serve):
 
 ```json
-{"action":"disable","call":"c2","confirm":"RS1/d1","dry_run":false,"op":"startup_change","request_id":"x1","row":"d1","snapshot":"RS1","type":"root_call"}
+{"type":"startup_change","request_id":"x2","snapshot":"S3","row":"rt3","action":"remove","dry_run":false}
 ```
 
-`confirm` is required when `dry_run` is false and must equal `<snapshot>/<row>`: it ties the run to the row the person
-saw (a confirmation, not an authorization, as the digest of `execute`). The helper's decoder gains `confirm` as an
-optional field of `startup_change`.
+The switch of a merged agent row goes to the person's engine as before. Everything else goes to the helper:
+
+```json
+{"action":"remove","call":"c3","confirm":"RS1/d2","dry_run":false,"op":"startup_change","request_id":"x2","row":"d2","snapshot":"RS1","type":"root_call"}
+```
+
+`confirm` is required when `dry_run` is false and must equal `<snapshot>/<row>` of the helper's own ids: it ties the
+run to the row the person saw (a confirmation, not an authorization, as the digest of `execute`).
 
 **Helper reply** `startup_done`:
 
 ```json
-{"id":"c2","type":"startup_done","action":"disable","state":"done","reason":"","detail":"","row":{"enabled":"off","loaded":"no","running":"no"},"records":["m-7"],"restore":{"available":true,"bytes":1004,"entries":1}}
+{"id":"c3","type":"startup_done","action":"remove","snapshot":"RS1","row_id":"d2","dry_run":false,"state":"done","reason":"","detail":"Moved to the Trash.","row":{"enabled":"off","loaded":"no","running":"no"},"records":["m-7"],"moved":["/Library/LaunchDaemons/com.gone.app.helper.plist"],"stopped":true,"restore":{"available":true,"bytes":1004,"entries":1}}
 ```
 
-`records` and `restore` only for a removal. Serve sends the window's `startup_done` with `"by":"administrator"` and the
-`record` ids for Restore. A reply for another row or another `dry_run` is `bad-reply`. Time limit: 2 minutes.
+A dry run's reply has `steps` in place of `records` and `moved`. Serve sends the window's `startup_done` with `by`,
+`running`, `would` (the dry run's steps), `moved`, `records` (ids for `root_restore`), `restore`, `stopped` and
+`refresh: true` after every real change (take a new list). A reply for another snapshot, row, `dry_run` or action is
+`failed`, reason `bad-reply`, with `refresh: true` for a real change that was sent. One real change of a row at a
+time (`busy`). Time limit: 2 minutes.
 
-**Overview.** A broken root row whose app is gone is also an Applications leftover of the root scan (6.4). The
-Overview's plan takes it from there, in the root plan, and leaves the startup row out, so one file is never named
-twice.
+**Overview.** A broken root row whose app is gone is also an Applications leftover of the root scan (6.4). When the
+person chose that leftover and the root plan accepted it, the startup row is left out of the Overview's startup part
+(`startup.rejected` reason `in-root-plan`), so one file is never named twice.
 
 ### 5.8 Window and command line
 
 - Startup screen: the three sections as built; root rows show a small "Administrator" chip, the switch or Remove
   where 5.6 allows, and "Signed by <name>" or "Not signed". The confirmation names the item, its app, the program that
   stops, "for every user of this Mac" for a daemon, and for a removal "It goes to your Trash; Preen can restore it."
-- `preen startup` gains `signed_by` and `grants` in `--json`; the human list shows "signed by". Root rows keep their
-  `sudo preen root ...` lines on the command line.
+- After each change the list is read again. A removal's result offers Restore.
+- `preen startup` gains `grants` in `--json` and prints them. It has the fields `signed_by` and `signature` and a
+  "signed by" line too, but the person's snapshot does not sign, so they stay empty in 0.2.0 (known gap 12). The
+  command line has no helper: rows of the system folders keep their `sudo preen root ...` lines.
 
 ## 6. Part C: uninstall every app macOS lets anyone remove
 
@@ -545,7 +592,7 @@ twice.
 | `needs-admin`: owned by root or another user, or its folder not writable | 35 of 54 apps | The helper moves the bundle into the person's Trash (root mover), gives it to the person, Restore offered within its bounds (6.8). Without a ready helper: the Finder route of part 5 (built, not run), else "Set up the helper" | 0.2.0 |
 | iPhone and iPad apps (`Wrapper` form, root-owned, App Store) | about 19 | The same root move; the outer `.app` folder is the bundle; the inner `WrappedBundle` link is recorded by the survey and remade by Restore | 0.2.0 |
 | `needs-admin`: holds a launch daemon or a privileged helper (also when the person owns the bundle) | zoom here | The whole app goes to the root engine: its jobs are stopped, its bundle and its id-tied files under `/Library` are moved (6.2, 6.3) | 0.2.0 |
-| Files under `/Library` named by the app's id (daemon and agent plists, helper tools, support folders) | 1 helper tool of an installed app, 2 of gone apps | `scope: root` entries tied to the app by part 5's id rule; moved after the bundle, once the app is gone (6.3) | 0.2.0 |
+| Files under `/Library` named by the app's id (daemon and agent plists, helper tools, support folders) | 1 helper tool of an installed app, 2 of gone apps | `scope: root` entries tied to the app by part 5's id rule; they come with the app and move after the bundle, once this run moved it (6.3, rulings 24 and 34) | 0.2.0 |
 | Files under `/Library` of a vendor folder not named by an id (`org.pqrs`, `Google`) | Karabiner here | Listed under the app as "stays: not tied by id" in 0.2.0; later tied by the receipt rule (6.4.4) | later |
 | Jobs registered by `SMAppService` from inside the bundle | Karabiner, Preen | Not stopped by root in 0.2.0 (ruling 25): such jobs are not in the system rows. If one still runs, the bundle is refused with `owner-running` and the steps to switch the app off in Login Items and Extensions. Stopping them as root (`bootout system/<label>`) comes later | later |
 | `system-extension` | the hidden manager app here | Refused with steps (6.6). Its home parts can still be reset | 0.2.0 (steps) |
@@ -553,61 +600,109 @@ twice.
 | Installer receipts | about 70 | Read only, to say "installed by a package". `pkgutil --forget` is never run: it deletes as root, which the owner's rules forbid | never |
 | App Management (macOS asks before one app changes or removes another) | not measured | If the root move fails with "Operation not permitted" on a bundle while Full Disk Access is on, the item fails as `app-management`: "macOS did not let Preen remove apps. Open Privacy and Security, App Management, and switch Preen on." Nothing moved. The responsible app of the helper is Preen.app, so the grant is Preen's (T9, H-C1 decide whether it is needed at all) | 0.2.0 |
 | `owner-running` | any | Quit and uninstall (built). Root processes of the app that are its own launch daemons are stopped by root (6.5) | 0.2.0 |
-| A process of the app runs as root and is not a job tied to it | rare | `quit-refused`, "it runs as administrator and is not one of its startup items" (as built) | as built |
+| A startup item of the app that Preen cannot stop (a locked row) | not measured | The app is refused `startup-locked`, naming the lock: "A startup item of this app cannot be switched off by Preen, so the app stays." (ruling 16) | 0.2.0 |
+| The app's folders cannot be read by root | not measured | Listed as unreadable, never offered, never called kept by macOS (ruling 16) | 0.2.0 |
+| A process of the app runs as root and is not a job tied to it | rare | `quit-refused` (as built) | as built |
 | Apps macOS protects (`/System/Applications`, the cryptex Safari, any bundle with the `restricted` flag or on the sealed volume) | 2 seen, more in `/System` | Never offered; reason `macos`: "macOS keeps this app. It cannot be removed." (6.7) | 0.2.0 |
 | `apple`: Apple's App Store apps on the Data volume (Numbers, Pages, Xcode) | 3 | Decision for the lead (open point 2). Recommended later: a fixed catalogue list of Apple ids that macOS lets an administrator remove; bundle and container only; no permission reset (Apple ids keep that rule) | later |
 | `protected`: Preen itself, the bundle that holds the running engine | 1 | "Remove Preen" in Settings (6.9) | later |
 | A set-id program or a hard link inside a root-owned bundle | not measured | The root survey refuses the whole item (`setid`, link count). Reason in words: "it holds a program that runs with special rights; remove it in Finder" | as built |
 | `no-id` | 0 here | Unchanged: "move it to the Trash in Finder" | as built |
 | `other-device` | 0 here | Unchanged; root never acts on another volume | as built |
-| Another person's app (owner user id 501 or more, not the person) | 0 here | Refused, `other-person`: "it belongs to another account" | as built |
-| Managed by an organisation (MDM) | not enrolled here | Not refused. The confirmation adds "This Mac is managed; your organisation may install it again" when `profiles status -type enrollment` says enrolled. A background item that 5.5 marks `managed` is locked | 0.2.0 note, later lock |
+| Another person's app (owner user id 500 or more, not the person) | 0 here | Refused, `other-person`: "This app belongs to another account on this Mac, so Preen leaves it alone." | 0.2.0 |
+| Managed by an organisation (MDM) | not enrolled here | Not refused. Later: the confirmation adds "This Mac is managed; your organisation may install it again" when `profiles status -type enrollment` says enrolled, and a background item that 5.5 marks `managed` is locked. Neither is built in 0.2.0 | later |
 | The app has its own uninstaller | Karabiner ships one | Preen never runs another vendor's program. Later: a note "It came with its own uninstaller" when a bundle named `Uninstall*.app` sits next to it or inside its `Contents/Resources`, by exact names | later |
 
 ### 6.2 The root uninstall: who moves what
 
-Rule: **an app with any part that needs root is moved by the root engine.** That is a root-owned bundle, a bundle
-whose folder the person cannot write, or a bundle with a launch daemon, a privileged helper or an id-tied file under
-`/Library`. Its parts in the home stay with the person's engine. A person-owned bundle moved by root is given back to
-the person in the Trash, as every root move is; nothing is gained by anyone.
+Rule: **an app with any part that needs root is moved by the root engine** (ruling 1). That is a root-owned bundle,
+a bundle whose folder the person cannot write, or a bundle with a launch daemon, a privileged helper or an id-tied
+file under `/Library`. Its parts in the home stay with the person's engine. A person-owned bundle moved by root is
+given back to the person in the Trash, as every root move is; nothing is gained by anyone.
+
+As built:
+
+- An app goes to root only when the root scan offered its bundle. A person-owned app with no root part stays
+  entirely the person's (ruling 33).
+- Whether the person can write a folder is judged by the root engine with the person's full group list, which it
+  reads itself. If the list cannot be read, no app is sent the root route in that scan, and a note says so
+  (`app-groups`) (ruling 37). A folder that carries any access list counts as not writable for the person, so an app
+  in it is offered by root and cannot fall between the two engines (ruling 14).
+- The files of an app under `/Library` come with the app: choosing an app that goes to root puts its tied plists,
+  helper tools and support folders into the root plan, and the confirmation names them. If the root dry run refuses
+  one of them, the app is not uninstalled in that plan: partial removal is refused (ruling 34).
+- While the root scan of the Applications module runs, every app row waits until serve knows whether root takes that
+  app, so each row is sent once with its final facts (ruling 33).
+- A part of an app whose bundle cannot be offered is listed blocked with the bundle's reason (ruling 16).
+- With an incomplete app index the root scan holds back the `app-id` parts too, not only the leftovers (ruling 13).
+- Launch Services asked as root reads root's store, not the person's. So serve drops a root leftover whose id the
+  person's own Launch Services knows, or cannot tell, with a note (`app-known`, `app-unsure`). Root leftovers stay
+  `never-auto` and are never ticked (ruling 15).
 
 | Part | Engine | When |
 |---|---|---|
 | Home parts (support, caches, container, preferences, ...) | person | first, as built |
 | Quit phase | person | before everything, as built |
 | Jobs in `gui/<uid>` tied to the app | person | quit phase, as built |
-| Permission reset | person | after the home parts, before the root plan (6.3) |
-| Jobs in `system` tied to the app, and agents of `/Library/LaunchAgents` loaded for the person | root | first in the root plan |
+| Permission reset | person | after the home parts and every check, before the root plan (6.3) |
+| Jobs of `/Library/LaunchDaemons` tied to the app (in `system`), and agents of `/Library/LaunchAgents` loaded for the person (in `gui/<uid>`) | root | first in the root plan |
+| Jobs an app registers from inside its bundle (`SMAppService`) | nobody in 0.2.0 | if one still runs, the bundle is refused (ruling 25) |
 | The bundle | root | after the stops |
-| Daemon and agent plists, helper tools, support folders tied by id | root | after the bundle, with part 5's check that the app is gone now |
+| Daemon and agent plists, helper tools, support folders tied by id | root | after the bundle, once this run moved it (ruling 24) |
 
 When the helper is not ready, such an app is listed with `needs-admin`, the Finder route where part 5 allows it, and
 Set Up.
 
-The person's engine links the root engine's items to its own app row by the bundle path and its identity (device,
-inode, creation time). If they disagree, the root items of that app are not shown under it and a note says why.
+Serve links the root engine's items to the person's app row by the bundle path and its identity (device, inode,
+creation time). The root bundle then takes the id of the person's bundle row, so the window never sees a second row
+for one app. If they disagree, the root items of that app are not shown under it and a note says why
+(`app-identity`, `no-app-row`, `no-app-link`). The root relay design, section 4c, holds the rules as built.
 
 ### 6.3 The order of one uninstall across both engines
 
 `execute` of the one plan runs, as the root relay does, the person's part, then the root plan `Q`. Within them:
 
-1. Person: quit phase (uninstall design 4.3).
-2. Person: the home parts of every app.
-3. Person: for each app whose home parts all ended well (the rule that lets a bundle go), the settings step: its
-   remaining `gui` jobs stopped, its permissions reset and read back. The bundle is still on disk, so `tccutil` can
-   resolve the id. If the bundle is the person's and needs no root, the bundle goes now, as built.
-4. Root, per app in plan order: stop each `system` job and each `/Library/LaunchAgents` job tied to it; a failed stop
-   skips the rest of that app (`stop-failed`).
-5. Root: the bundle, with every check of part 4 section 6 made by the root engine itself (id read again, nothing of
-   the app runs, as root sees every process; identity; no system extension).
-6. Root: the files under `/Library` tied by id, each with part 5's evidence rule checked fresh, which now passes
-   because the bundle is gone. If the bundle did not move, they are skipped (`app-incomplete`).
+0. Plan time. The root plan `Q` is made first, with its dry run. An app goes to root only when `Q` accepted its
+   bundle and every part tied to it (ruling 34). The bundle's dry run does not ask whether the app runs: the person
+   quits it and root stops its jobs between the plan and the move; the real run asks (ruling 26). Whether another
+   plist names a helper tool is asked in the dry run too. The helper's plan reply names, per app, the bundle's path
+   and identity and the jobs it will stop; serve compares them with its link, and a difference refuses the plan
+   (`root-plan-mismatch`) (rulings 31 and 35).
+1. Before anything runs, serve checks again that the person's plan and `Q` name the same apps, bundles and stops. A
+   difference refuses the whole run (ruling 31).
+2. Person: quit phase (uninstall design 4.3).
+3. Person: the home parts of every app.
+4. Person: the settings step of the apps that go to root, after every check, never before: all its own files went,
+   it does not run again, and its bundle is still the one that was planned (id and identity read again; only the
+   `needs-admin` verdict is lifted for such an app). It runs in two passes: first every such app is judged, and
+   only when all are ready are any permissions reset, so an app that is not ready never costs another its
+   permissions (ruling 30). The bundle is still on disk, so `tccutil` can resolve the id. A person-owned app with no
+   root part goes as built.
+5. The root part runs only when every chosen app that goes to root had all of its own files removed and its settings
+   step done. If one did not, the whole root part is skipped for that run with the reason `app-incomplete`, naming
+   that app (ruling 29).
+6. Root, per app in plan order: stop each job of `/Library/LaunchDaemons` and each loaded agent of
+   `/Library/LaunchAgents` tied to it; a failed stop skips the rest of that app (`stop-failed`). Jobs registered from
+   inside the bundle are not stopped in 0.2.0 (ruling 25).
+7. Root: the bundle, with every check of part 4 section 6 made by the root engine itself (id read again, nothing of
+   the app runs, as root sees every process; identity; no system extension; not kept by macOS). A name swapped in
+   `/Applications` between the checks and the rename is caught after the rename, and the object is put back with an
+   exclusive rename (ruling 23).
+8. Root: the files under `/Library` tied by id. For a part of an installed app, "the app is gone now" is proven by
+   the run itself: root moved that bundle in this run and a fresh index holds no other bundle with the id; root's
+   Launch Services is not asked (ruling 24). A plist whose job launchd still holds never moves (`still-loaded`). If
+   the bundle did not move, the parts are skipped (`bundle-not-moved`). A part that fails after the bundle moved is
+   named in the result, and the app is still reported as uninstalled (ruling 34).
 
-If step 4 or 5 fails, the report says per app: "not uninstalled; its files are in the Trash and its permissions were
-reset; it will ask again when opened", as the uninstall design 6.2 says. This keeps "parts before the bundle" and
-"files under `/Library` only once the app is gone" true across both engines. It changes root helper 5.4's order
-inside `Q` from "bundles, then daemons stopped" to "daemons stopped, then bundles": a daemon whose program is inside
-the bundle must stop before the bundle moves.
+After the results serve sends one `app_done` per app: `uninstalled`, `would-uninstall` for a dry run,
+`not-uninstalled` with a note that says what this run did to the app all the same, or `unknown` when the helper
+call of a real run ended with no answer: "Preen got no answer from the administrator helper. Part of <App> may have
+been moved: look in your Trash, then scan again." Never uninstalled and never not uninstalled in that case (ruling
+36). After a real run of a plan with apps, `run_done` carries `rescan: true` and the window scans again.
+
+This keeps "parts before the bundle" and "files under `/Library` only once the app is gone" true across both
+engines. It changes root helper 5.4's order inside `Q` from "bundles, then daemons stopped" to "daemons stopped,
+then bundles": a daemon whose program is inside the bundle must stop before the bundle moves.
 
 ### 6.4 Root entries, the allow-list, the protected list and the shapes
 
@@ -640,7 +735,8 @@ are narrowed by these rules, all of them checked by the root engine itself:
 - `gone-id`: part 5's leftover rules (three parts, no installed app, Launch Services does not know it, program gone,
   30 days, complete index).
 - Tied to an app the person chose: the root planner accepts an `app-id` part only when the plan also holds that app's
-  bundle; at run time it moves it only when the app is gone by then (6.3 step 6).
+  bundle; at run time it moves it only when this run moved the bundle (6.3 step 8, ruling 24).
+- With an incomplete app index no `app-id` part is offered (ruling 13).
 - Every root rule stays: hard links refused (link count above 1), another device refused, the `restricted` flag on the
   item or a folder above it refused, `expected_owners` (an item of another person's account refused), at most 300
   items and 64 GB per root plan, the dry run shown in the one confirmation and compared at run time.
@@ -657,8 +753,10 @@ another way:
 | `/Library/Application Support/Apple` | Apple's folder under a plain name |
 | `/Library/Application Support/com.apple.TCC` | The system privacy folder: read only through the reader, never an item |
 | `/Applications/Safari.app` | The cryptex link; links are never items, named for clarity |
+| `/Library/LaunchDaemons/dev.koushamad.preen`, `/Library/LaunchAgents/dev.koushamad.preen`, `/Library/PrivilegedHelperTools/dev.koushamad.preen` (prefix, case folded) | Preen's own id: its helper is registered from inside the app and no such file exists, but the root entries now reach these folders (ruling 10). Any name that begins with these letters is protected, also `dev.koushamad.preentest...`, so hand tests use another id |
 
-Each row comes with the test that holds the whole list (root helper 6.3).
+Each row comes with the test that holds the whole list (root helper 6.3). The leftovers are four entries
+(`apps.system-leftover.daemon`, `.agent`, `.helper`, `.support`).
 
 #### 6.4.4 Later: the receipt rule
 
@@ -679,9 +777,12 @@ built); for `tie: app-bundle` the patterns must be inside `/Applications` and en
 The quit phase of the uninstall design refuses an app when a process of its running set belongs to root. Part 8 lets
 such a process pass the person's check when all of these hold: the helper is ready, the process is the running
 program of a `system` job that the root plan will stop (startup rules 1, 2 or 4 tie it to this app), and the plan's
-`administrator.stops` names that label. The person's re-check (uninstall design 4.3 step 7) leaves those processes
-out. The root engine then stops the job (6.3 step 4) and checks, as root, that nothing of the app runs before the
-bundle moves (step 5). Any other root process keeps today's refusal.
+`administrator.stops` names that label. The engine reads each job's pid and program from launchd
+(`startup.SystemJobs`). A root process whose program cannot be read passes only when it belongs to root or to a
+system user (ruling 32). The plan's `quits[]` entry of the app shows `root_stops` (labels) and `root_stopped` (the
+names of the running programs that are such jobs). The person's re-check (uninstall design 4.3 step 7) leaves those
+processes out. The root engine then stops the job (6.3 step 6) and checks, as root, that nothing of the app runs
+before the bundle moves (step 7). Any other root process keeps today's refusal.
 
 ### 6.6 System extensions and network extensions
 
@@ -701,8 +802,9 @@ What Preen does:
   `NSWorkspace.activateFileViewerSelecting` on the bundle's URL, in one file, held by the source check) and "Open Login
   Items and Extensions" (pane key `extensions`).
 - Its home parts can be removed (a reset). After the Finder removal, the next scan offers its leftovers.
-- A leftover system extension (its app gone) is listed in Leftovers with the same pane button and "Choose By Category,
-  press the info button next to <category>, then Delete Extension where macOS offers it."
+- A leftover system extension (its app gone) is listed in the Leftover permissions group with the same pane button
+  and "Open Login Items and Extensions, choose By Category, press the info button next to the kind of extension, then
+  choose Delete Extension where macOS offers it."
 - A network extension inside the bundle (`.appex`) is not a system extension; it goes with the bundle. The VPN
   configuration is "left for you in System Settings" (as built).
 
@@ -715,7 +817,8 @@ A bundle is `macos` when any one of these holds, read without following links an
 3. `statfs` of the bundle names a volume macOS keeps: the volume of `/` (the sealed system volume) or a volume
    mounted below `/System/` other than `/System/Volumes/Data` (the Preboot volume of the cryptex). Any other volume
    (an external disk, a disk image, a network volume) is not `macos`; such an app keeps the reason `other-device`.
-   A volume that cannot be read counts as protected.
+   A volume that cannot be read counts as protected (ruling 9). A bundle whose folders cannot be read is listed as
+   unreadable, not as kept by macOS (ruling 16).
 
 Such a bundle is listed (nothing found is hidden), with "macOS keeps this app. It cannot be removed." It is never
 offered, its parts are never offered (as built for Apple's apps), and no root entry can name it (protected rows and
@@ -729,8 +832,11 @@ The root mover and Restore exist (root helper 6.5). For bundles part 8 adds:
   The team id is kept in root's record only, never in the person's log or the window.
 - After Restore, `codesig` checks the restored bundle. Same identifier and hash, valid: "Restored. Its signature
   checks out." Otherwise: "Restored, but its signature does not check out. Install it again from its maker."
-- Restore's bounds stay: 100,000 entries and 256 MB. Most apps are larger, so for them the confirmation says "Restore:
-  not available (larger than 256 MB). It stays in your Trash, owned by you." The person can drag it back.
+- For an iPhone or iPad app the signing facts are those of the one app inside `Wrapper`.
+- Restore's bounds stay: 100,000 entries and 256 MB. Most apps are larger, so for them the confirmation says
+  "<name>: Restore not available (larger than 256 MB). It stays in your Trash, owned by you." The person can drag it
+  back.
+- The record of a move keeps no file flags and no access lists, so Restore does not put them back (known gap).
 - Extended attributes are not put back (as built). An app whose files carry signatures in attributes will not check
   out after a Restore; the confirmation says so when the survey found attributes.
 - Set-id bits are put back only after the last rename (todo list, root helper "R5 must not forget").
@@ -745,7 +851,8 @@ app and is never moved by itself), with Show in Finder. Root's log and floor sta
 
 ### 6.10 The confirmation
 
-One confirmation for the whole uninstall, as the root helper's 5.3 says. For one app:
+One confirmation for the whole uninstall, as the root helper's 5.3 says. For one app, in the words the window uses
+(`PreenKit/UninstallRoot.swift`):
 
 ```
 Uninstall zoom.us?
@@ -753,9 +860,10 @@ Uninstall zoom.us?
 zoom.us is running. Preen will ask it to quit, the way Quit in the Dock does.
 
 Your files: 6 items, 210 MB, to your Trash.
-As administrator: the app (1.1 GB) and 1 helper tool, to your Trash.
+As administrator: the app (1.1 GB) and 1 file, to your Trash.
   Stopped first, as administrator: us.zoom.ZoomDaemon.
-  Restore: not available for the app (larger than 256 MB); available for the helper tool.
+  zoom.us: Restore not available (larger than 256 MB). It stays in your Trash, owned by you.
+  us.zoom.ZoomDaemon: Restore available.
 Permissions reset: Camera, Microphone, Screen Recording.
 Left for you in System Settings: Notifications, Local Network (check).
 
@@ -765,16 +873,33 @@ The permission reset cannot be undone: zoom.us will ask again if you install it 
 ```
 
 The parts of the one plan that the dry run of `Q` gave are under the disclosure "What will happen". A permanent run
-(Delete permanently) keeps every root item in the Trash, as the permanent-delete design says. Several apps get one
-line block each, with the totals at the top.
+(Delete permanently) keeps every root item in the Trash, as the permanent-delete design says ("Everything the
+administrator moves still goes to the Trash."). Several apps get one line block each, with the totals at the top.
+The look is calm (project rules): the facts stay, without a warning look.
 
-### 6.11 Protocol (additive)
+### 6.11 Protocol (as built, additive)
 
-- Root scan items of the Applications module carry `app` (id), `app_path`, `part` (`bundle`, `system`), `match`,
-  and on a bundle `stops` (labels to stop) and `signature`.
-- `plan_ready.administrator` gains `stops` (per app: labels) and per bundle `restore` (as built).
-- New result reasons: `app-management`, `macos`, `stop-failed` (root stop of an uninstall).
+The root relay design, section 4c, holds the full rules. The shapes:
+
 - `hello`: capability `uninstall-root`. Without it the window keeps `needs-admin` and the Finder route.
+- The helper's `item` events of the Applications module carry `app`, `app_name`, `app_path`, `part` (`bundle`,
+  `system`, ...), `match`, the item's identity `dev`, `ino`, `birth`, and on a bundle `stops` (at most 50 labels),
+  `signature` and `signed_by`.
+- Serve's `item` of a linked app keeps the person's row id and gains `administrator`:
+  `{"files":2,"bytes":12288,"bundle_bytes":1100000,"stops":["us.zoom.ZoomDaemon"],"signature":"developer-id","signed_by":"...","text":"The app and 2 files are removed as administrator."}`.
+  It loses `needs-admin`, `via_finder` and `can_delete_permanently`. A bundle the root scan blocks gets that
+  `blocked` (`macos`, `system-extension`, `startup-locked`, `unreadable`, `owner-unexpected`, `not-allowed`) and its
+  `blocked_by` sentence.
+- The helper's `plan_ready` carries `apps`, one entry per accepted bundle (`app`, `item`, `path`, `dev`, `ino`,
+  `birth`, `stops`).
+- Serve's `plan_ready.administrator` gains `apps` (per app: `app_key`, `bundle_id`, `item`, `name`, `parts`) and
+  `stops` (per app: `app_key`, `labels`, `name`); `quits[]` gains `root_stops` and `root_stopped`. New error
+  `root-plan-mismatch`.
+- Results `by: "administrator"` carry the helper's reasons as they are: `app-management`, `macos`, `stop-failed`,
+  `still-loaded`, `bundle-not-moved`, `owner-running`, `startup-locked`, `app-incomplete`.
+- Event `app_done`: `app_key`, `bundle_id`, `item`, `name`, `dry_run`, `state` (`uninstalled`, `would-uninstall`,
+  `not-uninstalled`, `unknown`) and `note`. `run_done` gains `rescan`.
+- Scan notes: `app-identity`, `no-app-row`, `no-app-link`, `app-groups`, `app-known`, `app-unsure`.
 
 ## 7. Decisions taken from CleanMyMac's behaviour
 
@@ -788,7 +913,7 @@ line block each, with the totals at the top.
 | Root-owned apps | Its helper removes them after one administrator approval | The helper moves them to the person's Trash, Restore within bounds | https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-agent |
 | System extensions | Not documented | Refused with steps; Apple's supported way is the Finder | https://developer.apple.com/forums/thread/132992 |
 
-These rows move into foundation section 17 when the work is built.
+These rows are in foundation section 17 since 0.2.0.
 
 ## 8. Threats
 
@@ -815,34 +940,44 @@ One owner per package; work on one package runs one step after another. "Review:
 before the commit, fixes first. Every step that touches root, the reader, a reset, a startup change, the relay or the
 engine client is reviewed.
 
-| Step | What | Packages and files | Review | 0.2.0 |
+| Step | What | Packages and files | Review | State |
 |---|---|---|---|---|
-| A1 | Person database locator (4.2), new reasons, `place`; Notifications on macOS 27 (4.5) | `core/perms` | yes | yes |
-| A2 | The grant model (4.1), path-client `tool` state, leftover group (4.6), protocol fields (4.9) | `core/perms`, `core/engine`, `core/serve` | yes | yes |
-| A3 | Window: Leftover permissions, Command line tools, path-client guidance, pane keys | `app/Sources/PreenUI/PermissionsView*.swift`, `PrivacySettings.swift`, `PreenKit` model | yes (pane URLs) | yes |
-| A4 | Reset Leftover Permissions (4.7.2) | `core/perms`, `core/engine`, `core/serve`, `core/cmd/preen/permissions.go`, app | yes | only if H-A2 passes |
-| A5 | Helper `read privacy-system` (4.4) | `core/root` (reader call), `core/helper`, `core/serve` | yes | only if H-A1 needs it |
-| A6 | Root `reset-permission` (4.7.4, the uninstall design's U12) | `core/root`, `core/helper`, `core/serve`, app | yes | only if H3 needs it |
-| B1 | `codesig` (5.3) | new `core/codesig` | yes | yes |
-| B2 | `startup.SystemRows` (5.2), signed by, the agent `gui/<uid>` form | `core/startup` | yes | yes |
-| B3 | Root snapshot and change: `root.StartupSnapshot`, `root.StartupChange` over the built actions, remove rules of 5.6, the new bootout form | `core/root` | yes | yes |
-| B4 | Helper ops `startup`, `startup_change` with `confirm` | `core/helper` | yes | yes |
-| B5 | Relay and the grants join (5.4, 5.7) | `core/serve`, `core/engine` | yes | yes |
-| B6 | Window: root rows, chips, signed by, grants line, confirmations | `app/Sources/PreenUI/StartupView*.swift`, `PreenKit` | no | yes |
-| B7 | Background items through `sfltool dumpbtm` (5.5) | `core/root`, `core/helper`, `core/serve`, app | yes | later, after H-B2 |
-| C1 | Apps macOS protects (6.7), `macos` reason | `core/apps`, `core/scanner` (reason only) | yes | yes |
-| C2 | Protected rows (6.4.3), `tie` load rules (6.4.5), entries (6.4.1) | `core/paths`, `core/catalogue` | yes | yes |
-| C3 | Root scanner for the Applications module: bundles and id-tied parts | `core/scanner` (`RootScanner`), `core/apps` (index as root) | yes | yes |
-| C4 | Root planner and executor: app grouping, stops first, bundle, files after (6.3); bundle signing facts in `pre`; signature check after Restore (6.8) | `core/plan`, `core/executor`, `core/root` | yes | yes |
-| C5 | Person side: the split by 6.2, settings step before `Q`, root processes in the quit phase (6.5), the app row link by path and identity | `core/plan`, `core/executor`, `core/memory` (running set), `core/serve`, `core/engine` | yes | yes |
-| C6 | Window: the one confirmation of 6.10, `macos` and `system-extension` texts, Show in Finder, App Management text | `app/Sources/PreenUI/Uninstall*.swift`, `ConfirmationView*.swift`, `app/Tools/check-sources.sh` and its test | yes (source check) | yes |
-| C7 | Receipt rule (6.4.4) | `core/paths`, `core/catalogue`, `core/scanner`, new `core/receipts` | yes | later |
-| C8 | Apple App Store apps (open point 2) | `core/catalogue`, `core/apps`, `core/plan` | yes | later |
-| C9 | Remove Preen (6.9) | `core/perms`, `core/serve`, app | yes | later |
-| D1 | Papers: README, foundation 17, todo list, this document's status | `docs/`, `README.md` | no | yes |
+| A1 | Person database locator (4.2), new reasons, `place`; Notifications on macOS 27 (4.5) | `core/perms` | yes (wave 1) | built, in 0.2.0 |
+| A2 | The grant model (4.1), path-client `tool` state, leftover group (4.6), protocol fields (4.9) | `core/perms`, `core/engine`, `core/serve` | yes (wave 2) | built, in 0.2.0 |
+| A3 | Window: Leftover permissions, Command line tools, path-client guidance, pane keys | `app/Sources/PreenUI`, `app/Sources/PreenKit` | yes (wave 3) | built, in 0.2.0 |
+| A4 | Reset Leftover Permissions (4.7.2) | `core/perms`, `core/engine`, `core/serve`, `core/cmd/preen/permissions.go`, app | yes | later: waits for H-A2 (ruling 2) |
+| A5 | Helper `read privacy-system` (4.4) | `core/root` (reader call), `core/helper`, `core/serve` | yes | later: only if H-A1 shows the person's engine cannot read the system database (ruling 3) |
+| A6 | Root `reset-permission` (4.7.4, the uninstall design's U12) | `core/root`, `core/helper`, `core/serve`, app | yes | later: only if H3 shows rows left behind |
+| B1 | `codesig` (5.3) | new `core/codesig` | yes (wave 1) | built, in 0.2.0 |
+| B2 | `startup.SystemRows` (5.2), signed by, the agent `gui/<uid>` form | `core/startup` | yes (wave 2) | built, in 0.2.0 |
+| B3 | Root snapshot and change over the built actions, the remove rules of 5.6, the new bootout form | `core/root` | yes (wave 3) | built, in 0.2.0 |
+| B4 | Helper ops `startup`, `startup_change` with `confirm` | `core/helper` | yes (wave 3) | built, in 0.2.0 |
+| B5 | Relay and the grants join (5.4, 5.7) | `core/serve`, `core/engine` | yes | built, in 0.2.0 |
+| B6 | Window: root rows, chips, signed by, grants line, confirmations | `app/Sources/PreenUI/StartupView.swift`, `PreenKit` | no | built, in 0.2.0 |
+| B7 | Background items through `sfltool dumpbtm` (5.5) | `core/root`, `core/helper`, `core/serve`, app | yes | later: after 0.2.0 and after H-B2 (ruling 4) |
+| C1 | Apps macOS protects (6.7), `macos` reason | `core/apps`, `core/scanner` | yes (wave 1) | built, in 0.2.0 |
+| C2 | Protected rows (6.4.3), `tie` load rules (6.4.5), entries (6.4.1) | `core/paths`, `core/catalogue` | yes (wave 1) | built, in 0.2.0 |
+| C3 | Root scanner for the Applications module: bundles and id-tied parts | `core/scanner`, `core/apps` | yes (wave 2) | built, in 0.2.0 |
+| C4 | Root planner and executor: stops first, bundle, files after (6.3); bundle signing facts in `pre`; signature check after Restore (6.8) | `core/plan`, `core/executor`, `core/root` | yes | built, in 0.2.0 |
+| C5 | Person side: the split by 6.2, the settings step in two passes, root processes in the quit phase (6.5), the link by path and identity, the relay of 6.11 | `core/plan`, `core/executor`, `core/memory`, `core/serve`, `core/engine` | yes (two reviews) | built, in 0.2.0 |
+| C6 | Window: the one confirmation of 6.10, `macos` and `system-extension` texts, Show in Finder, App Management text | `app/Sources/PreenKit/UninstallRoot*.swift`, `app/Sources/PreenUI/AppsReviewView.swift`, `AppPlanView.swift`, `FinderReveal.swift`, `app/Tools/check-sources.sh` and its test | yes | built, in 0.2.0 |
+| C7 | Receipt rule (6.4.4) | `core/paths`, `core/catalogue`, `core/scanner`, new `core/receipts` | yes | later: a new shape and a reader of receipts need their own review and hand test |
+| C8 | Apple App Store apps (open point 2) | `core/catalogue`, `core/apps`, `core/plan` | yes | later (ruling 6) |
+| C9 | Remove Preen (6.9) | `core/perms`, `core/serve`, app | yes | later: it resets Preen's own id, an exception to the uninstall design 6.1 |
+| D1 | Papers: README, CHANGELOG, foundation 17, todo list, this document | `docs/`, `README.md`, `CHANGELOG.md` | no | done |
 
-What 0.2.0 holds: A1 to A3, B1 to B6, C1 to C6, D1, each "built, run" only after its hand tests. A4, A5, A6 join
-0.2.0 only if their hand test asks for them and passes in time.
+Also moved out of 0.2.0 while building:
+
+- Stopping the jobs an app registers from inside its bundle (`SMAppService`) as root (ruling 25). Such an app is
+  refused while such a job runs, with the steps to switch it off in System Settings.
+- A per-app rule for the root part of an uninstall: today one app that is not ready skips the root part of every
+  app in that run (ruling 29).
+- The script of an interpreter job on root rows, and grants on the Overview's startup rows (ruling 28).
+- The MDM note in the confirmation (6.1).
+
+What 0.2.0 holds: A1 to A3, B1 to B6, C1 to C6 and D1. Every part of it was tested with the engine's and the
+window's tests; none of it ran on a real Mac beyond section 11's "run" lines. It counts as working only after its
+hand tests.
 
 ## 10. Tests
 
@@ -857,8 +992,8 @@ No test reads a real privacy database, `clients.plist`, the background items sto
   test (version 37 and a variant), as the existing reader tests do.
 - Grants and leftovers (A2): fixtures with bundle clients of gone apps (complete and incomplete index), path clients
   with the tool present, missing and unknown, Apple ids, denied rows, extensions and VPN of gone apps.
-- Leftover reset (A4): the `tccutil` seam with the exact argument lists, the refusal of installed ids, of Apple and
-  Preen ids, of more than 50 ids; read back; records with `leftover: true`.
+- Leftover reset (A4, when it is built): the `tccutil` seam with the exact argument lists, the refusal of installed
+  ids, of Apple and Preen ids, of more than 50 ids; read back; records with `leftover: true`.
 - `codesig` (B1): a seam over the Security calls answering each kind; bounds; a link refused. One test signs a
   throwaway Mach-O ad hoc in a temp folder and reads it back, in the `preentest` tag only, without touching any
   installed app.
@@ -879,39 +1014,110 @@ No test reads a real privacy database, `clients.plist`, the background items sto
   signature check after Restore (seam).
 - Window: `swift test` against recorded streams; `check-sources-test.sh` cases for the Show in Finder call; `make
   screens` pictures of the Leftover permissions group, root startup rows and the confirmation.
+- Relay goldens as built: `core/serve/testdata/rootrelay/st-*` (Startup) and `un-*` (uninstall), and the end-to-end
+  tests over the real helper handler on a fake system root (root relay design, section 5).
+- One test reads something real, in a release build only: the group list of the account the tests run as
+  (`core/root/groups_real_test.go`). It ran on the reference Mac with the test suite.
 
 ## 11. Hand tests that need the owner
 
-Each one is OWNER. Those that change the Mac need Kousha's yes every time. `PREEN` stands for
-`/Applications/Preen.app/Contents/Helpers/preen`. Until run, the feature is "built, not run".
+Each one is for Kousha at the keyboard of the reference Mac (macOS 27), with Preen 0.2.0 installed in
+`/Applications`, except H-I1, H-I2 and H-W2. A test that changes the Mac, or that uses `sudo`, needs his yes every
+time. Until a test has run, its feature is "built, not run".
 
-| # | What it proves | Exact command or steps | Changes the Mac | Pass |
-|---|---|---|---|---|
-| H-A0 | The system `tccd`'s database path on macOS 27 | Command H-A0 below; paste the output | no (read only, `sudo`) | One line: `/Library/Application Support/com.apple.TCC/TCC.db` |
-| H-A1 | Full Disk Access opens the person's new database, and its schema version | Before step A1: command H-A1 below, only from a terminal app that already has Full Disk Access (if none has, wait for the window part). The output holds service names and counts only, no app names. After step A1: the window's Permissions filter with Preen's Full Disk Access on | no | Both open; the versions are noted (37 or another, which is then added to the tested list with a test); the window shows both sources `ok` with `place: container` |
-| H-A2 | `tccutil` accepts an id that no installed app carries | Pick one leftover row with a bundle id from the Leftover permissions group (after A2), then `tccutil reset <Service> <that id>` as the person; then reopen the group | yes (removes one stale grant) | Exit 0 and the row gone: build A4. "No such bundle identifier": A4 is not built; the group stays read only |
-| H3 | (uninstall design) the person's `tccutil` on a system service | As written there | yes | Decides A6 |
-| H-A3 | Root reset, only if A6 is built | The test app of H3 with Screen Recording; uninstall it from the window with the helper ready | yes | Read back `gone`; both logs |
-| H-B1 | Root switch off and on | The owner plants with `sudo` `/Library/LaunchDaemons/dev.koushamad.preentest.sleeper.plist` (root, 0644, `Label` equal to the name, `ProgramArguments` `["/bin/sleep","86400"]`, `RunAtLoad` true) and loads it with `sudo launchctl bootstrap system /Library/LaunchDaemons/dev.koushamad.preentest.sleeper.plist`; then in the window Startup, switch it off, then on | yes | Off: not loaded, override `disabled`; on: loaded; four log lines in each log |
-| H-B2 | The shape of `sfltool dumpbtm` on macOS 27 | Command H-B2 below; paste the file it writes | no (read only, `sudo`; writes one file on the Desktop) | The keys and the type and disposition words are known; the fixtures of B7 are written from them |
-| H-B3 | Remove of a broken root row | The owner plants with `sudo` a second plist `/Library/LaunchDaemons/dev.koushamad.preentest.broken.plist` (root, 0644, `Label` equal to the name) whose program is `/Library/PrivilegedHelperTools/dev.koushamad.preentest.missing`, which does not exist; not loaded. He removes it in Startup, then presses Restore on the Done screen | yes | In his Trash; Restore puts it back owned by root; log lines. Afterwards the owner removes both test plists with `sudo` and boots out the sleeper |
-| H-C1 | A root-owned App Store app | The owner installs a small free App Store app he names, then uninstalls it from the window with the helper ready | yes | In his Trash, owned by him; or `app-management` with the text of 6.1, then again after switching Preen on in App Management. Decides T9 too |
-| H-C2 | An app with a privileged helper tool | A throwaway app the owner names that installs a helper in `/Library/PrivilegedHelperTools`; uninstall from the window | yes | The job stopped first, the bundle then the tool in his Trash; root's log in that order |
-| H-C3 | An app with a system extension | Command H-C3 below, and the window's row for that app | no | Refused with the steps and the two buttons; Show in Finder selects the bundle |
-| H-C4 | Apps macOS protects | Command H-C4 below; the window's rows for Safari and Calculator | no | Safari and every app of `/System/Applications` say "macOS keeps this app" and have no tick |
-| H-C5 | Restore of a small root-owned bundle | After H-C1 with an app under 256 MB, press Restore on the Done screen, then open the app | yes | Back in `/Applications`, owned by root, "Its signature checks out", the app opens |
-| H-C6 | An iPhone or iPad app | Uninstall one the owner names from the window | yes | In his Trash; its container in his Trash; Restore within bounds |
-| H-C7 | A running app with a root daemon | The test daemon of H-B1 tied to a test app the owner names (its `AssociatedBundleIdentifiers`), the app running; Quit and Uninstall | yes | Asked to quit, the daemon stopped by root, then moved; nothing left running |
+What ran so far (2026-11-17):
 
-The commands, exactly:
+- The locator of the person's privacy database (H-A1, first half), read only, from a shell without Full Disk Access
+  on macOS 27.2.1: it found the container path; the read was refused, as expected without the grant.
+- The real read of the group list of the account the tests run as (`core/root/groups_real_test.go`), with the test
+  suite: it passes.
 
-H-A0 (read only, `sudo`):
+Nothing else of part 8 ran on a real Mac.
+
+In the commands, `PREEN` is the command line inside the installed app:
+
+```sh
+PREEN=/Applications/Preen.app/Contents/Helpers/preen
+```
+
+Run from Terminal, `preen` has the Terminal's access, not Preen's: where Full Disk Access matters, the test uses the
+window.
+
+### 11.1 The order
+
+Read-only tests first, then the install, then the tests that change the Mac. Root helper hand test T6 (a swapped
+helper is refused) runs before any test here that removes something (root helper rulings, point 1).
+
+| # | Id | What it proves | Changes the Mac | Needs his yes | State |
+|---|---|---|---|---|---|
+| 1 | H-A0 | The system `tccd` still reads `/Library/Application Support/com.apple.TCC/TCC.db` on macOS 27 | no | yes (`sudo`) | built, not run |
+| 2 | H-B2 | The text shape of `sfltool dumpbtm` on macOS 27, for step B7 | no (writes one file on the Desktop) | yes (`sudo`) | not built (B7 later); can run now |
+| 3 | H-I1 | The disk image's label plates are readable | no (mounts the image) | no | built, not run |
+| 4 | H-I2 | The installer's new pages, the setup's two steps, the offer of a first full scan | yes (installs 0.2.0) | yes | built, not run |
+| 5 | H-A1 | Full Disk Access opens the person's database in the container; both databases read; the Leftover permissions group | no | no | locator run; the read not run |
+| 6 | H-B0 | The Startup screen lists the system items with the Administrator chip, who signed them and what they may do | no | no | built, not run |
+| 7 | H-C3 | An app with a system extension is refused with the steps and the two buttons | no | no | built, not run |
+| 8 | H-C4 | Apps macOS keeps are listed with the reason and never offered | no | no | built, not run |
+| 9 | H-W1 | The window at its smallest size, and scrolling up and down with no bar | no | no | built, not run |
+| 10 | H-B1 | A real switch off and on of a launch daemon through the window | yes (plants a test daemon) | yes | built, not run |
+| 11 | H-B3 | A real Remove of a broken startup item, then Restore | yes | yes | built, not run |
+| 12 | H-A2 | `tccutil` resets a grant of an app that is gone (decides step A4) | yes (one stale grant goes) | yes | not built (A4 later); can run now |
+| 13 | H3 | The person's `tccutil` on a system service (uninstall design; decides step A6) | yes | yes | built, not run |
+| 14 | H-C1 | A real uninstall of a small root-owned App Store app, App Management (root helper T9), Restore | yes | yes | built, not run |
+| 15 | H-C7 | A root-owned test app with a running daemon: quit check, stop, move, Restore | yes (plants a test app) | yes | built, not run |
+| 16 | H-C2 | An app with a privileged helper tool | yes | yes | built, not run |
+| 17 | H-C6 | An iPhone or iPad app | yes | yes | built, not run |
+| 18 | H-C8 | Whether root's Launch Services still lists an app that sits in the Trash | yes (moves the test app) | yes | built, not run |
+| 19 | H-W2 | The crash fix on a Mac with macOS 26 | yes (installs on that Mac) | yes | built, not run |
+| later | H-A3 | Root permission reset, only if step A6 is built | yes | yes | not built |
+
+H-C5 of the first version of this document (Restore of a small bundle) is part of H-C1 and H-C7 now.
+
+### 11.2 Each test
+
+**H-A0. The system database path.** Read only, `sudo`. Paste the output.
 
 ```sh
 sudo /usr/sbin/lsof -a -p "$(pgrep -f '^/System/Library/PrivateFrameworks/TCC.framework/Support/tccd system$')" -Fn | sed -n 's/^n//p' | grep -E 'TCC\.db$'
 ```
 
-H-A1 (read only; from a terminal app that has Full Disk Access):
+Pass: one line, `/Library/Application Support/com.apple.TCC/TCC.db`.
+
+**H-B2. The shape of `sfltool dumpbtm`.** Read only, `sudo`; every value is masked except the type and disposition
+words. Paste the file and the version.
+
+```sh
+sudo /usr/bin/sfltool dumpbtm | /usr/bin/sed -E '/^[[:space:]]*(Type|Flags|Disposition|ServiceManagement migrated):/!s/^([[:space:]]*[^:]+:[[:space:]]*).*/\1<masked>/' > ~/Desktop/btm-shape.txt
+sw_vers -productVersion
+```
+
+Pass: the file holds the keys of each record. The fixtures of step B7 are written from it.
+
+**H-I1. The disk image.** Open `Preen-0.2.0.dmg` from the release, once in light and once in dark appearance
+(System Settings, Appearance). Eject it after.
+
+Pass: the names under Preen and Applications sit on light plates and read clearly in both.
+
+**H-I2. The installer and the setup.** Double-click `Preen-0.2.0.pkg` and go through it.
+
+Pass: the welcome page and the last page use the larger type and say what happens next; Preen opens from
+Applications. On a Mac where Full Disk Access and the helper are already on, the setup does not show again (that is
+right). On a Mac without them: two steps, one primary button at a time, a numbered guide under a step after its
+button, a small panel above System Settings, a step ticks within about two seconds of its switch, and when both are
+done the setup offers the first full scan. The path of a Mac that never had Preen was not walked yet; walk it on a
+test account if one exists.
+
+**H-A1. Full Disk Access and the person's database.** Preen has Full Disk Access. In the window: Applications, filter
+Permissions.
+
+Pass: no permission says "unknown" for want of a database; the sources say both privacy databases were read, the
+person's from the container. The group "Leftover permissions" lists grants of apps and tools that are gone (on this
+Mac, command line tools of the Full Disk Access list that are no longer installed). If the window says "macOS 27 does
+not let other apps read your privacy choices", Full Disk Access does not open the container: record it, and known gap
+1 is true.
+
+Optional, before or without the window, only from a terminal app that already has Full Disk Access (it prints service
+names and counts, no app names):
 
 ```sh
 P="$(pgrep -u "$(id -u)" -f '^/System/Library/PrivateFrameworks/TCC.framework/Support/tccd$')"
@@ -922,59 +1128,276 @@ Q="SELECT value FROM admin WHERE key='version'; SELECT service, client_type, aut
 /usr/bin/sqlite3 "file:/Library/Application%20Support/com.apple.TCC/TCC.db?mode=ro&immutable=1" "$Q"
 ```
 
-`sudo` does not replace Full Disk Access here: privacy protection applies to root in a terminal that lacks it.
-Checked on 2026-11-16 from a session without Full Disk Access: the first two lines find the path, and both
-`sqlite3` lines answer "authorization denied", as expected without the grant.
+`sudo` does not replace Full Disk Access here: privacy protection applies to root in a terminal that lacks it. Note
+the two version numbers. A version other than 37 is shown as `untested-version` until a test with it is added.
 
-H-B2 (read only, `sudo`; values masked except the type and disposition words):
+**H-B0. Startup with the helper.** The helper is on (Settings). Open Startup.
 
-```sh
-sudo /usr/bin/sfltool dumpbtm | /usr/bin/sed -E '/^[[:space:]]*(Type|Flags|Disposition|ServiceManagement migrated):/!s/^([[:space:]]*[^:]+:[[:space:]]*).*/\1<masked>/' > ~/Desktop/btm-shape.txt
-sw_vers -productVersion
-```
-
-H-C3 and H-C4 (dry, as the person):
+Pass: the items of `/Library/LaunchDaemons` and `/Library/LaunchAgents` show the Administrator chip, "Signed by ..." or
+"Not signed", and what they may do; locked rows say why. The command line, which has no helper, lists the same items
+with `sudo preen root` lines and without "signed by" (known gap 12):
 
 ```sh
-/Applications/Preen.app/Contents/Helpers/preen scan applications --json | /usr/bin/grep -c '"blocked":"system-extension"'
-/Applications/Preen.app/Contents/Helpers/preen scan applications --json | /usr/bin/grep -c '"blocked":"macos"'
+"$PREEN" startup
 ```
 
-Commands with `sudo` are read only except the planting of test files, which the owner does himself. Every command
-that ends in `--apply`, every window clean, and every planting needs his yes.
+**H-C3. An app with a system extension.** Read only.
+
+```sh
+"$PREEN" scan applications --json | /usr/bin/grep -c '"blocked": "system-extension"'
+```
+
+Pass: at least 1 (the hidden manager app of Karabiner-Elements on this Mac). In the window its row has the steps,
+"Show in Finder" selects the bundle in the Finder, and "Open Login Items and Extensions" opens that page.
+
+**H-C4. Apps macOS keeps.** Read only.
+
+```sh
+"$PREEN" scan applications --json | /usr/bin/grep -c '"blocked": "macos"'
+```
+
+Pass: Safari and every app of `/System/Applications` are counted. In the window they say "macOS keeps this app" and
+have no tick.
+
+**H-W1. The smallest window and the scrolling.** Drag a corner of the window as small as it goes. Then open each
+screen: Overview, each module, Applications with its filters, Startup, Memory, Settings.
+
+Pass: the window stops at 900 by 600; every screen works at that size; a page that does not fit scrolls up and down
+with the trackpad, never sideways; no scroll bar shows, a soft fade at the edge says there is more; no yellow warning
+box for things that are not a loss of data or a failure that changed the Mac.
+
+**H-B1. Switch a launch daemon off and on.** The owner plants a test daemon whose program is an ad hoc signed copy of
+`sleep` (a program signed by Apple, or one under `/bin`, would be locked as Apple's). The id `net.preenhand...` is used
+because every name that begins with Preen's own id is protected (ruling 10).
+
+```sh
+sudo /bin/cp /bin/sleep /Library/PrivilegedHelperTools/net.preenhand.sleeper
+sudo /usr/bin/codesign --force --sign - /Library/PrivilegedHelperTools/net.preenhand.sleeper
+sudo /usr/bin/tee /Library/LaunchDaemons/net.preenhand.sleeper.plist >/dev/null <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>net.preenhand.sleeper</string>
+<key>ProgramArguments</key><array><string>/Library/PrivilegedHelperTools/net.preenhand.sleeper</string><string>86400</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+EOF
+sudo /usr/sbin/chown root:wheel /Library/LaunchDaemons/net.preenhand.sleeper.plist
+sudo /bin/chmod 644 /Library/LaunchDaemons/net.preenhand.sleeper.plist
+sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/net.preenhand.sleeper.plist
+```
+
+Then in the window, Startup: switch `net.preenhand.sleeper` off, confirm; switch it on, confirm.
+
+Pass: after off, not loaded and not running; after on, loaded and running; the list is read again after each change;
+`"$PREEN" log -n 20` shows an asked and an outcome line for each, and `sudo "$PREEN" root moves` is unchanged (nothing
+moved). Leave the daemon for H-B3.
+
+**H-B3. Remove a broken item, then Restore.** Plant a broken daemon (its program does not exist, not loaded):
+
+```sh
+sudo /usr/bin/tee /Library/LaunchDaemons/net.preenhand.broken.plist >/dev/null <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>net.preenhand.broken</string>
+<key>ProgramArguments</key><array><string>/Library/PrivilegedHelperTools/net.preenhand.missing</string></array>
+</dict></plist>
+EOF
+sudo /usr/sbin/chown root:wheel /Library/LaunchDaemons/net.preenhand.broken.plist
+sudo /bin/chmod 644 /Library/LaunchDaemons/net.preenhand.broken.plist
+```
+
+In the window, Startup: the row is broken ("its program is missing") and offers Remove. Remove it, confirm. On the
+result, press Restore.
+
+Pass: the plist is in his Trash after Remove, owned by him; after Restore it is back in `/Library/LaunchDaemons`,
+owned by root, and the result says it is not loaded until the Mac restarts; `sudo "$PREEN" root moves` lists the
+move with its Restore. Clean up the two test daemons afterwards:
+
+```sh
+sudo /bin/launchctl bootout system/net.preenhand.sleeper
+sudo /bin/rm /Library/LaunchDaemons/net.preenhand.sleeper.plist /Library/PrivilegedHelperTools/net.preenhand.sleeper /Library/LaunchDaemons/net.preenhand.broken.plist
+```
+
+The copy of the broken plist in his Trash is his to empty.
+
+**H-A2. `tccutil` and an app that is gone.** In the window, Applications, Permissions, "Leftover permissions": pick
+one row whose client is a bundle id (not a command line tool). Note its service and id. Then, as the person:
+
+```sh
+tccutil reset <Service> <bundle id>
+```
+
+`<Service>` is Apple's short name of the row's permission (for example `SystemPolicyAllFiles` for Full Disk Access).
+
+Pass: exit 0 and the row is gone after the list is read again: step A4 is built. "No such bundle identifier" or the
+row stays: A4 is not built, and the group stays read only with the System Settings buttons.
+
+**H3. The person's `tccutil` on a system service.** As the uninstall design's H3, with the test app of H-C7 or any
+small app the owner names: in System Settings, Privacy and Security, Screen and System Audio Recording, press + and
+add the app; then in Preen, Applications, the app's row, Reset Permissions.
+
+Pass: the row reads back `gone`: step A6 is not needed. The row stays (`reset-left`): A6 is built, then H-A3.
+
+**H-C1. A root-owned App Store app, App Management, Restore.** The owner installs a small free app from the App Store
+(under 256 MB, so that Restore is available). With the helper on, in Applications, choose it and uninstall.
+
+Pass: the confirmation names the app "As administrator" with Restore available; the app is in his Trash, owned by
+him, and its container is in the Trash too. If the result is `app-management` ("macOS did not let Preen remove
+apps..."), open App Management with the button, switch Preen on, scan again and uninstall again; record which
+happened (this settles root helper T9). Then press Restore on the Done screen and open the app.
+
+Pass for Restore: the app is back in `/Applications`, owned by root; the result says "Restored. Its signature checks
+out." and the app opens. Afterwards remove it with Preen again, or drag it to the Trash in the Finder.
+
+**H-C7. A root-owned app with a running daemon.** The owner plants a test app owned by root and a daemon that runs a
+program inside it:
+
+```sh
+T=/Applications/PreenHandTest.app
+sudo /bin/mkdir -p "$T/Contents/MacOS"
+sudo /usr/bin/tee "$T/Contents/Info.plist" >/dev/null <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>net.preenhand.testapp</string>
+<key>CFBundleName</key><string>PreenHandTest</string>
+<key>CFBundleExecutable</key><string>handtestd</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+EOF
+sudo /bin/cp /bin/sleep "$T/Contents/MacOS/handtestd"
+sudo /usr/bin/codesign --force --sign - "$T"
+sudo /usr/bin/tee /Library/LaunchDaemons/net.preenhand.testapp.plist >/dev/null <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>net.preenhand.testapp</string>
+<key>ProgramArguments</key><array><string>/Applications/PreenHandTest.app/Contents/MacOS/handtestd</string><string>86400</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+EOF
+sudo /usr/sbin/chown root:wheel /Library/LaunchDaemons/net.preenhand.testapp.plist
+sudo /bin/chmod 644 /Library/LaunchDaemons/net.preenhand.testapp.plist
+sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/net.preenhand.testapp.plist
+```
+
+In the window, Applications: scan, choose PreenHandTest, uninstall.
+
+Pass: the confirmation says "Stopped first, as administrator: net.preenhand.testapp." and names the daemon's plist as
+one file; the quit check does not refuse the app for its root process (design 6.5); the result says the job was
+stopped, then the app, then the plist moved, in that order in `sudo "$PREEN" root moves`; nothing named `handtestd`
+runs afterwards (`pgrep -fl handtestd` prints nothing). Then press Restore for the app and the plist.
+
+Pass for Restore: both are back, owned by root; the app's result says its signature checks out; the daemon is not
+loaded until the Mac restarts. Keep both for H-C8.
+
+**H-C2. An app with a privileged helper tool.** An app the owner names and is willing to remove that has a tool in
+`/Library/PrivilegedHelperTools` named by its id (zoom.us on this Mac has one). Uninstall it from the window.
+
+Pass: the confirmation names the tool under "As administrator"; the app and the tool are in his Trash; root's log
+lists them in that order.
+
+**H-C6. An iPhone or iPad app.** One the owner names, from `/Applications` (root-owned, the `Wrapper` form).
+Uninstall it from the window.
+
+Pass: the app is in his Trash, owned by him; its container went with it; Restore is offered within its bounds and,
+if available, puts it back with "Its signature checks out".
+
+**H-C8. Root's Launch Services and an app in the Trash.** After H-C7's Restore the test app and its daemon plist are
+back and the daemon is not loaded. Move only the app to the Trash by hand, then ask the root engine what it sees:
+
+```sh
+sudo /bin/mv /Applications/PreenHandTest.app ~/.Trash/
+sudo "$PREEN" root scan applications
+```
+
+Record whether `/Library/LaunchDaemons/net.preenhand.testapp.plist` is listed as a leftover, or held back because
+the app is still known. Then do the same scan in the window (the person's Launch Services, ruling 15): listed, or
+left out with the note "macOS still knows the app for your account". Neither answer fails the test; it tells whether
+leftovers of an app in the Trash wait until the Trash is emptied. Clean up afterwards:
+
+```sh
+sudo /bin/rm /Library/LaunchDaemons/net.preenhand.testapp.plist
+sudo /bin/rm -r ~/.Trash/PreenHandTest.app
+```
+
+**H-W2. The crash fix on macOS 26.** On a Mac with macOS 26 (the crash was found on 26.0.1 with 0.1.1): install 0.2.0,
+open Preen, let the Overview finish, then make the window narrow and wide a few times.
+
+Pass: Preen does not stop; the Overview's columns reflow.
+
+**H-A3 (later).** Only if step A6 is built: the test app of H3 with Screen Recording, uninstalled from the window with
+the helper ready. Pass: read back `gone`; a line in both logs.
+
+### 11.3 Rules for these tests
+
+Commands with `sudo` are read only, except the planting and the clean-up of test files, which the owner does
+himself. Every window clean, every `--apply`, every planting and every `tccutil` line needs his yes. Results go into
+this section, with the date and the build.
 
 ## 12. Known gaps
 
-1. If Full Disk Access does not open the new container (data vault), the person's grants cannot be read on macOS 27;
-   the window says so.
+As built in 0.2.0. Each one that is work for later is also in `docs/plans/todo.md`.
+
+Permissions:
+
+1. If Full Disk Access does not open the new container (a data vault), the person's grants cannot be read on macOS
+   27; the window says so (`vault`). H-A1 tells.
 2. The locator depends on the person's `tccd` holding the file open; when `tccd` is not running the source is
-   `unknown` until the next read.
-3. Leftover permissions of gone apps may not be resettable at all (H-A2); then only the panes.
+   `unknown` until the next read. It filters processes by the effective user id, where 4.2 says the real one.
+3. Leftover permissions of gone apps cannot be reset in 0.2.0 (step A4 waits for H-A2); the group shows them with the
+   System Settings buttons.
 4. Path clients and "can be controlled by" Automation rows are never reset by Preen.
-5. System extensions are removed only by the Finder or System Settings; macOS 26 and later may keep a network
-   extension after the Finder removal.
-6. Vendor folders not named by an id stay until the receipt rule (6.4.4).
-7. `/Library/Preferences` stays protected; an app's `<id>.plist` there is not removed.
-8. Installer receipts are never forgotten.
-9. Login Items records of `SMAppService` jobs may stay after the app is gone.
-10. Restore is not available for bundles over 256 MB or 100,000 entries.
-11. Notifications are not readable on macOS 27.
-12. Background items as macOS lists them wait for H-B2 and B7.
-13. Apple's App Store apps and Preen itself are not uninstalled in 0.2.0.
+5. Notifications are not readable on macOS 27.
+
+Startup:
+
+6. Root rows carry no script, so a root job run by an interpreter shows only its app's grants (ruling 28).
+7. The Overview's startup rows show no grants (ruling 28).
+8. A broken root row of an installed app cannot be removed on its own; it goes with its app (ruling 17).
+9. Removing an agent of `/Library/LaunchAgents` stops it for this person only; it runs for other users who are logged
+   in until they log out (ruling 21).
+10. Background items as macOS lists them wait for H-B2 and step B7.
+11. A Restore of a plist does not load it: a daemon starts at the next restart, an agent at the next login.
+12. Only the root rows are signed. The person's own rows and `preen startup` show no "signed by".
+
+Uninstall:
+
+13. Jobs an app registers from inside its bundle (`SMAppService`) are not stopped by root. An app with such a job
+    running is refused with the steps to switch it off in System Settings (ruling 25). Their Login Items records may
+    stay after the app is gone.
+14. When one chosen app that goes to root is not ready on the person's side, the root part is skipped for every app
+    of that run (`app-incomplete`, ruling 29).
+15. The root check "nothing of the app runs" looks at programs inside the bundle. A copy that macOS runs from another
+    place (a translocated app) carries the bundle id at another path and is not seen.
+16. The record of a root move keeps no file flags and no access lists, so Restore does not put them back. Extended
+    attributes are not put back either.
+17. Restore is not available for bundles over 256 MB or 100,000 entries.
+18. Root's own log says `move-denied` where the result says `app-management`.
+19. System extensions are removed only by the Finder or System Settings; macOS 26 and later may keep a network
+    extension after the Finder removal.
+20. Vendor folders not named by an id stay until the receipt rule (6.4.4).
+21. `/Library/Preferences` stays protected; an app's `<id>.plist` there is not removed.
+22. Installer receipts are never forgotten.
+23. Apple's App Store apps and Preen itself are not uninstalled in 0.2.0.
+24. Whether root's Launch Services still lists an app that sits in the Trash is not known (H-C8). If it does, the
+    leftovers of such an app under `/Library` wait until the Trash is emptied.
+25. The device checks of the reader, the root checker and the scanner compare `st_dev`, which does not tell the
+    sealed system volume from the Data volume on macOS 27; the `macos` verdict uses the volume itself.
 
 ## 13. Open points
 
-1. Person's database read: keep `immutable=1` now that no `-wal` was seen? Recommendation: yes; the identity check
-   after the read catches a write in progress.
-2. Apple's App Store apps (Pages, Numbers, Keynote, iMovie, GarageBand, Xcode): offer them? Recommendation: later, by a
-   fixed list of Apple ids in the catalogue, bundle and container only, no permission reset.
-3. Leftover permission reset across several gone apps in one action. Recommendation: yes, only after H-A2, at most 50
-   ids, each only its own services.
-4. Root moves person-owned bundles that have a root part (6.2). Recommendation: yes; one engine per app keeps the order.
-5. `sfltool dumpbtm` as a fourth root program. Recommendation: yes, later, after H-B2, display only.
-6. `pkgutil --forget`. Recommendation: never (it deletes as root).
-7. Show in Finder as a new allowed window call. Recommendation: yes, in one file, for the system-extension case.
-8. Protected kinds' ids in the leftover reset. Recommendation: allowed once the app is gone.
+The designer's eight points were settled by the lead as recommended (rulings 1 to 8). What is still open, each
+decided by a hand test:
+
+1. Step A4 (Reset Leftover Permissions): H-A2.
+2. Step A5 (the helper's read of the system database) and known gap 1: H-A1.
+3. Step A6 (root permission reset): H3.
+4. Step B7 (background items): H-B2, then after 0.2.0.
+5. Whether App Management must be on for Preen to remove apps: H-C1 (root helper T9).
+6. A per-app rule for the root part of an uninstall (ruling 29): after the hand tests of the uninstall.
 
 ## 14. Sources
 
@@ -1078,6 +1501,20 @@ The owner asked for all three parts on 2026-11-16. The lead takes the designer's
     and stops. A difference refuses the whole plan.
 32. (2026-11-18) A root process whose program cannot be read passes the person's quit check as a job root will
     stop only when it belongs to root or to a system user.
+
+33. (2026-11-18, after the review of the uninstall through the relay) While the root scan of the Applications
+    module runs, every app row waits until the relay knows whether root takes that app. An app goes to root only
+    when the root engine offered its bundle; a person-owned app with no root part stays the person's.
+34. (2026-11-18) The files of an app under `/Library` come with the app: choosing an app that goes to root puts
+    its tied plists, helper tools and support folders into the root plan, and the confirmation names them. If the
+    root dry run refuses one of them, the app is not uninstalled in that plan (partial removal refused). A file
+    that fails at run time, after the bundle moved, is named in the result.
+35. (2026-11-18) The helper's plan reply names, per app, the bundle's path and identity and the jobs it will
+    stop, so the relay compares the root plan with what it linked when the plan is made, and again before the run.
+36. (2026-11-18) A run that ends with no answer from the helper reports the app as `unknown`, with a note to look
+    in the Trash and scan again: never as uninstalled and never as not uninstalled.
+37. (2026-11-18) The root scan judges whether the person can write a folder with the person's full group list,
+    read by the root engine itself. If the list cannot be read, no app is sent the root route in that scan.
 
 Reviews: the owner asked for fewer rounds. Each wave of the plan gets one independent review of everything the wave
 built, before its commits; blockers are fixed first, smaller points go to `docs/plans/todo.md`.
