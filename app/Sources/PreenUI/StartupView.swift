@@ -430,7 +430,7 @@ struct StartupOutcomeCard: View {
                 Image(systemName: outcome.state == "done" ? "checkmark.circle.fill"
                       : outcome.state == "refused" ? "info.circle" : "xmark.octagon.fill")
                     .font(Typo.lead).foregroundStyle(colour).padding(.top, 1).accessibilityHidden(true)
-                Text(outcome.text).font(Typo.rowTitle).foregroundStyle(colour)
+                Text(outcome.text).font(Typo.rowTitle).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())

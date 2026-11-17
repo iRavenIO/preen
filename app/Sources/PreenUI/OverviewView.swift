@@ -328,7 +328,7 @@ struct OverviewStepRowView: View {
 
     private var tone: Color {
         switch step.state {
-        case .failed: Palette.bad
+        case .failed: Palette.text
         case .timedOut, .busy: Palette.secondary
         case .waiting, .skipped, .cancelled: Palette.tertiary
         default: Palette.secondary

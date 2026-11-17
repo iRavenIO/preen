@@ -73,6 +73,8 @@ public struct DoneReport: Equatable, Sendable {
     /// What each app of the applications module went through. Empty for a
     /// run with no app in it.
     public var apps: [AppOutcome] = []
+    /// True when the helper gave no answer for an app: Scan Again is the next step.
+    public var hasUnknownApp: Bool { apps.contains { $0.isUnknown } }
     /// A part of `deleted` and `freedBytes`: what was deleted for good.
     public var deletedPermanently = 0
     public var deletedPermanentlyBytes: Int64 = 0
@@ -83,6 +85,8 @@ public struct DoneReport: Equatable, Sendable {
     public var leftByChoice: [Confirmation] = []
     /// The system part of the run on its own, when the plan held system items.
     public var administrator: RootRunPart? = nil
+    /// True after a real run of apps: the engine asks for the list of apps to be read again.
+    public var rescan = false
 
     /// What was deleted as a cache or a log, apart from what was deleted for good.
     public var deletedPlain: Int { max(0, deleted - deletedPermanently) }

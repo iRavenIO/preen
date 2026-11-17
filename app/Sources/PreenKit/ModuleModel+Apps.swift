@@ -49,8 +49,12 @@ extension ModuleModel {
     /// The default parts of an app: the ones the engine ticks with it. A part
     /// that several apps claim is never one.
     public func defaultParts(of row: AppRow) -> [ItemBody] {
-        row.parts.filter { $0.appKey == row.id && $0.appDefault }
+        row.parts.filter { $0.appKey == row.id && ($0.appDefault || ($0.isSystem && row.administrator != nil)) }
     }
+
+    /// The parts a reset takes: the person's own, never the helper's. A reset leaves the app, and the helper moves
+    /// parts only together with the app.
+    public func resetParts(of row: AppRow) -> [ItemBody] { defaultParts(of: row).filter { !$0.isSystem } }
 
     /// The tick that uninstalls an app. It is usable only when the engine marks
     /// the bundle as ticked with its app, and nothing of the app that would be
@@ -90,7 +94,7 @@ extension ModuleModel {
 
     /// True when a reset has something to tick: a default part that can be ticked.
     public func canReset(_ row: AppRow) -> Bool {
-        defaultParts(of: row).contains { canSelect($0) }
+        resetParts(of: row).contains { canSelect($0) }
     }
 
     /// How many items of the app are ticked, the app itself included.
@@ -145,7 +149,7 @@ extension ModuleModel {
 
     private func applyReset(_ row: AppRow) {
         if let b = row.bundle { selected.remove(b.id); confirmed[b.id] = nil }
-        for p in defaultParts(of: row) where canSelect(p) { selected.insert(p.id) }
+        for p in resetParts(of: row) where canSelect(p) { selected.insert(p.id) }
     }
 
     private func clear(_ row: AppRow) {

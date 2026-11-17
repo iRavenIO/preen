@@ -557,6 +557,7 @@ public enum OverviewText {
         case "unknown-session", "scan-not-finished", "scan-expired": return EngineText.scanTooOld
         case "not-overview-session": return "This scan was not made by the Overview. Scan again."
         case "unknown-target": return "That step has already ended, so there was nothing to skip."
+        case "root-plan-mismatch": return SystemText.planMismatch(detail: message)
         case "empty": return "Nothing is selected, so there is nothing to clean."
         case "confirm-mismatch":
             return "The number of startup items did not match the number you were shown, so nothing was changed. Scan again."

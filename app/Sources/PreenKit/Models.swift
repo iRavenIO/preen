@@ -171,6 +171,14 @@ public struct ItemBody: Codable, Sendable, Equatable {
     public var files = FilesFields()
     /// "administrator" for an item the root helper found; empty for the person's own.
     public var by = ""
+    /// For an item the helper found: the bundle path of its app, the jobs a bundle has the helper stop, and who signed
+    /// the bundle. Empty for the person's own items.
+    public var appPath = ""
+    public var stops: [String] = []
+    public var signature = ""
+    public var signedBy = ""
+    /// On a bundle row that goes to the helper: what the helper removes. Nil for every other row.
+    public var administrator: AppAdminBody?
     /// Set by the model, never by the engine: the item is of a system group whose scan stopped part way,
     /// so a plan would refuse it. It cannot be ticked.
     public var incomplete = false
@@ -178,7 +186,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
     public var isSystem: Bool { by == administratorBy }
 
     enum CodingKeys: String, CodingKey {
-        case by
+        case by, appPath = "app_path", stops, signature, signedBy = "signed_by", administrator
         case canDeletePermanently = "can_delete_permanently", unused
         case id, path, rule, module, group, title, risk, remove, preselected
         case sizeOnDisk = "size_on_disk", nominalSize = "nominal_size", lastUsed = "last_used"
@@ -195,8 +203,12 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 toolRefuses: Bool = false, appKey: String = "", appKeys: [String] = [], app: String = "",
                 appName: String = "", part: String = "", match: String = "", holds: String = "",
                 appDefault: Bool = false, viaFinder: Bool = false, note: String = "",
-                canDeletePermanently: Bool = false, unused: Bool = false, files: FilesFields = FilesFields(), by: String = "") {
+                canDeletePermanently: Bool = false, unused: Bool = false, files: FilesFields = FilesFields(), by: String = "",
+                appPath: String = "", stops: [String] = [], signature: String = "", signedBy: String = "",
+                administrator: AppAdminBody? = nil) {
         self.unused = unused; self.files = files; self.by = by
+        self.appPath = appPath; self.stops = stops; self.signature = signature; self.signedBy = signedBy
+        self.administrator = administrator
         self.id = id; self.path = path; self.rule = rule; self.module = module; self.group = group
         self.title = title; self.risk = risk; self.remove = remove; self.preselected = preselected
         self.sizeOnDisk = sizeOnDisk; self.nominalSize = nominalSize; self.lastUsed = lastUsed
@@ -242,6 +254,11 @@ public struct ItemBody: Codable, Sendable, Equatable {
         unused = try c.value(.unused, false)
         files = try FilesFields(from: decoder)
         by = try c.value(.by, "")
+        appPath = try c.value(.appPath, "")
+        stops = try c.value(.stops, [])
+        signature = try c.value(.signature, "")
+        signedBy = try c.value(.signedBy, "")
+        administrator = try c.decodeIfPresent(AppAdminBody.self, forKey: .administrator)
     }
 }
 
@@ -637,13 +654,15 @@ public struct RunDoneEvent: Codable, Sendable, Equatable {
     public var startup: StartupTotals?
     /// The root part of the run on its own, when the plan held system items.
     public var administrator: RootRunPart?
+    /// True after a real run of a plan with apps: the list of apps is read again.
+    public var rescan = false
     enum CodingKeys: String, CodingKey {
-        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after", startup, administrator
+        case requestID = "request_id", summary, error, freeBefore = "free_before", freeAfter = "free_after", startup, administrator, rescan
     }
     public init(requestID: String, summary: SummaryBody, error: ErrorBody? = nil,
                 freeBefore: FreeBody? = nil, freeAfter: FreeBody? = nil, startup: StartupTotals? = nil,
-                administrator: RootRunPart? = nil) {
-        self.administrator = administrator
+                administrator: RootRunPart? = nil, rescan: Bool = false) {
+        self.administrator = administrator; self.rescan = rescan
         self.requestID = requestID; self.summary = summary; self.error = error
         self.freeBefore = freeBefore; self.freeAfter = freeAfter; self.startup = startup
     }
@@ -656,6 +675,7 @@ public struct RunDoneEvent: Codable, Sendable, Equatable {
         freeAfter = try c.decodeIfPresent(FreeBody.self, forKey: .freeAfter)
         startup = try c.decodeIfPresent(StartupTotals.self, forKey: .startup)
         administrator = try c.decodeIfPresent(RootRunPart.self, forKey: .administrator)
+        rescan = try c.value(.rescan, false)
     }
 }
 
@@ -1256,6 +1276,8 @@ public enum EngineEvent: Sendable, Equatable {
     case appQuit(UninstallQuitEvent)
     case quitPending(QuitPendingEvent)
     case settingsDone(SettingsDoneEvent)
+    /// How one app ended, after the results of a run (not terminal).
+    case appDone(AppDoneEvent)
     /// The engine took a `quit_decision`.
     case quitDecided(QuitDecisionEvent)
     case permissions(PermissionsEvent)
@@ -1288,6 +1310,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .appQuit(let e): e.requestID
         case .quitPending(let e): e.requestID
         case .settingsDone(let e): e.requestID
+        case .appDone(let e): e.requestID
         case .quitDecided(let e): e.requestID
         case .permissions(let e): e.requestID
         case .permissionsResetDone(let e): e.requestID
@@ -1303,7 +1326,7 @@ public enum EngineEvent: Sendable, Equatable {
         switch self {
         case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone: true
         case .quitDecided, .permissions, .permissionsResetDone: true
-        case .progress, .item, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone: false
+        case .progress, .item, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
     }
 
@@ -1326,6 +1349,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "quit_done" where env.app_key != nil: return .appQuit(try decoder.decode(UninstallQuitEvent.self, from: line))
         case "quit_pending": return .quitPending(try decoder.decode(QuitPendingEvent.self, from: line))
         case "settings_done": return .settingsDone(try decoder.decode(SettingsDoneEvent.self, from: line))
+        case "app_done": return .appDone(try decoder.decode(AppDoneEvent.self, from: line))
         case "quit_decision": return .quitDecided(try decoder.decode(QuitDecisionEvent.self, from: line))
         case "permissions": return .permissions(try decoder.decode(PermissionsEvent.self, from: line))
         case "permissions_reset_done": return .permissionsResetDone(try decoder.decode(PermissionsResetDoneEvent.self, from: line))

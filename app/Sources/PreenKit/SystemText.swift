@@ -20,6 +20,11 @@ public enum SystemText {
     /// System items next to apps or a permanent delete.
     public static let noMix = "System items cannot be cleaned in the same clean as apps or a permanent delete. Untick the system items, or untick the apps and the permanent delete, and clean again."
     public static let disclosure = "What will happen"
+    /// The person's plan and the helper's plan did not agree: nothing ran.
+    public static func planMismatch(detail: String) -> String {
+        let base = "Nothing was removed. What the apps need and what the administrator was asked to move did not agree. Scan again and choose again."
+        return ResultText.isSentence(detail) ? "\(base) \(ResultText.sentence(fromDetail: detail))" : base
+    }
     public static let restoreNote = "Preen can restore them; the Finder's Put Back cannot."
 
     /// "As administrator: 2 items, 12.3 kB. They go to your Trash. Preen can restore them; the Finder's Put Back cannot."

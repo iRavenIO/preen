@@ -162,7 +162,7 @@ public struct MenuBarPanel: View {
                     .buttonStyle(ChipButtonStyle())
                     .recordFrame("menu:set-up-helper")
             case .failed(let text):
-                line(text, Palette.warn)
+                line(text, Palette.text)
             }
         }
     }

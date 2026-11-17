@@ -138,7 +138,10 @@ struct SetupStepView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let note = row.note {
-                    Text(note).font(Typo.caption).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
+                        Image(systemName: "xmark.octagon.fill").font(Typo.icon(.xs, .bold)).foregroundStyle(Palette.bad).accessibilityHidden(true)
+                        Text(note).font(Typo.caption).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if let button = row.button {
                     Button(button.title) { press(button) }

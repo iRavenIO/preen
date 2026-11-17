@@ -82,6 +82,14 @@ $procs" ;;
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.activateFileViewerSelecting\(\[PreenKit\.operationsLogURL\(' | grep -v '^$' || true) ;;
 	*/PreenUI/FirstLaunchView.swift)
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*if let url=URL\(string:settingsURL\)\{NSWorkspace\.shared\.open\(url\)\}$' | grep -v '^$' || true) ;;
+	*/PreenUI/FinderReveal.swift)
+		# The one call that shows a bundle in the Finder: on a URL made from the path alone, once.
+		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.activateFileViewerSelecting\(\[url\]\)$' | grep -v '^$' || true)
+		wsn=$(printf '%s' "$joined" | grep -o 'NSWorkspace' | wc -l | tr -d ' ')
+		[ "$wsn" -le 1 ] || say "NSWorkspace appears $wsn times in $f, expected once"
+		urlb=$(printf '%s\n' "$lines" | grep -nE '(^|[^[:alnum:]_])(NS)?URL(Components)?([^[:alnum:]_]|$)' | grep -vE '^[0-9]+:[[:space:]]*let url=URL\(fileURLWithPath:path\)$' | grep -v '^$' || true)
+		[ -z "$urlb" ] || say "a URL made from something other than the path alone in $f:
+$urlb" ;;
 	*/PreenUI/PrivacySettings.swift)
 		# The table of pane keys: one open call, on a value made from the table.
 		bad=$(printf '%s\n' "$ws" | grep -vE '^[0-9]+:[[:space:]]*NSWorkspace\.shared\.open\(url\)$' | grep -v '^$' || true)

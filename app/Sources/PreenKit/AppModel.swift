@@ -328,6 +328,8 @@ public final class AppModel {
             for m in modules { m.logPath = logPath; m.onRestart = { [weak self] in await self?.restartEngine() } }
             let canQuit = h.capabilities.contains(quitToUninstallCapability)
             for m in modules { m.supportsQuitToUninstall = canQuit }
+            let rootUninstall = h.capabilities.contains(uninstallRootCapability)
+            for m in modules { m.supportsRootUninstall = rootUninstall }
             if h.capabilities.contains(permissionsCapability) {
                 let p = PermissionsModel(client: client, now: now)
                 p.leftoversEnabled = h.capabilities.contains(permissionsLeftoversCapability)

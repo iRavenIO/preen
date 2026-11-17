@@ -25,7 +25,16 @@ public struct SettingsView: View {
         self.preferences = preferences; self.app = app; self.helper = helper
     }
 
+    /// The panes as they are, or, on a screen too short for them, the same panes scrolling.
     public var body: some View {
+        ViewThatFits(in: .vertical) {
+            panes
+            Scroller { panes }.frame(width: 420, height: 560)
+        }
+        .frame(maxHeight: 600)
+    }
+
+    private var panes: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
             Toggle(SettingsText.menuBar, isOn: $preferences.showInMenuBar)
                 .accessibilityLabel(SettingsText.menuBar)

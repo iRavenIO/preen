@@ -316,7 +316,7 @@ struct QuitOutcomeCard: View {
             HStack(alignment: .top, spacing: Gap.s) {
                 Image(systemName: symbol).font(Typo.icon(.xl, .regular)).foregroundStyle(colour).padding(.top, 1)
                     .accessibilityHidden(true)
-                Text(outcome.text).font(Typo.rowTitle).foregroundStyle(colour)
+                Text(outcome.text).font(Typo.rowTitle).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Gap.s)
                 Button("Dismiss") { model.dismissMessages() }.buttonStyle(ChipButtonStyle())

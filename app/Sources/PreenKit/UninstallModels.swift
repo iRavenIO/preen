@@ -47,10 +47,17 @@ public struct QuitPlanBody: Codable, Sendable, Equatable, Identifiable {
     public var ask: [String]
     public var jobs: [JobBody]
     public var refused: RefusedBody?
+    /// The jobs the helper stops, and the programs of such jobs that run now: they do not keep the app from being uninstalled.
+    public var rootStops: [String]
+    public var rootStopped: [String]
     public var id: String { appKey }
-    enum CodingKeys: String, CodingKey { case appKey = "app_key", name, bundleID = "bundle_id", running, ask, jobs, refused }
+    enum CodingKeys: String, CodingKey {
+        case appKey = "app_key", name, bundleID = "bundle_id", running, ask, jobs, refused
+        case rootStops = "root_stops", rootStopped = "root_stopped"
+    }
     public init(appKey: String, name: String, bundleID: String = "", running: [String] = [], ask: [String] = [],
-                jobs: [JobBody] = [], refused: RefusedBody? = nil) {
+                jobs: [JobBody] = [], refused: RefusedBody? = nil, rootStops: [String] = [], rootStopped: [String] = []) {
+        self.rootStops = rootStops; self.rootStopped = rootStopped
         self.appKey = appKey; self.name = name; self.bundleID = bundleID; self.running = running
         self.ask = ask; self.jobs = jobs; self.refused = refused
     }
@@ -59,6 +66,7 @@ public struct QuitPlanBody: Codable, Sendable, Equatable, Identifiable {
         appKey = try c.got(.appKey, ""); name = try c.got(.name, ""); bundleID = try c.got(.bundleID, "")
         running = try c.got(.running, []); ask = try c.got(.ask, []); jobs = try c.got(.jobs, [])
         refused = try c.decodeIfPresent(RefusedBody.self, forKey: .refused)
+        rootStops = try c.got(.rootStops, []); rootStopped = try c.got(.rootStopped, [])
     }
 }
 
