@@ -193,7 +193,7 @@ All OWNER, each with its own yes, in this order. T6 before any test that cleans.
   section 6 replaced. Part 6 memory section 4, startup 5.5, permanent delete's root rows: point to the
   helper.
 - Files: `docs/design/*.md` only.
-- Proof: read through; `grep -n '—' docs/design/*.md` is empty.
+- Proof: read through; a search of `docs/design/*.md` for the long dash (U+2014) finds nothing.
 - Review: no.
 
 ## Order and what can run while waiting

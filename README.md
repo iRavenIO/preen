@@ -4,8 +4,24 @@ Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choos
 reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
 that pile up there. It hides no finding.
 
-Preen is a preview (version 0.1.0). It is free to install and use, and its source can be read; the
+Preen is a preview (version 0.2.0). It is free to install and use, and its source can be read; the
 terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
+
+New in 0.2.0:
+
+- Permissions of every app: Preen finds your own privacy choices again on macOS 27, and lists the permissions of
+  apps that are gone and of command line tools.
+- Startup items of the whole Mac: with the helper, the launch daemons and agents that run for all users can be
+  switched off and on, and removed when they are broken. Each says who signed its program and what it may do.
+- Uninstalling apps that need an administrator: with the helper, Preen removes apps owned by the system (most App
+  Store apps, iPhone and iPad apps) and apps with launch daemons and helper tools, together with their files under
+  `/Library`.
+- Apps that macOS keeps, such as Safari, are listed with the reason and are never offered.
+- A calm window: a warning look only where you could lose data, a smallest window size, and pages that scroll up and
+  down with no scroll bar.
+- A fix for a crash of the Overview on macOS 26.
+
+All of this is tested by Preen's own tests and has not yet been run on a real Mac (see Status).
 
 It comes as a window app, `Preen.app`, and as a command line, `preen`. Both use the same engine.
 The engine holds every rule and does every removal. The window only shows what the engine reports
@@ -17,17 +33,20 @@ There are two ways. Use either one.
 
 **The installer package (easiest).** Download `Preen-<version>.pkg` from the releases page and
 double-click it. It puts Preen in Applications and opens it. Preen then shows a setup screen that
-walks you through Full Disk Access and the optional administrator helper. macOS lets only you switch
-those two on, so the installer cannot do it.
+walks you through two steps: Full Disk Access and the optional administrator helper. Each step has
+one button and a short numbered guide, and ticks itself a moment after you switch it on. macOS lets
+only you switch those two on, so the installer cannot do it. When both are done, Preen offers the
+first full scan.
 
 **The disk image.** Download `Preen-<version>.dmg`, open it and drag Preen to Applications. Open it
 from there. Then do the setup by hand:
 
 1. Give Preen Full Disk Access (see "Full Disk Access" below). Without it, some folders show as
    `no-access`.
-2. Optional: install the administrator helper for system caches, logs and crash reports. Open
-   Settings, press Install Helper, then switch Preen on in System Settings, Login Items. macOS asks
-   for an administrator password. Preen never sees it. See "The administrator helper".
+2. Optional: install the administrator helper for system caches, logs and crash reports, apps that
+   need an administrator, and the startup items of the whole Mac. Open Settings, press Install
+   Helper, then switch Preen on in System Settings, Login Items. macOS asks for an administrator
+   password. Preen never sees it. See "The administrator helper".
 
 Each release comes with a `.sha256` file. Compare it with `shasum -a 256 <file>`.
 The helper only works when Preen runs from the Applications folder.
@@ -72,28 +91,40 @@ What works in the window and on the command line:
 - Developer data, virtual machines and AI models: Xcode data, simulators, package caches, project
   build folders, virtual machine disks, local models.
 - Applications: uninstall, reset (remove an app's data, keep the app) and leftovers of apps that
-  are gone.
-- Permissions: which apps hold which privacy permissions, and reset.
+  are gone. With the helper: apps that need an administrator, with their daemons and helper tools.
+- Permissions: which apps hold which privacy permissions, and reset; leftover permissions of apps
+  and tools that are gone, and the command line tools.
 - Startup: login items, launch agents and launch daemons; switch off, on, or move to the Trash.
+  With the helper: the same for the items of the whole Mac, with who signed each and what it may do.
 - Memory: the figures, the biggest consumers, Quit for one app, and emptying the file cache.
 - The menu bar item.
-- The administrator helper, with system caches, system logs and system crash reports.
+- The administrator helper, with system caches, system logs and system crash reports, apps and
+  startup items of the whole Mac.
 
 What was run on a real Mac:
 
 - The Junk files scan.
 - Installing the helper, allowing it in Login Items, and the helper's Full Disk Access line in Settings.
 - The helper's scan of system caches, system crash reports and system logs, and `sudo preen root scan`.
+- On macOS 27.2.1, finding where macOS now keeps your own privacy choices (read only; reading them needs
+  Full Disk Access and was not tried yet).
 
 Everything else is tested, not yet run on a real Mac. That includes a real clean, a real uninstall
 and reset, Quit, `purge`, Startup changes, the Overview, Permissions reset, the menu bar item,
-and every clean and restore through the helper. The hand tests are listed in `docs/design/`.
-Treat these features as new.
+and every clean and restore through the helper. Everything new in 0.2.0 is in that list: reading your
+privacy choices on macOS 27, the leftover permissions, the startup items of the whole Mac, the uninstall
+of apps that need an administrator and their Restore, the installer's pages, the smallest window, and
+the crash fix on macOS 26. The hand tests are listed in `docs/design/`, those of 0.2.0 in order in
+`docs/design/2026-11-17-part8-permissions-startup-uninstall-all.md` section 11. Treat these features
+as new.
 
 What is coming:
 
 - Files: large and old files, duplicates and folder sizes. The module is partly built and not switched on yet.
-- Apps installed for all users and system leftovers, through the helper.
+- Resetting the leftover permissions of apps that are gone, once a hand test shows macOS allows it.
+- The background items as macOS lists them, read only.
+- Stopping the background jobs an app registers from inside itself, so such apps can be uninstalled
+  while those jobs run.
 - Watching and protecting files as they change. It needs an entitlement from Apple.
 
 The design is in `docs/design/`, the plans in `docs/plans/`, and pictures of the window screens
@@ -105,7 +136,14 @@ Some files on a Mac belong to the system, and a normal app cannot change them. T
 copy of Preen's engine that runs as root (the Mac's administrator account) to reach those files.
 macOS starts it only when Preen needs it. You approve it once, in System Settings.
 
-What it does today: it scans and cleans system caches, system logs and system crash reports.
+What it does today:
+
+- It scans and cleans system caches, system logs and system crash reports.
+- It uninstalls apps that need an administrator: apps owned by the system, and apps with launch
+  daemons or helper tools. It stops their daemons first, then moves the app, then their files under
+  `/Library`. Your own files of the app go first, and its permissions are reset, as for any uninstall.
+- It lists the launch daemons and agents in `/Library`, says who signed each program, switches a
+  daemon off and on, and removes an item whose program is gone.
 
 What it never does:
 
@@ -120,7 +158,9 @@ What it never does:
   done with it (tested, not yet run on a real Mac).
 
 What it moved can be put back with Restore, in the window or on the command line. The Finder's
-Put Back does not work for these items.
+Put Back does not work for these items. Restore is available for an item of at most 256 MB and
+100,000 files; a bigger one, such as most apps, stays in your Trash and is yours, and you can drag it
+back. A restored app is checked: the result says whether its signature still checks out.
 
 The command line twin needs `sudo`:
 
@@ -270,29 +310,39 @@ a dry run unless you add `--apply`.
   the last 30 days.
 - Files for all users: launch daemons, launch agents, privileged helper tools and support folders
   under `/Library` that are named by an app's id are listed as `System file`, under the app or among
-  the leftovers. They need an administrator, so the person's engine only lists them: no selector takes them and a
-  plan always refuses them. System caches, logs and crash reports are the helper's work (see "The administrator helper"). For an app that is gone, `preen scan applications` prints the commands
-  (`sudo preen root stop-daemon` and `sudo preen root remove-system-file`); for an installed app
-  the files go after the app is uninstalled. The window shows the same commands as text to copy.
+  the leftovers. They need an administrator. With the helper, the window removes them with their app:
+  choosing the app takes them along, and the confirmation names them. If one of them cannot go, the
+  app is not uninstalled in that run. Leftovers of apps that are gone are listed and never ticked for
+  you. On the command line, which has no helper, `preen scan applications` prints the commands for an
+  app that is gone (`sudo preen root stop-daemon` and `sudo preen root remove-system-file`); for an
+  installed app the files go after the app is uninstalled.
 - Last opened and Unused: an app not opened for six months is unused. An app with no last-opened
   date is never called unused.
 
 What is refused, and why:
 
-- Apple apps and system apps are never uninstalled, and their parts are not offered, because they
-  hold system data.
-- An app that is running is refused until you quit it.
-- An app that holds a system extension, a launch daemon or a privileged helper, or has no bundle
-  id, cannot be moved by Preen. It is listed with the reason, and you move it in Finder.
-- An app that is owned by another user (most App Store apps) or sits in a folder you cannot write
-  to, and has nothing else against it, is moved by asking macOS to recycle it, which is what
-  dragging it to the Trash does. macOS should show its own password dialog, Preen never sees the
-  password, and the app should land in your Trash (whether Put Back works has not been checked).
-  The app is never ticked for you: the command line and the window ask about it on its own
-  first. Preen never moves an app while it runs as root. This has not been tried on a real
-  app that root owns yet, and it is an assumption that the dialog appears for a request from
-  Preen's engine. If it does not, or you cancel it, the app stays where it is, the item fails
-  with the message macOS gave, and the parts that already went stay in the Trash.
+- Apps that macOS keeps (Safari, the apps in `/System/Applications`) are listed with "macOS keeps
+  this app" and are never offered. Apple's other apps are not uninstalled either, and their parts are
+  not offered, because they hold system data.
+- An app that is running is refused until you quit it, or until you let Preen ask it to quit (see
+  below).
+- An app that holds a system extension is refused: macOS removes the extension only when you drag
+  the app to the Trash in the Finder. The window has Show in Finder and a button to Login Items and
+  Extensions in System Settings.
+- An app with no bundle id, or that belongs to another account on this Mac, is listed with the
+  reason and left alone.
+- An app that needs an administrator (owned by the system, as most App Store apps and all iPhone and
+  iPad apps are, in a folder you cannot write to, or with a launch daemon or helper tool) is removed
+  by the helper when it is on. The helper stops the app's daemons first, moves the app to your Trash
+  and gives it to you, then moves its files under `/Library`. If macOS refuses because of App
+  Management, the window says so and opens that page of System Settings. An app whose background
+  job, registered from inside the app, still runs is refused with the steps to switch it off in
+  System Settings.
+- Without the helper, an app owned by another user that has nothing else against it is moved by
+  asking macOS to recycle it, which is what dragging it to the Trash does. macOS should show its own
+  password dialog; Preen never sees the password. The app is never ticked for you. This has not been
+  tried on a real app yet. If the dialog does not appear, or you cancel it, the app stays where it is
+  and the item fails with the message macOS gave.
 - Password managers, VPNs and similar apps are `never-auto`: each is confirmed on its own.
 - A part that several apps share stays unless every one of those apps is in the same run.
 - A part that holds documents, or something of another module, is ticked on its own, never with
@@ -301,7 +351,10 @@ What is refused, and why:
 
 Known gaps:
 
-- Moving an app that root owns through macOS has not been tried on a real app yet (see above).
+- Uninstalling an app that needs an administrator, with the helper or through macOS, has not been
+  tried on a real app yet.
+- Folders under `/Library/Application Support` named by the maker rather than by the app's id stay.
+- Background jobs that an app registers from inside itself are not stopped by the helper yet.
 - Apps with no last-opened date are never shown as unused.
 - Preference files of an app's helpers, whose id differs from the app's, are not offered.
 - Group containers are not matched yet.
@@ -416,6 +469,7 @@ preen permissions                      # per app: each permission, its state and
 preen permissions --by-service         # per permission: which apps hold it
 preen permissions --app "Name"         # one app, by name, bundle id or folder
 preen permissions --service Camera     # one permission, by its name (Camera, ScreenCapture, ...)
+preen permissions --leftovers          # only the leftover permissions and the command line tools
 preen permissions --json               # one JSON object
 preen permissions reset "Name"         # dry run: each tccutil line, nothing changed
 preen permissions reset "Name" --apply # asks a yes at the terminal, then resets
@@ -447,6 +501,16 @@ opened row of an app shows its permissions with a button "Reset Permissions", wh
 confirmation first. For a permission that only System Settings can remove, the row has a button that
 opens the right page of System Settings.
 
+On macOS 27 your own privacy choices are no longer in your home folder. Preen finds where macOS keeps
+them now and reads them with Full Disk Access; if macOS does not let it, the window says so. The
+system's choices are read as before.
+
+Leftover permissions: the Permissions filter also lists the permissions of apps and tools that are no
+longer on this Mac, and the command line tools that hold permissions. Preen cannot reset them in this
+version: each row has the button to the right page of System Settings, and for a command line tool the
+steps (select it in the list and press the minus button). Apple's own entries are never listed as
+leftovers.
+
 ## Startup
 
 ```
@@ -462,6 +526,14 @@ sudo preen root enable-daemon LABEL
 Every change is a dry run until you add `--apply`. `remove` always asks for a typed yes at a
 terminal. Preen moves a plist to the Trash and never deletes it. Jobs of Apple's in
 /System/Library are macOS and are not listed.
+
+In the window each item shows what it may do, from the privacy permissions of its program or its app
+("Its program has Full Disk Access"). With the helper on, the items of `/Library/LaunchDaemons` and
+`/Library/LaunchAgents` carry an Administrator mark and say who signed their program. A launch daemon
+can be switched off and on there without `sudo`; an item whose program is gone can be removed, and
+Restore puts it back (it starts again at the next restart, or for an agent at the next login). An
+item that belongs to an installed app goes with its app. Items of Apple, of Preen, of password
+managers and VPN apps are listed and locked.
 
 ## Menu bar
 
@@ -500,7 +572,9 @@ the window says so.
 - A never-auto item needs a yes for that single item, at a terminal. No flag, `--all`
   included, answers for you.
 - An item whose app is running is refused ("quit the app to clean"). Preen never quits
-  an app for you. The one exception is the Memory screen, where you press Quit on one named app.
+  an app by itself. It asks an app to quit in two places only, each after your yes: the Memory
+  screen, where you press Quit on one named app, and an uninstall in the window, whose
+  confirmation says that the app will be asked to quit.
 - Protected paths (keychains, Mail, Messages, Photos, Calendars, Contacts, `~/.ssh`,
   `~/.gnupg` and similar) can never be removed, whatever the catalogue, an ignore list
   or a request says.
