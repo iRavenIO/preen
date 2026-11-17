@@ -64,6 +64,9 @@ const (
 	codeBadReply    = "bad-reply"
 	codeRootFailed  = "root-failed"
 	codeTooLarge    = "too-large"
+	// codeRootMismatch refuses a run whose person's plan and root plan do not name
+	// the same apps, bundles and stops any more.
+	codeRootMismatch = "root-plan-mismatch"
 )
 
 // request is every request type in one struct. Fields that a type does not
@@ -271,6 +274,18 @@ type itemBody struct {
 	// By is "administrator" for an item that the root helper found. Its id is
 	// one that serve made (r1, r2, ...); it is left out for the person's items.
 	By string `json:"by,omitempty"`
+	// The fields below are set on an item that the root helper found of the
+	// applications module (part 8, 6.11). AppPath is the logical path of the app's
+	// bundle, Stops the labels of the system jobs that stop first (on the bundle of
+	// an app that goes to root), Signature and SignedBy how the bundle is signed.
+	AppPath   string   `json:"app_path,omitempty"`
+	Stops     []string `json:"stops,omitempty"`
+	Signature string   `json:"signature,omitempty"`
+	SignedBy  string   `json:"signed_by,omitempty"`
+	// Administrator is set on the row of an app of the person's own list that the
+	// root helper uninstalls: its bundle and the files under /Library are removed
+	// as administrator (see adminAppBody).
+	Administrator *adminAppBody `json:"administrator,omitempty"`
 
 	// The fields below belong to the files module and are left out of every other
 	// item (design part 7 section 4). last_used is the date of last opening, and
@@ -518,6 +533,9 @@ type runDoneEvent struct {
 	// Administrator is the root part of a run on its own. Its counts are also
 	// in Summary.
 	Administrator *adminRunBody `json:"administrator,omitempty"`
+	// Rescan says that a real run moved an app as administrator: the window scans
+	// again, since its lists are not the Mac any more.
+	Rescan bool `json:"rescan,omitempty"`
 }
 
 type ignoreEvent struct {

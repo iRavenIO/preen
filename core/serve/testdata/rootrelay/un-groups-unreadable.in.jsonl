@@ -1,0 +1,7 @@
+# The helper could not read the person's groups and left the applications module out: no app goes the root route, the rows are as the person's engine made them, and a note says why.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","modules":["applications"],"$until":"root_call"}
+{"type":"root_event","request_id":"e0","call":"c1","event":{"id":"c1","type":"group","session":"R1","group":"system-caches","items":0,"size":0,"state":"empty"},"$until":"quiet"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"scan_done","session":"R1","items":0,"bytes":0,"notes":[]},"$until":"quiet"}
+{"$gate":true,"$until":"scan_done"}

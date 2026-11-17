@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"gitlab.com/koushamad/preen/core/launchd"
 )
 
 // The shapes of what the helper sends, as the app passes them to serve in
@@ -60,6 +62,24 @@ type hwItem struct {
 	AppName     string `json:"app_name"`
 	LastUsed    string `json:"last_used"`
 	Preselected bool   `json:"preselected"`
+
+	// The fields of an item of the applications module (part 8, 6.11). They are
+	// left out of every other item. AppPath is the logical path of the app's
+	// bundle, Part the kind of part (bundle, daemon, ...), Match how it was tied,
+	// Stops the labels of the system jobs that the root plan stops (on a bundle),
+	// Signature and SignedBy how the bundle is signed. Dev, Ino and Birth are the
+	// identity of the item itself as the scan saw it: device, inode and creation
+	// time (RFC 3339 with nanoseconds). Serve links a bundle to the person's row by
+	// its path and this identity.
+	AppPath   string   `json:"app_path"`
+	Part      string   `json:"part"`
+	Match     string   `json:"match"`
+	Stops     []string `json:"stops"`
+	Signature string   `json:"signature"`
+	SignedBy  string   `json:"signed_by"`
+	Dev       uint64   `json:"dev"`
+	Ino       uint64   `json:"ino"`
+	Birth     string   `json:"birth"`
 }
 
 type hwGroup struct {
@@ -141,6 +161,20 @@ type hwPlanReady struct {
 	Accepted []hwAccepted `json:"accepted"`
 	Refused  []hwRefused  `json:"refused"`
 	Dry      []hwLine     `json:"dry"`
+	// Apps says, for each accepted bundle of the applications module, which app
+	// it is: serve compares it with its own link (design 6.10, ruling 31).
+	Apps []hwApp `json:"apps"`
+}
+
+// hwApp is what the helper's plan says of one accepted bundle.
+type hwApp struct {
+	App   string   `json:"app"`
+	Item  string   `json:"item"`
+	Path  string   `json:"path"`
+	Dev   uint64   `json:"dev"`
+	Ino   uint64   `json:"ino"`
+	Birth string   `json:"birth"`
+	Stops []string `json:"stops"`
 }
 
 type hwRunDone struct {
@@ -326,6 +360,29 @@ func (m *hwItem) check() error {
 		plainStr("blocked", m.Blocked, 64), plainStr("blocked_by", m.BlockedBy, maxHelperStr),
 		plainStr("app", m.App, maxHelperStr), plainStr("app_name", m.AppName, maxHelperStr),
 		plainStr("last_used", m.LastUsed, 64),
+		cleanAbs("app_path", m.AppPath, true),
+		word("part", m.Part, "", "bundle", "system", "support", "caches", "container", "scripts", "saved-state", "logs", "web-data",
+			"launch-agent", "preferences"),
+		word("match", m.Match, "", "bundle", "id", "container", "name"),
+		labelList("stops", m.Stops), plainStr("signed_by", m.SignedBy, maxHelperStr),
+		func() error {
+			// These fields belong to the applications module only.
+			if m.Module != applicationsModule && (m.AppPath != "" || m.Part != "" || m.Match != "" || len(m.Stops) > 0 ||
+				m.Signature != "" || m.SignedBy != "" || m.Birth != "" || m.Dev != 0 || m.Ino != 0) {
+				return errors.New("a field of the applications module on an item of another module")
+			}
+			return nil
+		}(),
+		word("signature", m.Signature, "", "apple", "developer-id", "app-store", "ad-hoc", "unsigned", "broken", "unknown"),
+		func() error {
+			if m.Birth == "" {
+				return nil
+			}
+			if _, err := time.Parse(time.RFC3339Nano, m.Birth); err != nil {
+				return errors.New("birth is not a date")
+			}
+			return nil
+		}(),
 		nonNeg("size", m.Size), nonNeg("nominal_size", m.Nominal),
 		func() error {
 			switch m.Risk {
@@ -390,8 +447,13 @@ func (l *hwLine) check() error {
 func (m *hwResult) check() error { return firstErr(m.hwHead.check(), m.hwLine.check()) }
 
 func (m *hwPlanReady) check() error {
-	if len(m.Accepted) > maxHelperList || len(m.Refused) > maxHelperList || len(m.Dry) > maxHelperList {
+	if len(m.Accepted) > maxHelperList || len(m.Refused) > maxHelperList || len(m.Dry) > maxHelperList || len(m.Apps) > maxHelperList {
 		return errors.New("too many entries")
+	}
+	for i := range m.Apps {
+		if err := m.Apps[i].check(); err != nil {
+			return err
+		}
 	}
 	if _, err := time.Parse(time.RFC3339, m.Expires); err != nil {
 		return errors.New("expires is not a date")
@@ -661,6 +723,49 @@ func strList(name string, list []string, max, each int) error {
 		}
 	}
 	return nil
+}
+
+// labelList checks the labels of the jobs to stop: at most launchd's cap, each a
+// valid label, none twice.
+func labelList(name string, list []string) error {
+	if len(list) > 50 {
+		return fmt.Errorf("%s holds more than 50 labels", name)
+	}
+	seen := map[string]bool{}
+	for _, l := range list {
+		if launchd.ValidLabel(l) != nil {
+			return fmt.Errorf("%s holds a label that is not valid", name)
+		}
+		if seen[l] {
+			return fmt.Errorf("%s holds a label twice", name)
+		}
+		seen[l] = true
+	}
+	return nil
+}
+
+// cleanAbs checks a path field: plain, absolute and clean. An empty path is
+// allowed when optional.
+func cleanAbs(name, p string, optional bool) error {
+	if p == "" && optional {
+		return nil
+	}
+	if err := plainReq(name, p, maxHelperStr); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(p, "/") || path.Clean(p) != p {
+		return fmt.Errorf("%s is not an absolute, clean path", name)
+	}
+	return nil
+}
+
+func (a *hwApp) check() error {
+	if a.Birth != "" {
+		if _, err := time.Parse(time.RFC3339Nano, a.Birth); err != nil {
+			return errors.New("birth is not a date")
+		}
+	}
+	return firstErr(plainReq("app", a.App, maxHelperStr), plainID("item", a.Item, true), cleanAbs("path", a.Path, false), labelList("stops", a.Stops))
 }
 
 // word says that s is one of the words allowed for the field.

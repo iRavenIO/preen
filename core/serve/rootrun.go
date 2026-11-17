@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
 	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 )
@@ -54,8 +57,34 @@ type rootRun struct {
 	mu     sync.Mutex
 	closed bool
 	seen   map[string]bool // serve's ids that have a result
+	lines  map[string]hwLine
 	sum    adminRunBody
+	// noAnswer is set when the call left serve and the helper's answer did not
+	// come: what settle then gives an item is not known to be true.
+	noAnswer   bool
+	unanswered map[string]bool // serve's ids that settle gave a line for in that case
 }
+
+// appDoneEvent says what became of one app that went to root: uninstalled (its
+// bundle is in the Trash), would-uninstall for a dry run, or not-uninstalled with a
+// note that says what this run did to it all the same (design 6.3: its jobs were
+// stopped, its permissions were reset, part of its data is in the Trash).
+type appDoneEvent struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	AppKey    string `json:"app_key"`
+	Name      string `json:"name"`
+	BundleID  string `json:"bundle_id,omitempty"`
+	Item      string `json:"item"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	Note      string `json:"note,omitempty"`
+	DryRun    bool   `json:"dry_run"`
+}
+
+// appUnknown is the state of an app whose run ended without an answer from the
+// helper.
+const appUnknown = "unknown"
 
 // onEvent takes one result of the helper's run. The id must be one of the plan's
 // accepted items, and only once.
@@ -89,6 +118,10 @@ func (rr *rootRun) onEvent(m helperMsg) error {
 // reportLocked counts one line, sends it as a result event and writes it down.
 // The caller holds rr.mu.
 func (rr *rootRun) reportLocked(it *rootItem, l hwLine) {
+	if rr.lines == nil {
+		rr.lines = map[string]hwLine{}
+	}
+	rr.lines[it.id] = l
 	switch l.State {
 	case "trashed":
 		rr.sum.Trashed++
@@ -132,10 +165,22 @@ func (rr *rootRun) settle(state, reason, detail string) {
 		rr.mu.Lock()
 		if !rr.seen[it.id] {
 			rr.seen[it.id] = true
+			if rr.noAnswer {
+				if rr.unanswered == nil {
+					rr.unanswered = map[string]bool{}
+				}
+				rr.unanswered[it.id] = true
+			}
 			rr.reportLocked(it, hwLine{Item: it.helperID, Path: it.path, State: state, Reason: reason, Detail: detail, DryRun: rr.dry})
 		}
 		rr.mu.Unlock()
 	}
+}
+
+func (rr *rootRun) setNoAnswer() {
+	rr.mu.Lock()
+	rr.noAnswer = true
+	rr.mu.Unlock()
 }
 
 // ledger writes a line about the whole root plan into the person's log. A dry
@@ -191,17 +236,20 @@ func (rr *rootRun) run(ctx context.Context) {
 		rr.settle("skipped", end.code, reasonText(end.code, end.msg))
 	case end.failed():
 		// The call left serve, so the helper may have moved the item.
+		rr.setNoAnswer()
 		rr.settle("failed", end.code, "the run did not end well ("+reasonText(end.code, end.msg)+"); the item may have been moved, look in the log")
 	default:
 		done := end.reply.v.(*hwRunDone)
 		switch {
 		case done.Plan != cp.q || done.DryRun != dry:
+			rr.setNoAnswer()
 			rr.settle("failed", rcBadReply, "the helper's reply is not for this run")
 			end = callEnd{code: rcBadReply, msg: "the helper's reply is not for this run"}
 		case done.Cancelled:
 			rr.settle("skipped", "cancelled", "the run was cancelled")
 			rr.sum.Changed, rr.sum.Cancelled = done.Changed, true
 		default:
+			rr.setNoAnswer()
 			rr.settle("failed", "no-result", "the helper reported no result for this item")
 			rr.sum.Changed = done.Changed
 		}
@@ -230,6 +278,13 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 		s.sendError(id, codePlanExpired, "the plan is too old to run")
 		return
 	}
+	// Before anything runs: the person's plan and the root plan must still name the
+	// same apps, the same bundles and the same stops. The plan is spent either way.
+	if why := rootPlansAgree(cp); why != "" {
+		s.finish(id)
+		s.sendError(id, codeRootMismatch, why)
+		return
+	}
 	var before *int64
 	if !dry {
 		before = s.measureFree()
@@ -247,10 +302,17 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 		}
 	}
 	rr := &rootRun{s: s, reqID: id, cp: cp, dry: dry, store: s.eng.Records(), seen: map[string]bool{}}
+	// Ruling 29: the root part runs only when every app that goes to root had its own
+	// side done: its files in the home gone, its settings step made.
+	skipDetail := ""
+	ready, first := appsReady(cp, pr)
 	switch {
 	case ctx.Err() != nil:
 		rr.settle("skipped", "cancelled", "the run was cancelled before the system part")
 		rr.sum.Cancelled = true
+	case !ready:
+		skipDetail = executor.RootSkipDetail(first)
+		rr.settle("skipped", executor.ReasonAppIncomplete, skipDetail)
 	case pr.err != nil:
 		rr.settle("skipped", "not-run", "the person's part of the run failed, so the system part did not run")
 	default:
@@ -260,12 +322,16 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 	if !dry {
 		after = s.measureFree()
 	}
+	s.reportApps(id, cp, pr, rr, skipDetail, dry)
 	s.finish(id)
 	rr.mu.Lock()
 	admin := rr.sum
 	rr.mu.Unlock()
 	done := s.runDone(id, pr, &admin, before, after)
 	done.Summary.DryRun = dry
+	// After a real run that moved an app the window scans again: the list it has
+	// is not the Mac any more.
+	done.Rescan = !dry && len(cp.apps) > 0
 	if cp.overview {
 		if startupTot == nil {
 			startupTot = &startupTotalsBody{}
@@ -325,4 +391,158 @@ func (s *server) runPersonPart(ctx context.Context, req request, id string, dry 
 		s.sendError(id, code, msg)
 		return true
 	}
+}
+
+// appsReady says whether the root part may run: every app that goes to root has a
+// report of the person's side and every report is ready. When not, first is the
+// first that is not (a missing report is told as an app whose own side is
+// unknown).
+func appsReady(cp *combinedPlan, pr personRun) (bool, executor.RootAppReport) {
+	if len(cp.apps) == 0 {
+		return true, executor.RootAppReport{}
+	}
+	sum := pr.out.Summary
+	for _, la := range cp.apps {
+		found := false
+		for _, r := range sum.RootApps {
+			if r.AppKey == la.appKey {
+				found = true
+			}
+		}
+		if !found {
+			// No report of its own side: not ready, and nothing else is known of it.
+			return false, executor.RootAppReport{AppKey: la.appKey, Name: la.name, BundleID: la.bundleID, Reason: executor.ReasonAppIncomplete}
+		}
+	}
+	if !sum.RootReady() {
+		first, _ := sum.FirstNotReady()
+		return false, first
+	}
+	return true, executor.RootAppReport{}
+}
+
+// reportApps sends one app_done per app that went to root, after the results of
+// both parts.
+func (s *server) reportApps(id string, cp *combinedPlan, pr personRun, rr *rootRun, skipDetail string, dry bool) {
+	for _, la := range cp.apps {
+		var rep executor.RootAppReport
+		for _, r := range pr.out.Summary.RootApps {
+			if r.AppKey == la.appKey {
+				rep = r
+			}
+		}
+		rr.mu.Lock()
+		line, have := rr.lines[la.personID]
+		rr.mu.Unlock()
+		ev := appDoneEvent{Type: "app_done", RequestID: id, AppKey: la.appKey, Name: la.name, BundleID: la.bundleID, Item: la.personID, DryRun: dry}
+		if have && line.State == "trashed" {
+			ev.State = "uninstalled"
+			if dry {
+				ev.State = "would-uninstall"
+			} else if stayed := rr.partsThatStayed(la); len(stayed) > 0 {
+				// The bundle went; a part did not. The app is uninstalled, and the note
+				// says what stayed.
+				ev.Note = fmt.Sprintf("%s is uninstalled, but %d of its files under /Library stayed: %s.", la.name, len(stayed), strings.Join(stayed, ", "))
+			}
+			s.send(ev)
+			continue
+		}
+		rr.mu.Lock()
+		unknown := rr.unanswered[la.personID]
+		rr.mu.Unlock()
+		if unknown && !dry {
+			// The helper did not answer: part of the app may have been moved.
+			ev.State, ev.Reason = appUnknown, line.Reason
+			ev.Note = fmt.Sprintf("Preen got no answer from the administrator helper. Part of %s may have been moved: look in your Trash, then scan again.", la.name)
+			s.send(ev)
+			continue
+		}
+		why := skipDetail
+		switch {
+		case have && line.Detail != "":
+			why = line.Detail
+		case have && line.Reason != "":
+			why = line.Reason
+		case why == "" && have:
+			why = line.State
+		}
+		ev.State, ev.Reason = "not-uninstalled", line.Reason
+		if !have {
+			ev.Reason = executor.ReasonAppIncomplete
+		}
+		ev.Note = executor.RootNote(rep, why)
+		s.send(ev)
+	}
+}
+
+// partsThatStayed lists the paths of the root parts of an app whose line is not
+// trashed.
+func (rr *rootRun) partsThatStayed(la *linkedApp) []string {
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	var out []string
+	for _, it := range la.required {
+		if _, planned := rr.cp.byHelp[it.helperID]; !planned {
+			continue
+		}
+		if l, ok := rr.lines[it.id]; !ok || l.State != "trashed" {
+			out = append(out, it.path)
+		}
+	}
+	return out
+}
+
+// rootPlansAgree compares what the person's plan said of the apps it sends to root
+// with what the root plan holds: every such app has its bundle in the root plan
+// (the same path and identity), every bundle in the root plan belongs to such an
+// app, and the stops of each app are the stops the root plan makes. It returns
+// the sentence of the first difference, or "".
+func rootPlansAgree(cp *combinedPlan) string {
+	if len(cp.apps) == 0 && len(cp.personApps) == 0 {
+		return ""
+	}
+	byKey := map[string]*linkedApp{}
+	for _, la := range cp.apps {
+		byKey[la.appKey] = la
+	}
+	seen := map[string]bool{}
+	for _, ra := range cp.personApps {
+		la := byKey[ra.AppKey]
+		switch {
+		case la == nil:
+			return fmt.Sprintf("The plan sends %s to the administrator's part, but that part does not hold its bundle.", ra.Name)
+		case ra.BundlePath != la.path || ra.Identity.Dev != la.ident.Dev || ra.Identity.Ino != la.ident.Ino || !ra.Identity.Birth.Equal(la.ident.Birth):
+			return fmt.Sprintf("The bundle of %s is not the same in both parts of the plan.", ra.Name)
+		case !sameStrings(ra.Stops, la.stops):
+			return fmt.Sprintf("The jobs to stop for %s are not the same in both parts of the plan.", ra.Name)
+		}
+		seen[ra.AppKey] = true
+	}
+	for _, la := range cp.apps {
+		if !seen[la.appKey] {
+			return fmt.Sprintf("The administrator's part holds the bundle of %s, which the plan does not send there.", la.name)
+		}
+	}
+	for _, it := range cp.items {
+		if !it.isBundle() {
+			continue
+		}
+		known := false
+		for _, la := range cp.apps {
+			if la.bundle == it {
+				known = true
+			}
+		}
+		if !known {
+			return "The administrator's part holds a bundle that belongs to no app of the plan."
+		}
+	}
+	return ""
+}
+
+func sameStrings(a, b []string) bool {
+	x, y := append([]string(nil), a...), append([]string(nil), b...)
+	sort.Strings(x)
+	sort.Strings(y)
+	return strings.Join(x, "\x00") == strings.Join(y, "\x00")
 }

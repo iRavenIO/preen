@@ -51,6 +51,30 @@ type rootItem struct {
 	title    string
 	size     int64
 	blocked  string
+
+	// The facts of an item of the applications module (part 8, 6.11).
+	app       string // the bundle id (for a leftover, the id its name carries)
+	appName   string
+	appPath   string // the logical path of the bundle
+	part      string
+	match     string
+	stops     []string
+	signature string
+	signedBy  string
+	dev, ino  uint64
+	birth     time.Time
+	raw       *hwItem
+	// deferred says the item waits for the end of the scan: its link to the
+	// person's row is not known before.
+	deferred bool
+}
+
+// isLeftover says the item is a leftover of an app that is gone.
+func (it *rootItem) isLeftover() bool { return it.rule == scanner.RuleLeftover }
+
+// isBundle says the item is the bundle of an app.
+func (it *rootItem) isBundle() bool {
+	return it.module == applicationsModule && it.part == catalogue.PartBundle && !it.isLeftover()
 }
 
 // rootSession is the root part of one scan of the person.
@@ -63,10 +87,18 @@ type rootSession struct {
 	order    []string             // serve's ids in the order they came
 	groups   map[string]*hwGroup
 	closed   bool
+	// received counts the items the helper sent, shown or not, and choosable those
+	// of them that can be chosen: the helper's scan_done counts only these.
+	received, choosable int
+	// pending are the items of the applications module that wait for the person's
+	// scan; links are the apps whose root bundle was joined to the person's row, by
+	// the id of that row's bundle item.
+	pending []*rootItem
+	links   map[string]*linkedApp
 }
 
 func newRootSession() *rootSession {
-	return &rootSession{items: map[string]*rootItem{}, byHelper: map[string]string{}, groups: map[string]*hwGroup{}}
+	return &rootSession{items: map[string]*rootItem{}, byHelper: map[string]string{}, groups: map[string]*hwGroup{}, links: map[string]*linkedApp{}}
 }
 
 // totals is the number and size on disk of the items of the session.
@@ -154,6 +186,11 @@ func (s *server) rootModules(modules []string) []string {
 	for _, e := range s.eng.Catalogue().RootEntries() {
 		have[e.Module] = true
 	}
+	// The applications module has only tied entries (the root scan offers an item
+	// when its tie holds): it is a root module too.
+	for _, e := range s.eng.Catalogue().TiedRootEntries() {
+		have[e.Module] = true
+	}
 	var out []string
 	for _, m := range modules {
 		if have[m] && !containsString(out, m) {
@@ -205,11 +242,14 @@ type rootScan struct {
 	call  *rcall
 	sess  *rootSession
 	tick  func(size int64)
+	// ap is what the scan keeps for the link of root apps to the person's rows.
+	ap appLink
 }
 
 // startRootScan sends the scan to the helper. Only module ids go.
 func (s *server) startRootScan(reqID string, mods []string, tick func(int64)) *rootScan {
 	rs := &rootScan{s: s, reqID: reqID, mods: mods, sess: newRootSession(), tick: tick}
+	rs.ap.covers = containsString(mods, applicationsModule)
 	rs.call = s.relayBegin(opScan, reqID, rootCallEvent{Modules: mods}, s.relay.scanSilence, []string{"item", "group"}, rs.onEvent)
 	return rs
 }
@@ -242,12 +282,28 @@ func (rs *rootScan) onEvent(m helperMsg) error {
 			sess.mu.Unlock()
 			return errors.New("an item id was sent twice")
 		}
-		id := "r" + strconv.Itoa(len(sess.items)+1)
+		sess.received++
+		if !neverCleanable(v.Blocked) {
+			sess.choosable++
+		}
+		id := "r" + strconv.Itoa(sess.received)
 		it := &rootItem{id: id, helperID: v.Item, path: v.Path, rule: v.Rule, module: v.Module, group: v.Group,
-			title: v.Title, size: v.Size, blocked: v.Blocked}
+			title: v.Title, size: v.Size, blocked: v.Blocked, raw: v}
+		it.app, it.appName, it.appPath, it.part, it.match = v.App, v.AppName, v.AppPath, v.Part, v.Match
+		it.stops, it.signature, it.signedBy, it.dev, it.ino = append([]string(nil), v.Stops...), v.Signature, v.SignedBy, v.Dev, v.Ino
+		if t, err := time.Parse(time.RFC3339Nano, v.Birth); err == nil {
+			it.birth = t
+		}
 		sess.items[id] = it
 		sess.byHelper[v.Item] = id
 		sess.order = append(sess.order, id)
+		if v.Module == applicationsModule {
+			// Linked to the person's row at the end of the scan, then shown or not.
+			it.deferred = true
+			sess.pending = append(sess.pending, it)
+			sess.mu.Unlock()
+			return nil
+		}
 		// Sent under the lock: finishRootScan closes the session under it, so no
 		// item can reach the window after scan_done.
 		rs.s.send(itemEvent{Type: "item", RequestID: rs.reqID, Item: rootItemBody(it, v)})
@@ -290,7 +346,11 @@ func rootItemBody(it *rootItem, v *hwItem) itemBody {
 		Risk: v.Risk, Remove: string(catalogue.RemoveTrash), Preselected: false,
 		SizeOnDisk: v.Size, NominalSize: v.Nominal, Partial: v.Partial,
 		Blocked: v.Blocked, BlockedBy: v.BlockedBy, App: v.App, AppName: v.AppName,
-		By: byAdministrator,
+		By:   byAdministrator,
+		Part: v.Part, Match: v.Match, AppPath: v.AppPath, Signature: v.Signature, SignedBy: v.SignedBy,
+	}
+	if len(v.Stops) > 0 {
+		b.Stops = append([]string{}, v.Stops...)
 	}
 	if v.LastUsed != "" {
 		if t, err := time.Parse(time.RFC3339, v.LastUsed); err == nil {
@@ -332,7 +392,7 @@ func (s *server) finishRootScan(ctx context.Context, rs *rootScan) rootScanOutco
 	}
 	done := end.reply.v.(*hwScanDone)
 	switch {
-	case done.Items != len(sess.items):
+	case done.Items != sess.choosable:
 		return rootScanOutcome{code: rcBadReply, text: "the helper's count does not match the items it sent"}
 	case len(sess.items) > 0 && done.Session != sess.helper:
 		return rootScanOutcome{code: rcBadReply, text: "the helper's reply is for another scan"}

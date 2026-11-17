@@ -18,16 +18,25 @@ import (
 // for; its run trashes the one item i1, once.
 type fakeOverview struct {
 	*fakeEngine
-	gate chan struct{}
-	used map[string]bool
-	runs int32
+	gate  chan struct{}
+	used  map[string]bool
+	runs  int32
+	mods  []string
+	known map[string]bool
+	// planned is the request the Overview's plan was made from.
+	planned engine.OverviewPlanRequest
 }
 
 func newFakeOverview(t *testing.T, gate chan struct{}) *fakeOverview {
 	return &fakeOverview{fakeEngine: relayFake(t, nil), gate: gate, used: map[string]bool{}}
 }
 
-func (f *fakeOverview) OverviewModules() []string { return []string{"cleanup"} }
+func (f *fakeOverview) OverviewModules() []string {
+	if f.mods != nil {
+		return f.mods
+	}
+	return []string{"cleanup"}
+}
 
 func (f *fakeOverview) Overview(ctx context.Context, _ engine.OverviewOptions, hooks engine.OverviewHooks) (*engine.OverviewResult, error) {
 	if f.gate != nil {
@@ -42,6 +51,7 @@ func (f *fakeOverview) Overview(ctx context.Context, _ engine.OverviewOptions, h
 }
 
 func (f *fakeOverview) PlanOverview(req engine.OverviewPlanRequest) (*engine.OverviewPlan, error) {
+	f.planned = req
 	if len(req.Items) == 0 && (req.Startup == nil || len(req.Startup.Rows) == 0) {
 		return nil, plan.ErrEmpty
 	}
@@ -51,6 +61,8 @@ func (f *fakeOverview) PlanOverview(req engine.OverviewPlanRequest) (*engine.Ove
 	}
 	return &engine.OverviewPlan{ID: "OP1", ExpiresIn: 15 * time.Minute, Storage: p}, nil
 }
+
+func (f *fakeOverview) AppKnown(_ context.Context, id string) (bool, error) { return f.known[id], nil }
 
 func (f *fakeOverview) IsOverviewPlan(id string) bool { return id == "OP1" }
 

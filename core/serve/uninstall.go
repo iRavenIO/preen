@@ -46,6 +46,12 @@ type quitBody struct {
 	Ask      []string     `json:"ask"`
 	Jobs     []jobBody    `json:"jobs"`
 	Refused  *refusedBody `json:"refused,omitempty"`
+	// RootStops are the labels of the jobs of the system domain that the helper
+	// stops for this app, and RootStopped the names of the running programs that
+	// are such jobs: they do not refuse the app (design 6.5). Both are left out
+	// when the app does not go to root.
+	RootStops   []string `json:"root_stops,omitempty"`
+	RootStopped []string `json:"root_stopped,omitempty"`
 }
 
 type resetBody struct {
@@ -98,6 +104,10 @@ func quitsOf(p *plan.Plan) []quitBody {
 		}
 		if q.Refused != nil {
 			b.Refused = &refusedBody{Reason: string(q.Refused.Reason), Detail: q.Refused.Detail}
+		}
+		b.RootStops = append(b.RootStops, q.RootStops...)
+		for _, r := range q.RootStopped {
+			b.RootStopped = append(b.RootStopped, r.Name)
 		}
 		out = append(out, b)
 	}
