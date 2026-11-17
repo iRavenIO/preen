@@ -21,6 +21,9 @@ const (
 	defaultRunWait     = 10 * time.Minute
 	defaultShortWait   = 30 * time.Second
 	defaultPlanWait    = 5 * time.Minute
+	// defaultChangeWait is the limit of a startup read and of a startup change: a
+	// read signs up to 200 programs and a change stops a job.
+	defaultChangeWait = 2 * time.Minute
 )
 
 // The helper's states, as the app tells them.
@@ -44,6 +47,8 @@ const (
 	opCancel  = "cancel"
 	opFree    = "free"
 	opMoves   = "moves"
+	opStartup = "startup"
+	opChange  = "startup_change"
 	opRestore = "restore"
 )
 
@@ -66,6 +71,9 @@ type rootCallEvent struct {
 	Confirm   string          `json:"confirm,omitempty"`
 	Record    string          `json:"record,omitempty"`
 	Request   string          `json:"request,omitempty"`
+	Snapshot  string          `json:"snapshot,omitempty"`
+	Row       string          `json:"row,omitempty"`
+	Action    string          `json:"action,omitempty"`
 }
 
 // helperStateEvent answers helper_state.
@@ -115,12 +123,13 @@ type relay struct {
 	scanSilence time.Duration
 	runWait     time.Duration
 	planWait    time.Duration
+	changeWait  time.Duration
 	shortWait   time.Duration
 }
 
 func newRelay() *relay {
 	return &relay{state: helperNone, calls: map[string]*rcall{},
-		scanSilence: defaultScanSilence, runWait: defaultRunWait, planWait: defaultPlanWait, shortWait: defaultShortWait}
+		scanSilence: defaultScanSilence, runWait: defaultRunWait, planWait: defaultPlanWait, changeWait: defaultChangeWait, shortWait: defaultShortWait}
 }
 
 func (r *relay) isKnown() bool {
@@ -269,6 +278,8 @@ var replyTypes = map[string][]string{
 	opMoves:   {"moves"},
 	opRestore: {"restore_done"},
 	opCancel:  {"ok"},
+	opStartup: {"startup_rows"},
+	opChange:  {"startup_done"},
 }
 
 func (c *rcall) replyOK(typ string) bool {

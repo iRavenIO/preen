@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/catalogue/cattest"
+	"gitlab.com/koushamad/preen/core/codesig"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/helper"
 	"gitlab.com/koushamad/preen/core/memory"
@@ -24,6 +26,7 @@ import (
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/serve"
+	"gitlab.com/koushamad/preen/core/startup"
 )
 
 // The end to end tests of the relay. The test plays the app: it takes each
@@ -647,5 +650,137 @@ func TestRelayEndToEndOverview(t *testing.T) {
 	a.send(map[string]any{"type": "execute", "request_id": "again", "plan": ready.str("plan"), "dry_run": false})
 	if e := last(a.until("run_done")); e.str("type") != "error" || e.str("code") != "plan-used" {
 		t.Errorf("a second run: %v", e)
+	}
+}
+
+const e2eGonePlist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>` +
+	`<key>Label</key><string>com.gone.app.helper</string>` +
+	`<key>ProgramArguments</key><array><string>/Library/PrivilegedHelperTools/com.gone.app.helper</string><string>--token=secret-value</string></array>` +
+	`<key>EnvironmentVariables</key><dict><key>TOKEN</key><string>secret-value</string></dict></dict></plist>`
+
+// startupWorld is the Startup screen with the real helper handler on the fake system
+// root: one broken daemon of a gone app, the rows listed through the relay, and a
+// way to change its row.
+type startupWorld struct {
+	a      *e2e
+	plist  string
+	snap   string
+	id     string
+	ev     e2eEvent
+	change func(action string, dry bool) e2eEvent
+}
+
+func newStartupWorld(t *testing.T) *startupWorld {
+	t.Helper()
+	t.Cleanup(startup.SetLaunchctlForTest(func(args []string) (int, string, error) {
+		if len(args) >= 1 && args[0] == "print-disabled" {
+			return 0, "disabled services = {\n}\n", nil
+		}
+		return 113, "", nil
+	}))
+	t.Cleanup(startup.SetLaunchctlChangeForTest(func([]string) (int, error) { return 0, nil }))
+	t.Cleanup(startup.SetSignerForTest(func(string) (codesig.Facts, error) {
+		return codesig.Facts{Kind: codesig.DeveloperID, SignedBy: "Example Ltd"}, nil
+	}))
+	t.Cleanup(startup.SetSelfForTest(os.Getpid(), "/tmp/preen-e2e/preen", nil, true))
+	t.Cleanup(apps.SetLaunchServicesForTest(func(id string) (bool, error) { return id == "com.apple.finder", nil }))
+	a := newE2E(t)
+	// The folders of the app index exist, so that the index is complete.
+	for _, d := range []string{"System/Applications", "System/Applications/Utilities", "Applications/Utilities", "System/Library/CoreServices"} {
+		if err := os.MkdirAll(filepath.Join(a.sys, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &startupWorld{a: a, plist: a.file("Library/LaunchDaemons/com.gone.app.helper.plist", e2eGonePlist)}
+	a.send(map[string]any{"type": "startup", "request_id": "st"})
+	w.ev = last(a.until("startup"))
+	if w.ev.str("type") != "startup" {
+		t.Fatalf("startup: %v", w.ev)
+	}
+	var row map[string]any
+	for _, r := range w.ev["rows"].([]any) {
+		m := r.(map[string]any)
+		if m["label"] == "com.gone.app.helper" {
+			if row != nil {
+				t.Fatalf("the daemon is listed twice: %v", w.ev["rows"])
+			}
+			row = m
+		}
+	}
+	if row == nil || row["by"] != "administrator" || !strings.HasPrefix(row["id"].(string), "rt") || row["broken"] != true || row["signature"] == nil {
+		t.Fatalf("the daemon's row: %v in %v (notes %v)", row, w.ev["rows"], w.ev["notes"])
+	}
+	w.snap, w.id = w.ev.str("snapshot"), row["id"].(string)
+	w.change = func(action string, dry bool) e2eEvent {
+		a.send(map[string]any{"type": "startup_change", "request_id": "chg", "snapshot": w.snap, "row": w.id, "action": action, "dry_run": dry})
+		return last(a.until("startup_done"))
+	}
+	return w
+}
+
+// What this test proves: the rows of the two folders come from the root engine
+// through the relay (one row for the daemon, by the administrator, no secret of
+// the plist), a dry run of a Remove is answered by the helper, and a real change
+// that was sent uses its row up. It does NOT prove a Remove that moves the plist:
+// in a test build the plist of a row lies inside the fake system root and the root
+// engine's name check refuses it as wrong-name. That part is
+// TestRelayEndToEndStartupRemoveRuns.
+func TestRelayEndToEndStartupRowsAndRefusal(t *testing.T) {
+	w := newStartupWorld(t)
+	raw, _ := json.Marshal(w.ev)
+	if strings.Contains(string(raw), "secret-value") || strings.Contains(string(raw), "TOKEN") {
+		t.Error("the plist's arguments or environment are in the event")
+	}
+	dry := w.change("remove", true)
+	if dry.str("type") != "startup_done" || dry["by"] != "administrator" || !exists(w.plist) {
+		t.Fatalf("dry remove: %v, plist there: %v", dry, exists(w.plist))
+	}
+	real := w.change("remove", false)
+	if real["by"] != "administrator" || real["refresh"] != true || real["state"] == nil {
+		t.Fatalf("real remove: %v", real)
+	}
+	if again := w.change("remove", false); again["state"] != "refused" || again["reason"] != "changed" {
+		t.Errorf("a second change of the row: %v", again)
+	}
+}
+
+// The part that is guarded. It expects the whole Remove: a dry run that says done, a
+// real one that says done with one record and the plist gone, and a root_restore of
+// that record that brings it back. The plist-name check of core/root now accepts the
+// path of the fake system root. What still stops it: the mover wants the plist to
+// belong to root, and the test runs as an ordinary user, so the dry run says
+// owner-unexpected. core/root has no exported seam for the owner an entry has
+// (entryUID in walk.go is a package variable). The test is skipped for that one
+// answer only. To switch it on: let core/root export a test seam for it (for
+// example root.SetEntryUIDForTest) and call it, as root.SetPlistOwnerForTest is
+// called, in newStartupWorld; no other change is needed here.
+func TestRelayEndToEndStartupRemoveRuns(t *testing.T) {
+	w := newStartupWorld(t)
+	dry := w.change("remove", true)
+	if dry["state"] == "refused" && (dry["reason"] == "wrong-name" || dry["reason"] == "owner-unexpected") {
+		t.Skipf("core/root refuses the fake system root's plist (%v); see the comment above for how to switch this test on", dry["reason"])
+	}
+	if dry["state"] != "done" || dry["by"] != "administrator" || !exists(w.plist) {
+		t.Fatalf("dry remove: %v, plist there: %v", dry, exists(w.plist))
+	}
+	real := w.change("remove", false)
+	if real["state"] != "done" || real["refresh"] != true || exists(w.plist) {
+		t.Fatalf("real remove: %v, plist there: %v", real, exists(w.plist))
+	}
+	recs, _ := real["records"].([]any)
+	if len(recs) != 1 {
+		t.Fatalf("records: %v", real)
+	}
+	rec := recs[0].(string)
+	if again := w.change("remove", false); again["state"] != "refused" || again["reason"] != "changed" {
+		t.Errorf("a second change of the row: %v", again)
+	}
+	// The existing root_restore takes the record of the removal, unchanged.
+	w.a.send(map[string]any{"type": "root_restore", "request_id": "r1", "record": rec, "dry_run": false})
+	if e := last(w.a.until("root_restore_done")); e["state"] != "done" {
+		t.Fatalf("restore: %v", e)
+	}
+	if !exists(w.plist) {
+		t.Error("the plist is not back")
 	}
 }

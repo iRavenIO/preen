@@ -258,6 +258,61 @@ listed here.
 {"administrator":{"failed":0,"skipped":0,"trashed":2,"trashed_bytes":12288},"request_id":"x1","startup":{"failed":0,"not_run":0,"refused":0,"removed":0,"would_remove":0},"summary":{"deleted":0,"dry_run":false,"failed":0,"freed_bytes":0,"skipped":0,"trashed":3,"trashed_bytes":16384},"type":"run_done"}
 ```
 
+## 4b. Startup (capability `startup-root`)
+
+`hello` lists `startup-root`. With a ready helper, a `startup` request also sends `root_call` op `startup` (no
+field besides the call). The reply `startup_rows` is decoded strictly (at most 1,000 rows, 4 MiB, strings at most
+4,096 bytes, no NUL, no unknown field; a root_reply line may be up to 5 MiB, every other request line 1 MiB).
+
+- **Rows.** One `startup` event, `snapshot` is the person's own snapshot id. A person's row of
+  `/Library/LaunchDaemons` or `/Library/LaunchAgents` is replaced only by a root row with the same plist (and
+  label). Every other row of the person's stays, with one line in `notes.lines` that says the administrator's rows
+  are not complete (the helper could not open a folder, its list was cut at 1,000 rows, or the plist is new). A
+  root row whose label differs from the person's row of the same plist is not shown, and a line says so (unless the
+  person's row could not read the plist: then the root row wins). The helper's rows get ids `rt1`, `rt2`, ... and
+  `"by":"administrator"` (the person's own rows are already named `r1`, `r2`, ..., so the root ids use `rt`). A
+  row has `signature`, `signed_by`, `actions` (what it offers: disable, enable, remove) and `no_action`.
+- **Agents (ruling 19).** An agent of `/Library/LaunchAgents` is one row: the facts and Remove of the root
+  row, the state and the switch of the person's row (matched by plist path and label). `change` and `locks` are
+  the person's (the switch is theirs). `locks` is the union of both rows' locks and `why_not` the person's, else
+  the root's (every lock of the root row binds the person's switch). `actions` holds the switch (`disable` if on,
+  `enable` if off) only when neither row is locked, neither says `no_action`, both plists were read and the
+  person may change it, and `remove` only when the root row offers it and the merged row has no lock. A change
+  that the row did not offer is refused by serve (`startup_done` `refused`, reason the lock word or
+  `not-offered`) before it reaches either engine, whatever the window sends.
+- **Failure.** When the helper fails, the person's own rows stay and `notes.root_reason` holds the code
+  (`busy`, `no-answer`, `bad-reply`, ...) with a sentence in `notes.lines`.
+- **Words.** The decoder allows only: kind `agent` or `daemon`, the plist directly in the folder of its kind by a
+  clean path, the scope, state, match, program state, signature, change, lock and action words of the root engine,
+  and for `startup_done` the states `done`, `refused`, `failed`, `would`. Two rows with one plist refuse the whole
+  reply.
+- **Grants (design 5.4).** Each row of the person's and of the helper's (not the Overview's startup rows, which get
+  none in this version) may have `grants` `[{"from":"program|app","name":"Full
+  Disk Access","state":"allowed"}]` and `grants_state`: `ok`, or `unknown` with `grants_reason` when a privacy
+  source could not be read or is missing from the snapshot (`not-read`). Exact equality only. For an interpreter
+  job (`/bin/bash`, `/usr/bin/python3`, ...) the `program` grants are those of its script, never of the
+  interpreter; a row with an interpreter and no known script gets no program grants. Root rows carry no script
+  yet (the helper's row has none), so a root interpreter job shows only its app's grants. Shown, never changed.
+- **Change.** `startup_change` of an `rt` row: a `disable` or `enable` of a joined agent goes to the person's
+  engine as today; everything else goes to the helper as `root_call` op `startup_change` with `snapshot`, `row`,
+  `action`, `dry_run` and, for a real change, `confirm` `<snapshot>/<row>` of the helper's own ids. Time limit 2
+  minutes (the read too). `startup_done` gets `by`, `running`, `steps` (a dry run's go in `would`), `moved`,
+  `records` (ids for `root_restore`), `restore`, `stopped` and `refresh`. A reply for another snapshot, row,
+  `dry_run` or action is the same as a reply that cannot be read: `startup_done` `failed`, reason `bad-reply`,
+  `refresh: true` for a real change that was sent (the helper may have acted), and the error `bad-reply` for a dry
+  run.
+- **Used rows.** A real change that was sent uses the row up, refused or not: the next change of it is answered
+  at once as `startup_done` `refused`, reason `changed`, with `refresh: true`. So is every real reply
+  (`refresh: true`): take a new list. One real change of a row at a time: a second one while the first goes on is
+  `refused`, reason `busy`. A refusal of the helper before it looked (busy, unknown-snapshot, ...) is
+  an error and does not use the row. A real change that was sent and did not end well is `startup_done` `failed`
+  with the code as the reason and `refresh: true`.
+- **Launch Services (ruling 18).** A Remove, dry or real, of a root row with `gone_app` asks the person's own
+  Launch Services first. If it knows the id the answer is `startup_done` `refused`, reason `app-known`; if it
+  cannot tell (or the engine cannot ask), reason `app-unsure`. Nothing goes to the helper.
+- **Cancel.** A `startup` that the person cancels while serve waits for the helper answers the error `cancelled`
+  at once; the helper's late reply meets a finished call and is dropped (`unknown-call`).
+
 ## 5. Tests
 
 - Goldens in `core/serve/testdata/rootrelay` (`*.in.jsonl`, `*.out.jsonl`): the script is the app. Rewrite

@@ -110,11 +110,14 @@ type rootState struct {
 	corder   []string
 	spent    map[string]bool
 	sorder   []string
-	seq      int
+	// startups are the root lists of the Startup screen, by the window's snapshot.
+	startups     map[string]*rootStartup
+	startupOrder []string
+	seq          int
 }
 
 func newRootState() rootState {
-	return rootState{sessions: map[string]*rootSession{}, combined: map[string]*combinedPlan{}, spent: map[string]bool{}}
+	return rootState{sessions: map[string]*rootSession{}, combined: map[string]*combinedPlan{}, spent: map[string]bool{}, startups: map[string]*rootStartup{}}
 }
 
 func (s *server) saveRootSession(id string, rs *rootSession) {

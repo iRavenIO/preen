@@ -43,7 +43,7 @@ var (
 	reRPlan       = regexp.MustCompile(`rp[0-9a-f]{16}`)
 	relayDefaults = map[string]string{
 		"hello": "hello", "scan": "scan_done", "plan": "plan_ready", "execute": "run_done",
-		"free": "free_done", "ignore": "ignore", "helper_state": "helper_state", "root_moves": "root_moves", "root_restore": "root_restore_done",
+		"free": "free_done", "ignore": "ignore", "startup": "startup", "startup_change": "startup_done", "helper_state": "helper_state", "root_moves": "root_moves", "root_restore": "root_restore_done",
 	}
 )
 
@@ -274,7 +274,7 @@ func (r *relayRun) finishRelay() {
 func checkCallFields(t *testing.T, lines []string) {
 	t.Helper()
 	allowed := map[string]bool{"type": true, "request_id": true, "call": true, "op": true, "modules": true, "session": true,
-		"items": true, "confirmed": true, "plan": true, "dry_run": true, "confirm": true, "record": true, "request": true}
+		"items": true, "confirmed": true, "plan": true, "dry_run": true, "confirm": true, "record": true, "request": true, "snapshot": true, "row": true, "action": true}
 	for _, l := range lines {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(l), &m); err != nil || m["type"] != "root_call" {

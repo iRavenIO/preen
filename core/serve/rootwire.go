@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -26,6 +27,11 @@ const (
 	maxHelperID = 64
 	// maxHelperList is the most entries of any list in a message.
 	maxHelperList = 5000
+	// maxStartupReply is the most bytes a startup_rows reply may have: the
+	// helper's own limit (helper.MaxStartupReplyBytes), which serve may not read
+	// from package helper. maxStartupRows is its row limit.
+	maxStartupReply = 4 << 20
+	maxStartupRows  = 1000
 )
 
 // hwHead is what every message of the helper has: the id of the request it
@@ -220,12 +226,12 @@ var goNames = regexp.MustCompile(`Go struct field [A-Za-z0-9]+\.`)
 
 // strictDecode decodes raw into v and refuses an unknown field, a wrong type,
 // more than one value and a message over maxHelperMsg.
-func strictDecode(raw []byte, v any) error {
+func strictDecode(raw []byte, v any, limit int) error {
 	if len(raw) == 0 {
 		return errors.New("the message is empty")
 	}
-	if len(raw) > maxHelperMsg {
-		return fmt.Errorf("the message is over %d bytes", maxHelperMsg)
+	if len(raw) > limit {
+		return fmt.Errorf("the message is over %d bytes", limit)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -240,8 +246,8 @@ func strictDecode(raw []byte, v any) error {
 
 // typeOf reads the type of a message without looking at the rest.
 func typeOf(raw []byte) (string, error) {
-	if len(raw) == 0 || len(raw) > maxHelperMsg {
-		return "", fmt.Errorf("a message is 1 to %d bytes", maxHelperMsg)
+	if len(raw) == 0 || len(raw) > maxStartupReply {
+		return "", fmt.Errorf("a message is 1 to %d bytes", maxStartupReply)
 	}
 	var h struct {
 		Type *string `json:"type"`
@@ -509,6 +515,10 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 		v = new(hwMoves)
 	case "restore_done", "finish_done":
 		v = new(hwMoveDone)
+	case "startup_rows":
+		v = new(hwStartupRows)
+	case "startup_done":
+		v = new(hwStartupDone)
 	case "error":
 		v = new(hwError)
 	case "ok":
@@ -516,7 +526,11 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 	default:
 		return helperMsg{}, fmt.Errorf("the type %q is not one the helper sends", typ)
 	}
-	if err := strictDecode(raw, v); err != nil {
+	limit := maxHelperMsg
+	if typ == "startup_rows" {
+		limit = maxStartupReply
+	}
+	if err := strictDecode(raw, v, limit); err != nil {
 		return helperMsg{}, err
 	}
 	if err := v.check(); err != nil {
@@ -548,8 +562,199 @@ func (m helperMsg) id() string {
 		return v.ID
 	case *hwError:
 		return v.ID
+	case *hwStartupRows:
+		return v.ID
+	case *hwStartupDone:
+		return v.ID
 	case *hwHead:
 		return v.ID
 	}
 	return ""
+}
+
+// hwStartupRow is one row of startup_rows. Row ids are the helper's own (d1, a1,
+// ...); serve makes its own.
+type hwStartupRow struct {
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	Scope         string   `json:"scope"`
+	Label         string   `json:"label"`
+	Plist         string   `json:"plist"`
+	State         string   `json:"state"`
+	Detail        string   `json:"detail"`
+	App           string   `json:"app"`
+	AppName       string   `json:"app_name"`
+	Match         string   `json:"match"`
+	GoneApp       string   `json:"gone_app"`
+	Program       string   `json:"program"`
+	ProgramHidden bool     `json:"program_hidden"`
+	ProgramState  string   `json:"program_state"`
+	Enabled       string   `json:"enabled"`
+	Loaded        string   `json:"loaded"`
+	LoadedFrom    string   `json:"loaded_from"`
+	Running       string   `json:"running"`
+	PID           int      `json:"pid"`
+	Broken        bool     `json:"broken"`
+	BrokenWhy     string   `json:"broken_why"`
+	Signature     string   `json:"signature"`
+	SignedBy      string   `json:"signed_by"`
+	Change        string   `json:"change"`
+	WhyNot        string   `json:"why_not"`
+	Locks         []string `json:"locks"`
+	Actions       []string `json:"actions"`
+	NoAction      string   `json:"no_action"`
+}
+
+type hwStartupRows struct {
+	hwHead
+	Snapshot string         `json:"snapshot"`
+	Rows     []hwStartupRow `json:"rows"`
+	Notes    []string       `json:"notes"`
+}
+
+type hwStartupAfter struct {
+	Enabled string `json:"enabled"`
+	Loaded  string `json:"loaded"`
+	Running string `json:"running"`
+}
+
+type hwStartupRestore struct {
+	Available bool  `json:"available"`
+	Bytes     int64 `json:"bytes"`
+	Entries   int   `json:"entries"`
+}
+
+// hwStartupDone ends a startup_change. Snapshot, RowID and DryRun echo the
+// request: serve compares them with what it asked.
+type hwStartupDone struct {
+	hwHead
+	Action   string            `json:"action"`
+	Snapshot string            `json:"snapshot"`
+	RowID    string            `json:"row_id"`
+	DryRun   bool              `json:"dry_run"`
+	State    string            `json:"state"`
+	Reason   string            `json:"reason"`
+	Detail   string            `json:"detail"`
+	Row      hwStartupAfter    `json:"row"`
+	Records  []string          `json:"records"`
+	Restore  *hwStartupRestore `json:"restore"`
+	Moved    []string          `json:"moved"`
+	Steps    []string          `json:"steps"`
+	Stopped  bool              `json:"stopped"`
+}
+
+func stateWord(name, s string) error {
+	switch s {
+	case "", "on", "off", "yes", "no", "unknown":
+		return nil
+	}
+	return fmt.Errorf("%s %q is not one of the words of a row", name, s)
+}
+
+func strList(name string, list []string, max, each int) error {
+	if len(list) > max {
+		return fmt.Errorf("%s holds more than %d entries", name, max)
+	}
+	for _, x := range list {
+		if err := plainStr(name, x, each); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// word says that s is one of the words allowed for the field.
+func word(name, s string, allowed ...string) error {
+	for _, a := range allowed {
+		if s == a {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s %q is not one of its words", name, s)
+}
+
+func (r *hwStartupRow) check() error {
+	// The root engine lists only the plists of the two system folders: a daemon in
+	// /Library/LaunchDaemons and an agent in /Library/LaunchAgents, by a clean path.
+	switch {
+	case r.Kind != "agent" && r.Kind != "daemon":
+		return fmt.Errorf("row kind %q is not agent or daemon", r.Kind)
+	case path.Clean(r.Plist) != r.Plist || systemFolder(r.Plist) != r.Kind+"s":
+		return errors.New("a row's plist is not directly in the folder of its kind")
+	}
+	for _, l := range r.Locks {
+		if err := word("lock", l, lockWords...); err != nil {
+			return err
+		}
+	}
+	if err := firstErr(
+		word("scope", r.Scope, "system", "all-users"),
+		word("state", r.State, "ok", "unreadable"),
+		word("match", r.Match, "", "program", "registered", "declared", "declared-several", "id"),
+		word("program_state", r.ProgramState, "", "present", "missing", "unknown"),
+		word("signature", r.Signature, "", "apple", "developer-id", "app-store", "ad-hoc", "unsigned", "broken", "unknown"),
+		word("change", r.Change, "administrator", "nobody", "with-app"),
+		func() error {
+			if r.WhyNot == "" {
+				return nil
+			}
+			return word("why_not", r.WhyNot, lockWords...)
+		}()); err != nil {
+		return err
+	}
+	for _, a := range r.Actions {
+		if a != "disable" && a != "enable" && a != "remove" {
+			return fmt.Errorf("row action %q is not known", a)
+		}
+	}
+	return firstErr(plainID("row id", r.ID, true), plainStr("scope", r.Scope, 64), plainReq("label", r.Label, maxHelperStr),
+		plainStr("plist", r.Plist, maxHelperStr), plainStr("state", r.State, 64), plainStr("detail", r.Detail, maxHelperStr),
+		plainStr("app", r.App, maxHelperStr), plainStr("app_name", r.AppName, maxHelperStr), plainStr("match", r.Match, 64),
+		plainStr("gone_app", r.GoneApp, maxHelperStr), plainStr("program", r.Program, maxHelperStr),
+		plainStr("program_state", r.ProgramState, 64), stateWord("enabled", r.Enabled), stateWord("loaded", r.Loaded),
+		stateWord("running", r.Running), plainStr("loaded_from", r.LoadedFrom, maxHelperStr),
+		nonNeg("pid", int64(r.PID)), plainStr("broken_why", r.BrokenWhy, maxHelperStr),
+		plainStr("signature", r.Signature, 64), plainStr("signed_by", r.SignedBy, maxHelperStr),
+		plainStr("change", r.Change, 64), plainStr("why_not", r.WhyNot, 64), plainStr("no_action", r.NoAction, maxHelperStr),
+		strList("locks", r.Locks, 32, 64), strList("actions", r.Actions, 8, 16))
+}
+
+func (m *hwStartupRows) check() error {
+	if len(m.Rows) > maxStartupRows {
+		return fmt.Errorf("more than %d rows", maxStartupRows)
+	}
+	seen, plists := map[string]bool{}, map[string]bool{}
+	for i := range m.Rows {
+		if err := m.Rows[i].check(); err != nil {
+			return err
+		}
+		if seen[m.Rows[i].ID] {
+			return errors.New("a row id was sent twice")
+		}
+		if plists[m.Rows[i].Plist] {
+			return errors.New("two rows have the same plist")
+		}
+		seen[m.Rows[i].ID], plists[m.Rows[i].Plist] = true, true
+	}
+	return firstErr(m.hwHead.check(), plainID("snapshot", m.Snapshot, true), strList("notes", m.Notes, 50, maxHelperStr))
+}
+
+func (m *hwStartupDone) check() error {
+	if m.Action != "disable" && m.Action != "enable" && m.Action != "remove" {
+		return fmt.Errorf("action %q is not known", m.Action)
+	}
+	if m.Restore != nil {
+		if err := firstErr(nonNeg("restore bytes", m.Restore.Bytes), nonNeg("restore entries", int64(m.Restore.Entries))); err != nil {
+			return err
+		}
+	}
+	for _, id := range m.Records {
+		if err := plainID("record", id, true); err != nil {
+			return err
+		}
+	}
+	return firstErr(m.hwHead.check(), plainID("snapshot", m.Snapshot, true), plainID("row_id", m.RowID, true),
+		word("state", m.State, "done", "refused", "failed", "would"), plainStr("reason", m.Reason, 256), plainStr("detail", m.Detail, maxHelperStr),
+		stateWord("enabled", m.Row.Enabled), stateWord("loaded", m.Row.Loaded), stateWord("running", m.Row.Running),
+		strList("records", m.Records, 16, 64), strList("moved", m.Moved, 16, maxHelperStr), strList("steps", m.Steps, 64, maxHelperStr))
 }
