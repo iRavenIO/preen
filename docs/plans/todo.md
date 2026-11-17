@@ -98,6 +98,8 @@ points are listed here with where they came from.
     too (needs the running ids on the app index).
   - The record of a root move keeps no file flags and no access lists, so a Restore does not put them back.
   - Root's own log says `move-denied` where the result says `app-management`.
+  - When one of several chosen apps cannot be finished on the person's side, the root part of the others still
+    runs (ruling 29 skips the whole root part for that run).
 
 ## Engine wording and names
 
