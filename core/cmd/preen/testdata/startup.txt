@@ -7,30 +7,38 @@ Launch agents (7)
   com.apple.thing
       App: no app.  Program: /usr/local/bin/tool.
       State: on, loaded, running (pid 901).  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
       Locked (apple): It belongs to macOS or to Apple, so Preen does not change it.
   com.dup.one
       App: Dup (com.dup.app).  Program: $SYS/Applications/Dup.app/Contents/MacOS/Dup.
       State: on, not loaded.  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
   com.dup.two
       App: Dup (com.dup.app).  Program: $SYS/Applications/Dup.app/Contents/MacOS/Dup.
       State: on, not loaded.  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
   com.example.alpha
       App: no app.  Program: /usr/local/bin/tool.
       State: on, loaded, running (pid 812).  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
   com.example.beta
       App: no app.  Program: /usr/local/bin/tool.
       State: off, not loaded.  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
   com.example.gamma
       App: no app.  Program: /usr/local/bin/tool.
       State: on, loaded, running (pid 900).  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
   com.foo.helper
       App: Foo (com.foo.app).  Program: $SYS/Applications/Foo.app/Contents/MacOS/Foo.
       State: on, loaded, running (pid 700).  Can be changed by: you.
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
 
 Launch daemons (1)
   com.example.daemon
       App: no app.  Program: /usr/local/bin/tool.
       State: on, not loaded.  Can be changed by: an administrator (sudo).
+      What it may do: unknown (macOS keeps your privacy choices in a place Preen could not find just now).
 
 Not listed
   0 jobs of Apple's in /System/Library are macOS and are not listed.

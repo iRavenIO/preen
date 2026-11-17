@@ -145,7 +145,7 @@ func (s *server) run(ctx context.Context, in io.Reader) error {
 		line, tooLong, err := readLine(rd)
 		switch {
 		case tooLong:
-			s.sendError("", codeBadRequest, "request line is longer than 1 MiB and was dropped")
+			s.sendError("", codeBadRequest, "request line is longer than 5 MiB and was dropped")
 		case len(bytes.TrimSpace(line)) > 0:
 			s.handle(line)
 		}
@@ -241,6 +241,16 @@ func (s *server) handle(line []byte) {
 		s.sendError("", codeBadRequest, "the request has no request_id")
 		return
 	}
+	// Only a root_reply may be longer than 1 MiB: it can carry the helper's
+	// startup_rows. Every other line is refused here, with its id.
+	if len(line) > maxPlainLine {
+		var typ string
+		_ = json.Unmarshal(raw["type"], &typ)
+		if typ != "root_reply" {
+			s.sendError(id, codeBadRequest, "request line is longer than 1 MiB and was dropped")
+			return
+		}
+	}
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil {
 		s.sendError(id, codeBadRequest, "the request has a field of the wrong type: "+err.Error())
@@ -325,7 +335,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup", "delete-permanently", "root-helper"}
+	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
 	}

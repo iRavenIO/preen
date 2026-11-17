@@ -52,6 +52,12 @@ var startupReasons = map[string]string{
 	"unreadable":    "The startup folders of the whole Mac could not be read again, so nothing was changed.",
 	"not-loaded":    "The item is not loaded, so there is nothing to stop.",
 
+	// The reasons the relay gives itself, before a Remove goes to the helper
+	// (serve/rootstartup.go), and one of the root engine's that the window shows.
+	"app-known":       "macOS still knows the app of this item for your account, so Preen does not remove it.",
+	"app-unsure":      "Preen cannot tell whether macOS still knows the app of this item, so it does not remove it.",
+	"program-present": "The program of this item is still there, so Remove is not offered: switch it off, or uninstall its app.",
+
 	// The reasons of the older root actions that these two also give.
 	"needs-root":         "This needs an administrator: run it with sudo.",
 	"no-person":          "Preen cannot tell which user ran sudo.",

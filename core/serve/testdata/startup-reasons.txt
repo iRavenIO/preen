@@ -1,3 +1,5 @@
+app-known
+app-unsure
 apple
 bad-label
 cancelled
@@ -28,6 +30,7 @@ person-action
 plist
 preen
 program-not-safe
+program-present
 program-unknown
 protected
 run-error

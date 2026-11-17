@@ -7,7 +7,11 @@ import "encoding/json"
 const ProtocolVersion = 1
 
 // maxLine is the longest request line that is read. A longer line is dropped.
-const maxLine = 1 << 20
+const maxLine = 5 << 20
+
+// maxPlainLine is the longest request line of every type but root_reply: the
+// helper's startup_rows reply is up to 4 MiB and comes in a root_reply.
+const maxPlainLine = 1 << 20
 
 // Error codes sent in error events.
 const (

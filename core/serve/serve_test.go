@@ -273,12 +273,15 @@ func TestOverlongLineIsDropped(t *testing.T) {
 	// A line of exactly the limit is still read.
 	pre := `{"type":"hello","request_id":"edge","protocol":1,"pad":"`
 	post := `"}`
-	c.send(pre + lineOf(maxLine-len(pre)-len(post)) + post)
+	c.send(pre + lineOf(maxPlainLine-len(pre)-len(post)) + post)
 	if e := c.next(); e.str("type") != "hello" || e.str("request_id") != "edge" {
 		t.Errorf("line at the limit: %v", e)
 	}
-	c.send(pre + lineOf(maxLine-len(pre)-len(post)+1) + post)
-	c.expectError("", "bad-request")
+	c.send(pre + lineOf(maxPlainLine-len(pre)-len(post)+1) + post)
+	c.expectError("edge", "bad-request")
+	// Only a root_reply may be longer than that, up to maxLine.
+	c.send(`{"type":"root_reply","request_id":"big","call":"c9","error":"x","pad":"` + lineOf(maxPlainLine+10) + `"}`)
+	c.expectError("big", "unknown-call")
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
 	}

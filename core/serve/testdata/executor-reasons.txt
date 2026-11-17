@@ -1,5 +1,6 @@
 app-incomplete
 app-installed
+app-management
 app-unknown
 bundle-unknown
 cancelled
@@ -29,6 +30,7 @@ policy
 protected
 recycle-failed
 remove-failed
+stop-failed
 system-extension
 tool-missing
 trash-failed

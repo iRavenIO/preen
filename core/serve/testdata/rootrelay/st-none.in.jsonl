@@ -1,0 +1,4 @@
+# Without a ready helper the list is the person's own, and a change goes to the person's engine.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"startup","request_id":"s1"}
+{"type":"startup_change","request_id":"x1","snapshot":"S1","row":"r2","action":"disable","dry_run":true,"$until":"startup_done"}

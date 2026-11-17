@@ -41,6 +41,22 @@ type startupRowBody struct {
 	Change        string   `json:"change"`
 	WhyNot        string   `json:"why_not,omitempty"`
 	Locks         []string `json:"locks,omitempty"`
+
+	// The fields below are the whole Mac's (part 8 design 5.2 to 5.4). By is
+	// "administrator" for a row the root helper gave (its id is one serve made,
+	// r1, r2, ...). Signature and SignedBy say how the program is signed and by
+	// whom; Actions lists what the row offers (disable, enable, remove) and
+	// NoAction why it offers none. Grants are what the program and the app of the
+	// row may do, from the privacy grants; GrantsState is ok, or unknown with
+	// GrantsReason when the source could not be read.
+	By           string            `json:"by,omitempty"`
+	Signature    string            `json:"signature,omitempty"`
+	SignedBy     string            `json:"signed_by,omitempty"`
+	Actions      []string          `json:"actions,omitempty"`
+	NoAction     string            `json:"no_action,omitempty"`
+	Grants       []engine.RowGrant `json:"grants,omitempty"`
+	GrantsState  string            `json:"grants_state,omitempty"`
+	GrantsReason string            `json:"grants_reason,omitempty"`
 }
 
 func startupRowOf(r startup.Row) startupRowBody {
@@ -50,6 +66,7 @@ func startupRowOf(r startup.Row) startupRowBody {
 		Program: r.Program, Script: r.Script, ProgramHidden: r.ProgramHidden, ProgramState: r.ProgramState, Starts: r.Starts,
 		Enabled: r.Enabled, Loaded: r.Loaded, LoadedFrom: r.LoadedFrom, Running: r.Running, PID: r.PID,
 		Broken: r.Broken, BrokenWhy: r.BrokenWhy, Change: r.Change, WhyNot: r.WhyNot, Locks: r.Locks,
+		Signature: r.Signature, SignedBy: r.SignedBy,
 	}
 }
 
@@ -63,6 +80,9 @@ type startupNotesBody struct {
 	IndexIncomplete    []string `json:"index_incomplete,omitempty"`
 	LoginRecordsUnread int      `json:"login_records_unread"`
 	Lines              []string `json:"lines,omitempty"`
+	// RootReason is the code of the failure when the helper was asked for the rows
+	// of the two system folders and did not give them; a line says it in words.
+	RootReason string `json:"root_reason,omitempty"`
 }
 
 type startupEvent struct {
@@ -105,9 +125,25 @@ type startupDoneEvent struct {
 	Enabled   string           `json:"enabled,omitempty"`
 	Loaded    string           `json:"loaded,omitempty"`
 	TrashedTo string           `json:"trashed_to,omitempty"`
+
+	// The fields below are set for a change of a root row. By is "administrator".
+	// Running is the row's state after. Steps are what a real change did, in
+	// order (a dry run's go in Would). Moved are the files that went to the
+	// Trash, Records the ids of those moves (root_restore takes one), Restore
+	// what Restore can do, Stopped says the job was stopped. Refresh says the
+	// change used the row up: take a new list before the next one.
+	By      string       `json:"by,omitempty"`
+	Running string       `json:"running,omitempty"`
+	Steps   []string     `json:"steps,omitempty"`
+	Moved   []string     `json:"moved,omitempty"`
+	Records []string     `json:"records,omitempty"`
+	Restore *restoreBody `json:"restore,omitempty"`
+	Stopped bool         `json:"stopped,omitempty"`
+	Refresh bool         `json:"refresh,omitempty"`
 }
 
-// startupSnapshot answers with one reading of the startup items.
+// startupSnapshot answers with one reading of the startup items. With a ready
+// helper the rows of the two system folders come from it (design 5.2).
 func (s *server) startupSnapshot(req request) {
 	ctx, ok := s.start(req.RequestID, "startup")
 	if !ok {
@@ -116,14 +152,41 @@ func (s *server) startupSnapshot(req request) {
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
+		call := s.helperStartup(id)
 		snap, err := s.eng.StartupSnapshot(ctx)
+		var end callEnd
+		if call != nil {
+			if err != nil {
+				s.relayCancel(call)
+				s.relayFinish(call, callEnd{code: "cancelled", msg: "the list was given up"})
+			} else {
+				// A cancel while serve waits for the helper ends the request at once;
+				// the helper's late answer meets a call that is over and is dropped.
+				select {
+				case end = <-call.done:
+				case <-ctx.Done():
+					s.relayCancel(call)
+					s.relayFinish(call, callEnd{code: "cancelled", msg: "the request was cancelled"})
+					end = <-call.done
+				case <-s.ctx.Done():
+					s.relayFinish(call, callEnd{code: rcNoAnswer, msg: "the app went away"})
+					end = <-call.done
+				}
+			}
+		}
 		stopped := ctx.Err() != nil
-		s.finish(id)
+		if stopped && err == nil {
+			s.finish(id)
+			s.sendError(id, codeCancelled, "the request was cancelled")
+			return
+		}
 		switch {
 		case err != nil && (stopped || errors.Is(err, context.Canceled)):
+			s.finish(id)
 			s.sendError(id, codeCancelled, "the request was cancelled")
 			return
 		case err != nil:
+			s.finish(id)
 			s.sendError(id, codeStartupFailed, err.Error())
 			return
 		}
@@ -135,9 +198,25 @@ func (s *server) startupSnapshot(req request) {
 				OpenAtLogin: snap.Notes.OpenAtLogin, IndexIncomplete: snap.Notes.IndexIncomplete,
 				LoginRecordsUnread: snap.Notes.LoginRecordsUnread, Lines: snap.Notes.Lines,
 			}}
+		person := make([]startupRowBody, 0, len(snap.Rows))
 		for _, r := range snap.Rows {
-			ev.Rows = append(ev.Rows, startupRowOf(r))
+			person = append(person, startupRowOf(r))
 		}
+		ev.Rows = person
+		switch {
+		case call == nil:
+		case end.failed():
+			ev.Notes.RootReason = end.code
+			ev.Notes.Lines = append(ev.Notes.Lines, startupRootNote(end))
+		default:
+			rows, notes, kept := s.joinRootRows(person, end.reply.v.(*hwStartupRows))
+			ev.Rows = rows
+			ev.Notes.Lines = append(ev.Notes.Lines, notes...)
+			ev.Notes.Lines = append(ev.Notes.Lines, rootNotesLines(end.reply.v.(*hwStartupRows).Notes)...)
+			s.saveRootStartup(snap.ID, kept)
+		}
+		s.addGrants(ctx, ev.Rows)
+		s.finish(id)
 		s.send(ev)
 	}()
 }
@@ -171,7 +250,22 @@ func (s *server) startupChange(req request) {
 	}
 	go func() {
 		defer s.wg.Done()
-		res, err := s.eng.StartupChange(ctx, req.Snapshot, req.Row, req.Action, dry)
+		row := req.Row
+		if st, rr := s.rootRowOf(req.Snapshot, req.Row); rr != nil {
+			if rr.personID != "" && !containsString(rr.actions, req.Action) {
+				// A joined agent offers what its row offered, whatever the window sends.
+				s.refuseNotOffered(id, req, dry, rr)
+				return
+			}
+			if rr.personID == "" || req.Action == engine.StartupRemove {
+				// A row of the helper's: the change is made there.
+				s.rootStartupChange(ctx, req, dry, st, rr)
+				return
+			}
+			// The switch of an agent of /Library/LaunchAgents is the person's own.
+			row = rr.personID
+		}
+		res, err := s.eng.StartupChange(ctx, req.Snapshot, row, req.Action, dry)
 		stopped := ctx.Err() != nil
 		s.finish(id)
 		switch {

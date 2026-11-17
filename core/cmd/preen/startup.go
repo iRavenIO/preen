@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/perms"
 	"gitlab.com/koushamad/preen/core/startup"
 )
 
@@ -52,10 +53,11 @@ func newStartupCmd(a *app) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("cannot read the startup items: %w", err)
 			}
+			grants := e.StartupGrants(a.context(), startupQueries(snap.Rows))
 			if asJSON {
-				return writeJSON(a.stdout, startupJSON(snap))
+				return writeJSON(a.stdout, startupJSON(snap, grants))
 			}
-			a.printStartup(snap)
+			a.printStartup(snap, grants)
 			return nil
 		},
 	}
@@ -68,23 +70,73 @@ func newStartupCmd(a *app) *cobra.Command {
 // shows and nothing of the job's arguments or environment: package startup
 // never keeps them.
 type jsonStartup struct {
-	Taken string        `json:"taken"`
-	Rows  []startup.Row `json:"rows"`
-	Notes startup.Notes `json:"notes"`
+	Taken string           `json:"taken"`
+	Rows  []jsonStartupRow `json:"rows"`
+	Notes startup.Notes    `json:"notes"`
 }
 
-func startupJSON(snap *startup.Snapshot) jsonStartup {
-	rows := snap.Rows
-	if rows == nil {
-		rows = []startup.Row{}
-	}
-	// The path of the app is left out, as it is on the wire.
-	out := make([]startup.Row, len(rows))
+// jsonStartupRow is a row with what it may do (part 8 design 5.4): the privacy
+// grants of its program and of its app, or grants_state unknown with the reason.
+// signed_by and signature are the row's own, set for the rows that were checked.
+type jsonStartupRow struct {
+	startup.Row
+	Grants       []engine.RowGrant `json:"grants,omitempty"`
+	GrantsState  string            `json:"grants_state,omitempty"`
+	GrantsReason string            `json:"grants_reason,omitempty"`
+}
+
+// startupQueries is what the join needs of each row.
+func startupQueries(rows []startup.Row) []engine.GrantQuery {
+	q := make([]engine.GrantQuery, len(rows))
 	for i, r := range rows {
+		q[i] = engine.GrantQuery{ID: r.ID, Program: r.Program, Script: r.Script, App: r.App}
+	}
+	return q
+}
+
+func startupJSON(snap *startup.Snapshot, grants map[string]engine.RowGrants) jsonStartup {
+	out := make([]jsonStartupRow, len(snap.Rows))
+	for i, r := range snap.Rows {
+		// The path of the app is left out, as it is on the wire.
 		r.AppPath = ""
-		out[i] = r
+		row := jsonStartupRow{Row: r}
+		if g, ok := grants[r.ID]; ok {
+			row.Grants, row.GrantsState, row.GrantsReason = g.Grants, g.State, g.Reason
+			if len(row.Grants) == 0 {
+				row.Grants = nil
+			}
+		}
+		out[i] = row
 	}
 	return jsonStartup{Taken: snap.Taken.UTC().Format("2006-01-02T15:04:05Z"), Rows: out, Notes: snap.Notes}
+}
+
+// startupSigned says how the program of a row is signed, or "" when it was not checked.
+func startupSigned(r startup.Row) string {
+	switch {
+	case r.SignedBy != "":
+		return "signed by " + visible(r.SignedBy)
+	case r.Signature == "unsigned":
+		return "not signed"
+	}
+	return ""
+}
+
+// startupGrantsText says what a row may do.
+func startupGrantsText(g engine.RowGrants, ok bool) string {
+	switch {
+	case !ok:
+		return ""
+	case g.State == engine.GrantsUnknown:
+		return "What it may do: unknown (" + strings.TrimSuffix(visible(perms.ReasonText(g.Reason)), ".") + ")"
+	case len(g.Grants) == 0:
+		return ""
+	}
+	var parts []string
+	for _, x := range g.Grants {
+		parts = append(parts, visible(x.Name)+" ("+x.From+", "+x.State+")")
+	}
+	return "Grants: " + strings.Join(parts, ", ")
 }
 
 // startupChangeText says in words who can change a row.
@@ -183,7 +235,7 @@ func startupState(r startup.Row) string {
 }
 
 // printStartup prints the three sections and the notes.
-func (a *app) printStartup(snap *startup.Snapshot) {
+func (a *app) printStartup(snap *startup.Snapshot, grants map[string]engine.RowGrants) {
 	w := a.stdout
 	fmt.Fprintf(w, "Startup items   %d listed\n", len(snap.Rows))
 	for _, sec := range startupSections {
@@ -203,6 +255,12 @@ func (a *app) printStartup(snap *startup.Snapshot) {
 			fmt.Fprintf(w, "  %s\n", visible(r.Label))
 			fmt.Fprintf(w, "      App: %s.  Program: %s.\n", startupApp(r), startupProgram(r))
 			fmt.Fprintf(w, "      State: %s.  Can be changed by: %s.\n", startupState(r), startupChangeText(r))
+			if sg := startupSigned(r); sg != "" {
+				fmt.Fprintf(w, "      Program is %s.\n", sg)
+			}
+			if gt := startupGrantsText(grants[r.ID], grants != nil && r.ID != ""); gt != "" {
+				fmt.Fprintf(w, "      %s.\n", gt)
+			}
 			if r.WhyNot != "" {
 				fmt.Fprintf(w, "      Locked (%s): %s\n", r.WhyNot, startupReason(r.WhyNot))
 			}

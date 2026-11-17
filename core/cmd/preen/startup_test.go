@@ -526,6 +526,18 @@ func TestEveryStartupReasonHasASentence(t *testing.T) {
 	for _, v := range reasonConstants(t, filepath.Join("..", "..", "root", "root.go"), "") {
 		known[v] = true
 	}
+	// The relay's own reasons (serve/rootstartup.go) are not constants of the two
+	// packages above; each must still be spelled in that source.
+	src, err := os.ReadFile(filepath.Join("..", "..", "serve", "rootstartup.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"app-known", "app-unsure"} {
+		if !strings.Contains(string(src), `Reason: "`+v+`"`) {
+			t.Errorf("the relay no longer gives the reason %q", v)
+		}
+		known[v] = true
+	}
 	if len(need) < 20 {
 		t.Fatalf("only %d reasons were found in the source", len(need))
 	}

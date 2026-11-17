@@ -23,7 +23,9 @@
       "why_not": "apple",
       "locks": [
         "apple"
-      ]
+      ],
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r2",
@@ -44,7 +46,9 @@
       "loaded": "no",
       "running": "no",
       "broken": false,
-      "change": "you"
+      "change": "you",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r3",
@@ -65,7 +69,9 @@
       "loaded": "no",
       "running": "no",
       "broken": false,
-      "change": "you"
+      "change": "you",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r4",
@@ -85,7 +91,9 @@
       "running": "yes",
       "pid": 812,
       "broken": false,
-      "change": "you"
+      "change": "you",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r5",
@@ -103,7 +111,9 @@
       "loaded": "no",
       "running": "no",
       "broken": false,
-      "change": "you"
+      "change": "you",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r6",
@@ -123,7 +133,9 @@
       "running": "yes",
       "pid": 900,
       "broken": false,
-      "change": "you"
+      "change": "you",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r7",
@@ -146,7 +158,9 @@
       "running": "yes",
       "pid": 700,
       "broken": false,
-      "change": "you"
+      "change": "you",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     },
     {
       "id": "r8",
@@ -164,7 +178,9 @@
       "loaded": "no",
       "running": "no",
       "broken": false,
-      "change": "administrator"
+      "change": "administrator",
+      "grants_state": "unknown",
+      "grants_reason": "not-found"
     }
   ],
   "notes": {
