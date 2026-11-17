@@ -136,6 +136,11 @@ func launchctlBootout(ctx context.Context, c caller, label string) (exit int, ta
 	return runBootout(ctx, c, label)
 }
 
+// launchctlBootoutAgent stops one agent of the person in the graphical domain.
+func launchctlBootoutAgent(ctx context.Context, c caller, p Person, label string) (exit int, tail string, err error) {
+	return runBootoutAgent(ctx, c, p, label)
+}
+
 func launchctlLoaded(ctx context.Context, c caller, label string) (bool, string, error) {
 	return runLoaded(ctx, c, label)
 }

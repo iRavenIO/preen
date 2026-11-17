@@ -34,6 +34,13 @@ const (
 	ActionStopDaemon       = "stop-daemon"
 	ActionDisableDaemon    = "disable-daemon"
 	ActionEnableDaemon     = "enable-daemon"
+	// ActionStopAgent stops one agent of /Library/LaunchAgents in the graphical
+	// domain of the person, as a step of removing its plist.
+	ActionStopAgent = "stop-agent"
+	// ActionStartupChange is the line of one change of a startup row of the
+	// system folders: the lines of the actions it runs come between its asked
+	// line and its outcome line.
+	ActionStartupChange = "startup-change"
 )
 
 // States of a Result. StateWould comes only from a dry run and is never
@@ -99,6 +106,13 @@ const (
 	ReasonFolderNotSafe         = "folder-not-safe"  // a folder of the plist is not root's alone
 	ReasonThisSession           = "this-session"     // the daemon runs the engine or one of its ancestors
 	ReasonProgramNotSafe        = "program-not-safe" // the program can be replaced by another user
+
+	// The reasons of a change of a startup row.
+	ReasonNotOffered   = "not-offered"   // the action is not one the snapshot offered for the row
+	ReasonWithApp      = "with-app"      // the item goes with its app: the app is uninstalled, not the item removed
+	ReasonPersonAction = "person-action" // the person switches an agent of /Library/LaunchAgents on and off for themselves
+	ReasonUnreadable   = "unreadable"    // the two system folders could not be read again
+	ReasonNotLoaded    = "not-loaded"    // an agent is not loaded, so there is nothing to stop
 )
 
 // ErrLog is wrapped by the error of an action when a line of the operations
@@ -350,6 +364,22 @@ type run struct {
 	runs []records.StartupRun
 	// who is the action that asks for the forms of launchctl.
 	who caller
+	// fixed is the person a constructor made (FromPeer, for the helper), for an
+	// action that acts for one; nil means the person sudo named (resolvePerson).
+	fixed *Person
+}
+
+// person is the person the action acts for: the fixed one when there is one,
+// else the person sudo named. A fixed person that no constructor made is
+// refused.
+func (r *run) person() (Person, string) {
+	if r.fixed == nil {
+		return resolvePerson()
+	}
+	if !r.fixed.Valid() {
+		return Person{}, "the person was not made by a constructor"
+	}
+	return *r.fixed, ""
 }
 
 func newRun(log Logger, action, id, path, label string) *run {
@@ -400,27 +430,11 @@ func (r *run) fail(reason, detail string) (Result, error) {
 // engine is root, and it knows the person. It returns false when it ended the
 // action with a refusal.
 func (r *run) gate() (Person, bool, error) {
-	return r.gateWith(resolvePerson)
-}
-
-// gateFor is gate for a person that a constructor already made (FromPeer for
-// the helper): nothing is read from the environment. A person that is not
-// Valid is refused.
-func (r *run) gateFor(p Person) (Person, bool, error) {
-	return r.gateWith(func() (Person, string) {
-		if !p.Valid() {
-			return Person{}, "the person was not made by a constructor"
-		}
-		return p, ""
-	})
-}
-
-func (r *run) gateWith(who func() (Person, string)) (Person, bool, error) {
 	if !IsRoot() {
 		_, err := r.refuse(ReasonNeedsRoot, "this needs the engine to run as root: use sudo")
 		return Person{}, false, err
 	}
-	p, why := who()
+	p, why := r.person()
 	if why != "" {
 		_, err := r.refuse(ReasonNoPerson, why)
 		return Person{}, false, err
@@ -452,7 +466,7 @@ func Free(ctx context.Context, log Logger, o Options) (Result, error) {
 // root helper). The person is the one the lines of the log name; nothing is
 // read from the environment.
 func FreeFor(ctx context.Context, log Logger, p Person, o Options) (Result, error) {
-	return free(ctx, log, o, func(r *run) (Person, bool, error) { return r.gateFor(p) })
+	return free(ctx, log, o, func(r *run) (Person, bool, error) { r.fixed = &p; return r.gate() })
 }
 
 func free(ctx context.Context, log Logger, o Options, gate func(*run) (Person, bool, error)) (Result, error) {

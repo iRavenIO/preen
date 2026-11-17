@@ -77,6 +77,36 @@ func runBootout(ctx context.Context, c caller, label string) (int, string, error
 	return out.Exit, tail, nil
 }
 
+// launchctlRunAgent runs the form that stops an agent of the person: it is
+// vetted for the user id of that person.
+func launchctlRunAgent(ctx context.Context, c caller, uid uint32, args ...string) (runOutput, error) {
+	return runVettedAgent(ctx, c, uid, args, startLaunchctl)
+}
+
+// runBootoutAgent stops one agent in the graphical domain of the person. The
+// user id is the person's own.
+func runBootoutAgent(ctx context.Context, c caller, p Person, label string) (int, string, error) {
+	if !p.Valid() {
+		return -1, "", ErrNoPerson
+	}
+	args, err := bootoutAgentArgs(p.UID(), label)
+	if err != nil {
+		return -1, "", err
+	}
+	out, err := launchctlRunAgent(ctx, c, p.UID(), args...)
+	if err != nil {
+		return -1, "", err
+	}
+	tail := strings.TrimSpace(out.Stderr)
+	switch {
+	case out.TimedOut:
+		return -1, tail, errors.New("launchctl ran out of time and was stopped")
+	case out.Canceled:
+		return -1, tail, context.Canceled
+	}
+	return out.Exit, tail, nil
+}
+
 // runLoaded asks whether the system domain has a service with the label, and
 // from which plist it was loaded. The question changes nothing. A status other
 // than success and "not found" is an error, so the answer is never guessed.

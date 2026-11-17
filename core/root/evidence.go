@@ -126,6 +126,12 @@ const maxPathWords = 4096
 type helperTarget struct {
 	logical, phys, name string
 	dev, ino            uint64
+	// skipFolder, skipName and skip leave out one plist when the folders are
+	// looked through: the plist of the row that is being removed with the
+	// helper, which names it of course. It is left out only when it is that
+	// file (same name in that folder, same identity).
+	skipFolder, skipName string
+	skip                 identity
 }
 
 func (h helperTarget) sameObject(st *unix.Stat_t) bool {
@@ -167,12 +173,31 @@ func checkHelperUnused(helperName string, phys string, st unix.Stat_t) *problem 
 }
 
 func checkHelperNotNamed(h helperTarget) *problem {
-	dphys, p := resolveBelow(daemonFolder)
+	return checkHelperNotNamedIn(h, daemonFolder)
+}
+
+// checkHelperNotNamedIn looks through the plists of the given folders. A folder
+// that is not there has nothing to look through.
+func checkHelperNotNamedIn(h helperTarget, folders ...string) *problem {
+	looked := 0
+	for _, folder := range folders {
+		if p := checkHelperNotNamedInFolder(h, folder, &looked); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+func checkHelperNotNamedInFolder(h helperTarget, folder string, looked *int) *problem {
+	dphys, p := resolveBelow(folder)
 	if p != nil {
 		return p
 	}
 	fd, p := openEntryFolder(dphys)
 	if p != nil {
+		if p.reason == ReasonGone && folder != daemonFolder {
+			return nil
+		}
 		return problemf(ReasonHelperInUse, "the launch daemons cannot be looked through: %s", p.detail)
 	}
 	defer unix.Close(fd)
@@ -180,7 +205,6 @@ func checkHelperNotNamed(h helperTarget) *problem {
 	if err != nil {
 		return problemf(ReasonHelperInUse, "the launch daemons cannot be listed: %v", err)
 	}
-	looked := 0
 	for _, n := range names {
 		if !strings.HasSuffix(strings.ToLower(n), ".plist") {
 			continue
@@ -188,6 +212,9 @@ func checkHelperNotNamed(h helperTarget) *problem {
 		st, err := statEntry(fd, n)
 		if err != nil {
 			return problemf(ReasonHelperInUse, "%s cannot be looked at: %v", n, err)
+		}
+		if h.skipName != "" && folder == h.skipFolder && n == h.skipName && identityOf(&st) == h.skip {
+			continue // the plist of the row that goes with the helper
 		}
 		switch kindOf(&st) {
 		case unix.S_IFDIR:
@@ -213,7 +240,7 @@ func checkHelperNotNamed(h helperTarget) *problem {
 				return problemf(ReasonHelperInUse, "the launch daemon %s names %s", n, h.logical)
 			}
 			for _, w := range pathWords(s) {
-				if looked++; looked > maxPathWords {
+				if *looked++; *looked > maxPathWords {
 					return problemf(ReasonHelperInUse, "the launch daemons name too many paths to look them all up")
 				}
 				lst, f := lookUp(w, true)

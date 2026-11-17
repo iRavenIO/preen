@@ -20,9 +20,11 @@ needs-root
 no-person
 no-session
 not-file-or-folder
+not-loaded
 not-offered
 not-root
 not-yours
+person-action
 plist
 preen
 program-not-safe
@@ -35,6 +37,8 @@ stop-failed
 this-session
 too-big
 trash-failed
+unreadable
 unverified
+with-app
 writable
 wrong-name

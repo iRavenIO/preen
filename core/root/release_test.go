@@ -39,7 +39,7 @@ const (
 // one file that builds argument lists.
 var launchctlWords = map[string]bool{
 	"bootout": true, "print": true, "disable": true, "enable": true, "bootstrap": true,
-	"print-disabled": true, "system": true,
+	"print-disabled": true, "system": true, "gui": true,
 }
 
 const unixPkg = "golang.org/x/sys/unix"
@@ -339,6 +339,9 @@ var allowedStartup = map[string]bool{
 	"ParseDaemonKeys": true, "ParseDisabledOverrides": true, "SystemProgram": true, "JudgeDaemon": true,
 	"DaemonFacts": true, "DaemonJudgement": true, "WalkAncestors": true, "ParseDaemonRun": true,
 	"ReasonApple": true, "ReasonPreen": true, "ReasonProtected": true, "ReasonIndexUnsure": true,
+	// The rows of the two system folders (step B3): read only, in startuprows.go
+	// and nowhere else.
+	"SystemRows": true, "Person": true, "Row": true, "ChangeAdministrator": true,
 }
 
 // bannedStartup are named, so that the message says why.
@@ -921,8 +924,16 @@ func TestLaunchctlFileUsesTheCheckedArguments(t *testing.T) {
 			t.Errorf("%s builds an argument list itself (%s)", launchctlFile, bad)
 		}
 	}
+	if n := strings.Count(src, "bootoutAgentArgs(p.UID(), label)"); n != 1 {
+		t.Errorf("%s: bootoutAgentArgs(p.UID(), label) is called %d times, want once", launchctlFile, n)
+	}
 	if n := strings.Count(src, "launchctlRun("); n != 3 { // the definition and the two callers
 		t.Errorf("%s: launchctlRun is used %d times, want 3", launchctlFile, n)
+	}
+	// The form of the graphical domain goes through its own runner, which is
+	// vetted for the user id of the person, and is called from one place.
+	if n := strings.Count(src, "launchctlRunAgent("); n != 2 { // the definition and its caller
+		t.Errorf("%s: launchctlRunAgent is used %d times, want 2", launchctlFile, n)
 	}
 }
 
@@ -1083,11 +1094,23 @@ func TestTheCheckStandsBeforeTheStart(t *testing.T) {
 	if v < 0 || st < 0 || v > st {
 		t.Error("runVetted does not check with vetArgs before it starts the program")
 	}
+	// The form of the graphical domain is vetted before it starts, and for the
+	// person's own user id.
+	rb := string(src[runnerFile])
+	ai := strings.Index(rb, "func runVettedAgent(")
+	if ai < 0 {
+		t.Fatal("runVettedAgent is missing")
+	}
+	rb = rb[ai:]
+	if av, as := strings.Index(rb, "vetAgentArgs(c, uid, args)"), strings.Index(rb, "start(ctx"); av < 0 || as < 0 || av > as {
+		t.Error("runVettedAgent does not check with vetAgentArgs before it starts the program")
+	}
 	if strings.Contains(string(src[runnerFile]), "core/owner") {
 		t.Error("the runner imports owner")
 	}
 	rel := string(src[launchctlFile])
-	for _, want := range []string{"return runVetted(ctx, c, args, startLaunchctl)", "return runForm(ctx, c, f, label, startLaunchctl)"} {
+	for _, want := range []string{"return runVetted(ctx, c, args, startLaunchctl)", "return runForm(ctx, c, f, label, startLaunchctl)",
+		"return runVettedAgent(ctx, c, uid, args, startLaunchctl)"} {
 		if strings.Count(rel, want) != 1 {
 			t.Errorf("%s: %q is not there exactly once", launchctlFile, want)
 		}
@@ -1098,8 +1121,8 @@ func TestTheCheckStandsBeforeTheStart(t *testing.T) {
 			n += strings.Count(line, "startLaunchctl")
 		}
 	}
-	if n != 3 { // two uses and the definition
-		t.Errorf("%s: startLaunchctl is named %d times outside comments, want 3", launchctlFile, n)
+	if n != 4 { // three uses and the definition
+		t.Errorf("%s: startLaunchctl is named %d times outside comments, want 4", launchctlFile, n)
 	}
 	for name, s := range src {
 		if name == launchctlFile || strings.HasPrefix(string(s), "//go:build preentest\n") {
@@ -1115,7 +1138,7 @@ func TestTheCheckStandsBeforeTheStart(t *testing.T) {
 // system domain.
 // Mutation caught: a verb or the domain written as a string in another file.
 func TestOnlyTheArgumentFileNamesTheVerbs(t *testing.T) {
-	for _, w := range []string{"disable", "enable", "bootstrap", "bootout", "print", "print-disabled", "system", "System"} {
+	for _, w := range []string{"disable", "enable", "bootstrap", "bootout", "print", "print-disabled", "system", "System", "gui"} {
 		src := []byte(`package p; var v = "` + w + `"`)
 		if len(problems("switch.go", src)) == 0 || len(problems(launchctlFile, src)) == 0 || len(problems(seamFile, src)) == 0 {
 			t.Errorf("%q is not seen outside %s", w, daemonFile)
@@ -1141,7 +1164,7 @@ func TestGuardLimitsWhatRootUsesOfStartup(t *testing.T) {
 			t.Errorf("startup.%s is not seen: %v", name, got)
 		}
 	}
-	for _, name := range []string{"Snapshot", "Result", "Logger", "ErrLog", "SetKeepClockForTest", "Row"} {
+	for _, name := range []string{"Snapshot", "Result", "Logger", "ErrLog", "SetKeepClockForTest", "Notes"} {
 		if got := problems("switch.go", []byte(`package p; `+imp+`var _ = startup.`+name)); !strings.Contains(strings.Join(got, "\n"), "not on the list") {
 			t.Errorf("startup.%s is not seen: %v", name, got)
 		}

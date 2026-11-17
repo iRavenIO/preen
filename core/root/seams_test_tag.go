@@ -25,6 +25,7 @@ var (
 	giveStub   func(efd int, uid, gid uint32) (int, error)
 	beforeStub func()
 	bootStub   func(ctx context.Context, label string) (int, string, error)
+	agentStub  func(ctx context.Context, uid uint32, label string) (int, string, error)
 	loadedStub func(ctx context.Context, label string) (bool, string, error)
 	procStub   func() ([]string, int, error)
 	formStub   func(args []string) (int, string, error)
@@ -224,6 +225,29 @@ func launchctlBootout(ctx context.Context, _ caller, label string) (int, string,
 	return f(ctx, label)
 }
 
+// launchctlBootoutAgent never starts a program in a test build; the argument
+// list is built and vetted all the same, so a test sees the one form.
+func launchctlBootoutAgent(ctx context.Context, c caller, p Person, label string) (int, string, error) {
+	if !p.Valid() {
+		return -1, "", ErrNoPerson
+	}
+	uid := p.UID()
+	args, err := bootoutAgentArgs(uid, label)
+	if err != nil {
+		return -1, "", err
+	}
+	if err := vetAgentArgs(c, uid, args); err != nil {
+		return -1, "", err
+	}
+	seamMu.Lock()
+	f := agentStub
+	seamMu.Unlock()
+	if f == nil {
+		return -1, "", errors.New("root: launchctl cannot be run in a test build")
+	}
+	return f(ctx, uid, label)
+}
+
 func launchctlLoaded(ctx context.Context, _ caller, label string) (bool, string, error) {
 	seamMu.Lock()
 	f := loadedStub
@@ -347,6 +371,16 @@ func SetLaunchctlForTest(loaded func(ctx context.Context, label string) (bool, s
 	loadedStub, bootStub = loaded, bootout
 	seamMu.Unlock()
 	return func() { seamMu.Lock(); loadedStub, bootStub = pl, pb; seamMu.Unlock() }
+}
+
+// SetAgentBootoutForTest sets what stopping an agent in the graphical domain
+// does: it gets the user id and the label of the one form that was built.
+func SetAgentBootoutForTest(f func(ctx context.Context, uid uint32, label string) (exit int, tail string, err error)) (restore func()) {
+	seamMu.Lock()
+	prev := agentStub
+	agentStub = f
+	seamMu.Unlock()
+	return func() { seamMu.Lock(); agentStub = prev; seamMu.Unlock() }
 }
 
 // SetProcessesForTest sets the list of the executables that every process of
