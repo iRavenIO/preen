@@ -79,6 +79,14 @@ points are listed here with where they came from.
     the field `DeveloperI`.
   - `catalogue/root.go` names the groups `installed-apps` and `leftovers` as plain strings.
 
+- Part 8, from the review of wave 2 (2026-11-18):
+  - `startup.SystemRows` and the root scan each build an app index: two bundle walks per scan that can disagree.
+    Pass one index in.
+  - The three lines that turn a program look-up into present, missing or unknown exist in `core/startup` and in
+    `core/perms`. Share them through `core/progpath`.
+  - `apps.Inspect` still uses the process's own user id and `parentWritable`; the root engine must not call it
+    without a subject.
+
 ## Engine wording and names
 
 - The remark for a failed tool command still says "the item is still there"; part of it may be
