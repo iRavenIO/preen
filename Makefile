@@ -63,6 +63,7 @@ app: build helper swift-app
 	cp build/preen $(APP)/Contents/Helpers/preen
 	cp app/Bundle/dev.koushamad.preen.helper.plist $(APP)/Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist
 	swift app/Tools/make-icon.swift $(APP)/Contents/Resources/Preen.icns
+	cp LICENSE LICENSE-APP.md THIRD-PARTY-NOTICES $(APP)/Contents/Resources/
 	printf '%s\n' \
 		'<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
@@ -77,6 +78,7 @@ app: build helper swift-app
 		'<key>CFBundleVersion</key><string>$(BUILD_NUMBER)</string>' \
 		'<key>LSMinimumSystemVersion</key><string>14.0</string>' \
 		'<key>NSHighResolutionCapable</key><true/>' \
+		'<key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 kousha. All rights reserved.</string>' \
 		'</dict></plist>' > $(APP)/Contents/Info.plist
 	$(SIGN) -i dev.koushamad.preen.engine $(APP)/Contents/Helpers/preen
 	$(SIGN) -i dev.koushamad.preen.helper $(APP)/Contents/MacOS/preen-helper

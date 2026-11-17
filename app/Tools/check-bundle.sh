@@ -24,7 +24,8 @@ for f in Contents/MacOS/Preen Contents/MacOS/preen-helper Contents/Helpers/preen
 	case "$archs" in *arm64*) ;; *) fail "$f lacks arm64 ($archs)" ;; esac
 	case "$archs" in *x86_64*) ;; *) fail "$f lacks x86_64 ($archs)" ;; esac
 done
-for f in Contents/Info.plist Contents/Resources/Preen.icns Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist; do
+for f in Contents/Info.plist Contents/Resources/Preen.icns Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist \
+	Contents/Resources/LICENSE Contents/Resources/LICENSE-APP.md Contents/Resources/THIRD-PARTY-NOTICES; do
 	[ -f "$app/$f" ] || fail "missing: $f"
 done
 plutil -lint "$app/Contents/Info.plist" >/dev/null || fail "Info.plist is not valid"
