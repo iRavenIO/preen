@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/sys/unix"
@@ -112,15 +113,10 @@ func physicalSystemFolder(plain string) (string, error) {
 	return filepath.Join(res, strings.TrimPrefix(plain, rootPath)), nil
 }
 
-// scanSystem offers the files of apps under /Library as items that this
-// program lists and never removes: each of the four folders is listed one
-// level deep, through a handle, with no link followed. An entry named by the
-// id of exactly one installed app is offered under that app. An entry named by
-// an id that no installed app has is offered as a leftover, when the id passes
-// the rules the root engine applies and the list of installed apps is
-// complete. Everything else that looked like a file of an app is counted in
-// notes, so that nothing is hidden.
-func (r *run) scanSystem(ix *apps.Index, list []apps.App) error {
+// systemByID maps every id an installed app carries (its own and its nested
+// ones, which hold the keys of its privileged helpers and the labels of its
+// jobs) to the positions of the apps in the list.
+func systemByID(list []apps.App) map[string][]int {
 	byID := map[string][]int{}
 	for pos, a := range list {
 		for _, id := range append([]string{a.BundleID}, a.NestedIDs...) {
@@ -136,127 +132,253 @@ func (r *run) scanSystem(ix *apps.Index, list []apps.App) error {
 			}
 		}
 	}
+	return byID
+}
 
-	var entries []*systemEntry
-	var handles []*fsx.Dir
-	defer func() {
-		for _, d := range handles {
-			d.Close()
-		}
-	}()
-	held := map[string]int{}
-	examples := map[string][]string{}
-	var heldOrder []string
-	hold := func(why, example string) {
-		if held[why] == 0 {
-			heldOrder = append(heldOrder, why)
-		}
-		held[why]++
-		if example != "" && len(examples[why]) < maxNamedSystem {
-			examples[why] = append(examples[why], example)
+// sysKind is what a name in one of the four folders turned out to be.
+type sysKind int
+
+const (
+	sysNone     sysKind = iota // not an app's file, or an app's that is never offered
+	sysShared                  // the id belongs to more than one installed app
+	sysApp                     // named by the id of exactly one installed app
+	sysLeftover                // named by an id that no installed app has
+)
+
+// sysClass is the answer of classifySystemName.
+type sysClass struct {
+	kind sysKind
+	id   string // the id the name carries
+	pos  int    // the installed app, for sysApp
+}
+
+// classifySystemName applies part 5's rules for the name of one entry of a
+// folder under /Library: the forms of an id (the name without its suffix, then
+// each leading part at a dot), an id that exactly one installed app carries, and
+// for an id no app carries the rules of a leftover that need no look at the
+// disk. It is the one place these rules are written for the person's scan and
+// the root scan.
+func classifySystemName(cat *catalogue.Catalogue, ix *apps.Index, list []apps.App, byID map[string][]int, folder, name string) sysClass {
+	cands := systemCandidates(folder, name)
+	if len(cands) == 0 {
+		return sysClass{}
+	}
+	var matched []string
+	owners := map[int]bool{}
+	for _, c := range cands {
+		if ps, ok := byID[c]; ok && root.NameFits(folder, c, name) {
+			matched = append(matched, c)
+			for _, p := range ps {
+				owners[p] = true
+			}
 		}
 	}
-	leftoverCandidates := 0
+	if len(matched) > 0 {
+		if len(owners) > 1 {
+			return sysClass{kind: sysShared}
+		}
+		var pos int
+		for p := range owners {
+			pos = p
+		}
+		a := list[pos]
+		if a.System || a.BundleID == "" || apps.IsAppleID(a.BundleID) {
+			return sysClass{}
+		}
+		for _, c := range matched {
+			if why, _ := root.CheckID(cat, c); why == "" {
+				return sysClass{kind: sysApp, id: c, pos: pos}
+			}
+		}
+		return sysClass{}
+	}
+	// Not an installed app's: a leftover when the id says so.
+	id := cands[0]
+	if why, _ := root.CheckID(cat, id); why != "" || !root.NameFits(folder, id, name) {
+		return sysClass{}
+	}
+	if ix.Installed(id) {
+		return sysClass{}
+	}
+	if _, owned := ix.HasPrefixOwner(id); owned || ix.IsPrefixOfInstalled(id) {
+		return sysClass{}
+	}
+	return sysClass{kind: sysLeftover, id: id, pos: -1}
+}
 
+// holdBook counts the files held back, with the reason, for one note each.
+type holdBook struct {
+	held     map[string]int
+	examples map[string][]string
+	order    []string
+}
+
+func (h *holdBook) hold(why, example string) {
+	if h.held == nil {
+		h.held, h.examples = map[string]int{}, map[string][]string{}
+	}
+	if h.held[why] == 0 {
+		h.order = append(h.order, why)
+	}
+	h.held[why]++
+	if example != "" && len(h.examples[why]) < maxNamedSystem {
+		h.examples[why] = append(h.examples[why], example)
+	}
+}
+
+func (h *holdBook) flush(r *run) {
+	sort.SliceStable(h.order, func(i, j int) bool { return h.order[i] < h.order[j] })
+	for _, why := range h.order {
+		detail := fmt.Sprintf("%d files under /Library held back: %s", h.held[why], why)
+		if ex := h.examples[why]; len(ex) > 0 {
+			detail += " (" + strings.Join(ex, "; ") + ")"
+		}
+		r.addNote(RuleNote{RuleID: RuleLeftover, Reason: ReasonSystemHeld, Detail: shorten(detail)})
+	}
+}
+
+// sysFolder is one of the four folders, open and listed.
+type sysFolder struct {
+	folder, plain string
+	dir           *fsx.Dir
+	dev           uint64
+	listed        []fsx.Entry
+}
+
+// openSystemFolders opens and lists each of the four folders through a handle,
+// with no link followed, one level deep. A folder that is missing is skipped
+// without a word; a link or a folder that cannot be read has a note. The caller
+// closes the handles.
+func (r *run) openSystemFolders() (out []*sysFolder, closeAll func(), err error) {
+	closeAll = func() {
+		for _, f := range out {
+			f.dir.Close()
+		}
+	}
 	for _, folder := range root.SystemFolders() {
 		if err := r.ctx.Err(); err != nil {
-			return err
+			return out, closeAll, err
 		}
-		plain, err := paths.SystemPath(folder)
-		if err != nil {
-			return nil // no system root: nothing under /Library can be looked at
+		plain, perr := paths.SystemPath(folder)
+		if perr != nil {
+			return out, closeAll, nil // no system root: nothing under /Library can be looked at
 		}
-		phys, err := physicalSystemFolder(plain)
-		if err != nil {
-			return nil
+		phys, perr := physicalSystemFolder(plain)
+		if perr != nil {
+			return out, closeAll, nil
 		}
-		dir, err := fsx.OpenRoot(phys)
-		if err == nil {
+		dir, oerr := fsx.OpenRoot(phys)
+		if oerr == nil {
 			if got, perr := dir.Path(); perr != nil || got != phys {
 				dir.Close()
-				err = errors.New("moved")
+				oerr = errors.New("moved")
 			}
 		}
-		if err != nil {
+		if oerr != nil {
 			switch {
-			case errors.Is(err, fs.ErrNotExist):
-			case errors.Is(err, fsx.ErrLink):
+			case errors.Is(oerr, fs.ErrNotExist):
+			case errors.Is(oerr, fsx.ErrLink):
 				r.addNote(RuleNote{RuleID: RulePart, Path: plain, Reason: ReasonLink})
 			default:
-				r.addNote(RuleNote{RuleID: RulePart, Path: plain, Reason: openReason(err)})
+				r.addNote(RuleNote{RuleID: RulePart, Path: plain, Reason: openReason(oerr)})
 			}
 			continue
 		}
-		handles = append(handles, dir)
-		ident, err := dir.Identity()
-		if err != nil {
+		ident, ierr := dir.Identity()
+		if ierr != nil {
+			dir.Close()
 			continue
 		}
-		listed, err := dir.List()
-		if err != nil {
-			r.addNote(RuleNote{RuleID: RulePart, Path: plain, Reason: openReason(err)})
+		listed, lerr := dir.List()
+		if lerr != nil {
+			dir.Close()
+			r.addNote(RuleNote{RuleID: RulePart, Path: plain, Reason: openReason(lerr)})
 			continue
 		}
-		for _, en := range listed {
+		out = append(out, &sysFolder{folder: folder, plain: plain, dir: dir, dev: ident.Dev, listed: listed})
+	}
+	return out, closeAll, nil
+}
+
+// vetSystemEntry makes the checks on one entry that was named by an id, after
+// the listing: it must still be what was listed, a plist file in the two launch
+// folders, not a link, a launch daemon's Label must be its file name, and a file
+// of an app that is gone must pass the evidence checks the root engine makes
+// that need no root. ok is false when the entry is not to be offered; a reason
+// worth a note is counted in book.
+func vetSystemEntry(dir *fsx.Dir, folder, name string, listedType uint32, leftover bool, now time.Time, book *holdBook) (id fsx.Identity, st unix.Stat_t, ok bool) {
+	id, st, err := dir.Lstat(name)
+	if err != nil {
+		return id, st, false // gone since the listing
+	}
+	kind := id.Type
+	switch {
+	case kind == unix.S_IFLNK:
+		book.hold("it is a link", "")
+		return id, st, false
+	case kind != listedType:
+		return id, st, false // changed since the listing
+	case (folder == root.DaemonFolder || folder == root.AgentFolder) && kind != unix.S_IFREG:
+		book.hold("it is not a property list file", "")
+		return id, st, false
+	case kind != unix.S_IFREG && kind != unix.S_IFDIR:
+		return id, st, false
+	}
+	if folder == root.DaemonFolder {
+		if why := daemonLabelProblem(dir, name); why != "" {
+			book.hold(why, "")
+			return id, st, false
+		}
+	}
+	if leftover {
+		if reason, detail := root.CheckEvidence(folder, name, now); reason != "" {
+			if !strings.HasPrefix(detail, name) {
+				detail = name + ": " + detail
+			}
+			book.hold(evidenceWords(reason), plainText(detail))
+			return id, st, false
+		}
+	}
+	return id, st, true
+}
+
+// scanSystem offers the files of apps under /Library as items that this
+// program lists and never removes: each of the four folders is listed one
+// level deep, through a handle, with no link followed. An entry named by the
+// id of exactly one installed app is offered under that app. An entry named by
+// an id that no installed app has is offered as a leftover, when the id passes
+// the rules the root engine applies and the list of installed apps is
+// complete. Everything else that looked like a file of an app is counted in
+// notes, so that nothing is hidden.
+func (r *run) scanSystem(ix *apps.Index, list []apps.App) error {
+	byID := systemByID(list)
+	var entries []*systemEntry
+	var book holdBook
+	leftoverCandidates := 0
+
+	folders, closeAll, err := r.openSystemFolders()
+	defer closeAll()
+	if err != nil {
+		return err
+	}
+	for _, f := range folders {
+		for _, en := range f.listed {
 			if err := r.ctx.Err(); err != nil {
 				return err
 			}
-			cands := systemCandidates(folder, en.Name)
-			if len(cands) == 0 {
-				continue
-			}
-			base := systemEntry{folder: folder, name: en.Name, typ: en.Type, dir: dir, dev: ident.Dev, plain: plain}
-
-			// Named by the id of an installed app?
-			var matched []string
-			owners := map[int]bool{}
-			for _, c := range cands {
-				if ps, ok := byID[c]; ok && root.NameFits(folder, c, en.Name) {
-					matched = append(matched, c)
-					for _, p := range ps {
-						owners[p] = true
-					}
+			cl := classifySystemName(r.cat, ix, list, byID, f.folder, en.Name)
+			base := systemEntry{folder: f.folder, name: en.Name, typ: en.Type, dir: f.dir, dev: f.dev, plain: f.plain}
+			switch cl.kind {
+			case sysShared:
+				book.hold("the id belongs to more than one installed app", "")
+			case sysApp, sysLeftover:
+				e := base
+				e.id, e.pos = cl.id, cl.pos
+				entries = append(entries, &e)
+				if cl.kind == sysLeftover {
+					leftoverCandidates++
 				}
 			}
-			if len(matched) > 0 {
-				if len(owners) > 1 {
-					hold("the id belongs to more than one installed app", "")
-					continue
-				}
-				var pos int
-				for p := range owners {
-					pos = p
-				}
-				a := list[pos]
-				if a.System || a.BundleID == "" || apps.IsAppleID(a.BundleID) {
-					continue
-				}
-				for _, c := range matched {
-					if why, _ := root.CheckID(r.cat, c); why == "" {
-						e := base
-						e.id, e.pos = c, pos
-						entries = append(entries, &e)
-						break
-					}
-				}
-				continue
-			}
-
-			// Not an installed app's: a leftover when the id says so.
-			id := cands[0]
-			if why, _ := root.CheckID(r.cat, id); why != "" || !root.NameFits(folder, id, en.Name) {
-				continue
-			}
-			if ix.Installed(id) {
-				continue
-			}
-			if _, owned := ix.HasPrefixOwner(id); owned || ix.IsPrefixOfInstalled(id) {
-				continue
-			}
-			leftoverCandidates++
-			e := base
-			e.id, e.pos = id, -1
-			entries = append(entries, &e)
 		}
 	}
 
@@ -275,41 +397,11 @@ func (r *run) scanSystem(ix *apps.Index, list []apps.App) error {
 		if e.pos < 0 && incomplete {
 			continue
 		}
-		id, st, err := e.dir.Lstat(e.name)
-		if err != nil {
-			continue // gone since the listing
+		id, st, ok := vetSystemEntry(e.dir, e.folder, e.name, e.typ, e.pos < 0, r.sc.now(), &book)
+		if !ok {
+			continue
 		}
 		kind := id.Type
-		switch {
-		case kind == unix.S_IFLNK:
-			hold("it is a link", "")
-			continue
-		case kind != e.typ:
-			continue // changed since the listing
-		case (e.folder == root.DaemonFolder || e.folder == root.AgentFolder) && kind != unix.S_IFREG:
-			hold("it is not a property list file", "")
-			continue
-		case kind != unix.S_IFREG && kind != unix.S_IFDIR:
-			continue
-		}
-		if e.folder == root.DaemonFolder {
-			if why := daemonLabelProblem(e.dir, e.name); why != "" {
-				hold(why, "")
-				continue
-			}
-		}
-		// A file of an app that is gone must also pass the evidence checks the
-		// root engine makes that need no root. A file of an installed app is
-		// listed as it is: those checks are expected to fail while it is there.
-		if e.pos < 0 {
-			if reason, detail := root.CheckEvidence(e.folder, e.name, r.sc.now()); reason != "" {
-				if !strings.HasPrefix(detail, e.name) {
-					detail = e.name + ": " + detail
-				}
-				hold(evidenceWords(reason), plainText(detail))
-				continue
-			}
-		}
 		f := &appFields{
 			part: PartSystem, blocked: BlockedNeedsAdmin, blockedBy: systemWords(e.folder),
 		}
@@ -329,15 +421,7 @@ func (r *run) scanSystem(ix *apps.Index, list []apps.App) error {
 			return err
 		}
 	}
-
-	sort.SliceStable(heldOrder, func(i, j int) bool { return heldOrder[i] < heldOrder[j] })
-	for _, why := range heldOrder {
-		detail := fmt.Sprintf("%d files under /Library held back: %s", held[why], why)
-		if ex := examples[why]; len(ex) > 0 {
-			detail += " (" + strings.Join(ex, "; ") + ")"
-		}
-		r.addNote(RuleNote{RuleID: RuleLeftover, Reason: ReasonSystemHeld, Detail: shorten(detail)})
-	}
+	book.flush(r)
 	return nil
 }
 

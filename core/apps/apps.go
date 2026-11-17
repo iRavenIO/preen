@@ -230,7 +230,12 @@ func BuildForEveryone(ctx context.Context, plainHome string) (*Index, error) {
 
 // buildFrom reads the roots and takes the running programs' ids from running.
 func buildFrom(ctx context.Context, roots []Root, running func() ([]string, bool, error)) (*Index, error) {
-	b := &builder{ctx: ctx, roots: roots}
+	return buildFor(ctx, roots, running, nil)
+}
+
+// buildFor is buildFrom with the person the ownership questions are asked for.
+func buildFor(ctx context.Context, roots []Root, running func() ([]string, bool, error), subject *Subject) (*Index, error) {
+	b := &builder{ctx: ctx, roots: roots, subject: subject}
 	for _, r := range roots {
 		if r.Home {
 			b.home = filepath.Dir(r.Path)

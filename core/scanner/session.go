@@ -92,6 +92,23 @@ type Item struct {
 	// only: whether the app is worth suggesting is decided elsewhere.
 	Unused bool
 
+	// The fields below are set by the root scan of the applications module
+	// only (design part 8, 6.11); everything else leaves them empty.
+	//
+	// AppPath is the bundle of the app as the system names it, for a part the
+	// bundle its id ties it to, and AppIdentity that bundle as the scan saw it:
+	// the person's engine links the root items to its own app row by both.
+	// Stops are the labels of the jobs of the app in the system domain and of
+	// /Library/LaunchAgents that the root plan ends first, sorted, on a bundle.
+	// Signature is how the bundle is signed (a kind of package codesig, or
+	// "unknown" when it could not be read) and SignedBy the developer name of
+	// its certificate. The team id is never kept.
+	AppPath     string
+	AppIdentity fsx.Identity
+	Stops       []string
+	Signature   string
+	SignedBy    string
+
 	// The fields below are set by the Files module only (design part 7
 	// section 4); the other modules leave them empty.
 	FilesFields
@@ -131,6 +148,12 @@ const (
 	// under /System, restricted, or on the sealed system volume. BlockedBy
 	// carries apps.MacOSText.
 	BlockedMacOS = "macos"
+	// BlockedUnreadable is a bundle whose chain of folders could not be read,
+	// so that no verdict about macOS could be made. It is listed, never offered.
+	BlockedUnreadable = "unreadable"
+	// BlockedStartupLocked is a bundle with a startup item in the system
+	// domain that cannot be stopped. BlockedBy says why.
+	BlockedStartupLocked = "startup-locked"
 	// BlockedProtected is Preen's own app, or the app that holds the program
 	// that is running the engine.
 	BlockedProtected = "protected"
@@ -157,6 +180,10 @@ func (it Item) clone() Item {
 	it.AppKeys = append([]string(nil), it.AppKeys...)
 	if len(it.AppKeys) == 0 {
 		it.AppKeys = nil
+	}
+	it.Stops = append([]string(nil), it.Stops...)
+	if len(it.Stops) == 0 {
+		it.Stops = nil
 	}
 	return it
 }

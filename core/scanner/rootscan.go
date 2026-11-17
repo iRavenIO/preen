@@ -11,9 +11,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/startup"
 )
 
 // RootScanner scans the catalogue's entries of scope root: the places outside
@@ -43,6 +45,25 @@ type RootScanner struct {
 	// Owners takes one snapshot of the running programs of every user, once at
 	// the start of a scan; nil means nothing is marked as running.
 	Owners func() (OwnerCheck, error)
+
+	// The fields below are for the applications module (design part 8, 6.2).
+	//
+	// Person is the person the scan is for: their home, user id and groups.
+	// The scan of the applications module needs it and never reads them from
+	// the process; without it that module cannot be scanned (ErrNoSubject).
+	Person *apps.Subject
+	// Index builds the list of installed apps as root; nil means
+	// apps.BuildAsRoot.
+	Index func(ctx context.Context, s apps.Subject) (*apps.Index, error)
+	// Signer reads who signed a bundle; nil means one codesig.Checker for the
+	// scan.
+	Signer BundleSigner
+	// SystemRows reads the jobs of the two system folders; nil means
+	// startup.SystemRows.
+	SystemRows func(ctx context.Context, p startup.Person) (startup.SystemList, error)
+	// EngineExe says which executable runs the engine, resolved. A bundle that
+	// holds it is never offered. Nil means the running program.
+	EngineExe func() (string, error)
 }
 
 func (sc *RootScanner) now() time.Time {
@@ -83,6 +104,8 @@ func (sc *RootScanner) Scan(ctx context.Context, modules []string, emit func(Ite
 	var entries []catalogue.Entry
 	seen := map[string]bool{}
 	all := sc.Catalogue.RootEntries()
+	allTied := sc.Catalogue.TiedRootEntries()
+	var tied []catalogue.Entry
 	for _, m := range modules {
 		if seen[m] {
 			continue
@@ -95,17 +118,31 @@ func (sc *RootScanner) Scan(ctx context.Context, modules []string, emit func(Ite
 				n++
 			}
 		}
+		// An entry with a tie names a place; only its tie offers an item.
+		for _, e := range allTied {
+			if e.Module == m {
+				tied = append(tied, e)
+				n++
+			}
+		}
 		if n == 0 {
 			return nil, fmt.Errorf("%w: %q has no entry of scope root", ErrUnknownModule, m)
 		}
 		mods = append(mods, m)
 	}
+	if len(tied) > 0 && sc.Person == nil {
+		return nil, ErrNoSubject
+	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	sess := newSession(mods, entries)
+	sess := newSession(mods, append(append([]catalogue.Entry(nil), entries...), tied...))
 	r := &rootRun{sc: sc, ctx: ctx, sess: sess, seen: map[string]string{}}
 	r.run = &run{sc: &Scanner{Now: sc.Now}, ctx: ctx, sess: sess, emit: emit, comps: map[string]catalogue.Pattern{},
 		notes: map[RuleNote]bool{}, seen: map[string]bool{}}
 	err := r.scan(entries)
+	if err == nil && len(tied) > 0 {
+		sort.Slice(tied, func(i, j int) bool { return tied[i].ID < tied[j].ID })
+		err = r.scanApplications(tied)
+	}
 	r.noteOthers()
 	r.noteEmpties()
 	state := Finished
