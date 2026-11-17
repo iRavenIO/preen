@@ -8,18 +8,26 @@ struct AppPlanView: View {
     let preview: AppPlanPreview
 
     var body: some View {
+        // The list inside the card takes what the window leaves: at the smallest window it is shorter and scrolls.
+        GeometryReader { g in card(listLimit: max(140, min(420, g.size.height - 400))) }
+    }
+
+    private func card(listLimit: CGFloat) -> some View {
         DialogOverlay(width: 680) {
             VStack(alignment: .leading, spacing: Gap.m) {
                 Text(preview.sheetTitle)
                     .font(Typo.dialogTitle).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
+                if let total = preview.totalsLine {
+                    Text(total).font(Typo.body).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(Array(preview.introLines.enumerated()), id: \.offset) { i, line in
                     Text(line).font(i == 0 && preview.isPermanentRun ? Typo.heading : Typo.body)
                         .foregroundStyle(i == 0 && preview.isPermanentRun ? Palette.warn : Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 // As tall as its content up to 420 points, and a scroller beyond that.
-                HeightCap(limit: 420) {
+                HeightCap(limit: listLimit) {
                     ViewThatFits(in: .vertical) {
                         planContent
                         Scroller { planContent }
@@ -114,6 +122,7 @@ struct AppPlanCard: View {
                         .font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
+                if let root = app.root { AppRootLines(root: root, appName: app.name) }
                 stays
                 UninstallPlanLines(model: model, app: app)
             }
@@ -144,6 +153,77 @@ struct AppPlanCard: View {
                     .font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         }
+    }
+}
+
+/// What the administrator's helper does for one app, in the one confirmation (design 6.10): the person's own files,
+/// the app and its files as administrator, the jobs stopped first, whether Restore can put each item back, and the
+/// helper's own remarks. The steps of its dry run are under "What will happen".
+struct AppRootLines: View {
+    let root: AppRootPart
+    let appName: String
+    @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A test hook: shows the steps open in a picture, where a click cannot open them.
+    @Environment(\.rootStepsOpen) private var stepsOpenForPicture
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            if let own = root.personLine {
+                Text(own).font(Typo.caption).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(root.adminLine).font(Typo.caption).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            if let stops = root.stopsLine {
+                Text(stops).font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, Gap.m)
+            }
+            ForEach(root.restoreLines, id: \.self) { line in
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, Gap.m)
+            }
+            ForEach(root.notes, id: \.self) { n in
+                ReasonLine(text: ResultText.sentence(fromDetail: AppText.visible(n)), tier: .note)
+            }
+            if !root.steps.isEmpty { steps }
+        }
+        .accessibilityElement(children: .contain)
+        .recordFrame("plan-root:\(appName)")
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            Button {
+                withMotion(.snappy, reduce: reduceMotion) { open.toggle() }
+            } label: {
+                HStack(spacing: Gap.xs) {
+                    Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold)).rotationEffect(.degrees(open ? 90 : 0))
+                    Text(SystemText.disclosure)
+                }
+                .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityValue(open || stepsOpenForPicture ? "Open" : "Closed")
+            .recordFrame("plan-root-steps:\(appName)")
+            if open || stepsOpenForPicture {
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    ForEach(root.steps.prefix(12)) { s in
+                        // The path, and under it where it goes: neither is cut in the middle of the other.
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(s.path.shownPath).font(Typo.path).foregroundStyle(Palette.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                            if !s.to.isEmpty {
+                                Text("\u{2192}  \(s.to.shownPath)").font(Typo.path).foregroundStyle(Palette.secondary)
+                                    .lineLimit(1).truncationMode(.middle).padding(.leading, Gap.s)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.leading, Gap.m)
+            }
+        }
+        .padding(.top, Gap.xs)
     }
 }
 
@@ -206,19 +286,33 @@ struct AppOutcomesView: View {
                         AppIcon(path: a.path, name: a.name, size: Metrics.appIconSmall)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
-                                Image(systemName: a.done ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .font(Typo.body).foregroundStyle(a.done ? Palette.good : Palette.warn)
+                                Image(systemName: a.done ? "checkmark.circle.fill" : (a.isUnknown ? "questionmark.circle.fill" : "exclamationmark.triangle.fill"))
+                                    .font(Typo.body).foregroundStyle(a.done ? Palette.good : (a.isUnknown ? Palette.secondary : Palette.warn))
                                     .accessibilityHidden(true)
                                 Text(a.headline).font(Typo.rowTitle)
-                                    .foregroundStyle(a.done ? Palette.good : Palette.warn)
+                                    .foregroundStyle(a.done ? Palette.good : Palette.text)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             if a.showsIdentity { Identity(appID: a.appID, path: a.path) }
                         }
                         Spacer(minLength: 0)
                     }
+                    if a.byAdministrator {
+                        StatusChip(text: "Administrator", symbol: "person.badge.key.fill", tint: Palette.lilac)
+                    }
                     if !a.done && !a.reasonText.isEmpty {
                         ReasonLine(text: a.reasonText)
+                    }
+                    // The engine's own sentence for what this run did to an app, said as sent: an app it did not uninstall,
+                    // one it got no answer for, or one whose files under /Library stayed.
+                    if !a.engineNote.isEmpty {
+                        ReasonLine(text: a.engineNote, tier: .note)
+                    }
+                    if let key = a.paneKey {
+                        Button(a.paneTitle) { PrivacySettings.open(key) }
+                            .buttonStyle(ChipButtonStyle())
+                            .recordFrame("done-app-pane:\(a.name)")
+                            .accessibilityLabel("\(a.paneTitle) in System Settings")
                     }
                     ForEach(a.lines) { l in OutcomeLineView(appName: a.name, line: l) }
                     if !a.stays.isEmpty || a.notSelectedCount > 0 {

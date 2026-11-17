@@ -136,6 +136,8 @@ public enum AppText {
     /// some reasons are worded only for a bundle.
     public static func reason(_ reason: String, isBundle: Bool) -> String? {
         switch reason {
+        case "macos": return AppRootText.macos
+        case "other-person": return AppRootText.otherPerson
         case "shared":
             return "Other apps use this folder. It stays unless you uninstall all of them now."
         case "app-incomplete":
@@ -213,6 +215,9 @@ public enum AppText {
     public static func uninstallBlocked(bundle: ItemBody?) -> String? {
         guard let b = bundle else { return "Preen found no app to uninstall, only its data" }
         if (b.appDefault || b.viaFinder) && b.blocked.isEmpty && !b.partial { return nil }
+        // An app that goes to the administrator's helper is chosen like any other.
+        if b.administrator != nil && b.blocked.isEmpty && !b.partial { return nil }
+        if let said = AppRootText.blocked(b.blocked, appName: visible(b.appName), by: b.blockedBy) { return said }
         switch b.blocked {
         case "owner-running": return b.blockedBy.isEmpty ? "Its app is open. Quit it to uninstall." : "\(b.blockedBy) is open. Quit it to uninstall."
         case "owner-unknown": return "Preen cannot tell whether its app is open"

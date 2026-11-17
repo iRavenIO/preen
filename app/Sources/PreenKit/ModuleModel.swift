@@ -140,6 +140,9 @@ public final class ModuleModel {
     /// ticked for an uninstall, and an uninstall carries its permissions and
     /// settings. Without it nothing here is sent.
     public internal(set) var supportsQuitToUninstall = false
+    /// True when the engine offers the uninstall that the administrator helper finishes (`uninstall-root`): an app that
+    /// goes to the helper is chosen like any other, and one plan and one confirmation cover both sides.
+    public internal(set) var supportsRootUninstall = false
     /// The permissions of the apps, for the applications module when the
     /// engine offers `permissions`.
     public var permissions: PermissionsModel?
@@ -151,6 +154,8 @@ public final class ModuleModel {
     @ObservationIgnored private var forceShownAt: Date?
     @ObservationIgnored private var runQuits: [UninstallQuitEvent] = []
     @ObservationIgnored private var runSettings: [SettingsDoneEvent] = []
+    /// How each app of the run ended, as the engine said it after the results.
+    @ObservationIgnored private var runAppDone: [AppDoneEvent] = []
     /// Touched when the Force Quit confirmation is armed, so the view redraws.
     public private(set) var forceArmingTick = 0
 
@@ -466,6 +471,14 @@ public final class ModuleModel {
         if case .review = state, pendingConfirmations.isEmpty, cleanPrompt == nil { state = .results }
     }
 
+    /// Leaves the result with Done. After a real run of apps the list of apps is read again, so it shows what is left.
+    public func leaveResult() {
+        var again = false
+        if case .done(let r) = state, r.rescan, !r.dryRun { again = true }
+        startOver()
+        if again, state == .start { Task { await scan() } }
+    }
+
     /// Back to the start screen, dropping everything from the last scan.
     public func startOver() {
         switch state {
@@ -486,7 +499,7 @@ public final class ModuleModel {
         currentCallID = nil; cancelRequested = false; executeSent = false; notice = nil
         runOutcomes = []
         pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
-        settingsOff = []; uninstallRun = UninstallRun(); forceShownAt = nil; runQuits = []; runSettings = []
+        settingsOff = []; uninstallRun = UninstallRun(); forceShownAt = nil; runQuits = []; runSettings = []; runAppDone = []
         appFilter = .all; appSort = .size; expandedApps = []; appQuery = ""; reviewQuery = ""; reviewSort = .size
         derived.scanPublishes = 0
         lastEventAt = nil; scanLooksStalled = false
@@ -706,7 +719,9 @@ public final class ModuleModel {
         let asks = selectedItems.filter { $0.risk == "never-auto" || $0.viaFinder }
         let hasApp = isApplications || selectedItems.contains(where: { $0.isAppItem })
         // System items are not cleaned in the same clean as apps or a permanent delete: say so before any plan.
-        if selectedItems.contains(where: \.isSystem), hasApp || runRemoval == .deletePermanently {
+        // With the root uninstall, the system items of a chosen app belong to that app's one plan.
+        let loneSystem = selectedItems.filter { $0.isSystem && !($0.isAppItem && supportsRootUninstall && isApplications) }
+        if !loneSystem.isEmpty, hasApp || runRemoval == .deletePermanently {
             planNotice = SystemText.noMix
             return
         }
@@ -870,8 +885,11 @@ public final class ModuleModel {
             }
             // System items are confirmed in their own confirmation. They are not part of an app
             // uninstall or a permanent delete, so a plan that mixes them is not shown or run.
-            if got.hasSystemItems, isApplications || ids.contains(where: { byID[$0]?.isAppItem == true })
-                || (!dry && removalAsked == .deletePermanently) {
+            // With the root uninstall, the helper's items of the chosen apps are part of the one plan: nothing else is.
+            let rootApps = supportsRootUninstall && isApplications
+                && got.accepted.filter({ $0.by == administratorBy }).allSatisfy { byID[$0.item]?.isAppItem == true }
+            if got.hasSystemItems, !rootApps, isApplications || ids.contains(where: { byID[$0]?.isAppItem == true })
+                || (!dry && removalAsked == .deletePermanently && !rootApps) {
                 await fail(message: "System items cannot be cleaned together with apps or a permanent delete. Nothing was removed.", generation: g)
                 return
             }
@@ -1024,7 +1042,7 @@ public final class ModuleModel {
         state = .running(done: 0, total: total, current: "", dryRun: dry)
         executeSent = true
         runOutcomes = []
-        runQuits = []; runSettings = []
+        runQuits = []; runSettings = []; runAppDone = []
         uninstallRun = UninstallRun()
         forceShownAt = nil
         if !dry {
@@ -1058,6 +1076,7 @@ public final class ModuleModel {
                                                    label: byID[r.item]?.label ?? "", action: r.action,
                                                    by: r.by, record: r.record, restore: r.restore))
                     state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
+                case .appDone(let a): runAppDone.append(a)
                 case .appQuit(let q): noteQuit(q)
                 case .quitPending(let p): notePending(p)
                 case .settingsDone(let x):
@@ -1076,6 +1095,7 @@ public final class ModuleModel {
                                             freeBefore: d.freeBefore ?? freeBefore, freeAfter: d.freeAfter,
                                             error: d.error, apps: appOutcomes(ready, results: runOutcomes))
                     report.administrator = d.administrator
+                    report.rescan = d.rescan && !dry
                     report.deletedPermanently = s.deletedPermanently
                     report.deletedPermanentlyBytes = s.deletedPermanentlyBytes
                     report.leftByChoice = leftOff
@@ -1127,7 +1147,8 @@ public final class ModuleModel {
         guard ready.viaSheet else { return [] }
         return AppPlan.outcomes(items: items, requested: ready.requested, accepted: ready.plan.accepted.map(\.item),
                                 rejected: ready.plan.rejected, results: results, dryRun: ready.dry,
-                                declined: ready.declined, plan: ready.plan, quits: runQuits, settings: runSettings)
+                                declined: ready.declined, plan: ready.plan, quits: runQuits, settings: runSettings,
+                                appDone: runAppDone)
     }
 
     private static func dryRunMismatch(sent dry: Bool) -> String {
@@ -1137,6 +1158,7 @@ public final class ModuleModel {
 
     private static func text(_ e: ErrorEvent) -> String {
         if e.code == "too-large" { return SystemText.tooLarge }
+        if e.code == "root-plan-mismatch" { return SystemText.planMismatch(detail: e.message) }
         return e.message.isEmpty ? "Preen's helper reported an error." : e.message
     }
 
@@ -1419,8 +1441,8 @@ public final class ModuleModel {
         case .engineExited(let e)?:
             engineStopped = true
             await fail(message: Self.exitMessage(e), generation: g)
-        case .engine(_, let m)?:
-            await fail(message: m.isEmpty ? "Preen's helper reported an error." : m, generation: g)
+        case .engine(let code, let m)?:
+            await fail(message: Self.text(ErrorEvent(code: code, message: m)), generation: g)
         case .protocolMismatch?:
             await fail(message: "This app and its helper do not match.", generation: g)
         case .some:

@@ -96,4 +96,20 @@ struct HelperScreenTests {
         #expect(m.state == .noAnswer)
         try await helperSnapshot("helper-05-no-answer", m)
     }
+
+    @Test func settingsAtTheSmallestHeight() async throws {
+        let m = await helperScene(.enabled)
+        let view = SettingsView(preferences: Preferences(store: MemoryPreferenceStore()), helper: m)
+            .background(Color(white: 0.93))
+            .frame(width: 420, height: 560)
+        let r = ImageRenderer(content: view.preferredColorScheme(.light))
+        r.scale = 2
+        let cg = try #require(r.cgImage, "no image")
+        let png = try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+        #expect(png.count > 5_000)
+        if let dir = ProcessInfo.processInfo.environment["PREEN_SCREENS_DIR"], !dir.isEmpty {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("part8-49-settings-at-min-size.png"))
+        }
+    }
 }

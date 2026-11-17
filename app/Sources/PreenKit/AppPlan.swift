@@ -97,6 +97,8 @@ public struct AppPlanApp: Equatable, Sendable, Identifiable {
     public var settingsTickable = false
     /// True when the plan was made with this app in `settings_apps`.
     public var settingsOn = false
+    /// What the administrator's helper does for this app. Nil for an app the person's own engine moves whole.
+    public var root: AppRootPart?
 
     /// True when the app is open and will be asked to quit first.
     public var willQuit: Bool { mode == .uninstall && (needsQuit || !(quit?.ask.isEmpty ?? true)) }
@@ -284,6 +286,13 @@ public struct AppPlanPreview: Equatable, Sendable {
         }
     }
 
+    /// For several apps in one plan: the totals at the top, said once. Nil for one app or none.
+    public var totalsLine: String? {
+        let n = apps.filter { $0.mode != .staysInstalled }.count
+        guard n > 1, canRun else { return nil }
+        return "\(n) apps in all: \(totalCount == 1 ? "1 item" : "\(totalCount) items"), \(SizeText.format(totalBytes))."
+    }
+
     /// The sentences under the title of a permanent plan.
     public var introLines: [String] {
         let resets = apps.contains(where: \.resetsPermissions)
@@ -303,6 +312,7 @@ public struct AppPlanPreview: Equatable, Sendable {
         if f.trashCount > 0 {
             out.append("These still go to the Trash: \(PermanentPreview.items(f.trashCount)), \(SizeText.format(f.trashBytes)).")
         }
+        if apps.contains(where: { $0.root != nil }) { out.append(AppRootText.permanentNote) }
         if resets { out.append(UninstallText.resetCannotBeUndone) }
         return out
     }
@@ -379,9 +389,22 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
     /// True when the app was asked to quit and did not, or Preen did not ask:
     /// nothing of it was removed.
     public var leftWhole = false
+    /// How the engine says the app ended (`app_done`): `uninstalled`, `would-uninstall` or `not-uninstalled`, and its note
+    /// for an app that was not, said as sent.
+    public var engineState = ""
+    public var engineNote = ""
+    /// The page of System Settings that holds what the person does next, for a reason that has one, and what its button says.
+    public var paneKey: String?
+    public var paneTitle = ""
+    /// True when the helper moved part of the app.
+    public var byAdministrator = false
+
+    /// A real run whose helper call ended without an answer: what happened to the app is not known.
+    public var isUnknown: Bool { engineState == AppRootText.unknownState }
 
     public var headline: String {
         let would = dryRun
+        if isUnknown { return "It is not known whether \(name) was uninstalled" }
         if damaged { return damagedHeadline }
         if leftWhole && mode == .uninstall {
             return would ? "\(name) would not be uninstalled; it would be left whole"
@@ -510,8 +533,10 @@ public enum AppPlan {
         let rows = Dictionary((plan?.apps ?? []).filter { !$0.shared }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let actions = Dictionary((plan?.accepted ?? []).map { ($0.item, $0.action) }, uniquingKeysWith: { a, _ in a })
         let asked = Set(requested), ok = Set(accepted)
+        let helperAccepted = Set((plan?.accepted ?? []).filter { $0.by == administratorBy }.map(\.item))
         var no: [String: RejectedBody] = [:]
-        for r in rejected { no[r.item] = r }
+        // An item the person's engine and the helper both refused shows the helper's reason: it is the later and the last word.
+        for r in rejected where no[r.item] == nil || r.by == administratorBy { no[r.item] = r }
         func stay(_ it: ItemBody, _ r: RejectedBody) -> StayPart {
             StayPart(id: it.id, part: AppText.part(it.part), path: it.path, reason: r.reason,
                      text: reasonText(r.reason, detail: r.detail, isBundle: it.part == "bundle"))
@@ -543,6 +568,8 @@ public enum AppPlan {
                 // stays behind, with the plan's words for it.
                 if AppText.isSystem(it), !it.appKey.isEmpty {
                     handled.insert(it.id)
+                    // The helper, run as administrator, accepted it in the one plan: it is part of the uninstall.
+                    if ok.contains(it.id), helperAccepted.contains(it.id) { ids.append(it.id); bytes += it.sizeOnDisk; continue }
                     refused.append(no[it.id].map { stay(it, $0) }
                         ?? StayPart(id: it.id, part: AppText.part(it.part), path: it.path, reason: "needs-admin",
                                     text: AppText.systemFileSentence))
@@ -572,6 +599,7 @@ public enum AppPlan {
             app.settingsTickable = uninstallCapable && mode == .uninstall
             app.settingsOn = settingsApps.contains(key)
             app.bundleDeclined = mode == .reset && declined.contains(key)
+            if let plan, mode == .uninstall { app.root = AppRootPart.make(key: key, plan: plan, byID: p.byID, acceptedIDs: ids) }
             if permanentPlan {
                 app.engineRow = rows[key]
                 if mode == .uninstall, let b, let act = actions[b.id], act != PlanReadyEvent.permanentAction {
@@ -630,7 +658,8 @@ public enum AppPlan {
     public static func outcomes(items: [ItemBody], requested: [String], accepted: [String],
                                 rejected: [RejectedBody], results: [ItemOutcome], dryRun: Bool,
                                 declined: Set<String> = [], plan: PlanReadyEvent? = nil,
-                                quits: [UninstallQuitEvent] = [], settings: [SettingsDoneEvent] = []) -> [AppOutcome] {
+                                quits: [UninstallQuitEvent] = [], settings: [SettingsDoneEvent] = [],
+                                appDone: [AppDoneEvent] = []) -> [AppOutcome] {
         let pv = preview(items: items, requested: requested, accepted: accepted, rejected: rejected,
                          dryRun: dryRun, declined: declined, plan: plan)
         var by: [String: ItemOutcome] = [:]
@@ -644,9 +673,12 @@ public enum AppPlan {
             var bundleWhy = "", partWhy = "", partWords = "", bundleWords = ""
             var damagedDetail = "", isDamaged = false
             var allPartsTrashed = true
+            var pane: String?
+            var byAdmin = false
             for id in app.acceptedIDs {
                 guard let it = byID[id] else { continue }
                 let isBundle = it.part == "bundle"
+                if let r = by[id], r.isSystem { byAdmin = true }
                 guard let r = by[id] else {
                     unreported += 1
                     if isBundle { bundleUnreported = true; bundleWhy = "no-result"; bundleWords = reasonText("no-result", detail: "", isBundle: true) }
@@ -670,8 +702,15 @@ public enum AppPlan {
                     continue
                 }
                 let why = r.reason.isEmpty ? r.state : r.reason
-                let words = reasonText(why, detail: r.detail, isBundle: isBundle)
+                var words = reasonText(why, detail: r.detail, isBundle: isBundle)
                 if isBundle {
+                    // The helper refused the app because macOS asks first: the person switches Preen on in App Management.
+                    if why == "app-management" { pane = AppRootText.appManagementPane }
+                    // The helper says an app's own background item still runs: its words, and the page where it is switched off.
+                    if why == "owner-running", r.isSystem, ResultText.ownerName(r.detail) == nil, ResultText.isSentence(r.detail) {
+                        words = ResultText.sentence(fromDetail: AppText.visible(r.detail))
+                        pane = AppRootText.backgroundItemsPane
+                    }
                     bundleWhy = why; bundleWords = words
                     // A bundle that failed part way: some of the app is gone for good and it cannot be put back.
                     if r.state == "failed" && r.reason == "incomplete" && r.bytes > 0 { isDamaged = true; damagedDetail = r.detail }
@@ -700,6 +739,17 @@ public enum AppPlan {
             o.lines = mine.flatMap { UninstallText.lines($0) } + settings.filter { $0.appKey == app.id }.flatMap { UninstallText.lines($0) }
             o.leftWhole = mine.contains { $0.state == "skipped" || $0.state == "refused" }
             o.showsIdentity = app.showsIdentity
+            o.byAdministrator = byAdmin
+            if let ev = appDone.last(where: { $0.appKey == app.id }) {
+                o.engineState = ev.state
+                o.engineNote = ev.note.isEmpty ? "" : AppRootText.note(ev.note, appName: app.name)
+                // The engine's note says it all: the failed lines of an app with no answer are not listed as parts left behind.
+                if o.isUnknown { o.reasonText = ""; o.stays = [] }
+            }
+            if !done, let pane {
+                o.paneKey = pane
+                o.paneTitle = pane == AppRootText.appManagementPane ? AppRootText.openAppManagement : AppRootText.openBackgroundItems
+            }
             o.bundleUnreported = bundleUnreported && app.mode == .uninstall
             out.append(o)
         }

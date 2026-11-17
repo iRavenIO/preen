@@ -11,8 +11,9 @@ extension ItemBody {
     }
 
     /// True for an item of the applications module.
-    /// A system item is never one: the helper's items have their own part of every confirmation.
-    public var isAppItem: Bool { !isSystem && (!part.isEmpty || rule.hasPrefix("apps.")) }
+    /// A system item is one only when it is a part of an app the person's list shows (it carries the app's key): then it
+    /// is shown under that app and goes in its one confirmation. A system leftover, or any other helper item, is not one.
+    public var isAppItem: Bool { (!isSystem || !appKey.isEmpty) && (!part.isEmpty || rule.hasPrefix("apps.")) }
 
     /// True when the item is removed by running its owner's command, whether
     /// or not the engine sent the argument list.
@@ -119,7 +120,7 @@ public enum NoteText {
 
     /// The sentence for any note: unread, tile or information.
     public static func line(_ n: NoteBody, size: (Int64) -> String) -> String {
-        AppText.note(n) ?? unread(n) ?? tile(n) ?? info(n, size: size)
+        AppText.note(n) ?? AppRootText.scanNote(reason: n.reason, detail: n.detail) ?? unread(n) ?? tile(n) ?? info(n, size: size)
     }
 
     /// A line for a note that is information, not a failure to read.

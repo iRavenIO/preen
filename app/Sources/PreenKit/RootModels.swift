@@ -65,13 +65,20 @@ public struct RootPlanPart: Codable, Sendable, Equatable {
     public var items: Int
     public var bytes: Int64
     public var dry: [RootDryLine]
-    enum CodingKeys: String, CodingKey { case items, bytes, dry }
-    public init(items: Int = 0, bytes: Int64 = 0, dry: [RootDryLine] = []) { self.items = items; self.bytes = bytes; self.dry = dry }
+    /// For a plan with apps: the apps the helper moves, and the jobs it stops first.
+    public var apps: [RootPlanAppBody]
+    public var stops: [RootStopBody]
+    enum CodingKeys: String, CodingKey { case items, bytes, dry, apps, stops }
+    public init(items: Int = 0, bytes: Int64 = 0, dry: [RootDryLine] = [], apps: [RootPlanAppBody] = [], stops: [RootStopBody] = []) {
+        self.items = items; self.bytes = bytes; self.dry = dry; self.apps = apps; self.stops = stops
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = try c.value(.items, 0)
         bytes = try c.value(.bytes, 0)
         dry = try c.value(.dry, [])
+        apps = try c.value(.apps, [])
+        stops = try c.value(.stops, [])
     }
 }
 

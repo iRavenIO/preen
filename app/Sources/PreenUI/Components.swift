@@ -666,7 +666,8 @@ struct ReasonLine: View {
         HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
             Image(systemName: tier.symbol).font(Typo.icon(.xs, .bold)).foregroundStyle(tier.tint)
                 .accessibilityHidden(true)
-            Text(text).font(Typo.caption).foregroundStyle(tier.tint.opacity(0.95))
+            // A failure is plain text with a small red sign; the colour is for the sign only.
+            Text(text).font(Typo.caption).foregroundStyle(tier == .failed ? Palette.text : tier.tint.opacity(0.95))
                 .lineLimit(lineLimit)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1134,6 +1135,16 @@ private struct EdgeFade: ViewModifier {
 extension View {
     /// This page scrolls up and down when it is taller than the window, and stays in the middle when it is not.
     func scrolling() -> some View { Scroller(centered: true) { self } }
+}
+
+private struct RootStepsOpenKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// A test hook: the steps of the helper's dry run are shown open in a picture of the confirmation.
+    var rootStepsOpen: Bool {
+        get { self[RootStepsOpenKey.self] }
+        set { self[RootStepsOpenKey.self] = newValue }
+    }
 }
 
 private struct ForceFocusRingKey: EnvironmentKey { static let defaultValue = false }

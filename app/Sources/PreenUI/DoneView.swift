@@ -36,7 +36,7 @@ struct DoneView: View {
         self.makeContext = {
             DoneContext(notice: model.notice, logPath: model.logPath, engineStopped: model.engineStopped,
                         canRestart: model.canRestart, restart: { await model.restart() },
-                        scanAgain: { model.startOver(); await model.scan() }, done: { model.startOver() },
+                        scanAgain: { model.startOver(); await model.scan() }, done: { model.leaveResult() },
                         restores: model.restores)
         }
     }
@@ -80,11 +80,17 @@ struct DoneView: View {
                     Button(EngineText.restartButton) { Task { await ctx.restart() } }
                         .buttonStyle(PillButtonStyle(prominent: false)).recordFrame("done-restart")
                 } else {
+                    // After an app the helper gave no answer for, reading the Mac again is the next step.
                     Button("Scan Again") { Task { await ctx.scanAgain() } }
-                        .buttonStyle(PillButtonStyle(prominent: false)).recordFrame("done-scan-again")
+                        .buttonStyle(PillButtonStyle(prominent: report.hasUnknownApp)).recordFrame("done-scan-again")
                 }
-                Button("Done") { ctx.done() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
-                    .recordFrame("done-done")
+                if report.hasUnknownApp && !(ctx.engineStopped && ctx.canRestart) {
+                    Button("Done") { ctx.done() }.buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.defaultAction)
+                        .recordFrame("done-done")
+                } else {
+                    Button("Done") { ctx.done() }.buttonStyle(PillButtonStyle()).keyboardShortcut(.defaultAction)
+                        .recordFrame("done-done")
+                }
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
             .background(Color.black.opacity(0.12))

@@ -272,7 +272,28 @@ struct AppRowView: View {
                         }
                         .accessibilityElement(children: .combine)
                     } else if let why = tick.reason {
-                        ReasonLine(text: why, tier: row.bundle?.blocked.isEmpty ?? true ? .note : .caution)
+                        ReasonLine(text: why, tier: rootTier)
+                    }
+                    if let admin = row.administrator {
+                        // The app goes to the administrator's helper: said quietly, with who signed it when that is known.
+                        Text(AppRootText.adminLine(admin)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("app-admin:\(row.id)")
+                        if let signed = row.signedLine {
+                            Text(signed).font(Typo.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                        }
+                    }
+                    if row.holdsSystemExtension, let path = row.bundle?.path {
+                        // Design 6.6: the Finder is the supported way, then the page that lists the extensions.
+                        HStack(spacing: Gap.s) {
+                            Button(AppRootText.showInFinder) { FinderReveal.show(path: path) }
+                                .buttonStyle(ChipButtonStyle())
+                                .recordFrame("show-in-finder:\(row.name)")
+                            Button(AppRootText.openExtensions) { PrivacySettings.open(AppRootText.backgroundItemsPane) }
+                                .buttonStyle(ChipButtonStyle())
+                                .recordFrame("open-extensions:\(row.name)")
+                        }
+                        .padding(.top, 2)
                     }
                     if reset {
                         StatusChip(text: "Reset: \(Format.count(model.selectedCount(of: row), "item", "items")). The app stays.",
@@ -332,6 +353,12 @@ struct AppRowView: View {
         .rowCard()
         .rowMenu(path: row.bundle?.path ?? "", leaveOut: leaveOut)
         .recordFrame("app-row:\(row.id)")
+    }
+
+    /// How the line under the tick looks: a lock for what macOS or another account keeps, a note otherwise.
+    private var rootTier: ReasonTier {
+        guard let b = row.bundle, !b.blocked.isEmpty else { return .note }
+        return ["macos", "other-person"].contains(b.blocked) ? .locked : .caution
     }
 
     /// Leaves the app out of future scans. Only an app with a bundle has a path to leave out.

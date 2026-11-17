@@ -43,6 +43,15 @@ public enum ResultText {
         "app-management": "macOS did not let Preen move this app. Allow Preen under App Management in System Settings, Privacy and Security, then try again.",
         "app-incomplete": "Part of this app's data was not moved, so the app itself was left in place and still starts. Fix the cause and clean again.",
         "needs-admin": "macOS needs an administrator to remove this, so it was left alone.",
+        "macos": "macOS keeps this app. It cannot be removed.",
+        "other-person": "It belongs to another account on this Mac, so Preen leaves it alone.",
+        "busy": "It is in use, so it was left alone. Close what uses it and clean again.",
+        "bundle-refused": "The app is not uninstalled, so this file stays.",
+        "startup-locked": "A startup item of this app cannot be switched off by Preen, so the app stays.",
+        "unreadable": "Preen could not read the folders of this app, so it does not offer it.",
+        "owner-unexpected": "The owner of this item is not the one Preen expected, so it was left alone.",
+        "not-allowed": "The rules do not allow this item to be moved as administrator, so it was left alone.",
+        "bad-reply": "Preen's helper sent something Preen does not understand, so it is not known what was done. Preen's log shows it.",
         "system-extension": "This app holds a system extension. Remove it in Finder, so that macOS removes the extension too.",
         "no-id": "This app has no app ID, so its data cannot be told from other data. Move it to the Trash in Finder.",
         "bundle-unknown": "Preen could not look inside this app. Scan again, or move it to the Trash in Finder.",
@@ -116,6 +125,8 @@ public enum ResultText {
     /// What a result row says: the sentence for the reason, with the engine's
     /// remark after it in brackets; for no reason, the remark alone. A code
     /// the table does not know is never shown.
+    private static let restatingReasons: Set<String> = ["ignored", "bundle-refused", "busy"]
+
     public static func text(reason: String, detail: String) -> String {
         if reason.isEmpty { return detail }
         // The engine's own words for a part left because its app was not uninstalled.
@@ -127,6 +138,8 @@ public enum ResultText {
         if reason == "recycle-failed", !detail.isEmpty { return "macOS did not move it to the Trash: \(detail)" }
         if let f = FilesText.reason(reason, detail: detail) { return f }
         guard let s = sentences[reason] else { return words(reason: reason, detail: detail) }
+        // The engine's remark for these only says again what the sentence says.
+        if restatingReasons.contains(reason) { return s }
         if detail.isEmpty { return s }
         let base = s.hasSuffix(".") ? String(s.dropLast()) : s
         return "\(base) (\(detail))"

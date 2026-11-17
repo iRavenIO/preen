@@ -198,6 +198,33 @@ plant_in_icon 'func i3() { let image = NSWorkspace.shared.icon(forFile: path) }'
 plant_in_icon 'func i4() { _ = NSWorkspace.shared.icon(forFile: path) }'
 plant_in_icon 'func i5() { _ = NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") }'
 
+# Showing a bundle in the Finder is allowed in FinderReveal.swift only, once, on a URL made from the path alone.
+# Everywhere else activateFileViewerSelecting is refused (the plants above in Theme.swift), and every other
+# NSWorkspace call is still refused in FinderReveal.swift.
+rm -rf "$tmp/s"
+cp -R "$src" "$tmp/s"
+if [ ! -f "$tmp/s/PreenUI/FinderReveal.swift" ]; then
+	echo "check-sources-test: no PreenUI/FinderReveal.swift to test" >&2
+	bad=1
+fi
+plant 'func fr1() { NSWorkspace.shared.activateFileViewerSelecting([u]) }'
+plant_in_reveal() {
+	rm -rf "$tmp/s"
+	cp -R "$src" "$tmp/s"
+	printf '%s\n' "$1" >> "$tmp/s/PreenUI/FinderReveal.swift"
+	if "$here/check-sources.sh" "$tmp/s" >/dev/null 2>&1; then
+		echo "check-sources-test: not refused in FinderReveal.swift: $1" >&2
+		bad=1
+	fi
+}
+plant_in_reveal 'func ra() { NSWorkspace.shared.open(fileURL) }'
+plant_in_reveal 'func rb() { NSWorkspace.shared.recycle([u]) }'
+plant_in_reveal 'func rc() { NSWorkspace.shared.activateFileViewerSelecting([url]) }'
+plant_in_reveal 'func rd() { NSWorkspace.shared.activateFileViewerSelecting([other]) }'
+plant_in_reveal 'func re() { let url = URL(string: path) }'
+plant_in_reveal 'func rf() { _ = NSWorkspace.shared.icon(forFile: path) }'
+plant_in_reveal 'func rg() { NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") }'
+
 # An AppIcon.swift that has lost its icon call is noticed.
 rm -rf "$tmp/s"
 cp -R "$src" "$tmp/s"
