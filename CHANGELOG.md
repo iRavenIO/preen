@@ -6,8 +6,12 @@ Fixes after the first run of 0.2.0 on a real Mac (macOS 27.2.1). The rules are i
 `docs/design/2026-11-20-fixes-0.2.1.md`.
 
 - Uninstall: an app that root owns is never sent to the Finder, which cannot ask for a password here. Without the
-  helper's part of the scan the app is listed with its size and says "an administrator must remove this app"; when
-  the helper is ready the window offers to scan again.
+  helper's part of the scan the app is listed with its size and says "an administrator must remove this app".
+- The helper: a helper that is ready stays ready while its state is read again. Before, each return to Preen's
+  window told the engine for a moment that the helper was gone, which took the administrator's part out of a
+  running scan and started a new scan. Once the helper is approved, every scan includes its part.
+- A command the window shows for the Terminal names the engine by its full path inside the app; the package
+  installs no `preen` command. With a ready helper no command is shown for a system file a gone app left.
 - Uninstall: nothing of an app's data or settings is touched before its bundle is in the Trash. When the bundle
   does not move, its files and permissions are left alone, and the result names the jobs that were stopped.
 - Uninstall: a permission reset that macOS took and Preen could not check is no longer called "reset".

@@ -386,4 +386,76 @@ struct HelperModelTests {
         #expect(!HelperRequirement.isDeveloperIDChain(leaf: "Developer ID Application: Someone (AAAAAAAAAA)", authority: "Apple Worldwide Developer Relations Certification Authority"))
         #expect(!HelperRequirement.isDeveloperIDChain(leaf: "Mac Developer: Someone", authority: "Developer ID Certification Authority"))
     }
+
+    // MARK: Design 10, rules 22 and 23
+
+    @Test func aSecondReadOfAReadyHelperReportsNothing() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([helloReply()])
+        let m = helperModel(s, c)
+        await m.refresh()
+        #expect(m.state == .ready)
+        // From here on every change is counted. The first read began at "starting", which is not ready.
+        var told: [Bool] = []
+        m.onChange = { ready, _ in told.append(ready) }
+        await m.refresh()
+        await m.refresh()
+        #expect(told.isEmpty && m.state == .ready && c.requests.count == 3)
+    }
+
+    @Test func aReadyHelperStaysReadyWhileTheReadRuns() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([helloReply(), .failure(.timedOut), helloReply()])
+        let m = helperModel(s, c)
+        await m.refresh()
+        // The first try of the second read is silent: the helper is still ready, and the row says so.
+        var seen: [HelperState] = []
+        m.onChange = { _, _ in seen.append(m.state) }
+        await m.refresh()
+        #expect(m.state == .ready && seen.isEmpty && m.row.text == HelperText.row(.ready, canRemove: true).text)
+    }
+
+    @Test func aReadThatEndsWithoutAnAnswerReportsNotReadyOnce() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([helloReply()])
+        let m = helperModel(s, c)
+        await m.refresh()
+        var told: [Bool] = []
+        m.onChange = { ready, _ in told.append(ready) }
+        c.answers([.failure(.timedOut), .failure(.connection("down"))])
+        await m.refresh()
+        #expect(told == [false] && m.state == .noAnswer)
+        await m.refresh()
+        #expect(told == [false])
+    }
+
+    @Test func aReadyHelperThatWasRemovedReportsNotReadyOnceWithItsFinalState() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([helloReply()])
+        let m = helperModel(s, c)
+        await m.refresh()
+        var told: [Bool] = []
+        m.onChange = { ready, _ in told.append(ready) }
+        s.set(.notRegistered)
+        await m.refresh()
+        #expect(told == [false] && m.state == .notInstalled)
+    }
+
+    @Test func theEngineHearsEachChangeBeforeTheScreensAndInOrder() async {
+        actor Log { var lines: [String] = []; func add(_ s: String) { lines.append(s) } }
+        let log = Log()
+        let chain = HelperChangeChain(
+            engine: { ready, _ in
+                if ready { try? await Task.sleep(for: .milliseconds(30)) }
+                await log.add("engine \(ready)")
+            },
+            screens: { ready in await log.add("screens \(ready)") })
+        chain.yield(ready: true, build: "1")
+        chain.yield(ready: false, build: "")
+        chain.yield(ready: true, build: "1")
+        chain.finish()
+        await chain.drain()
+        let lines = await log.lines
+        #expect(lines == ["engine true", "screens true", "engine false", "screens false", "engine true", "screens true"])
+    }
 }

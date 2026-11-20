@@ -325,11 +325,13 @@ struct OverviewStartupRowView: View {
             Text(row.status).font(Typo.caption).foregroundStyle(row.ticked ? Palette.text : Palette.secondary)
                 .multilineTextAlignment(.leading)
         case .needsAdmin:
-            if row.broken.command.isEmpty {
+            if model.rootPartMissing {
+                ReasonLine(text: AppRootText.needsHelperLine(ready: true), tier: .locked)
+            } else if row.broken.command.isEmpty {
                 ReasonLine(text: row.status, tier: .locked)
             } else {
                 Text("An administrator removes it. Run this in Terminal:").font(Typo.caption).foregroundStyle(Palette.secondary)
-                OverviewCommand(command: row.broken.command)
+                OverviewCommand(command: EngineCommand.fromEngine(row.broken.command))
             }
         case .cannotRemove:
             ReasonLine(text: row.status, tier: .locked)

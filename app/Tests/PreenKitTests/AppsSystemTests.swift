@@ -38,11 +38,11 @@ private func bundleItem(_ key: String, _ name: String, _ id: String) -> ItemBody
         let support = systemItem("s", "/Library/Application Support/com.gone.tool", app: "com.gone.tool", name: "com.gone.tool",
                                  key: "", leftover: true)
         #expect(AppText.systemCommands(daemon) == [
-            "sudo preen root stop-daemon com.gone.tool com.gone.tool",
-            "sudo preen root remove-system-file com.gone.tool /Library/LaunchDaemons/com.gone.tool.plist",
+            EngineCommand.sudo("root stop-daemon com.gone.tool com.gone.tool"),
+            EngineCommand.sudo("root remove-system-file com.gone.tool /Library/LaunchDaemons/com.gone.tool.plist"),
         ])
         #expect(AppText.systemCommands(support) == [
-            "sudo preen root remove-system-file com.gone.tool '/Library/Application Support/com.gone.tool'",
+            EngineCommand.sudo("root remove-system-file com.gone.tool '/Library/Application Support/com.gone.tool'"),
         ])
         #expect(AppText.systemNote(support).text == "Needs an administrator. Run this in Terminal:")
         let inApp = systemItem("i", "/Library/LaunchDaemons/com.acme.foo.plist", app: "com.acme.foo", name: "Acme Foo",

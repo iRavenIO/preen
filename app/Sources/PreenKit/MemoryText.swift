@@ -16,7 +16,7 @@ public enum MemoryText {
     public static let needsAdmin = "Freeing memory needs an administrator. For now, run this command in Terminal:"
 
     /// The command that frees memory, for the Copy Command button.
-    public static let freeCommand = "sudo preen memory free"
+    public static func freeCommand(enginePath: String? = nil) -> String { EngineCommand.sudo("memory free", enginePath: enginePath) }
 
     /// The tooltip of Free up.
     public static let freeHelp = "Empties the file cache. It needs an administrator, so Preen shows the command to run."

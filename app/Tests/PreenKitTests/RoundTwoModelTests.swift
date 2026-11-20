@@ -231,7 +231,7 @@ private func hasCode(_ text: String) -> Bool {
         }
         #expect(MemoryText.size(16 * 1024 * 1024 * 1024) == "16.0 GB")
         #expect(!MemoryText.formulas.localizedCaseInsensitiveContains("kernel"))
-        #expect(!MemoryText.needsAdmin.contains("sudo") && MemoryText.freeCommand == "sudo preen memory free")
+        #expect(!MemoryText.needsAdmin.contains("sudo") && MemoryText.freeCommand() == EngineCommand.sudo("memory free"))
     }
 }
 

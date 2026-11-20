@@ -245,7 +245,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         // An agent for all users can be switched off for yourself only; Remove is an administrator's.
         #expect(StartupText.control(suShared) == .person(toggle: .disable, remove: false))
         #expect(StartupText.control(suDaemon)
-                == .administrator(command: "sudo preen root disable-daemon com.example.daemon", action: .disable))
+                == .administrator(command: EngineCommand.sudo("root disable-daemon com.example.daemon"), action: .disable))
         #expect(StartupText.control(suGamma) == .settings)
         #expect(StartupText.control(suDelta) == .info("Part of Delta. Uninstall Delta to remove it."))
         #expect(StartupText.control(suGone) == .info("It does nothing. macOS gives no way to remove it."))
@@ -266,7 +266,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
 
     @Test func aDaemonThatIsOffOffersTheEnableLine() {
         let r = suRow("r1", kind: "daemon", scope: "system", label: "com.example.d", enabled: "off", change: "administrator")
-        #expect(StartupText.control(r) == .administrator(command: "sudo preen root enable-daemon com.example.d", action: .enable))
+        #expect(StartupText.control(r) == .administrator(command: EngineCommand.sudo("root enable-daemon com.example.d"), action: .enable))
     }
 
     @Test func aLabelThatNeedsQuotingGivesNoCommand() {

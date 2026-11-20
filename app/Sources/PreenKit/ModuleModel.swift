@@ -147,19 +147,37 @@ public final class ModuleModel {
     public internal(set) var helperReady = false
     /// True when the last scan had no root part: the helper was not ready when it began, or the engine said so in a note.
     /// Said once the scan is over; it ends with the next scan.
-    public private(set) var scanHadNoRootPart = false
+    public internal(set) var scanHadNoRootPart = false
     @ObservationIgnored private var helperReadyAtScan = false
+    /// True once the person ticked or unticked something since the last scan began. Ticks the scan set are no change.
+    @ObservationIgnored private(set) var personChangedTick = false
+    /// True once the module scanned again by itself for the helper's present state. It ends when the helper's
+    /// readiness changes, so a scan that still has no root part is not repeated.
+    @ObservationIgnored private var scannedByItself = false
     /// True when the helper became ready after a scan that had no root part: the window says so, quietly, and offers
     /// Scan Again. Only the applications module has a root part.
     public var rootPartMissing: Bool {
         isApplications && supportsRootUninstall && helperReady && scanHadNoRootPart && showsResults
     }
-    /// Called by the window's model when the helper's readiness changes. With nothing ticked and no question open the
-    /// module scans again by itself; otherwise `rootPartMissing` shows the quiet line.
+    /// Called by the window's model when the helper's readiness changes: the first of the two moments at which the
+    /// module may scan again by itself (the second is the end of a scan).
     func helperReadinessChanged(ready: Bool) async {
         helperReady = ready
-        guard ready, rootPartMissing, canScanAgainByItself else { return }
+        scannedByItself = false
+        await scanAgainByItselfIfDue()
+    }
+    /// The one decision (design 10, rule 25): scan again once when the last scan had no root part, the helper is ready,
+    /// the person changed no tick since that scan began, and nothing is open or running. The module that shows the
+    /// Overview's scan never scans by itself.
+    func scanAgainByItselfIfDue() async {
+        guard rootPartMissing, canScanAgainByItself, !scannedByItself else { return }
+        scannedByItself = true
         await scan()
+    }
+    /// Records a tick of the person's own, here and in the Overview's selection when this module shares it.
+    func notePersonChangedTick() {
+        personChangedTick = true
+        adoption?.selection?.changedByPerson = true
     }
     /// True while the screen shows the results of a scan: the tiles or the review.
     private var showsResults: Bool {
@@ -170,7 +188,7 @@ public final class ModuleModel {
     }
     /// True when nothing is ticked, no question is open and nothing is running: a scan may start without asking.
     var canScanAgainByItself: Bool {
-        showsResults && selected.isEmpty && cleanPrompt == nil && pendingConfirmations.isEmpty && pending == nil
+        showsResults && adoption == nil && !personChangedTick && cleanPrompt == nil && pendingConfirmations.isEmpty && pending == nil
     }
     /// The permissions of the apps, for the applications module when the
     /// engine offers `permissions`.
@@ -370,12 +388,14 @@ public final class ModuleModel {
 
     public func toggle(_ item: ItemBody) {
         guard selectionOpen, canSelect(item) else { return }
+        notePersonChangedTick()
         if selected.contains(item.id) { selected.remove(item.id); confirmed[item.id] = nil } else { selected.insert(item.id) }
     }
 
     /// Ticks every selectable item of the group, or unticks them when all are ticked.
     public func toggleGroup(_ groupID: String) {
         guard selectionOpen else { return }
+        notePersonChangedTick()
         let selectable = groupSelectable(groupID)
         if tick(forGroup: groupID) == .on {
             for i in selectable { selected.remove(i.id); confirmed[i.id] = nil }
@@ -613,6 +633,7 @@ public final class ModuleModel {
         reset()
         helperReadyAtScan = helperReady
         scanHadNoRootPart = false
+        personChangedTick = false
         state = .scanning(items: 0, bytes: 0)
         noteScanEvent()
         let batch = ScanBatch()
@@ -651,6 +672,9 @@ public final class ModuleModel {
             publish(batch, generation: g)
             if !finished {
                 await fail(message: "Preen's helper ended the scan without an answer.", generation: g)
+            } else {
+                // The second moment of rule 25: a scan has ended.
+                await scanAgainByItselfIfDue()
             }
         } catch {
             publish(batch, generation: g)
