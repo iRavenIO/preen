@@ -331,17 +331,21 @@ func TestRefusedBundlesAreCounted(t *testing.T) {
 }
 
 // bundleViaFinder says "through the Finder" only for a bundle that bundleBlock
-// refused as needs-admin and that has no daemon, no system extension and is on
-// its folder's device. Mutation caught: dropping any one of the three terms.
+// refused as needs-admin, that root does not own, and that has no daemon, no
+// system extension and is on its folder's device. A bundle that root owns needs
+// Preen's helper (fixes 0.2.1, rule 7). Mutation caught: dropping any one of the
+// terms.
 func TestBundleViaFinderTable(t *testing.T) {
 	root := apps.App{BundleID: "com.acme.x", ParentWritable: true}
+	other := apps.App{BundleID: "com.acme.x", ParentWritable: true, OwnerUID: 503}
 	cases := []struct {
 		name string
 		a    apps.App
 		dev  bool
 		want bool
 	}{
-		{"owned by root", root, false, true},
+		{"owned by root", root, false, false},
+		{"owned by another user", other, false, true},
 		{"folder not writable", apps.App{BundleID: "com.acme.x", OwnedByUser: true}, false, true},
 		{"owned by the user in a writable folder", apps.App{BundleID: "com.acme.x", OwnedByUser: true, ParentWritable: true}, false, false},
 		{"root with a daemon", apps.App{BundleID: "com.acme.x", ParentWritable: true, HasDaemon: true}, false, false},
@@ -355,6 +359,29 @@ func TestBundleViaFinderTable(t *testing.T) {
 		reason, _ := bundleBlock(c.a, c.dev, "")
 		if got := bundleViaFinder(c.a, c.dev, reason); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	// A bundle that root owns needs the helper, whatever else is against it (a
+	// daemon, an extension), as long as the check blocks it as needs-admin; another
+	// user's bundle, one the user owns and one that macOS or Apple keeps do not.
+	helper := []struct {
+		name string
+		a    apps.App
+		want bool
+	}{
+		{"owned by root", root, true},
+		{"root with a daemon", apps.App{BundleID: "com.acme.x", ParentWritable: true, HasDaemon: true}, true},
+		{"owned by another user", other, false},
+		{"owned by the user, folder not writable", apps.App{BundleID: "com.acme.x", OwnedByUser: true}, false},
+		{"root with an Apple id", apps.App{BundleID: "com.apple.x", ParentWritable: true}, false},
+	}
+	for _, c := range helper {
+		reason, _ := bundleBlock(c.a, false, "")
+		if got := bundleNeedsHelper(c.a, reason); got != c.want {
+			t.Errorf("%s: needs the helper %v, want %v", c.name, got, c.want)
+		}
+		if got := bundleNeedsHelper(c.a, reason); got && bundleViaFinder(c.a, false, reason) {
+			t.Errorf("%s: both the helper and the Finder", c.name)
 		}
 	}
 	// The engine's own bundle.

@@ -106,7 +106,7 @@ struct DoneView: View {
     /// What happened comes first: the title that says it, the figure, then the free space.
     private var hero: some View {
         HStack(alignment: .center, spacing: Gap.l) {
-            DoneMark(dryRun: report.dryRun, wentWell: report.wentWell)
+            DoneMark(dryRun: report.dryRun, wentWell: report.wentWell, quiet: !report.costsSomething, didAnything: report.didAnything)
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(report.title).font(Typo.title).foregroundStyle(Palette.text)
                 if let bytes = report.heroBytes {
@@ -211,7 +211,8 @@ struct DoneView: View {
                             }
                             Text(o.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                                 .lineLimit(1).truncationMode(.middle)
-                            if !o.reasonText.isEmpty { ReasonLine(text: o.reasonText, tier: tier(for: g.state)) }
+                            let said = report.appItemIDs.contains(o.itemID) ? o.shortReasonText : o.reasonText
+                            if !said.isEmpty { ReasonLine(text: said, tier: tier(for: g.state)) }
                             RestoreRow(restores: ctx.restores, outcome: o)
                         }
                     }
@@ -293,12 +294,15 @@ struct DoneMark: View {
     var dryRun: Bool
     /// False when something failed or was left: the mark is a warning, not a tick.
     var wentWell = true
+    /// True when what went wrong changed nothing and cost nothing: the mark is calm, not a warning.
+    var quiet = false
+    var didAnything = true
     @Environment(\.staticRender) private var staticRender
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
     @State private var glow = 0.0
 
-    private var tint: Color { wentWell || dryRun ? Palette.good : Palette.warn }
+    private var tint: Color { wentWell || dryRun ? Palette.good : (quiet ? Palette.secondary : Palette.warn) }
 
     var body: some View {
         let on = appeared || staticRender || reduceMotion
@@ -315,6 +319,9 @@ struct DoneMark: View {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(Typo.art(30, .semibold)).foregroundStyle(tint)
                     .symbolEffect(.bounce, value: appeared)
+            } else if !wentWell && quiet {
+                Image(systemName: didAnything ? "checkmark" : "minus")
+                    .font(Typo.art(30, .semibold)).foregroundStyle(tint)
             } else if !wentWell {
                 Image(systemName: "exclamationmark")
                     .font(Typo.art(34, .bold)).foregroundStyle(tint)

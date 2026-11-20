@@ -297,7 +297,8 @@ public enum OverviewText {
             : "\(count(a.unusedCount, "app")) not opened for \(period), \(size(a.unusedSize))"
         for u in a.unused {
             var line = "\(StartupText.visible(u.name)): \(size(u.size)), \(lastOpened(u.lastOpened))"
-            if u.viaFinder { line += ", asks for an administrator password" }
+            if u.needsHelper { line += ", an administrator must remove it" }
+            else if u.viaFinder { line += ", asks for an administrator password" }
             c.lines.append(OverviewCardLine(text: line, review: OverviewReview(screen: "applications", group: "unused", appKey: u.appKey)))
         }
         if a.unusedCount > a.unused.count {

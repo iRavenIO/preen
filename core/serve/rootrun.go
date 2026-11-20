@@ -14,10 +14,14 @@ import (
 	"gitlab.com/koushamad/preen/core/records"
 )
 
-// The run across both engines (design 5.4 and 5.5). The person's items run
-// first, in the person's engine, which puts the app bundles last. Then the root
-// plan runs at the helper. The window sees normal result events and one
-// run_done.
+// The run across both engines (design 5.4 and 5.5). The person's engine runs
+// first. It puts the app bundles first, and holds back the home parts and the
+// settings step of every app that goes to root: it calls the root step (rootStep)
+// in the middle of its run, once its other items are done. The root plan then
+// runs at the helper and moves the bundles. Only for an app whose bundle moved
+// does the person's engine go on with its parts and its settings step; for the
+// others it refuses them (app-stays). The window sees normal result events and
+// one run_done.
 
 // adminRunBody is the root part of a run on its own.
 type adminRunBody struct {
@@ -80,6 +84,15 @@ type appDoneEvent struct {
 	Reason    string `json:"reason,omitempty"`
 	Note      string `json:"note,omitempty"`
 	DryRun    bool   `json:"dry_run"`
+	// StoppedJobs and StoppedText say, for an app that is not uninstalled, which
+	// of its jobs this run stopped and that they start again at the next login.
+	// Note holds only the cause.
+	StoppedJobs []string `json:"stopped_jobs,omitempty"`
+	StoppedText string   `json:"stopped_text,omitempty"`
+	// Left names, for an app that is uninstalled, the files of it that stayed: the
+	// parts under /Library that did not move and the parts in the home that did not
+	// go after its bundle moved. A real run only.
+	Left []string `json:"left,omitempty"`
 }
 
 // appUnknown is the state of an app whose run ended without an answer from the
@@ -289,11 +302,21 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 	if !dry {
 		before = s.measureFree()
 	}
+	rr := &rootRun{s: s, reqID: id, cp: cp, dry: dry, store: s.eng.Records(), seen: map[string]bool{}}
+	skipDetail := ""
+	stepped := false
+	var step executor.RootStep
+	if cp.person && len(cp.apps) > 0 && !cp.overview {
+		step = func(ctx context.Context, reports []executor.RootAppReport) map[string]bool {
+			stepped = true
+			return s.rootStep(ctx, cp, rr, reports, &skipDetail)
+		}
+	}
 	var pr personRun
 	var startupTot *startupTotalsBody
 	if cp.person {
 		var fail func() bool
-		pr, startupTot, fail = s.runPersonPart(ctx, req, id, dry, cp)
+		pr, startupTot, fail = s.runPersonPart(ctx, req, id, dry, cp, step)
 		if fail != nil && fail() {
 			return
 		}
@@ -301,22 +324,28 @@ func (s *server) executeCombined(ctx context.Context, req request, id string, dr
 			before = pr.out.FreeBefore
 		}
 	}
-	rr := &rootRun{s: s, reqID: id, cp: cp, dry: dry, store: s.eng.Records(), seen: map[string]bool{}}
-	// Ruling 29: the root part runs only when every app that goes to root had its own
-	// side done: its files in the home gone, its settings step made.
-	skipDetail := ""
-	ready, first := appsReady(cp, pr)
-	switch {
-	case ctx.Err() != nil:
-		rr.settle("skipped", "cancelled", "the run was cancelled before the system part")
-		rr.sum.Cancelled = true
-	case !ready:
-		skipDetail = executor.RootSkipDetail(first)
-		rr.settle("skipped", executor.ReasonAppIncomplete, skipDetail)
-	case pr.err != nil:
-		rr.settle("skipped", "not-run", "the person's part of the run failed, so the system part did not run")
-	default:
-		rr.run(ctx)
+	// The root part has run in the middle of the person's run (rootStep), unless
+	// that run ended before it got there. Then the root items are settled here.
+	if !stepped {
+		skipDetail = ""
+		ready, first := appsReady(cp, pr.out.Summary.RootApps)
+		switch {
+		case ctx.Err() != nil:
+			rr.settle("skipped", "cancelled", "the run was cancelled before the system part")
+			rr.sum.Cancelled = true
+		case len(cp.apps) > 0:
+			// An app that goes to root is finished only by the step in the middle of the
+			// person's run: its parts are refused when that step did not run, so the
+			// root part must not run alone after them.
+			rr.settle("skipped", "not-run", "the person's part of the run did not reach the system part, so it did not run")
+		case !ready:
+			skipDetail = executor.RootSkipDetail(first)
+			rr.settle("skipped", executor.ReasonAppIncomplete, skipDetail)
+		case pr.err != nil:
+			rr.settle("skipped", "not-run", "the person's part of the run failed, so the system part did not run")
+		default:
+			rr.run(ctx)
+		}
 	}
 	var after *int64
 	if !dry {
@@ -369,7 +398,7 @@ func answersRun(err error, results int) bool {
 // Overview's startup rows and storage items. fail, when it is not nil, sends the
 // error that refuses the run whole, after the caller finished the job, and says
 // whether it did.
-func (s *server) runPersonPart(ctx context.Context, req request, id string, dry bool, cp *combinedPlan) (personRun, *startupTotalsBody, func() bool) {
+func (s *server) runPersonPart(ctx context.Context, req request, id string, dry bool, cp *combinedPlan, step executor.RootStep) (personRun, *startupTotalsBody, func() bool) {
 	if cp.overview {
 		if oe, ok := s.overviewEngine(); ok {
 			pr, tot, rows := s.overviewPart(ctx, req, id, dry, oe)
@@ -382,7 +411,7 @@ func (s *server) runPersonPart(ctx context.Context, req request, id string, dry 
 			}
 		}
 	}
-	pr, code, msg := s.personPart(ctx, req, id, dry)
+	pr, code, msg := s.personPart(ctx, req, id, dry, step)
 	return pr, nil, func() bool {
 		if code == "" {
 			return false
@@ -393,15 +422,42 @@ func (s *server) runPersonPart(ctx context.Context, req request, id string, dry 
 	}
 }
 
+// rootStep is the root part of the run, called by the person's engine in the
+// middle of its run (executor.RootStep). It runs the root plan when every app
+// that goes to root is ready, settles the root items otherwise, and says which
+// apps had their bundle moved by the root part (in a dry run: would be).
+func (s *server) rootStep(ctx context.Context, cp *combinedPlan, rr *rootRun, reports []executor.RootAppReport, skipDetail *string) map[string]bool {
+	ready, first := appsReady(cp, reports)
+	switch {
+	case ctx.Err() != nil:
+		rr.settle("skipped", "cancelled", "the run was cancelled before the system part")
+		rr.sum.Cancelled = true
+	case !ready:
+		*skipDetail = executor.RootSkipDetail(first)
+		rr.settle("skipped", executor.ReasonAppIncomplete, *skipDetail)
+	default:
+		rr.run(ctx)
+	}
+	moved := map[string]bool{}
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	for _, la := range cp.apps {
+		if l, ok := rr.lines[la.personID]; ok && l.State == "trashed" {
+			moved[la.appKey] = true
+		}
+	}
+	return moved
+}
+
 // appsReady says whether the root part may run: every app that goes to root has a
 // report of the person's side and every report is ready. When not, first is the
 // first that is not (a missing report is told as an app whose own side is
 // unknown).
-func appsReady(cp *combinedPlan, pr personRun) (bool, executor.RootAppReport) {
+func appsReady(cp *combinedPlan, reports []executor.RootAppReport) (bool, executor.RootAppReport) {
 	if len(cp.apps) == 0 {
 		return true, executor.RootAppReport{}
 	}
-	sum := pr.out.Summary
+	sum := executor.Summary{RootApps: reports}
 	for _, la := range cp.apps {
 		found := false
 		for _, r := range sum.RootApps {
@@ -439,10 +495,14 @@ func (s *server) reportApps(id string, cp *combinedPlan, pr personRun, rr *rootR
 			ev.State = "uninstalled"
 			if dry {
 				ev.State = "would-uninstall"
-			} else if stayed := rr.partsThatStayed(la); len(stayed) > 0 {
-				// The bundle went; a part did not. The app is uninstalled, and the note
-				// says what stayed.
-				ev.Note = fmt.Sprintf("%s is uninstalled, but %d of its files under /Library stayed: %s.", la.name, len(stayed), strings.Join(stayed, ", "))
+			} else {
+				stayed := rr.partsThatStayed(la)
+				if len(stayed) > 0 {
+					// The bundle went; a part did not. The app is uninstalled, and the note
+					// says what stayed.
+					ev.Note = fmt.Sprintf("%s is uninstalled, but %d of its files under /Library stayed: %s.", la.name, len(stayed), strings.Join(stayed, ", "))
+				}
+				ev.Left = append(append([]string(nil), stayed...), rep.Leftovers...)
 			}
 			s.send(ev)
 			continue
@@ -453,6 +513,7 @@ func (s *server) reportApps(id string, cp *combinedPlan, pr personRun, rr *rootR
 		if unknown && !dry {
 			// The helper did not answer: part of the app may have been moved.
 			ev.State, ev.Reason = appUnknown, line.Reason
+			ev.StoppedJobs, ev.StoppedText = rep.Stopped, executor.JobsText(rep.Stopped)
 			ev.Note = fmt.Sprintf("Preen got no answer from the administrator helper. Part of %s may have been moved: look in your Trash, then scan again.", la.name)
 			s.send(ev)
 			continue
@@ -470,6 +531,7 @@ func (s *server) reportApps(id string, cp *combinedPlan, pr personRun, rr *rootR
 		if !have {
 			ev.Reason = executor.ReasonAppIncomplete
 		}
+		ev.StoppedJobs, ev.StoppedText = rep.Stopped, executor.JobsText(rep.Stopped)
 		ev.Note = executor.RootNote(rep, why)
 		s.send(ev)
 	}

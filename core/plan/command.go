@@ -141,6 +141,8 @@ type makeState struct {
 	needsQuit bool
 	// root is set when the request names apps that go to root.
 	root *rootState
+	// refused holds the apps the root side refused, by app key.
+	refused map[string]RootRefused
 	// files is set when the request holds Files items: what was looked up for
 	// them once, and the paths seen.
 	files *filesState

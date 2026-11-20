@@ -30,6 +30,7 @@ enum Shared {
         }
         helper.onChange = { ready, build in
             model.restores.helperReady = ready
+            Task { await model.helperReadinessChanged(ready: ready) }
             Task { await relay.helperChanged(ready: ready, build: build) }
         }
         // The helper is not updated while a call is open, and a failed connection takes `ready` back.

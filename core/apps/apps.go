@@ -333,6 +333,57 @@ func dedupe(in []App) []App {
 	return out
 }
 
+// WithApp returns a copy of the index that also holds app, as it was read before
+// its bundle left its place. The run of an uninstall uses it after the bundle
+// went to the Trash: the permission reset still asks the index whether the app
+// is the only copy of its id, and the app that just left is that copy. An app
+// that is already in the index (the same path) is not added a second time.
+func (ix *Index) WithApp(app App) *Index {
+	out := &Index{
+		roots:      append([]RootState(nil), ix.roots...),
+		links:      append([]Link(nil), ix.links...),
+		incomplete: append([]string(nil), ix.incomplete...),
+		byID:       map[string][]int{},
+		owned:      map[string]string{},
+		ls:         map[string]bool{},
+	}
+	ix.mu.Lock()
+	out.lsFailed = append([]string(nil), ix.lsFailed...)
+	for k, v := range ix.ls {
+		out.ls[k] = v
+	}
+	ix.mu.Unlock()
+	for k, v := range ix.owned {
+		out.owned[k] = v
+	}
+	for _, a := range ix.apps {
+		out.apps = append(out.apps, copyApp(a))
+	}
+	have := false
+	for _, a := range out.apps {
+		if a.Path == app.Path {
+			have = true
+		}
+	}
+	if !have && app.Path != "" {
+		out.apps = append(out.apps, copyApp(app))
+		sort.SliceStable(out.apps, func(i, j int) bool {
+			return strings.ToLower(out.apps[i].Path) < strings.ToLower(out.apps[j].Path)
+		})
+	}
+	for i, a := range out.apps {
+		if a.BundleID != "" {
+			k := strings.ToLower(a.BundleID)
+			out.byID[k] = append(out.byID[k], i)
+			out.own(a.BundleID)
+		}
+		for _, n := range a.NestedIDs {
+			out.own(n)
+		}
+	}
+	return out
+}
+
 // copyApp copies an app with its slices, so a caller cannot change the index.
 func copyApp(a App) App {
 	a.NestedIDs = append([]string(nil), a.NestedIDs...)

@@ -302,6 +302,13 @@ public final class AppModel {
     /// Hides the first-launch screen until the app is started again.
     public func continueWithoutAccess() { continuedWithoutAccess = true }
 
+    /// Tells every screen that the helper became ready or stopped being ready. A screen whose scan had no root part
+    /// scans again by itself when nothing is ticked and no question is open; the others say so in a quiet line.
+    public func helperReadinessChanged(ready: Bool) async {
+        for m in modules { await m.helperReadinessChanged(ready: ready) }
+        await overview?.helperReadinessChanged(ready: ready)
+    }
+
     /// Runs hello, builds the modules and asks for the access state.
     public func start() async {
         // A window opened again must not start over: that would drop the modules and any run.
@@ -329,7 +336,7 @@ public final class AppModel {
             let canQuit = h.capabilities.contains(quitToUninstallCapability)
             for m in modules { m.supportsQuitToUninstall = canQuit }
             let rootUninstall = h.capabilities.contains(uninstallRootCapability)
-            for m in modules { m.supportsRootUninstall = rootUninstall }
+            for m in modules { m.supportsRootUninstall = rootUninstall; m.helperReady = restores.helperReady }
             if h.capabilities.contains(permissionsCapability) {
                 let p = PermissionsModel(client: client, now: now)
                 p.leftoversEnabled = h.capabilities.contains(permissionsLeftoversCapability)
@@ -361,6 +368,8 @@ public final class AppModel {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath
                 o.restores = restores
+                o.supportsRootUninstall = rootUninstall
+                o.helperReady = restores.helperReady
                 o.onRestart = { [weak self] in await self?.restartEngine() }
                 o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
                 startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }

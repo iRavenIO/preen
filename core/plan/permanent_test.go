@@ -339,7 +339,7 @@ func TestPermanentUninstallDecidesEachKind(t *testing.T) {
 		t.Errorf("the walk ran for %v, want the two bundles only", walked)
 	}
 
-	// The same selection as a trash plan: same items, all Trash, bundles last,
+	// The same selection as a trash plan: same items, all Trash, bundles first,
 	// no walk.
 	walked = nil
 	tp, err := a.p.Make(Request{Session: "s", Items: ids})
@@ -351,7 +351,7 @@ func TestPermanentUninstallDecidesEachKind(t *testing.T) {
 			t.Errorf("trash plan: %s is %s", x.Item.ID, x.Action)
 		}
 	}
-	if o := acceptedIDs(tp); o[len(o)-1] != "b2" && o[len(o)-1] != "b" || len(walked) != 0 {
+	if o := acceptedIDs(tp); o[0] != "b2" && o[0] != "b" || len(walked) != 0 {
 		t.Errorf("trash plan order %v, walks %v", o, walked)
 	}
 }
@@ -479,9 +479,9 @@ func TestTotalsPerActionAndPerApp(t *testing.T) {
 	}
 }
 
-// RunOrder: a bundle that is deleted permanently goes first, a bundle that goes
-// to the Trash or the Finder still goes last, and a plain list is untouched.
-func TestRunOrderPutsAPermanentBundleFirst(t *testing.T) {
+// RunOrder: every bundle goes first, whichever way it goes (fixes 0.2.1, rule
+// 10), in the plan's order, and a plain list is untouched.
+func TestRunOrderPutsEveryBundleFirst(t *testing.T) {
 	b := func(id string, act Action) Accepted {
 		return Accepted{Item: appItem(func(it *scanner.Item) { it.ID = id; it.RuleID, it.Part = RuleBundle, PartBundle }), Action: act}
 	}
@@ -493,7 +493,7 @@ func TestRunOrderPutsAPermanentBundleFirst(t *testing.T) {
 	for _, a := range RunOrder(in) {
 		got = append(got, a.Item.ID)
 	}
-	if want := []string{"bp", "p1", "p2", "bt", "br"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"bt", "bp", "br", "p1", "p2"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 	plain := []Accepted{p("p1"), p("p2")}
@@ -564,8 +564,8 @@ func TestPartsFollowTheBundle(t *testing.T) {
 		if tot := pl.Totals(); tot[ActionDeletePermanently] != (ActionTotal{1, 5}) || tot[ActionTrash] != (ActionTotal{3, 1030}) {
 			t.Errorf("totals %+v", tot)
 		}
-		// The order is the Trash order: parts first, the bundle last.
-		if o := acceptedIDs(pl); o[len(o)-1] != "b" {
+		// The order is the Trash order: the bundle first, then the parts.
+		if o := acceptedIDs(pl); o[0] != "b" {
 			t.Errorf("order %v", o)
 		}
 	})
@@ -582,7 +582,15 @@ func TestPartsFollowTheBundle(t *testing.T) {
 		a.p.d.EngineExe = func() (string, error) { return filepath.Join(b.Path, "Contents", "MacOS", "preen"), nil }
 		pl := a.permPlan(nil, ids...)
 		rejection(t, pl, "b")
-		check(t, pl, "", ActionTrash, false)
+		// Fixes 0.2.1, rule 10: the app stays, so its parts are refused with it.
+		for _, id := range []string{"p1", "p2"} {
+			if r := rejection(t, pl, id); r.Reason != ReasonAppStays {
+				t.Errorf("%s: %+v", id, r)
+			}
+		}
+		if _, ok := actions2(pl)["l1"]; !ok {
+			t.Error("the leftover of a gone app was refused with the app that stays")
+		}
 	})
 	t.Run("bundle dropped because a part runs", func(t *testing.T) {
 		a, _ := setup(t)
@@ -593,8 +601,9 @@ func TestPartsFollowTheBundle(t *testing.T) {
 		pl := a.permPlan(nil, ids...)
 		rejection(t, pl, "b")
 		rejection(t, pl, "p2")
-		if got := actions2(pl)["p1"]; got != ActionTrash {
-			t.Errorf("p1 %q", got)
+		// The app stays (a part of it runs), so p1 is refused with it (rule 10).
+		if r := rejection(t, pl, "p1"); r.Reason != ReasonAppStays {
+			t.Errorf("p1 %+v", r)
 		}
 	})
 	t.Run("bundle not named: a reset keeps the table", func(t *testing.T) {

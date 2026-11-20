@@ -348,14 +348,14 @@ func TestCleanRunningAppStopsTheBundle(t *testing.T) {
 // it can happen to, with no dash that marks a machine; the words about an app
 // bundle are not printed for a part or a leftover.
 func TestAppReasonTexts(t *testing.T) {
-	for _, r := range []string{"needs-admin", "system-extension", "no-id", "apple", "protected", "other-device",
-		"bundle-unknown", "changed", "shared", "app-incomplete", "app-installed", "app-unknown"} {
+	for _, r := range []string{"needs-admin", "needs-helper", "system-extension", "no-id", "apple", "protected", "other-device",
+		"bundle-unknown", "changed", "shared", "app-incomplete", "app-stays", "app-installed", "app-unknown"} {
 		s := appReasonText(plan.RuleBundle, r)
 		if s == "" || !strings.HasSuffix(s, ".") || strings.ContainsAny(s, "\u2013\u2014") || strings.Contains(s, "  ") {
 			t.Errorf("%s: %q", r, s)
 		}
 	}
-	for _, r := range []string{"other-device", "changed", "protected", "shared", "app-installed", "app-unknown", "app-incomplete"} {
+	for _, r := range []string{"other-device", "changed", "protected", "shared", "app-installed", "app-unknown", "app-incomplete", "app-stays"} {
 		for _, rule := range []string{"apps.part", "apps.leftover"} {
 			s := appReasonText(rule, r)
 			if s == "" || !strings.HasSuffix(s, ".") || strings.ContainsAny(s, "\u2013\u2014") {
@@ -369,7 +369,7 @@ func TestAppReasonTexts(t *testing.T) {
 			t.Errorf("%s: the part says %q", r, part)
 		}
 	}
-	for _, r := range []string{"needs-admin", "system-extension", "no-id", "apple", "bundle-unknown"} {
+	for _, r := range []string{"needs-admin", "needs-helper", "system-extension", "no-id", "apple", "bundle-unknown"} {
 		if appReasonText("apps.part", r) != "" {
 			t.Errorf("a part got the bundle words for %s", r)
 		}
@@ -580,7 +580,7 @@ func TestCleanAppRefusesABlockedBundle(t *testing.T) {
 // the run into a reset. A dry run says so; a real run stops before it runs. The
 // folder becomes unwritable between the scan and the plan: the bundle now needs
 // the Finder, which needs its own yes, and a dry run and a run with no terminal
-// have none.
+// have none. Since fixes 0.2.1 (rule 10) its parts are refused with it.
 func TestCleanAppStaysInstalledWhenThePlanRefusesTheBundle(t *testing.T) {
 	e := appsHome(t)
 	calls := 0
@@ -593,7 +593,7 @@ func TestCleanAppStaysInstalledWhenThePlanRefusesTheBundle(t *testing.T) {
 	}))
 	r := runCmd(t, opts{}, "clean", "applications", "--app", "Acme Foo")
 	if r.code != 0 || !strings.Contains(r.stdout, "Acme Foo would stay installed (needs-confirmation") ||
-		!strings.Contains(r.stdout, "only its data would go to the Trash") {
+		!strings.Contains(r.stdout, "nothing of it would be removed") || strings.Contains(r.stdout, "only its data would go") {
 		t.Fatalf("dry run: exit %d (writable asked %d times)\n%s%s", r.code, calls, r.stdout, r.err)
 	}
 	calls = 0
@@ -821,7 +821,7 @@ func TestCleanAppThroughTheFinderNeedsItsOwnYes(t *testing.T) {
 		r := runCmd(t, opts{terminal: true, stdin: "y\n"}, "clean", "applications", "--app", "Acme Foo", "--apply")
 		if r.code != exitFailed || !strings.Contains(r.stdout, "macOS did not move it: The operation was cancelled.") ||
 			!strings.Contains(r.stdout, "recycle-failed") || !strings.Contains(r.stdout, "was not uninstalled (recycle-failed)") ||
-			!strings.Contains(r.stdout, "its files are in the Trash") {
+			!strings.Contains(r.stdout, "none of its files were moved") || strings.Contains(r.stdout, "its files are in the Trash") {
 			t.Errorf("exit %d stdout %q stderr %q", r.code, r.stdout, r.err)
 		}
 		if _, err := os.Lstat(filepath.Join(e.root, "Acme Foo.app")); err != nil {

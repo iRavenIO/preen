@@ -418,7 +418,7 @@ func TestEngineAppsStubIsTheOnlyAnswerForLeftovers(t *testing.T) {
 
 // E: the whole app. Scan, plan the bundle with its parts, dry run (nothing
 // changes in the fake home or the fake /Applications), then a real run: the
-// parts go first, the bundle last, all into the fake Trash.
+// bundle goes first and its parts after it, all into the fake Trash.
 func TestEngineUninstallsAnAppWithItsBundle(t *testing.T) {
 	r := newAppRun(t)
 	if r.bundle == "" {
@@ -435,8 +435,8 @@ func TestEngineUninstallsAnAppWithItsBundle(t *testing.T) {
 	if len(p.Rejected) != 0 || len(p.Accepted) != 4 {
 		t.Fatalf("accepted %d rejected %+v", len(p.Accepted), p.Rejected)
 	}
-	if last := p.Accepted[3].Item; last.ID != r.bundle || last.Part != "bundle" {
-		t.Errorf("the bundle is not last: %+v", last)
+	if first := p.Accepted[0].Item; first.ID != r.bundle || first.Part != "bundle" {
+		t.Errorf("the bundle is not first: %+v", first)
 	}
 	res, sum := r.run(p, true)
 	if len(res) != 4 || sum.Trashed != 4 || !sum.DryRun {
@@ -449,8 +449,8 @@ func TestEngineUninstallsAnAppWithItsBundle(t *testing.T) {
 	if sum.Trashed != 4 || sum.Failed != 0 || sum.Skipped != 0 {
 		t.Fatalf("real run: %+v %+v", res, sum)
 	}
-	if res[3].ItemID != r.bundle {
-		t.Errorf("the bundle did not go last: %+v", res)
+	if res[0].ItemID != r.bundle {
+		t.Errorf("the bundle did not go first: %+v", res)
 	}
 	if exists(r.bundlePath) {
 		t.Error("the bundle is still in /Applications")
@@ -462,9 +462,9 @@ func TestEngineUninstallsAnAppWithItsBundle(t *testing.T) {
 	}
 }
 
-// E: with something running from inside a part, the part stays and so does the
-// bundle: it is not uninstalled.
-func TestEngineBundleStaysWhenAPartDoesNotGo(t *testing.T) {
+// E (fixes 0.2.1, rule 10): the bundle goes first. With something running from
+// inside a part, the part stays: it is a leftover, and the bundle is in the Trash.
+func TestEngineBundleGoesFirstAndAPartThatDoesNotGoStays(t *testing.T) {
 	r := newAppRun(t)
 	if r.bundle == "" {
 		t.Fatal("the scanner offers no bundle")
@@ -477,15 +477,15 @@ func TestEngineBundleStaysWhenAPartDoesNotGo(t *testing.T) {
 	support := filepath.Join(r.home, "Library/Application Support/com.acme.foo")
 	defer SetRunningExesForTest([]string{filepath.Join(support, "Updater")})()
 	res, sum := r.run(p, false)
-	if sum.Trashed != 2 || sum.Skipped != 2 {
+	if sum.Trashed != 3 || sum.Skipped != 1 {
 		t.Fatalf("%+v %+v", res, sum)
 	}
-	last := res[len(res)-1]
-	if last.ItemID != r.bundle || last.State != executor.Skipped || last.Reason != executor.ReasonAppIncomplete {
-		t.Errorf("bundle result %+v", last)
+	first := res[0]
+	if first.ItemID != r.bundle || first.State != executor.Trashed || first.Reason != "" {
+		t.Errorf("bundle result %+v", first)
 	}
-	if !exists(r.bundlePath) || !exists(support) {
-		t.Error("the bundle or the running part was moved")
+	if exists(r.bundlePath) || !exists(support) {
+		t.Error("the bundle stayed or the running part was moved")
 	}
 }
 
@@ -524,7 +524,8 @@ func TestEngineMovesAnAppThatNeedsTheFinder(t *testing.T) {
 
 	// No yes, no bundle: the parts are planned, the bundle is not.
 	p := r.plan(ids...)
-	if len(p.Accepted) != 3 || len(p.Rejected) != 1 || p.Rejected[0].Reason != plan.ReasonNeedsConfirmation {
+	// Fixes 0.2.1, rule 10: the app stays, so its parts are refused with it.
+	if len(p.Accepted) != 0 || len(p.Rejected) != 4 || p.Rejected[0].Reason != plan.ReasonNeedsConfirmation {
 		t.Fatalf("unconfirmed: accepted %d rejected %+v", len(p.Accepted), p.Rejected)
 	}
 	confirmed := func() *plan.Plan {
@@ -535,7 +536,7 @@ func TestEngineMovesAnAppThatNeedsTheFinder(t *testing.T) {
 		return p
 	}
 	p = confirmed()
-	if len(p.Rejected) != 0 || len(p.Accepted) != 4 || p.Accepted[3].Action != plan.ActionRecycle {
+	if len(p.Rejected) != 0 || len(p.Accepted) != 4 || p.Accepted[0].Action != plan.ActionRecycle {
 		t.Fatalf("confirmed: %+v %+v", p.Accepted, p.Rejected)
 	}
 
@@ -545,8 +546,8 @@ func TestEngineMovesAnAppThatNeedsTheFinder(t *testing.T) {
 	if len(res) != 4 || sum.Trashed != 4 || !sum.DryRun || len(trash.RecycledForTest()) != 0 {
 		t.Fatalf("dry run: %+v %+v asked %v", res, sum, trash.RecycledForTest())
 	}
-	if res[3].Detail != executor.DetailRecycleDryRun {
-		t.Errorf("dry run words: %q", res[3].Detail)
+	if res[0].Detail != executor.DetailRecycleDryRun {
+		t.Errorf("dry run words: %q", res[0].Detail)
 	}
 	sameTree(t, home, tree(t, r.home))
 
@@ -554,8 +555,8 @@ func TestEngineMovesAnAppThatNeedsTheFinder(t *testing.T) {
 	if sum.Trashed != 4 || sum.Failed != 0 || sum.Skipped != 0 || len(trash.RecycledForTest()) != 1 {
 		t.Fatalf("real run: %+v %+v asked %v", res, sum, trash.RecycledForTest())
 	}
-	if res[3].ItemID != r.bundle || exists(r.bundlePath) || !exists(res[3].TrashedTo) {
-		t.Errorf("bundle result %+v", res[3])
+	if res[0].ItemID != r.bundle || exists(r.bundlePath) || !exists(res[0].TrashedTo) {
+		t.Errorf("bundle result %+v", res[0])
 	}
 }
 
@@ -569,20 +570,21 @@ func TestEngineKeepsTheBundleWhenTheFinderRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, sum := r.run(p, false)
-	if sum.Trashed != 3 || sum.Failed != 1 {
+	if sum.Trashed != 0 || sum.Failed != 1 || sum.Skipped != 3 {
 		t.Fatalf("%+v %+v", res, sum)
 	}
-	last := res[3]
-	if last.ItemID != r.bundle || last.State != executor.Failed || last.Reason != executor.ReasonRecycleFailed ||
-		last.Detail != "The operation was cancelled." {
-		t.Errorf("bundle result %+v", last)
+	first := res[0]
+	if first.ItemID != r.bundle || first.State != executor.Failed || first.Reason != executor.ReasonRecycleFailed ||
+		first.Detail != "The operation was cancelled." {
+		t.Errorf("bundle result %+v", first)
 	}
 	if !exists(r.bundlePath) {
 		t.Error("the bundle moved")
 	}
-	for _, x := range res[:3] {
-		if !exists(x.TrashedTo) {
-			t.Errorf("a part is not in the Trash: %+v", x)
+	// Rule 10: the parts of an app whose bundle does not move are left alone.
+	for _, x := range res[1:] {
+		if x.State != executor.Skipped || x.Reason != executor.ReasonAppStays || x.Detail != executor.DetailAppStays {
+			t.Errorf("part result %+v", x)
 		}
 	}
 }

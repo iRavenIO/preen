@@ -53,7 +53,7 @@ struct OverviewDoneView: View {
     /// What the run freed comes first: the title, the figure, then the facts.
     private var hero: some View {
         HStack(alignment: .center, spacing: Gap.l) {
-            DoneMark(dryRun: report.dryRun, wentWell: report.wentWell)
+            DoneMark(dryRun: report.dryRun, wentWell: report.wentWell, quiet: !report.costsSomething, didAnything: report.didAnything)
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(OverviewText.doneTitle(report)).font(Typo.title).foregroundStyle(Palette.text)
                 Text(report.dryRun ? "Space that would be freed" : "Space freed")

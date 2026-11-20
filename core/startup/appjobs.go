@@ -260,7 +260,20 @@ func StopJob(ctx context.Context, snapshotID, rowID string, o StopOptions) (Stop
 		last := x.runs[len(x.runs)-1]
 		res.RunForm, res.RunExit = last.Form, last.Exit
 	}
-	res.Loaded = readLoaded(ctx, uid, fresh.Label)
+	// After a request that launchd took, the job is read until it is gone.
+	res.Loaded = Unknown
+	read := func(ctx context.Context) launchd.Seen {
+		res.Loaded = readLoaded(ctx, uid, fresh.Label)
+		switch res.Loaded {
+		case No:
+			return launchd.SeenGone
+		case Yes:
+			return launchd.SeenListed
+		}
+		return launchd.SeenUnknown
+	}
+	// After any answer of launchctl: launchd may say it is busy stopping the job.
+	launchd.StopWaiter().Gone(ctx, read)
 	cancelled := ctx.Err() != nil
 	switch {
 	case res.Loaded == No:
@@ -270,15 +283,40 @@ func StopJob(ctx context.Context, snapshotID, rowID string, o StopOptions) (Stop
 		}
 	case res.Loaded == Yes:
 		res.State, res.Reason, res.Detail = ResultFailed, ReasonStopFailed, "launchd still has the job loaded"
+		if ok {
+			res.Detail = "launchd was asked to stop it and still lists it"
+		}
 	default:
 		res.State, res.Reason = ResultFailed, ReasonUnverified
 		res.Detail = "the state of launchd could not be read, so it is not known whether the job is ended"
 	}
 	if cancelled && res.State == ResultFailed {
 		res.Reason = ReasonCancelled
-		res.Detail = "the caller stopped waiting; " + res.Detail
+		res.Detail = Sentences("The caller stopped waiting", res.Detail)
 	}
 	return res, nil
+}
+
+// AgentLoaded asks launchd, with one question and nothing else, whether the
+// person with the user id has the agent loaded in their session: yes, no or
+// unknown. A root engine uses it to wait for a stop. It reads no plist, builds
+// no index and signs nothing, so it is quick.
+func AgentLoaded(ctx context.Context, person uint32, label string) string {
+	if launchd.ValidLabel(label) != nil {
+		return Unknown
+	}
+	a := &asker{ctx: ctx, uid: person, forPerson: true, person: person}
+	r, err := a.ask(formPrintGUIService, label)
+	if err != nil {
+		return Unknown
+	}
+	switch r.Status {
+	case answerAbsent:
+		return No
+	case answerOK:
+		return Yes
+	}
+	return Unknown
 }
 
 // readLoaded asks launchd whether the label is loaded in the person's domain.

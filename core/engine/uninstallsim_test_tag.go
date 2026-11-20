@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/perms"
@@ -362,6 +363,38 @@ func (c simPerms) Take(context.Context) (*perms.Snapshot, error) {
 		}
 	}
 	return &cp, nil
+}
+
+// ReadApp reads the app of the fake Mac at bundlePath, before its bundle moves.
+func (c simPerms) ReadApp(_ context.Context, bundlePath string) (apps.App, error) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	a := c.s.app(bundlePath)
+	if a == nil {
+		return apps.App{}, errors.New("sim: no app at this folder")
+	}
+	return apps.App{Name: a.Name, BundleID: a.BundleID, Path: a.Path}, nil
+}
+
+// simIndex is the one app the fake Mac carried across the move of its bundle.
+type simIndex struct{ app apps.App }
+
+func (x simIndex) Apps() []apps.App { return []apps.App{x.app} }
+func (x simIndex) ByID(id string) []apps.App {
+	if strings.EqualFold(id, x.app.BundleID) {
+		return []apps.App{x.app}
+	}
+	return nil
+}
+func (x simIndex) Installed(id string) bool             { return strings.EqualFold(id, x.app.BundleID) }
+func (x simIndex) Complete() bool                       { return true }
+func (x simIndex) Incomplete() []string                 { return nil }
+func (x simIndex) HasPrefixOwner(string) (string, bool) { return "", false }
+func (x simIndex) IsPrefixOfInstalled(string) bool      { return false }
+
+// IndexWith is the index of the fake Mac with the carried app in it.
+func (c simPerms) IndexWith(_ context.Context, app apps.App) (perms.AppIndex, error) {
+	return simIndex{app: app}, nil
 }
 
 func (c simPerms) line(l perms.Logger, app perms.AppRef, service, id string, state records.PermissionState, plan string, args []string, verified, detail string) error {

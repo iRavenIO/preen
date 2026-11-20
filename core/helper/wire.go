@@ -448,6 +448,7 @@ type startupRowBody struct {
 	Locks         []string `json:"locks,omitempty"`
 	Actions       []string `json:"actions"`
 	NoAction      string   `json:"no_action,omitempty"`
+	OneWay        bool     `json:"one_way,omitempty"`
 }
 
 type startupRowsMsg struct {
@@ -463,7 +464,7 @@ func startupRowOf(r root.StartupRow) startupRowBody {
 		Detail: c(r.Detail), App: c(r.App), AppName: c(r.AppName), Match: c(r.Match), GoneApp: c(r.GoneApp), Program: c(r.Program),
 		ProgramHidden: r.ProgramHidden, ProgramState: c(r.ProgramState), Enabled: c(r.Enabled), Loaded: c(r.Loaded),
 		LoadedFrom: c(r.LoadedFrom), Running: c(r.Running), PID: r.PID, Broken: r.Broken, BrokenWhy: c(r.BrokenWhy),
-		Signature: c(r.Signature), SignedBy: c(r.SignedBy), Change: c(r.Change), WhyNot: c(r.WhyNot), NoAction: c(r.NoAction),
+		Signature: c(r.Signature), SignedBy: c(r.SignedBy), Change: c(r.Change), WhyNot: c(r.WhyNot), NoAction: c(r.NoAction), OneWay: r.OneWay,
 		Actions: []string{}}
 	for _, l := range r.Locks {
 		b.Locks = append(b.Locks, c(l))

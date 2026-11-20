@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"golang.org/x/sys/unix"
+
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/memory"
@@ -265,6 +267,12 @@ type fakePerms struct {
 	dryItem   func(key string) perms.ResetItem
 	allPaths  []string
 	allOpts   []perms.ResetOptions
+	// appID is the id ReadApp gives, readErr its error, readPaths the paths it was
+	// asked for, and indexed the apps IndexWith was given.
+	appID     string
+	readErr   error
+	readPaths []string
+	indexed   []apps.App
 }
 
 func (p *fakePerms) Take(context.Context) (*perms.Snapshot, error) {
@@ -274,7 +282,11 @@ func (p *fakePerms) Take(context.Context) (*perms.Snapshot, error) {
 	return p.snap, nil
 }
 
-func (p *fakePerms) Reset(_ context.Context, l perms.Logger, snapshotID, appKey string, services []string, o perms.ResetOptions) (perms.ResetResult, error) {
+func (p *fakePerms) Reset(ctx context.Context, l perms.Logger, snapshotID, appKey string, services []string, o perms.ResetOptions) (perms.ResetResult, error) {
+	if o.Index != nil {
+		// The real reset asks the index for its second look.
+		_, _ = o.Index(ctx)
+	}
 	if o.DryRun {
 		p.dryResets = append(p.dryResets, services)
 		res := perms.ResetResult{State: perms.ResetDone, AppKey: appKey, DryRun: true}
@@ -302,7 +314,10 @@ func (p *fakePerms) Reset(_ context.Context, l perms.Logger, snapshotID, appKey 
 	return res, p.resErr
 }
 
-func (p *fakePerms) ResetAll(_ context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error) {
+func (p *fakePerms) ResetAll(ctx context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error) {
+	if o.Index != nil {
+		_, _ = o.Index(ctx)
+	}
 	if o.DryRun {
 		p.dryAll++
 		if p.dryAnswer != nil {
@@ -320,6 +335,43 @@ func (p *fakePerms) ResetAll(_ context.Context, l perms.Logger, bundlePath strin
 	}
 	return perms.ResetResult{State: perms.ResetDone, Items: []perms.ResetItem{{Key: "All", Service: "All", State: perms.ResetDone,
 		Ran: true, Verified: records.VerifiedUnknown, Reason: perms.ReasonUnverified}}}, nil
+}
+
+// ReadApp is the read of the app before its bundle moves. It records the path and
+// answers with the id the test set (appID) or the path's file name.
+func (p *fakePerms) ReadApp(_ context.Context, bundlePath string) (apps.App, error) {
+	p.tr.add("readapp:%s", filepath.Base(bundlePath))
+	p.readPaths = append(p.readPaths, bundlePath)
+	if p.readErr != nil {
+		return apps.App{}, p.readErr
+	}
+	id := p.appID
+	if id == "" {
+		id = "id." + strings.TrimSuffix(filepath.Base(bundlePath), ".app")
+	}
+	return apps.App{Name: strings.TrimSuffix(filepath.Base(bundlePath), ".app"), BundleID: id, Path: bundlePath}, nil
+}
+
+// fakeIndex is the index the reset is given after the bundle moved: the carried
+// app and nothing else.
+type fakeIndex struct{ app apps.App }
+
+func (x fakeIndex) Apps() []apps.App { return []apps.App{x.app} }
+func (x fakeIndex) ByID(id string) []apps.App {
+	if strings.EqualFold(id, x.app.BundleID) {
+		return []apps.App{x.app}
+	}
+	return nil
+}
+func (x fakeIndex) Installed(id string) bool             { return strings.EqualFold(id, x.app.BundleID) }
+func (x fakeIndex) Complete() bool                       { return true }
+func (x fakeIndex) Incomplete() []string                 { return nil }
+func (x fakeIndex) HasPrefixOwner(string) (string, bool) { return "", false }
+func (x fakeIndex) IsPrefixOfInstalled(string) bool      { return false }
+
+func (p *fakePerms) IndexWith(_ context.Context, app apps.App) (perms.AppIndex, error) {
+	p.indexed = append(p.indexed, app)
+	return fakeIndex{app: app}, nil
 }
 
 // decider answers each question in turn and records them.
@@ -510,11 +562,13 @@ func untouched(t *testing.T, f *qfix, paths ...string) {
 	}
 }
 
-// The whole flow in a Trash run: asked, quit, job stopped, re-check, then the
-// parts, then the settings (the permission reset), then the bundle. Every line
-// carries the plan, the app and the flow.
-func TestQuitThenPartsThenSettingsThenBundle(t *testing.T) {
+// The whole flow in a Trash run (fixes 0.2.1, rule 10): asked, quit, job stopped,
+// re-check, what the permission reset needs is read, the bundle moves, then the
+// parts, then the permission reset. Every line carries the plan, the app and the
+// flow.
+func TestQuitThenBundleThenPartsThenSettings(t *testing.T) {
 	f := newQFix(t)
+	f.perms.appID = "com.acme.foo"
 	f.followOwners("com.acme.foo")
 	b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "com.acme.foo.data")
 	f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true)}}
@@ -537,7 +591,7 @@ func TestQuitThenPartsThenSettingsThenBundle(t *testing.T) {
 	// The order of the design.
 	wantOrder := []string{"set"} // not asked in a real run
 	_ = wantOrder
-	order := []string{"ask:Foo", "stop:com.acme.foo.agent", "clear", "trash:com.acme.foo.data", "reset:kTCCServiceCamera,kTCCServiceMicrophone", "trash:Foo.app"}
+	order := []string{"ask:Foo", "stop:com.acme.foo.agent", "clear", "readapp:Foo.app", "trash:Foo.app", "trash:com.acme.foo.data", "reset:kTCCServiceCamera,kTCCServiceMicrophone"}
 	last := -1
 	for _, s := range order {
 		i := f.tr.index(s)
@@ -585,6 +639,17 @@ func TestQuitThenPartsThenSettingsThenBundle(t *testing.T) {
 	if len(f.setRep) != 1 || len(f.setRep[0].Resets) != 2 || f.setRep[0].Resets[0].State != "gone" ||
 		!reflect.DeepEqual(f.setRep[0].Left, sp.Left) {
 		t.Errorf("settings reports %+v", f.setRep)
+	}
+	// The reset names the app after its bundle left: the app was read before the
+	// move, and the index the reset asks was given that app, at its old path.
+	if len(f.perms.readPaths) != 1 || f.perms.readPaths[0] != b.Item.Path {
+		t.Errorf("read before the move: %v", f.perms.readPaths)
+	}
+	if len(f.perms.indexed) != 1 || f.perms.indexed[0].BundleID != "com.acme.foo" || f.perms.indexed[0].Path != b.Item.Path {
+		t.Errorf("the carried app: %+v", f.perms.indexed)
+	}
+	if f.tr.count("readapp:") != 1 || f.tr.index("readapp:Foo.app") > f.tr.index("trash:Foo.app") {
+		t.Errorf("the app was not read before its bundle moved: %v", f.tr.steps)
 	}
 }
 
@@ -1054,55 +1119,83 @@ func TestDryRunOfAnAppThatDoesNotRun(t *testing.T) {
 	}
 }
 
-// A part that did not go keeps the settings from being touched, as it keeps the
-// bundle: the jobs are not stopped and no permission is reset.
-func TestAFailedPartMeansNoSettings(t *testing.T) {
+// A part that does not go after the bundle moved is a leftover: it does not keep
+// the settings from running (fixes 0.2.1, rule 10). The bundle is in the Trash and
+// its permissions are reset all the same.
+func TestAFailedPartAfterTheBundleMovedDoesNotKeepTheSettings(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
 	b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "foo.data")
 	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "foo.data"}
 	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
-	sp.Stop = []plan.JobFact{{Label: "com.acme.foo.agent"}}
-	f.apps.quits = []memory.UninstallResult{{State: memory.StateGone}}
-	res, sum := f.mustRun(false, f.plan([]plan.QuitPlan{qp}, []plan.SettingsPlan{sp}, append(parts, b)...))
-	m := byID(res)
-	want(t, m["foo.data"], Failed, ReasonTrashFailed)
-	want(t, m["Foo"], Skipped, ReasonAppIncomplete)
-	if len(f.perms.resets) != 0 || f.tr.count("stop:") != 0 || sum.Settings != 0 || len(f.setRep) != 0 {
-		t.Errorf("settings ran: %v", f.tr.steps)
-	}
-	if !exists(b.Item.Path) {
-		t.Error("the bundle was moved")
-	}
-}
-
-// The bundle fails after the permissions were reset: the report says so.
-func TestABundleThatFailsAfterTheResetSaysSo(t *testing.T) {
-	f := newQFix(t)
-	f.running = false
-	b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "foo.data")
-	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "Foo.app"}
-	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
 	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
 	f.apps.quits = []memory.UninstallResult{{State: memory.StateGone}}
 	res, sum := f.mustRun(false, f.plan([]plan.QuitPlan{qp}, []plan.SettingsPlan{sp}, append(parts, b)...))
 	m := byID(res)
-	want(t, m["foo.data"], Trashed, "")
-	want(t, m["Foo"], Failed, ReasonTrashFailed)
-	if !strings.Contains(m["Foo"].Detail, "its permissions were reset (Camera)") || !strings.Contains(m["Foo"].Detail, "part of its data is in the Trash") {
-		t.Errorf("detail %q", m["Foo"].Detail)
+	want(t, m["Foo"], Trashed, "")
+	want(t, m["foo.data"], Failed, ReasonTrashFailed)
+	if len(f.perms.resets) != 1 || sum.Settings != 1 || len(f.setRep) != 1 {
+		t.Errorf("settings did not run: %v %+v", f.tr.steps, sum)
 	}
-	if len(f.perms.resets) != 1 || sum.Settings != 1 {
-		t.Errorf("resets %v summary %+v", f.perms.resets, sum)
-	}
-	if f.tr.index("reset:") > f.tr.index("trash:Foo.app") {
-		t.Errorf("the reset came after the bundle: %v", f.tr.steps)
+	if exists(b.Item.Path) || !exists(parts[0].Item.Path) {
+		t.Error("the bundle stayed or the part moved")
 	}
 }
 
-// A permanent run: the bundle goes first, so the reset comes right before it,
-// and the parts follow.
-func TestPermanentRunResetsBeforeTheBundleGoes(t *testing.T) {
+// A bundle that does not move keeps its permissions (fixes 0.2.1, rule 10): its
+// jobs were stopped before the move, so the result says which and that they start
+// again at the next login; the permissions are not reset, its parts are refused
+// as app-stays, and the cause and what was done anyway are kept apart.
+func TestABundleThatDoesNotMoveKeepsItsPermissions(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "Foo.app"}
+	f.jobs.rows = []startup.Row{{ID: "r1", Domain: "gui", Match: startup.MatchProgram, Label: "com.acme.foo.agent", App: "com.acme.foo",
+		Loaded: startup.Yes, LoadedFrom: b.Item.Path + "/a.plist"}}
+	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
+	sp.Stop = []plan.JobFact{{Label: "com.acme.foo.agent", Loaded: startup.Yes}}
+	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
+	f.apps.quits = []memory.UninstallResult{{State: memory.StateGone}}
+	res, sum := f.mustRun(false, f.plan([]plan.QuitPlan{qp}, []plan.SettingsPlan{sp}, append(parts, b)...))
+	m := byID(res)
+	want(t, m["Foo"], Failed, ReasonTrashFailed)
+	want(t, m["foo.data"], Skipped, ReasonAppStays)
+	if m["foo.data"].Detail != DetailAppStays {
+		t.Errorf("part detail %q", m["foo.data"].Detail)
+	}
+	if !reflect.DeepEqual(m["Foo"].StoppedJobs, []string{"com.acme.foo.agent"}) || m["Foo"].StoppedText != JobsText([]string{"com.acme.foo.agent"}) ||
+		!strings.Contains(m["Foo"].StoppedText, "start again at the next login") {
+		t.Errorf("stopped %v %q", m["Foo"].StoppedJobs, m["Foo"].StoppedText)
+	}
+	if d := m["Foo"].Detail; strings.Contains(d, "stopped") || strings.Contains(d, "reset") || strings.Contains(d, "Trash") {
+		t.Errorf("the detail holds more than the cause: %q", d)
+	}
+	if len(f.perms.resets) != 0 || f.tr.count("reset") != 0 || sum.Settings != 0 {
+		t.Errorf("permissions were reset: %v, summary %+v", f.tr.steps, sum)
+	}
+	if len(f.setRep) != 1 || len(f.setRep[0].Resets) != 0 || f.setRep[0].Detail != DetailSettingsAppStays ||
+		len(f.setRep[0].Stops) != 1 || f.setRep[0].Stops[0].State != "done" {
+		t.Errorf("settings report %+v", f.setRep)
+	}
+	if !exists(b.Item.Path) || !exists(parts[0].Item.Path) {
+		t.Error("something of the app was moved")
+	}
+	// The log keeps what was done with the cause.
+	last := f.h.logged[len(f.h.logged)-1]
+	for _, r := range f.h.logged {
+		if r.Item == "Foo" {
+			last = r
+		}
+	}
+	if !strings.Contains(last.Detail, "start again at the next login") {
+		t.Errorf("log line %+v", last)
+	}
+}
+
+// A permanent run: the bundle goes first, then the parts, then the permission
+// reset, which needs the app as it was read before the bundle went.
+func TestPermanentRunMovesTheBundleThenThePartsThenResets(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
 	f.followOwners("com.acme.foo")
@@ -1128,8 +1221,11 @@ func TestPermanentRunResetsBeforeTheBundleGoes(t *testing.T) {
 	want(t, m["Foo"], Deleted, "")
 	want(t, m["foo.data"], Deleted, "")
 	i, j, k := f.tr.index("reset:"), f.tr.index("remove:Foo.app"), f.tr.index("remove:foo.data")
-	if i < 0 || j < 0 || k < 0 || !(i < j && j < k) {
+	if i < 0 || j < 0 || k < 0 || !(j < k && k < i) {
 		t.Errorf("order %v", f.tr.steps)
+	}
+	if f.tr.index("readapp:Foo.app") > j {
+		t.Errorf("the app was read after its bundle went: %v", f.tr.steps)
 	}
 }
 
@@ -1158,7 +1254,7 @@ func TestPermanentBundleThatIsNotRemovableKeepsTheSettings(t *testing.T) {
 	res, _ := f.mustRun(false, p)
 	m := byID(res)
 	want(t, m["Foo"], Skipped, ReasonNotRemovable)
-	want(t, m["foo.data"], Skipped, ReasonAppIncomplete)
+	want(t, m["foo.data"], Skipped, ReasonAppStays)
 	if len(f.perms.resets) != 0 {
 		t.Error("permissions were reset though the bundle could not go")
 	}
@@ -1251,7 +1347,8 @@ func TestSettingsThatCannotBeDoneDoNotStopTheUninstall(t *testing.T) {
 	}
 }
 
-// A log failure of the reset stops the run after the item it belongs to.
+// A log failure of the reset ends the run with the error, after the bundle and its
+// parts: the reset is the last step of the app now.
 func TestALogFailureOfTheResetStopsTheRun(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
@@ -1264,9 +1361,9 @@ func TestALogFailureOfTheResetStopsTheRun(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	want(t, byID(res)["Foo"], Skipped, ReasonLogFailed)
-	if !exists(b.Item.Path) {
-		t.Error("the bundle was moved after the log failed")
+	want(t, byID(res)["Foo"], Trashed, "")
+	if exists(b.Item.Path) {
+		t.Error("the bundle stayed")
 	}
 }
 
@@ -1316,6 +1413,11 @@ func TestLaunchAgentJobIsStoppedBeforeThePlistMoves(t *testing.T) {
 		if len(f.led.startups) != 2 || f.led.startups[0].Plan != "plan-1" || f.led.startups[0].Plist != agent.Item.Path {
 			t.Errorf("lines %+v", f.led.startups)
 		}
+		// The bundle goes first (rule 10), so the job is stopped before the bundle
+		// moves too: afterwards launchd no longer ties it to the app.
+		if f.tr.index("stop:com.acme.foo.agent") > f.tr.index("trash:Foo.app") || f.tr.count("stop:") != 1 {
+			t.Errorf("the job was not stopped before the bundle moved, or twice: %v", f.tr.steps)
+		}
 		if sum.Settings != 0 || sum.Quits != 0 {
 			t.Errorf("summary %+v", sum)
 		}
@@ -1328,7 +1430,7 @@ func TestLaunchAgentJobIsStoppedBeforeThePlistMoves(t *testing.T) {
 		res, _ := f.mustRun(false, f.plan(nil, nil, agent, b))
 		m := byID(res)
 		want(t, m["com.acme.foo.plist"], Skipped, ReasonJobNotStopped)
-		want(t, m["Foo"], Skipped, ReasonAppIncomplete)
+		want(t, m["Foo"], Trashed, "") // the bundle went first; the plist is a leftover
 		if !exists(agent.Item.Path) {
 			t.Error("the plist moved")
 		}
@@ -1369,7 +1471,7 @@ func TestLaunchAgentJobIsStoppedBeforeThePlistMoves(t *testing.T) {
 		res, _ := f.mustRun(false, f.plan(nil, nil, agent, b))
 		m := byID(res)
 		want(t, m["com.acme.foo.plist"], Skipped, ReasonJobNotStopped)
-		want(t, m["Foo"], Skipped, ReasonAppIncomplete)
+		want(t, m["Foo"], Trashed, "")
 		if !strings.Contains(m["com.acme.foo.plist"].Detail, DetailNoJobControl) || !exists(agent.Item.Path) {
 			t.Errorf("%+v", m["com.acme.foo.plist"])
 		}
@@ -1492,9 +1594,10 @@ func (f *qfix) settingsOnly(sp plan.SettingsPlan, items ...plan.Accepted) *plan.
 	return f.plan(nil, []plan.SettingsPlan{sp}, items...)
 }
 
-// A bundle that stays never says that permissions were reset unless tccutil
-// really ran and took the request.
-func TestABundleNeverClaimsAResetThatDidNotRun(t *testing.T) {
+// The settings report never says that a permission was reset unless tccutil
+// really ran and took the request, and one that macOS took and Preen could not
+// check is never called reset.
+func TestTheReportNeverClaimsAResetThatDidNotRun(t *testing.T) {
 	for name, setup := range map[string]func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted){
 		"only reset all, refused": func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted) {
 			sp.Reset, sp.ResetAll = nil, true
@@ -1520,6 +1623,9 @@ func TestABundleNeverClaimsAResetThatDidNotRun(t *testing.T) {
 		"the snapshot fails": func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted) {
 			f.perms.takeErr = errors.New("no access")
 		},
+		"the app cannot be read before the move": func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted) {
+			f.perms.readErr = errors.New("no list")
+		},
 		"every service not held": func(f *qfix, sp *plan.SettingsPlan, b plan.Accepted) {
 			f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceReminders")
 		},
@@ -1528,22 +1634,52 @@ func TestABundleNeverClaimsAResetThatDidNotRun(t *testing.T) {
 			f := newQFix(t)
 			f.running = false
 			b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
-			f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "Foo.app"}
 			sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
 			setup(f, &sp, b)
 			res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
-			r := byID(res)["Foo"]
-			want(t, r, Failed, ReasonTrashFailed)
-			if strings.Contains(r.Detail, "reset") {
-				t.Errorf("the result claims a reset: %q", r.Detail)
+			want(t, byID(res)["Foo"], Trashed, "")
+			for _, rep := range f.setRep {
+				for _, r := range rep.Resets {
+					if r.State == "gone" || r.State == "unknown" {
+						t.Errorf("the report claims a reset: %+v", r)
+					}
+				}
 			}
 		})
 	}
 }
 
-// The note says what was done: the resets, the stopped jobs, and where the data
-// went, by removal mode. In a permanent run nothing is in the Trash.
-func TestTheNoteOnABundleThatStaysSaysWhatWasDone(t *testing.T) {
+// A reset that macOS took and that Preen could not read back is "unknown", and its
+// words are "macOS took the reset; Preen could not check it". It is never in the
+// list of what was reset.
+func TestAResetThatCouldNotBeCheckedIsNeverCalledReset(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	f.apps.quits = []memory.UninstallResult{{State: memory.StateGone}}
+	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
+	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
+	f.perms.answer = func(k string) perms.ResetItem {
+		return perms.ResetItem{Key: k, Service: "Camera", State: perms.ResetDone, Ran: true, Verified: records.VerifiedUnknown, Reason: perms.ReasonUnverified,
+			Detail: "something long that perms says"}
+	}
+	f.mustRun(false, f.plan([]plan.QuitPlan{qp}, []plan.SettingsPlan{sp}, append(parts, b)...))
+	if len(f.setRep) != 1 || len(f.setRep[0].Resets) != 1 {
+		t.Fatalf("%+v", f.setRep)
+	}
+	r := f.setRep[0].Resets[0]
+	if r.State != "unknown" || r.Detail != "macOS took the reset; Preen could not check it" {
+		t.Errorf("%+v", r)
+	}
+	if ResetUncheckedText != "macOS took the reset; Preen could not check it" {
+		t.Errorf("the words changed: %q", ResetUncheckedText)
+	}
+}
+
+// The result of a bundle that stays says which jobs of its app were stopped and
+// that they start again at the next login, apart from the cause. Nothing is said
+// of resets or of the Trash: the permissions and the parts are left alone.
+func TestTheResultOfABundleThatStaysSaysWhatWasDone(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
 	b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
@@ -1554,16 +1690,21 @@ func TestTheNoteOnABundleThatStaysSaysWhatWasDone(t *testing.T) {
 	sp.Stop = []plan.JobFact{{Label: "com.acme.foo.agent", Loaded: startup.Yes}}
 	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
 	res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
-	d := byID(res)["Foo"].Detail
-	for _, w := range []string{"its jobs were stopped: com.acme.foo.agent", "its permissions were reset (Camera)", "part of its data is in the Trash"} {
-		if !strings.Contains(d, w) {
-			t.Errorf("%q is missing from %q", w, d)
-		}
+	r := byID(res)["Foo"]
+	if !reflect.DeepEqual(r.StoppedJobs, []string{"com.acme.foo.agent"}) ||
+		r.StoppedText != "Preen stopped its jobs: com.acme.foo.agent. They start again at the next login." {
+		t.Errorf("stopped %v %q", r.StoppedJobs, r.StoppedText)
+	}
+	if r.Detail != "" {
+		t.Errorf("the detail holds more than the cause: %q", r.Detail)
+	}
+	if len(f.perms.resets) != 0 {
+		t.Error("a permission was reset")
 	}
 }
 
 // A job that was stopped and a bundle that then stays: the stop is named, even
-// with no permission to reset.
+// with no permission to reset, and the app's part says the app stays.
 func TestAStoppedJobIsNamedWhenTheAppStaysInstalled(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
@@ -1573,14 +1714,16 @@ func TestAStoppedJobIsNamedWhenTheAppStaysInstalled(t *testing.T) {
 	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path)
 	sp.Stop = []plan.JobFact{{Label: "agent"}}
 	res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
-	if d := byID(res)["Foo"].Detail; !strings.Contains(d, "its jobs were stopped: agent") || strings.Contains(d, "reset") {
-		t.Errorf("%q", d)
+	r := byID(res)["Foo"]
+	if !reflect.DeepEqual(r.StoppedJobs, []string{"agent"}) || !strings.Contains(r.StoppedText, "agent") || strings.Contains(r.Detail, "reset") {
+		t.Errorf("%v %q %q", r.StoppedJobs, r.StoppedText, r.Detail)
 	}
+	want(t, byID(res)["foo.data"], Skipped, ReasonAppStays)
 }
 
-// A permanent bundle that fails after the reset: the note names the reset and
-// does not mention the Trash.
-func TestAPermanentBundleThatFailsAfterTheReset(t *testing.T) {
+// A permanent bundle that fails leaves the permissions alone, and the result
+// does not mention a reset or the Trash.
+func TestAPermanentBundleThatFailsKeepsItsPermissions(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
 	b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
@@ -1592,8 +1735,8 @@ func TestAPermanentBundleThatFailsAfterTheReset(t *testing.T) {
 	}(f.h.tweak)
 	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
 	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
-	// After the reset and the last look, the bundle is made impossible to delete:
-	// a folder inside that cannot be read.
+	// After the last look, the bundle is made impossible to delete: a folder inside
+	// that cannot be read.
 	locked := filepath.Join(b.Item.Path, "Contents", "locked")
 	put(t, filepath.Join(locked, "f"), "x")
 	prev := beforeRemove
@@ -1604,7 +1747,6 @@ func TestAPermanentBundleThatFailsAfterTheReset(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o755); beforeRemove = prev })
-	// The scan saw the bundle without that folder: refresh its identity.
 	p := f.settingsOnly(sp, append(parts, b)...)
 	p.Removal = plan.RemovalDeletePermanently
 	res, _ := f.mustRun(false, p)
@@ -1612,10 +1754,11 @@ func TestAPermanentBundleThatFailsAfterTheReset(t *testing.T) {
 	if r.State == Deleted || r.State == Trashed {
 		t.Skipf("the bundle went anyway (running as a user that ignores modes): %+v", r)
 	}
-	if !strings.Contains(r.Detail, "its permissions were reset (Camera)") || strings.Contains(r.Detail, "Trash") {
+	if strings.Contains(r.Detail, "reset") || strings.Contains(r.Detail, "Trash") {
 		t.Errorf("%q", r.Detail)
 	}
-	if len(f.perms.resets) != 1 {
+	want(t, byID(res)["foo.data"], Skipped, ReasonAppStays)
+	if len(f.perms.resets) != 0 {
 		t.Errorf("resets %v", f.perms.resets)
 	}
 }
@@ -1747,11 +1890,14 @@ func TestAnAppOpenedAgainIsNotHalfRemoved(t *testing.T) {
 		}
 		untouched(t, f, b.Item.Path, parts[0].Item.Path)
 	})
-	t.Run("during the settings phase", func(t *testing.T) {
+	t.Run("while its jobs are stopped, before the bundle moves", func(t *testing.T) {
 		f := newQFix(t)
 		f.followOwners("com.acme.foo")
 		b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "foo.data")
 		sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera")
+		sp.Stop = []plan.JobFact{{Label: "later", Loaded: startup.Yes}}
+		f.jobs.rows = []startup.Row{{ID: "r1", Domain: "gui", Match: startup.MatchProgram, Label: "later", App: "com.acme.foo",
+			Loaded: startup.Yes, LoadedFrom: b.Item.Path + "/a.plist"}}
 		f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera")
 		again := false
 		f.apps.stillFn = func() []memory.SetMember {
@@ -1760,18 +1906,19 @@ func TestAnAppOpenedAgainIsNotHalfRemoved(t *testing.T) {
 			}
 			return nil
 		}
-		f.perms.answer = func(key string) perms.ResetItem {
-			again = true // the person opens the app while its permissions are reset
-			return perms.ResetItem{Key: key, Service: "Camera", State: perms.ResetDone, Ran: true, Verified: records.VerifiedGone}
+		f.jobs.stop = func(row startup.Row) startup.StopResult {
+			again = true // the person opens the app while its jobs are stopped
+			return startup.StopResult{State: startup.ResultDone, Label: row.Label, Ran: true, RunForm: "bootout"}
 		}
 		res, _ := f.mustRun(false, f.plan([]plan.QuitPlan{qp}, []plan.SettingsPlan{sp}, append(parts, b)...))
 		m := byID(res)
 		want(t, m["Foo"], Skipped, ReasonOwnerRunning)
-		if !exists(b.Item.Path) {
-			t.Error("the bundle was removed from under a running app")
+		want(t, m["foo.data"], Skipped, ReasonAppStays)
+		if !exists(b.Item.Path) || !exists(parts[0].Item.Path) {
+			t.Error("something was removed from under a running app")
 		}
-		if !strings.Contains(m["Foo"].Detail, "its permissions were reset (Camera)") {
-			t.Errorf("%q", m["Foo"].Detail)
+		if !reflect.DeepEqual(m["Foo"].StoppedJobs, []string{"later"}) || len(f.perms.resets) != 0 {
+			t.Errorf("stopped %v, resets %v", m["Foo"].StoppedJobs, f.perms.resets)
 		}
 	})
 }
@@ -1939,6 +2086,26 @@ func TestABundleThatNeedsAnAdministratorSaysSo(t *testing.T) {
 	}
 	if f.apps.nQuit != 0 {
 		t.Error("the app was asked")
+	}
+}
+
+// Rule 6 (fixes 0.2.1): a bundle that root owns is never asked of the Finder. The
+// check says needs-helper, with the sentence that names the helper; nothing is
+// quit and no part of the app moves.
+func TestABundleThatRootOwnsNeedsTheHelper(t *testing.T) {
+	f := newQFix(t)
+	f.followOwners("com.acme.foo")
+	b, parts, qp := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	f.bundleFacts(func(fa *apps.BundleFacts) { fa.OwnedByUser, fa.OwnerUID = false, 0 })
+	res, _ := f.mustRun(false, f.plan([]plan.QuitPlan{qp}, nil, append(parts, b)...))
+	m := byID(res)
+	want(t, m["Foo"], Skipped, ReasonNeedsHelper)
+	want(t, m["foo.data"], Skipped, ReasonNeedsHelper) // blocked with its app, as for every refusal of the quit phase
+	if f.apps.nQuit != 0 || f.tr.count("trash:") != 0 {
+		t.Errorf("something was asked or moved: %v", f.tr.steps)
+	}
+	if f.reports[0].Reason != ReasonNeedsHelper || !strings.Contains(f.reports[0].Detail, "switch on Preen's helper") {
+		t.Errorf("quit report %+v", f.reports[0])
 	}
 }
 
@@ -2122,12 +2289,11 @@ func TestDryRunAsksPermsAndReportsItsRefusals(t *testing.T) {
 }
 
 // A permission that is still listed after tccutil took the reset is not named
-// in the note on a bundle that stayed.
-func TestTheNoteLeavesOutAPermissionThatIsStillListed(t *testing.T) {
+// among those that were reset, and the report says it is still there.
+func TestAPermissionThatIsStillListedIsNotCalledReset(t *testing.T) {
 	f := newQFix(t)
 	f.running = false
 	b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
-	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "Foo.app"}
 	sp := settingsOf("k1", "Foo", "com.acme.foo", b.Item.Path, "kTCCServiceCamera", "kTCCServiceMicrophone")
 	f.holds(b.Item.Path, "com.acme.foo", "kTCCServiceCamera", "kTCCServiceMicrophone")
 	f.perms.answer = func(k string) perms.ResetItem {
@@ -2137,10 +2303,16 @@ func TestTheNoteLeavesOutAPermissionThatIsStillListed(t *testing.T) {
 		}
 		return it
 	}
-	res, _ := f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
-	d := byID(res)["Foo"].Detail
-	if !strings.Contains(d, "its permissions were reset (Camera)") || strings.Contains(d, "Microphone") {
-		t.Errorf("%q", d)
+	f.mustRun(false, f.settingsOnly(sp, append(parts, b)...))
+	if len(f.setRep) != 1 {
+		t.Fatalf("%+v", f.setRep)
+	}
+	got := map[string]string{}
+	for _, r := range f.setRep[0].Resets {
+		got[r.Plain] = r.State
+	}
+	if got["Camera"] != "gone" || got["Microphone"] != "still-there" {
+		t.Errorf("%v", got)
 	}
 }
 
@@ -2158,5 +2330,115 @@ func TestAnUntiedJobLoadedFromThePlistKeepsItInPlace(t *testing.T) {
 	want(t, byID(res)["com.acme.foo.plist"], Skipped, ReasonJobNotStopped)
 	if !exists(it.Path) {
 		t.Error("the plist moved")
+	}
+}
+
+// agentFix is an app with a bundle, a launch-agent part with a loaded job, and a
+// settings plan that names no job.
+func agentFix(t *testing.T) (*qfix, plan.Accepted, plan.Accepted, plan.QuitPlan) {
+	t.Helper()
+	f := newQFix(t)
+	f.running = false
+	b, _, qp := f.app("Foo", "k1", "com.acme.foo")
+	it := f.part("com.acme.foo.plist", "k1", "com.acme.foo")
+	it.Part = catalogue.PartLaunchAgent
+	f.items[it.ID] = it
+	f.jobs.rows = []startup.Row{{ID: "r1", Domain: "gui", Match: startup.MatchProgram, Label: "com.acme.foo.agent", App: "com.acme.foo", Kind: startup.KindAgent,
+		Plist: it.Path, Loaded: startup.Yes, LoadedFrom: it.Path}}
+	return f, plan.Accepted{Item: it, Action: plan.ActionTrash}, b, qp
+}
+
+// Fixes 0.2.1, finding 3: a part that its own turn would refuse has its job left
+// alone: here the plist is on the ignore list.
+func TestAJobOfAPartThatWouldBeRefusedIsNotStopped(t *testing.T) {
+	f, agent, b, _ := agentFix(t)
+	f.h.ignored = []string{agent.Item.Path}
+	res, _ := f.mustRun(false, f.plan(nil, nil, agent, b))
+	m := byID(res)
+	want(t, m["Foo"], Trashed, "")
+	want(t, m["com.acme.foo.plist"], Skipped, ReasonIgnored)
+	if f.tr.count("stop:") != 0 {
+		t.Errorf("a job was stopped: %v", f.tr.steps)
+	}
+}
+
+// Fixes 0.2.1, finding 2: a stop of a job takes time, so the app is asked again
+// whether it runs before its bundle moves.
+func TestTheAppIsAskedAgainAfterAJobWasStopped(t *testing.T) {
+	f, agent, b, qp := agentFix(t)
+	f.followOwners("com.acme.foo")
+	again := false
+	f.apps.stillFn = func() []memory.SetMember {
+		if again {
+			return []memory.SetMember{{Name: "Foo"}}
+		}
+		return nil
+	}
+	f.jobs.stop = func(row startup.Row) startup.StopResult {
+		again = true // the person opens the app while the job is stopped
+		return startup.StopResult{State: startup.ResultDone, Label: row.Label, Ran: true, RunForm: "bootout"}
+	}
+	res, _ := f.mustRun(false, f.plan([]plan.QuitPlan{qp}, nil, agent, b))
+	want(t, byID(res)["Foo"], Skipped, ReasonOwnerRunning)
+	if !exists(b.Item.Path) {
+		t.Error("the bundle moved from under a running app")
+	}
+}
+
+// Fixes 0.2.1, finding 4a: the parts of a bundle that was gone already, or that left
+// its place and could not be checked, say so; the reason stays app-stays.
+func TestThePartsSayWhyTheBundleDidNotMove(t *testing.T) {
+	t.Run("gone already", func(t *testing.T) {
+		f := newQFix(t)
+		f.running = false
+		b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+		prev := beforeRemove
+		beforeRemove = func(path string) {
+			prev(path)
+			if filepath.Base(path) == "Foo.app" {
+				mustRemoveAll(t, b.Item.Path) // gone after every check, before the move
+			}
+		}
+		t.Cleanup(func() { beforeRemove = prev })
+		res, _ := f.mustRun(false, f.plan(nil, nil, append(parts, b)...))
+		m := byID(res)
+		want(t, m["Foo"], Skipped, ReasonGone)
+		want(t, m["foo.data"], Skipped, ReasonAppStays)
+		if m["foo.data"].Detail != DetailAppGone {
+			t.Errorf("detail %q", m["foo.data"].Detail)
+		}
+	})
+	t.Run("left its place", func(t *testing.T) {
+		f := newQFix(t)
+		f.running = false
+		b, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+		lstatTrashed = func(p string, st *unix.Stat_t) error {
+			err := unix.Lstat(p, st)
+			st.Ino++
+			return err
+		}
+		t.Cleanup(func() { lstatTrashed = unix.Lstat })
+		res, _ := f.mustRun(false, f.plan(nil, nil, append(parts, b)...))
+		m := byID(res)
+		want(t, m["Foo"], Failed, ReasonChangedDuringTrash)
+		want(t, m["foo.data"], Skipped, ReasonAppStays)
+		if m["foo.data"].Detail != DetailAppLeftItsPlace {
+			t.Errorf("detail %q", m["foo.data"].Detail)
+		}
+	})
+}
+
+// Fixes 0.2.1, review finding 1: a part whose bundle the request named and the plan
+// refused (the plan says so in BundlesRefused) never runs, though it is accepted.
+func TestAPartOfARefusedBundleNeverRuns(t *testing.T) {
+	f := newQFix(t)
+	f.running = false
+	_, parts, _ := f.app("Foo", "k1", "com.acme.foo", "foo.data")
+	p := f.plan(nil, nil, parts...)
+	p.BundlesRefused = []string{"k1"}
+	res, _ := f.mustRun(false, p)
+	want(t, byID(res)["foo.data"], Skipped, ReasonAppStays)
+	if !exists(parts[0].Item.Path) || f.tr.count("trash:") != 0 {
+		t.Errorf("the part moved: %v", f.tr.steps)
 	}
 }

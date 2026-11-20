@@ -6,6 +6,12 @@ Full Disk Access: denied
 Trash:              not present
 Mail downloads:     not present
 iOS device backups: readable
+Your privacy list: not found
+  File:   not found
+  Result: not read: not-found
+The Mac's privacy list: not found
+  File:   not found
+  Result: not read: not-found
 Without it some folders cannot be read, and their items show as partial.
 
 It needs Full Disk Access: System Settings > Privacy & Security > Full Disk Access,

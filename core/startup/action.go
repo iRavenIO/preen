@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/launchd"
 	"gitlab.com/koushamad/preen/core/records"
 )
 
@@ -205,6 +206,24 @@ func wasActed(key string) bool {
 	return ok
 }
 
+// Sentences joins sentences into one detail. It changes no letter: it only
+// makes sure that each part ends with a full stop, so that the next begins
+// after one and the whole text ends with one. A part that is empty is left out.
+func Sentences(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if last := p[len(p)-1]; last != '.' && last != '!' && last != '?' {
+			p += "."
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, " ")
+}
+
 // formLine is an argument list as one line.
 func formLine(args []string) string { return strings.Join(args, " ") }
 
@@ -233,7 +252,7 @@ func (x *exec) fail(reason, detail string) {
 	x.res.State, x.res.Reason, x.res.Detail = ResultFailed, reason, detail
 	if x.ctx.Err() != nil && reason != ReasonChanged {
 		x.res.Reason = ReasonCancelled
-		x.res.Detail = "the caller stopped waiting; " + detail
+		x.res.Detail = Sentences("The caller stopped waiting", detail)
 	}
 }
 
@@ -245,6 +264,29 @@ func (x *exec) readBack(h *held) (Row, bool) {
 	}
 	x.res.Enabled, x.res.Loaded = row.Enabled, row.Loaded
 	return row, true
+}
+
+// stopWaited reads the job's state after the form that stops it, every 250 ms
+// for at most 25 seconds, until the job is gone. It does so after any answer of
+// launchctl, not only status 0: launchd may answer that it is busy stopping the
+// job. The job was listed before the request, and the wait only reads. took
+// says that launchctl ended with status 0, which only the words of a failure
+// use. It never loads the job again. The row is the last one read.
+func (x *exec) stopWaited(h *held, took bool) (Row, launchd.Waited) {
+	var last Row
+	seen := func(context.Context) launchd.Seen {
+		row, ok := x.readBack(h)
+		last = row
+		switch {
+		case !ok || row.Loaded == Unknown:
+			return launchd.SeenUnknown
+		case row.Loaded == No:
+			return launchd.SeenGone
+		}
+		return launchd.SeenListed
+	}
+	w := launchd.StopWaiter().Gone(x.ctx, seen)
+	return last, w
 }
 
 // Disable switches off one launch agent of the person, as design 5.2 says: the
@@ -320,7 +362,7 @@ func finish(l Logger, res Result) (Result, error) {
 	if err := l.AppendStartup(record(res, records.StartupState(res.State))); err != nil {
 		note := "the operations log could not be written: " + err.Error()
 		if res.Detail != "" {
-			res.Detail += "; " + note
+			res.Detail = Sentences(res.Detail, "The operations log could not be written: "+err.Error())
 		} else {
 			res.Detail = note
 		}
@@ -478,7 +520,7 @@ func programOf(r Row) string {
 // unread says that a form did not end well and the state could not be read
 // back, so nothing is claimed about it.
 func (x *exec) unread(what string) {
-	x.fail(ReasonUnverified, what+"; the state of launchd could not be read, so it is not known what was changed")
+	x.fail(ReasonUnverified, Sentences(what, "The state of launchd could not be read, so it is not known what was changed"))
 }
 
 func doDisable(x *exec, h *held) {
@@ -494,16 +536,31 @@ func doDisable(x *exec, h *held) {
 			return
 		}
 	}
-	if h.row.Loaded == Yes && !x.run(changeBootout, "") {
-		row, ok := x.readBack(h)
-		switch {
-		case !ok || row.Loaded == Unknown:
-			x.unread("launchctl did not end well when it stopped the job")
+	if h.row.Loaded == Yes {
+		took := x.run(changeBootout, "")
+		row, w := x.stopWaited(h, took)
+		switch w {
+		case launchd.WaitGone:
+		case launchd.WaitCancelled:
+			x.fail(ReasonUnverified, "launchd was asked to stop the job, and it is not known whether it stopped")
 			return
-		case row.Loaded != No:
+		case launchd.WaitUnknown:
+			if took {
+				x.unread("launchd took the request to stop the job")
+			} else {
+				x.unread("launchctl did not end well when it stopped the job")
+			}
+			return
+		default:
 			detail := "it is off from the next login, and launchd still has it loaded"
+			if took {
+				detail = "launchd was asked to stop it and still lists it. It is off from the next login"
+			}
 			if row.Running == Yes {
 				detail = "it is off from the next login, and it is still running now"
+				if took {
+					detail = "launchd was asked to stop it and still lists it, and it is still running now. It is off from the next login"
+				}
 			}
 			x.fail(ReasonStopFailed, detail)
 			return
@@ -524,7 +581,7 @@ func doDisable(x *exec, h *held) {
 			x.res.Detail = "switched off; it was not running"
 		}
 		if h.row.Scope == ScopeAllUsers {
-			x.res.Detail += "; it stays on for the other users of this Mac"
+			x.res.Detail = Sentences(x.res.Detail, "It stays on for the other users of this Mac")
 		}
 	}
 }
@@ -543,7 +600,7 @@ func doEnable(x *exec, h *held) {
 	}
 	if h.row.Loaded == No {
 		if why := h.plistStill(x.row); why != "" {
-			x.fail(ReasonChanged, why+"; it is switched on and was not loaded")
+			x.fail(ReasonChanged, Sentences(why, "It is switched on and was not loaded"))
 			return
 		}
 		if !x.run(changeBootstrap, x.row.Plist) {

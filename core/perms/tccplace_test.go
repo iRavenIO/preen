@@ -400,11 +400,11 @@ func TestFileReplacedDuringTheReadIsChanged(t *testing.T) {
 	wantUnknown(t, read(PersonDB), ReasonChanged)
 }
 
-func TestVault(t *testing.T) {
+func TestMacOSRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		fda  bool
 		want string
-	}{{true, ReasonVault}, {false, ReasonNoAccess}} {
+	}{{true, ReasonMacOSRefuses}, {false, ReasonNoAccess}} {
 		c := newContainer(t)
 		t.Cleanup(SetFullDiskAccessForTest(tc.fda))
 		// The system refuses the folder as it does without access.
@@ -418,7 +418,7 @@ func TestVault(t *testing.T) {
 			t.Errorf("place %q", r.Place)
 		}
 	}
-	// The vault sentence is only for the container.
+	// The same holds for the old place and for the system's database.
 	f := newFixture(t)
 	t.Cleanup(SetMacOSMajorForTest(26))
 	t.Cleanup(SetFullDiskAccessForTest(true))
@@ -427,7 +427,15 @@ func TestVault(t *testing.T) {
 	}
 	os.Chmod(f.folder(PersonDB), 0)
 	defer os.Chmod(f.folder(PersonDB), 0o700)
-	wantUnknown(t, read(PersonDB), ReasonNoAccess)
+	wantUnknown(t, read(PersonDB), ReasonMacOSRefuses)
+	if err := os.MkdirAll(f.folder(SystemDB), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(f.folder(SystemDB), 0)
+	defer os.Chmod(f.folder(SystemDB), 0o755)
+	wantUnknown(t, read(SystemDB), ReasonMacOSRefuses)
+	t.Cleanup(SetFullDiskAccessForTest(false))
+	wantUnknown(t, read(SystemDB), ReasonNoAccess)
 }
 
 func TestNothingIsWrittenToAContainer(t *testing.T) {
@@ -493,10 +501,10 @@ func TestNotificationsMovedOnMacOS27(t *testing.T) {
 
 func TestNewReasonSentences(t *testing.T) {
 	for reason, want := range map[string]string{
-		ReasonNotFound:  "macOS keeps your privacy choices in a place Preen could not find just now.",
-		ReasonAmbiguous: "macOS showed more than one place for your privacy choices, so Preen does not read any.",
-		ReasonVault:     "macOS 27 does not let other apps read your privacy choices. Preen shows what macOS lets it read.",
-		ReasonNoAccess:  "Give Preen Full Disk Access to see them",
+		ReasonNotFound:     "macOS keeps your privacy choices in a place Preen could not find just now.",
+		ReasonAmbiguous:    "macOS showed more than one place for your privacy choices, so Preen does not read any.",
+		ReasonMacOSRefuses: "macOS keeps this list to itself on this version.",
+		ReasonNoAccess:     "Give Preen Full Disk Access to see them",
 	} {
 		if got := ReasonText(reason); got != want {
 			t.Errorf("%s: %q", reason, got)

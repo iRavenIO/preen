@@ -160,6 +160,9 @@ public struct ItemBody: Codable, Sendable, Equatable {
     /// for an administrator password. It needs its own yes and is never ticked
     /// with its app. `note` says so in a sentence.
     public var viaFinder: Bool
+    /// True for an app bundle that root owns and that is not linked to a root part in this scan: it is listed with its
+    /// size and cannot be ticked. An older engine sends none.
+    public var needsHelper = false
     public var note: String
     /// True when the engine says the item may be deleted for good if the person
     /// chooses so. For display only: the plan decides again.
@@ -193,7 +196,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         case partial, blocked, blockedBy = "blocked_by"
         case command, tool, label, sizeFromTool = "size_from_tool", toolRefuses = "tool_refuses"
         case appKey = "app_key", appKeys = "app_keys", app, appName = "app_name", part, match, holds
-        case appDefault = "app_default", viaFinder = "via_finder", note
+        case appDefault = "app_default", viaFinder = "via_finder", note, needsHelper = "needs_helper"
     }
     public init(id: String, path: String = "", rule: String = "", module: String = "", group: String = "",
                 title: String = "", risk: String = "", remove: String = "", preselected: Bool = false,
@@ -205,7 +208,8 @@ public struct ItemBody: Codable, Sendable, Equatable {
                 appDefault: Bool = false, viaFinder: Bool = false, note: String = "",
                 canDeletePermanently: Bool = false, unused: Bool = false, files: FilesFields = FilesFields(), by: String = "",
                 appPath: String = "", stops: [String] = [], signature: String = "", signedBy: String = "",
-                administrator: AppAdminBody? = nil) {
+                administrator: AppAdminBody? = nil, needsHelper: Bool = false) {
+        self.needsHelper = needsHelper
         self.unused = unused; self.files = files; self.by = by
         self.appPath = appPath; self.stops = stops; self.signature = signature; self.signedBy = signedBy
         self.administrator = administrator
@@ -249,6 +253,7 @@ public struct ItemBody: Codable, Sendable, Equatable {
         holds = try c.value(.holds, "")
         appDefault = try c.value(.appDefault, false)
         viaFinder = try c.value(.viaFinder, false)
+        needsHelper = try c.value(.needsHelper, false)
         note = try c.value(.note, "")
         canDeletePermanently = try c.value(.canDeletePermanently, false)
         unused = try c.value(.unused, false)
@@ -551,14 +556,20 @@ public struct ResultEvent: Codable, Sendable, Equatable {
     public var restore: RestoreFacts?
     /// The id of the helper's log line, when the helper gave one: what a restore names.
     public var record: String
+    /// For the result of a bundle that did not move: the jobs Preen stopped, and the engine's sentence about them.
+    public var stoppedJobs: [String]
+    public var stoppedText: String
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", item, path, state, reason, bytes
         case dryRun = "dry_run", trashedTo = "trashed_to", detail, action, by, restore, record
+        case stoppedJobs = "stopped_jobs", stoppedText = "stopped_text"
     }
     public init(requestID: String, item: String, path: String = "", state: String = "", reason: String = "",
                 bytes: Int64 = 0, dryRun: Bool = false, trashedTo: String = "", detail: String = "",
-                action: String = "", by: String = "", restore: RestoreFacts? = nil, record: String = "") {
+                action: String = "", by: String = "", restore: RestoreFacts? = nil, record: String = "",
+                stoppedJobs: [String] = [], stoppedText: String = "") {
+        self.stoppedJobs = stoppedJobs; self.stoppedText = stoppedText
         self.by = by; self.restore = restore; self.record = record
         self.requestID = requestID; self.item = item; self.path = path; self.state = state
         self.reason = reason; self.bytes = bytes; self.dryRun = dryRun; self.trashedTo = trashedTo
@@ -579,6 +590,8 @@ public struct ResultEvent: Codable, Sendable, Equatable {
         by = try c.value(.by, "")
         restore = try c.decodeIfPresent(RestoreFacts.self, forKey: .restore)
         record = try c.value(.record, "")
+        stoppedJobs = try c.value(.stoppedJobs, [])
+        stoppedText = try c.value(.stoppedText, "")
     }
 }
 
@@ -999,6 +1012,8 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
     /// `ok`, or `unknown` when a privacy source could not be read.
     public var grantsState: String
     public var grantsReason: String
+    /// True for a row that can be switched off but not on again by Preen: its program is not the system's own.
+    public var oneWay: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, kind, scope, label, plist, state, detail, app, appName = "app_name", apps, match
@@ -1006,7 +1021,7 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
         case starts, enabled, loaded, loadedFrom = "loaded_from", running, pid, broken
         case brokenWhy = "broken_why", change, whyNot = "why_not", locks
         case by, signature, signedBy = "signed_by", actions, noAction = "no_action", grants
-        case grantsState = "grants_state", grantsReason = "grants_reason"
+        case grantsState = "grants_state", grantsReason = "grants_reason", oneWay = "one_way"
     }
 
     public init(id: String, kind: String = "agent", scope: String = "user", label: String = "", plist: String = "",
@@ -1017,7 +1032,8 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
                 pid: Int = 0, broken: Bool = false, brokenWhy: String = "", change: String = "you",
                 whyNot: String = "", locks: [String] = [], by: String = "", signature: String = "", signedBy: String = "",
                 actions: [String] = [], noAction: String = "", grants: [StartupGrant] = [], grantsState: String = "",
-                grantsReason: String = "") {
+                grantsReason: String = "", oneWay: Bool = false) {
+        self.oneWay = oneWay
         self.by = by; self.signature = signature; self.signedBy = signedBy; self.actions = actions; self.noAction = noAction
         self.grants = grants; self.grantsState = grantsState; self.grantsReason = grantsReason
         self.id = id; self.kind = kind; self.scope = scope; self.label = label; self.plist = plist
@@ -1066,6 +1082,7 @@ public struct StartupRowBody: Codable, Sendable, Equatable, Identifiable {
         grants = try c.value(.grants, [])
         grantsState = try c.value(.grantsState, "")
         grantsReason = try c.value(.grantsReason, "")
+        oneWay = try c.value(.oneWay, false)
     }
 }
 

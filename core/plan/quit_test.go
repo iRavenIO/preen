@@ -277,7 +277,7 @@ func TestARefusedAppLeavesNothingInThePlan(t *testing.T) {
 					t.Errorf("%s: %+v", id, r)
 				}
 			}
-			if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p3", "b2"}) {
+			if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"b2", "p3"}) {
 				t.Errorf("accepted %v, want only the other app's items", got)
 			}
 			if len(pl.Quits) != 1 || pl.Quits[0].Refused == nil || pl.Quits[0].Refused.Reason != tc.reason {

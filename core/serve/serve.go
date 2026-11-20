@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/access"
@@ -500,8 +501,12 @@ func (s *server) doScan(ctx context.Context, req request) {
 		}
 	}
 	var rs *rootScan
+	var sawNeedsHelper atomic.Bool
 	emit := func(it scanner.Item) {
 		body := s.itemOf(it)
+		if body.NeedsHelper {
+			sawNeedsHelper.Store(true)
+		}
 		// The row of an app that only an administrator can move waits for the root part.
 		if rs.personItem(it, body) {
 			return
@@ -586,7 +591,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 		}
 	}
 	if len(rootMods) > 0 {
-		s.mergeRoot(&done, rootMods, rs, rootOut, stopped)
+		s.mergeRoot(&done, rootMods, rs, rootOut, stopped, sawNeedsHelper.Load())
 	}
 	if home, herr := s.home(); herr != nil {
 		s.diag("free space: %v", herr)
@@ -603,7 +608,7 @@ func (s *server) itemOf(it scanner.Item) itemBody {
 		ID: it.ID, Path: it.Path, Rule: it.RuleID, Module: it.Module, Group: it.Group, Title: it.Title,
 		Risk: string(it.Risk), Remove: string(it.Remove), Preselected: it.Preselected,
 		SizeOnDisk: it.SizeOnDisk, NominalSize: it.NominalSize, Partial: it.Partial,
-		Blocked: it.Blocked, BlockedBy: it.BlockedBy, ViaFinder: it.ViaFinder, Note: it.Note,
+		Blocked: it.Blocked, BlockedBy: it.BlockedBy, ViaFinder: it.ViaFinder, Note: it.Note, NeedsHelper: it.NeedsHelper,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
 		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
 		Holds: it.Holds, AppDefault: it.AppDefault, Unused: it.Unused,
@@ -845,7 +850,7 @@ func (s *server) execute(req request) {
 			s.runOverviewPlan(ctx, req, id, dry, oe)
 			return
 		}
-		pr, code, msg := s.personPart(ctx, req, id, dry)
+		pr, code, msg := s.personPart(ctx, req, id, dry, nil)
 		s.finish(id)
 		if code != "" {
 			s.sendError(id, code, msg)
@@ -865,15 +870,18 @@ type personRun struct {
 // personPart runs the person's own plan and sends its results. A code that is
 // not empty means the run was refused or failed before it reported anything:
 // the caller sends that error, after it has finished the job.
-func (s *server) personPart(ctx context.Context, req request, id string, dry bool) (personRun, string, string) {
+func (s *server) personPart(ctx context.Context, req request, id string, dry bool, step executor.RootStep) (personRun, string, string) {
 	pr := personRun{}
+	opts := s.executeOptions(req, id)
+	opts.RootStep = step
 	out, err := s.eng.ExecuteWith(ctx, req.Plan, dry,
-		s.executeOptions(req, id),
+		opts,
 		func(r executor.Result) {
 			pr.results++
 			ev := resultEvent{
 				Type: "result", RequestID: id, Item: r.ItemID, Path: r.Path, State: string(r.State),
 				Reason: r.Reason, Bytes: r.Bytes, DryRun: r.DryRun, TrashedTo: r.TrashedTo, Detail: r.Detail,
+				StoppedJobs: r.StoppedJobs, StoppedText: r.StoppedText,
 			}
 			if r.Action == plan.ActionDeletePermanently {
 				ev.Action = string(r.Action)

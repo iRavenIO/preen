@@ -1,11 +1,11 @@
 Dry run: nothing is removed. Add --apply to clean.
 
+  would trash   -                     4.1 kB  $SYS/Applications/Acme Foo.app
+      would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper; would reset: Camera, Screen recording
   would trash   -                     4.1 kB  $HOME/Library/Application Support/com.acme.foo
       would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper
   would trash   -                     4.1 kB  $HOME/Library/Caches/com.acme.foo
       would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper
-  would trash   -                     4.1 kB  $SYS/Applications/Acme Foo.app
-      would first ask Acme Foo to quit; running now: Acme Foo; would stop: com.acme.foo.helper; would reset: Camera, Screen recording
 
 Apps
   Acme Foo would move to the Trash; these parts stay behind:

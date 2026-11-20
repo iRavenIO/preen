@@ -138,6 +138,9 @@ type appFields struct {
 	// viaFinder is set on a bundle whose only obstacle is its ownership: the
 	// Finder moves it, after asking for a password. It is not blocked.
 	viaFinder bool
+	// needsHelper is set on a bundle that root owns and that is blocked as
+	// needs-admin: only Preen's helper can remove it.
+	needsHelper bool
 }
 
 func (f *appFields) isBundle() bool { return f.part == catalogue.PartBundle }
@@ -165,6 +168,7 @@ func (f *appFields) apply(it *Item) {
 	if f.viaFinder {
 		it.ViaFinder, it.Note = true, NoteViaFinder
 	}
+	it.NeedsHelper = f.needsHelper
 	// A very large item is never-auto, whatever else is true of it. Another
 	// reason it is held stays as it is. A bundle is not held for its size.
 	if it.SizeOnDisk >= largeItemBytes && !f.isBundle() {
@@ -404,6 +408,8 @@ func bundleBlock(a apps.App, otherDevice bool, exe string) (reason, by string) {
 		return BlockedProtected, "Preen's own app"
 	case apps.HoldsEngine(a.Path, exe):
 		return BlockedProtected, "the app holds the program that is running this engine"
+	case !a.OwnedByUser && a.OwnerUID == 0:
+		return BlockedNeedsAdmin, "root owns the app, so only an administrator can remove it"
 	case !a.OwnedByUser:
 		return BlockedNeedsAdmin, "the app is not owned by you"
 	case !a.ParentWritable:
@@ -424,7 +430,15 @@ func bundleBlock(a apps.App, otherDevice bool, exe string) (reason, by string) {
 // and is not on another device. The Finder can move it. It is for display; the
 // plan and the executor decide again with plan.BundleVerdict.
 func bundleViaFinder(a apps.App, otherDevice bool, reason string) bool {
-	return reason == BlockedNeedsAdmin && !a.HasDaemon && !a.SystemExtension && !otherDevice
+	return reason == BlockedNeedsAdmin && !a.HasDaemon && !a.SystemExtension && !otherDevice && !bundleNeedsHelper(a, reason)
+}
+
+// bundleNeedsHelper reports whether a bundle that bundleBlock refused as
+// needs-admin is owned by root. The Finder is never asked for it: only Preen's
+// helper can move it. The plan and the executor decide again with
+// plan.BundleVerdict (needs-helper).
+func bundleNeedsHelper(a apps.App, reason string) bool {
+	return reason == BlockedNeedsAdmin && !a.OwnedByUser && a.OwnerUID == 0
 }
 
 // scanBundles offers the app bundles of the index: one item for each app that
@@ -498,6 +512,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		otherDev := a.Dev != a.RootDev || id.Dev != devs[parent]
 		reason, by := bundleBlock(a, otherDev, exe)
 		via := bundleViaFinder(a, otherDev, reason)
+		helper := bundleNeedsHelper(a, reason)
 		if via {
 			reason, by = "", ""
 		}
@@ -505,7 +520,7 @@ func (r *run) scanBundles(list []apps.App, carried map[string]int) error {
 		f := &appFields{
 			key: appKey(r.sess.id, pos), app: a.BundleID, name: appName(a),
 			part: catalogue.PartBundle, match: MatchBundle,
-			blocked: reason, blockedBy: by, lastOpened: a.LastOpened, unused: apps.Unused(a.LastOpened, r.now), viaFinder: via,
+			blocked: reason, blockedBy: by, lastOpened: a.LastOpened, unused: apps.Unused(a.LastOpened, r.now), viaFinder: via, needsHelper: helper,
 		}
 		risk := catalogue.RiskReview
 		if protected {

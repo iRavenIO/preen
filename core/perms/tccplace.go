@@ -170,21 +170,28 @@ func locatePerson() (found, string) {
 // is looked at with no follow, must be a folder, must belong to owner, must not
 // be writable by the group or others, and must lie on dev; the handle is then
 // checked to be the folder that was looked at.
-func onDirectory(cur *fsx.Dir, name string, owner uint32, dev uint64) (*fsx.Dir, string) {
+//
+// The folder is opened for search only. macOS keeps the folders of the
+// container closed for reading, even to an app with Full Disk Access.
+func onDirectory(cur *fsx.SearchDir, name string, owner uint32, dev uint64, tr *trace) (*fsx.SearchDir, string) {
 	id, st, err := cur.Lstat(name)
 	if err != nil {
+		tr.note(name, err)
 		return nil, mapOSError(err)
 	}
 	if reason := folderReason(id.Type, st, owner, dev); reason != "" {
+		tr.note(name, nil)
 		return nil, reason
 	}
-	next, err := cur.OpenDir(name)
+	next, err := cur.OpenDirSearch(name)
 	if err != nil {
+		tr.note(name, err)
 		return nil, mapOSError(err)
 	}
 	got, err := next.Identity()
 	if err != nil || got.Dev != id.Dev || got.Ino != id.Ino {
 		next.Close()
+		tr.note(name, err)
 		return nil, ReasonChanged
 	}
 	return next, ""
@@ -212,34 +219,41 @@ func folderReason(typ uint32, st unix.Stat_t, owner uint32, dev uint64) string {
 
 // openContainer opens the folder that holds TCC.db in the container of uuid,
 // from the container folder down, by handles with no link anywhere.
-func openContainer(uuid string) (*fsx.Dir, string) {
+func openContainer(uuid string, tr *trace) (*fsx.SearchDir, string) {
 	base := containerRoot()
 	if base == "" {
 		return nil, ReasonNotFound
 	}
+	tr.uuid = uuid
+	tr.path = filepath.Join(append(append([]string{base, uuid}, containerParts...), tccFile)...)
+	rootName := filepath.Base(base)
 	dev, err := dataDevice()
 	if err != nil {
 		return nil, ReasonOpenFailed
 	}
 	var bst unix.Stat_t
 	if err := unix.Lstat(base, &bst); err != nil {
+		tr.note(rootName, err)
 		return nil, mapOSError(err)
 	}
 	typ := uint32(bst.Mode) & unix.S_IFMT
 	if reason := folderReason(typ, bst, containerRootOwner(), dev); reason != "" {
+		tr.note(rootName, nil)
 		return nil, reason
 	}
-	cur, err := fsx.OpenRoot(base)
+	cur, err := fsx.OpenRootSearch(base)
 	if err != nil {
+		tr.note(rootName, err)
 		return nil, mapOSError(err)
 	}
 	if id, err := cur.Identity(); err != nil || id.Dev != uint64(uint32(bst.Dev)) || id.Ino != bst.Ino {
 		cur.Close()
+		tr.note(rootName, err)
 		return nil, ReasonChanged
 	}
 	person := expectedOwner(PersonDB)
 	for _, name := range append([]string{uuid}, containerParts...) {
-		next, reason := onDirectory(cur, name, person, dev)
+		next, reason := onDirectory(cur, name, person, dev, tr)
 		cur.Close()
 		if reason != "" {
 			return nil, reason

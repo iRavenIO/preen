@@ -83,6 +83,11 @@ type ExecuteOptions struct {
 	OnSettings func(executor.SettingsReport)
 	OnPending  func(PendingQuit)
 	Decide     func(ctx context.Context, p executor.Pending) executor.Decision
+	// RootStep runs the root part of a plan that has root apps, in the middle of
+	// the run: after the quit phase and the items of the apps that do not go to
+	// root, before the parts and the settings step of the apps that do (see
+	// executor.RootStep). Nil means the root part does not run.
+	RootStep executor.RootStep
 }
 
 // Options configure an Engine.
@@ -616,6 +621,7 @@ func (e *Engine) runPlan(ctx context.Context, p *plan.Plan, dryRun bool, logPlan
 		DecisionWait: e.decisionWait,
 		OnQuit:       opts.OnQuit,
 		OnSettings:   opts.OnSettings,
+		RootStep:     opts.RootStep,
 	})
 	if err != nil {
 		return Outcome{}, err

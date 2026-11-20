@@ -4,7 +4,7 @@ Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choos
 reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
 that pile up there. It hides no finding.
 
-Preen is a preview (version 0.2.0). It is free to install and use, and its source can be read; the
+Preen is a preview (version 0.2.1). It is free to install and use, and its source can be read; the
 terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
 
 New in 0.2.0:
@@ -20,6 +20,9 @@ New in 0.2.0:
 - A calm window: a warning look only where you could lose data, a smallest window size, and pages that scroll up and
   down with no scroll bar.
 - A fix for a crash of the Overview on macOS 26.
+
+Version 0.2.1 fixes what the first run of 0.2.0 on a real Mac showed (see `CHANGELOG.md`): the uninstall of
+apps that root owns, the order of an uninstall, the wait after a stop, and the reading of privacy permissions.
 
 All of this is tested by Preen's own tests and has not yet been run on a real Mac (see Status).
 
@@ -115,8 +118,9 @@ and every clean and restore through the helper. Everything new in 0.2.0 is in th
 privacy choices on macOS 27, the leftover permissions, the startup items of the whole Mac, the uninstall
 of apps that need an administrator and their Restore, the installer's pages, the smallest window, and
 the crash fix on macOS 26. The hand tests are listed in `docs/design/`, those of 0.2.0 in order in
-`docs/design/2026-11-17-part8-permissions-startup-uninstall-all.md` section 11. Treat these features
-as new.
+`docs/design/2026-11-17-part8-permissions-startup-uninstall-all.md` section 11. The fixes of 0.2.1 are in
+that list too; their hand tests are in `docs/design/2026-11-20-fixes-0.2.1.md` section 9. Treat these
+features as new.
 
 What is coming:
 

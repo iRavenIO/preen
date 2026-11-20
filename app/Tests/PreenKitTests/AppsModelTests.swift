@@ -563,7 +563,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
         ] })
         let a = try #require(r.apps.first)
         #expect(!a.done && a.reason == "app-incomplete" && a.inTrash == 1)
-        #expect(a.headline == "Acme Foo was not uninstalled; its files are in the Trash")
+        #expect(a.headline == "Acme Foo was not uninstalled")
         #expect(a.reasonText.hasPrefix("Part of this app's data was not moved, so the app itself was left in place"))
         #expect(a.stays.map(\.reason) == ["trash-failed"])
     }
@@ -575,7 +575,7 @@ private func idOf(_ m: ModuleModel, part: String, match: String? = nil, group: S
             result(idOf(m, part: "bundle"), "skipped", reason: "app-incomplete", dry: false),
             runDone(SummaryBody(skipped: 1, failed: 2)),
         ] })
-        #expect(r.apps[0].headline == "Acme Foo was not uninstalled; none of its files were moved")
+        #expect(r.apps[0].headline == "Acme Foo was not uninstalled")
     }
 
     @Test func aResetIsReportedAsAReset() async throws {
@@ -730,7 +730,7 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
         #expect(p.apps[0].headline == "Nothing of Acme Foo goes to the Trash" && !p.apps[0].resetPossible)
         await confirm(m)
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
-        #expect(r.apps[0].headline == "Acme Foo was not reset; nothing of it was moved" && !r.apps[0].done)
+        #expect(r.apps[0].headline == "Acme Foo was not reset" && !r.apps[0].done)
     }
 
     @Test func aResetWithOneMovedAndOneFailedIsNotFullyReset() async throws {
@@ -740,7 +740,7 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
                              result(idOf(m, part: "support", match: "id"), "failed", reason: "trash-failed", dry: false),
                              runDone(SummaryBody(trashed: 1, failed: 1))] })
         let a = try #require(r?.apps.first)
-        #expect(!a.done && a.headline == "Acme Foo was not fully reset; its files are in the Trash")
+        #expect(!a.done && a.headline == "Acme Foo was not fully reset")
         #expect(a.stays.map(\.reason) == ["trash-failed"])
     }
 
@@ -756,7 +756,7 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
                                  runDone(SummaryBody(trashed: 2))] })
             let a = try #require(r?.apps.first)
             #expect(!a.done, "\(reason)")
-            #expect(a.headline == "Acme Foo was not uninstalled; its files are in the Trash", "\(reason)")
+            #expect(a.headline == "Acme Foo was not uninstalled", "\(reason)")
             #expect(a.reasonText == words, "\(reason)")
         }
     }
@@ -781,7 +781,7 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
                              runDone(SummaryBody(trashed: 1, skipped: 2, dryRun: true))] })
         let a = try #require(r?.apps.first)
         #expect(!a.done)
-        #expect(a.headline == "Acme Foo would not be uninstalled; some of its files would go to the Trash")
+        #expect(a.headline == "Acme Foo would not be uninstalled")
         #expect(a.reasonText.hasPrefix("Part of this app's data was not moved"))
     }
 
@@ -816,7 +816,7 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
         guard case .interrupted = m.state else { Issue.record("not interrupted: \(m.state)"); return }
         let a = try #require(m.interruptedApps.first)
         #expect(a.bundleUnreported && a.unreported == 2)
-        #expect(a.headline == "Acme Foo may not be uninstalled; no result was received for the app. Preen's log has what was done")
+        #expect(a.headline == "Acme Foo may not be uninstalled")
         #expect(!a.headline.contains("none of its files were moved"))
         #expect(a.stays.count == 1 && a.stays[0].text == "No result came back for this item. Preen's log shows what was done.")
     }
@@ -828,7 +828,7 @@ private func planRequests(_ e: ScriptedEngine) -> [(items: [String], confirmed: 
                              result(idOf(m, part: "support", match: "id"), "failed", reason: "trash-failed", dry: false),
                              result(idOf(m, part: "bundle"), "skipped", reason: "app-incomplete", dry: false),
                              runDone(SummaryBody(skipped: 1, failed: 2))] })
-        #expect(r?.apps.first?.headline == "Acme Foo was not uninstalled; none of its files were moved")
+        #expect(r?.apps.first?.headline == "Acme Foo was not uninstalled")
     }
 }
 
@@ -1381,7 +1381,7 @@ private func dryResults(_ m: ModuleModel) -> [Step] {
         let a = try await run(bundleResult: .init(state: "skipped", reason: "not-removable", bytes: 0, detail: ""),
                               partDetail: "the app was not uninstalled, so none of its data was removed", deleted: 0)
         #expect(!a.damaged && !a.done)
-        #expect(a.headline == "Acme Foo was not uninstalled; none of its files were removed")
+        #expect(a.headline == "Acme Foo was not uninstalled")
         #expect(!a.stays.contains { $0.text.contains("still starts") })
     }
 }

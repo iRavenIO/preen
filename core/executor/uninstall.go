@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/perms"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -84,6 +86,13 @@ type PermControl interface {
 	// whose privacy databases could not be read (perms.ResetAllApp). The bundle
 	// path is only a lookup key: the app is read afresh.
 	ResetAll(ctx context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error)
+	// ReadApp reads the installed app at bundlePath, before its bundle moves, so
+	// that the reset can name the app after the bundle is in the Trash. It is
+	// never read from the Trash.
+	ReadApp(ctx context.Context, bundlePath string) (apps.App, error)
+	// IndexWith reads the installed apps again and adds app, as ReadApp read it:
+	// the index the reset asks (perms.ResetOptions.Index) once the bundle left.
+	IndexWith(ctx context.Context, app apps.App) (perms.AppIndex, error)
 }
 
 // Ledger takes the lines of quits, job stops and permission resets, besides the
@@ -249,6 +258,17 @@ type uninstall struct {
 	// that did not go: jobs really stopped and permissions really reset.
 	jobsStopped map[string][]string
 	resetDone   map[string][]string
+	// resetUnchecked holds the permissions macOS took the reset of and that
+	// Preen could not check.
+	resetUnchecked map[string][]string
+	// pending holds the report of the settings step of each app that reached it
+	// before its bundle moved; the step ends in finishSettings. carried holds what
+	// the permission reset needs of the app, read before its bundle moved.
+	pending map[string]*SettingsReport
+	carried map[string]*permCarry
+	// agentSeen holds, by item id, the answer of launchAgent for a launch-agent
+	// part: nil when its job was dealt with, the result that ends the part when not.
+	agentSeen map[string]*Result
 	// trashed and deleted say that a part of the app really went to the Trash,
 	// or was deleted.
 	trashed, deleted map[string]bool
@@ -280,6 +300,16 @@ func (u *uninstall) noteReset(key, plain string) {
 	u.resetDone[key] = append(u.resetDone[key], plain)
 }
 
+func (u *uninstall) noteResetUnchecked(key, plain string) {
+	if key == "" {
+		return
+	}
+	if u.resetUnchecked == nil {
+		u.resetUnchecked = map[string][]string{}
+	}
+	u.resetUnchecked[key] = append(u.resetUnchecked[key], plain)
+}
+
 func (u *uninstall) notePart(key string, res Result) {
 	if key == "" {
 		return
@@ -298,47 +328,30 @@ func (u *uninstall) notePart(key string, res Result) {
 	}
 }
 
-// bundleNote says, for a bundle that did not go, what the run really did to
-// its app: the jobs it stopped, the permissions it reset, and where the data
-// that was removed went. It is empty when nothing was done.
-func (u *uninstall) bundleNote(key string) string {
-	return doneText(u.jobsStopped[key], u.resetDone[key], u.trashed[key], u.deleted[key])
+// noteStopped says, on the result of a bundle that did not move, which jobs of
+// its app this run stopped and that they start again at the next login. The cause
+// of the failure stays in the result's detail.
+func (u *uninstall) noteStopped(res *Result, key string) {
+	jobs := u.jobsStopped[key]
+	if len(jobs) == 0 {
+		return
+	}
+	res.StoppedJobs = append([]string(nil), jobs...)
+	res.StoppedText = JobsText(jobs)
 }
 
-// doneText says what a run really did to an app that did not go: the jobs it
-// stopped, the permissions it reset, and where the data that was removed went.
-// It is empty when nothing was done.
-func doneText(jobs, resets []string, trashed, deleted bool) string {
-	return doneTextWith(jobs, resets, trashed, deleted, false)
+// JobsText is the sentence that says which jobs of an app were stopped although
+// the app stays: they start again at the next login. It is empty for no job.
+func JobsText(jobs []string) string {
+	if len(jobs) == 0 {
+		return ""
+	}
+	return "Preen stopped its jobs: " + strings.Join(jobs, ", ") + ". They start again at the next login."
 }
 
-// doneTextWith is doneText; always says where the data went even when no job
-// was stopped and no permission reset, for an app whose only summary is this
-// line (a root app).
-func doneTextWith(jobs, resets []string, trashed, deleted, always bool) string {
-	var parts []string
-	if len(jobs) > 0 {
-		parts = append(parts, "its jobs were stopped: "+strings.Join(jobs, ", "))
-	}
-	if len(resets) > 0 {
-		parts = append(parts, "its permissions were reset ("+strings.Join(resets, ", ")+"), so it will ask again when opened")
-	}
-	// Without a stop or a reset the bundle's result is what it always was; where
-	// the data went is added only to a note that exists.
-	if len(parts) == 0 && !always {
-		return ""
-	}
-	if trashed {
-		parts = append(parts, "part of its data is in the Trash")
-	}
-	if deleted {
-		parts = append(parts, "part of its data was deleted")
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "not uninstalled; " + strings.Join(parts, "; ")
-}
+// ResetUncheckedText is the sentence for a permission that macOS took the reset
+// of and that Preen could not read back. Such a reset is never called "reset".
+const ResetUncheckedText = "macOS took the reset; Preen could not check it"
 
 func (u *uninstall) block(key, reason, detail string) {
 	if u.blocked == nil {
@@ -580,6 +593,8 @@ func bundleReasonText(reason string) string {
 	switch reason {
 	case ReasonNeedsAdmin:
 		return "the app needs an administrator to be moved: move it to the Trash in Finder"
+	case ReasonNeedsHelper:
+		return plan.NeedsHelperDetail
 	case ReasonChanged:
 		return "the app is not the one the plan saw"
 	case ReasonProtected:
@@ -1017,6 +1032,29 @@ func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string)
 	if !plan.IsAppItem(it) || it.Part != catalogue.PartLaunchAgent || plan.IsShared(it) {
 		return "", nil
 	}
+	// The job is dealt with once. The stop is asked before the bundle of its app
+	// moves (stopAgentJobs); the part's own turn comes after, and says the same.
+	if !r.dryRun {
+		if v, ok := r.u.agentSeen[it.ID]; ok {
+			if v == nil {
+				return "", nil
+			}
+			res := *v
+			return "", &res
+		}
+		n, stop := r.launchAgentOnce(ctx, a, resolved)
+		if r.u.agentSeen == nil {
+			r.u.agentSeen = map[string]*Result{}
+		}
+		r.u.agentSeen[it.ID] = stop
+		return n, stop
+	}
+	return r.launchAgentOnce(ctx, a, resolved)
+}
+
+// launchAgentOnce is launchAgent for the first time it is asked for an item.
+func (r *run) launchAgentOnce(ctx context.Context, a plan.Accepted, resolved string) (string, *Result) {
+	it := a.Item
 	stop := func(reason, detail string) (string, *Result) {
 		res := r.skip(it, reason)
 		res.Detail = detail
@@ -1071,6 +1109,64 @@ func (r *run) launchAgent(ctx context.Context, a plan.Accepted, resolved string)
 	return "", nil
 }
 
+// stopAgentJobs stops, right before the bundle of an app moves, the loaded jobs of
+// the launch-agent parts of the same app that are in the plan (see launchAgent).
+// A part that its own turn would refuse (on an ignore list, protected, not what
+// the scan saw) has its job left alone. A job that cannot be stopped is left to
+// the turn of its part, which refuses to move its plist. It says whether it
+// looked at any part (the stop can take long, so the caller asks its questions
+// again), and returns a result only when the log failed, which ends the bundle.
+func (r *run) stopAgentJobs(ctx context.Context, bundle scanner.Item) (*Result, bool) {
+	asked := false
+	for _, a := range r.pl.Accepted {
+		it := a.Item
+		if !plan.IsAppItem(it) || it.Part != catalogue.PartLaunchAgent || plan.IsShared(it) || it.AppKey == "" || it.AppKey != bundle.AppKey {
+			continue
+		}
+		if !r.partFit(it) {
+			continue
+		}
+		asked = true
+		resolved := it.Path
+		if rp, err := filepath.EvalSymlinks(it.Path); err == nil {
+			resolved = rp
+		}
+		_, _ = r.launchAgent(ctx, a, resolved)
+		if r.logErr != nil {
+			res := r.skip(bundle, ReasonLogFailed)
+			return &res, asked
+		}
+	}
+	return nil, asked
+}
+
+// partFit says whether a part of an app would pass the checks of its own turn
+// that do not need the app to be gone: its kind, its place in the home, the ignore
+// lists, the protected paths, and its identity against the scan. A part that
+// does not has its job left alone.
+func (r *run) partFit(it scanner.Item) bool {
+	if plan.KindGuard(it) != "" || plan.AppPolicy(it, plan.ActionTrash) != "" || r.e.d.RootMover != nil || r.checker == nil {
+		return false
+	}
+	if !strings.HasPrefix(it.Path, r.plain+"/") || filepath.Clean(it.Path) != it.Path {
+		return false
+	}
+	if _, _, hit := plan.IgnoredBy(it.Path, r.ignored); hit {
+		return false
+	}
+	if !r.checker.Check(it.Path).Allowed {
+		return false
+	}
+	resolved := filepath.Join(r.home, strings.TrimPrefix(it.Path, r.plain+"/"))
+	dir, err := fsx.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	id, _, err := dir.Lstat(filepath.Base(resolved))
+	return err == nil && sameIdentity(id, it.Identity)
+}
+
 // isPlistOf says whether a path the row names is one of the two paths of the item.
 func isPlistOf(path string, itemPaths ...string) bool {
 	if path == "" {
@@ -1084,11 +1180,25 @@ func isPlistOf(path string, itemPaths ...string) bool {
 	return false
 }
 
-// settings is the settings phase of an app: right before its bundle goes, its
-// remaining jobs are stopped and its permissions reset and read back (design
-// 6.2 step 3). It never keeps the bundle from going unless the log fails. It
-// returns the detail of a dry run and the result that ends the item.
-func (r *run) settings(ctx context.Context, a plan.Accepted) (string, *Result) {
+// permCarry is what the permission reset of an app needs, read before its bundle
+// moves: the permissions snapshot and the app as the index of installed apps
+// has it. The bundle path is gone once the bundle is in the Trash, and nothing is
+// read from the Trash.
+type permCarry struct {
+	snap    *perms.Snapshot
+	snapErr error
+	app     apps.App
+	appErr  error
+}
+
+// settingsBefore is the first half of the settings step of an app, right before
+// its bundle goes (design 6.2 step 3): its remaining jobs are stopped and what the
+// permission reset needs is read. The permissions are reset only after the bundle
+// moved (finishSettings), so a bundle that stays keeps its permissions. A dry run
+// says what the whole step would do. It never keeps the bundle from going unless
+// the log fails. It returns the detail of a dry run and the result that ends the
+// item.
+func (r *run) settingsBefore(ctx context.Context, a plan.Accepted) (string, *Result) {
 	it := a.Item
 	sp, ok := r.u.settings[it.AppKey]
 	if !ok || r.u.done[it.AppKey] {
@@ -1132,7 +1242,6 @@ func (r *run) settings(ctx context.Context, a plan.Accepted) (string, *Result) {
 		return strings.Join(parts, "; "), nil
 	}
 
-	r.u.sets++
 	app := memory.UninstallApp{Name: sp.Name, BundleID: it.App, BundlePath: it.Path}
 	rep.Stops = r.stopJobs(ctx, r.planID, it.AppKey, app, it.Path, sp.Stop)
 	if r.logErr != nil {
@@ -1140,13 +1249,64 @@ func (r *run) settings(ctx context.Context, a plan.Accepted) (string, *Result) {
 		res := r.skip(it, ReasonLogFailed)
 		return "", &res
 	}
-	r.resetPermissions(ctx, a, sp, &rep)
-	r.emitSettings(rep)
-	if r.logErr != nil {
-		res := r.skip(it, ReasonLogFailed)
-		return "", &res
+	r.carryPerms(ctx, it, sp)
+	if r.u.pending == nil {
+		r.u.pending = map[string]*SettingsReport{}
 	}
+	r.u.pending[it.AppKey] = &rep
 	return "", nil
+}
+
+// carryPerms reads, before the bundle moves, what the reset of the app's
+// permissions needs later: a fresh permissions snapshot and the app as the index
+// has it (its own id and its nested ids, with its path).
+func (r *run) carryPerms(ctx context.Context, it scanner.Item, sp plan.SettingsPlan) {
+	if len(sp.Reset) == 0 && !sp.ResetAll || r.e.d.Perms == nil || r.e.d.Ledger == nil {
+		return
+	}
+	c := &permCarry{}
+	c.snap, c.snapErr = r.e.d.Perms.Take(ctx)
+	c.app, c.appErr = r.e.d.Perms.ReadApp(ctx, it.Path)
+	if r.u.carried == nil {
+		r.u.carried = map[string]*permCarry{}
+	}
+	r.u.carried[it.AppKey] = c
+}
+
+// Details of the settings step of an app whose bundle did not move, or whose run
+// stopped before the permissions were reset.
+const (
+	DetailSettingsAppStays = "the app could not be removed, so its permissions were left alone"
+	DetailSettingsStopped  = "the run stopped before the permissions of the app were reset"
+)
+
+// finishSettings is the second half of the settings step: for every app that
+// reached it, in plan order, the permissions are reset when the bundle moved,
+// after its parts. When the bundle did not move, the permissions and the other
+// settings are left alone, and the report says so. A dry run did its step in
+// settingsBefore.
+func (r *run) finishSettings(ctx context.Context, p *plan.Plan) {
+	if r.dryRun || len(r.u.pending) == 0 {
+		return
+	}
+	for _, sp := range p.Settings {
+		rep := r.u.pending[sp.AppKey]
+		if rep == nil {
+			continue
+		}
+		delete(r.u.pending, sp.AppKey)
+		b, ok := bundleItem(p, sp.AppKey)
+		switch {
+		case !ok || r.bundleOf[sp.AppKey] != bundleDeleted:
+			rep.Detail = DetailSettingsAppStays
+		case r.logErr != nil || ctx.Err() != nil:
+			rep.Detail = DetailSettingsStopped
+		default:
+			r.u.sets++ // counted when the step ran, not when it was only prepared
+			r.resetPermissions(ctx, b, sp, rep)
+		}
+		r.emitSettings(*rep)
+	}
 }
 
 // ReasonChangedApp is the refusal when the app that perms found at the bundle
@@ -1166,8 +1326,9 @@ const helpersText = "permissions of its helpers may remain; see Privacy and Secu
 // is reported as not held; a service the plan did not name is never reset,
 // except in that fallback. Whatever Preen declines to reset (another installed
 // copy carries the id, a rule forbids it) is listed as left for System
-// Settings. A reset counts for the note on a bundle only when tccutil really
-// ran, took the request, and the permission is not still listed. In a dry run
+// Settings. A reset counts as reset only when tccutil really ran, took the
+// request, and the permission is read back as gone; one that could not be read
+// back is said as "macOS took the reset; Preen could not check it". In a dry run
 // perms is asked with DryRun, so that what it refuses is said before the run.
 func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.SettingsPlan, rep *SettingsReport) {
 	it := a.Item
@@ -1202,9 +1363,26 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 	if r.e.d.Ledger != nil {
 		logger = r.e.d.Ledger
 	}
-	snap, err := r.e.d.Perms.Take(ctx)
-	if err != nil {
+	// A real run resets after the bundle moved: the snapshot and the app were read
+	// before it moved (carryPerms), and the index of installed apps the reset asks
+	// is given that app, which is not at its path any more.
+	carried := r.u.carried[it.AppKey]
+	if r.dryRun {
+		carried = nil
+	}
+	var snap *perms.Snapshot
+	var err error
+	if carried != nil {
+		snap, err = carried.snap, carried.snapErr
+	} else {
+		snap, err = r.e.d.Perms.Take(ctx)
+	}
+	if err != nil || snap == nil {
 		failAll(perms.ReasonUnverified, "the permissions could not be read, so none was reset")
+		return
+	}
+	if carried != nil && carried.appErr != nil {
+		failAll(perms.ReasonNotRun, "the app could not be read before it was moved, so none of its permissions was reset")
 		return
 	}
 	appKey := ""
@@ -1227,6 +1405,10 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 		plain[e.Key] = e.Plain
 	}
 	opts := perms.ResetOptions{Plan: r.planID, DryRun: r.dryRun, ExpectID: it.App}
+	if carried != nil {
+		app := carried.app
+		opts.Index = func(ctx context.Context) (perms.AppIndex, error) { return r.e.d.Perms.IndexWith(ctx, app) }
+	}
 	add := func(res perms.ResetResult) {
 		for _, x := range res.Items {
 			rr := ResetReport{Key: x.Key, Service: x.Service, Plain: plain[x.Key], Reason: x.Reason, Detail: x.Detail, Pane: x.Pane}
@@ -1248,9 +1430,16 @@ func (r *run) resetPermissions(ctx context.Context, a plan.Accepted, sp plan.Set
 			default:
 				rr.State = "failed"
 			}
-			// A permission that is still listed was not reset, whatever tccutil said.
-			if x.Ran && x.Exit == 0 && (rr.State == "gone" || rr.State == "unknown") {
-				r.u.noteReset(it.AppKey, rr.Plain)
+			// A permission that is still listed was not reset, whatever tccutil said. One
+			// that could not be read back is never called reset.
+			if x.Ran && x.Exit == 0 {
+				switch rr.State {
+				case "gone":
+					r.u.noteReset(it.AppKey, rr.Plain)
+				case "unknown":
+					r.u.noteResetUnchecked(it.AppKey, rr.Plain)
+					rr.Detail = ResetUncheckedText
+				}
 			}
 			if x.State == perms.ResetRefused {
 				pane := x.Pane

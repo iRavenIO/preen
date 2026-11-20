@@ -13,7 +13,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gitlab.com/koushamad/preen/core/launchd"
 	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/startup"
 )
 
 // The root engine's part of Startup (part 8, design 5.2 and 5.6). A snapshot is
@@ -192,7 +194,12 @@ func (k *StartupKeeper) Snapshot(ctx context.Context, p Person) (StartupView, er
 		view.Notes = append(view.Notes, fmt.Sprintf("%d items that are not launch daemons or launch agents were left out.", dropped))
 	}
 	for _, f := range rows {
+		if danglingLink(f.row) {
+			f.row.BrokenWhy = danglingLinkWhy
+		}
+		f.row.switchOnWhy = switchOnWhy(f.row)
 		f.row.Actions, f.row.NoAction = actionsFor(f.row)
+		f.row.OneWay = f.row.switchOnWhy != "" && hasAction(f.row.Actions, StartupDisable)
 		held.rows[f.row.ID] = &heldRow{facts: f}
 		view.Rows = append(view.Rows, f.row)
 	}
@@ -258,15 +265,58 @@ func actionsFor(r StartupRow) (actions []string, noAction string) {
 	if r.Kind == rowDaemon {
 		switch r.Enabled {
 		case "on":
-			actions = append(actions, StartupDisable)
+			// A switch off never depends on who owns the program, but it needs a
+			// program that can be judged: the change refuses what cannot be.
+			if programWhy(r) == "" {
+				actions = append(actions, StartupDisable)
+			}
 		case "off":
-			actions = append(actions, StartupEnable)
+			// A switch on is offered only when the change will accept it.
+			if r.switchOnWhy == "" {
+				actions = append(actions, StartupEnable)
+			}
 		}
 	}
 	if removeShape(r) {
 		actions = append(actions, StartupRemove)
 	}
 	return actions, ""
+}
+
+// programWhy says why what a daemon row runs cannot be judged, or "" when it
+// can: the one rule that the change itself uses (package startup), so that the
+// list offers a switch off only where the change will accept it.
+func programWhy(r StartupRow) string {
+	_, why := startup.JudgeProgram(r.Program, r.Script, r.ProgramHidden)
+	return why
+}
+
+// judgedPath is the path a daemon is judged by: the script of an interpreter,
+// else the program.
+func judgedPath(r StartupRow) string {
+	judged, _ := startup.JudgeProgram(r.Program, r.Script, r.ProgramHidden)
+	return judged
+}
+
+// switchOnWhy says why the switch on of a daemon row would be refused for its
+// program, or "" when it would be accepted or the row is not a daemon that is
+// switched on or off. It makes the same look-up as the change does.
+func switchOnWhy(r StartupRow) string {
+	if r.Kind != rowDaemon || (r.Enabled != "on" && r.Enabled != "off") {
+		return ""
+	}
+	// The way as the plist names it, as the change walks it.
+	path := r.programNamed
+	if startup.IsInterpreter(r.Program) {
+		path = r.scriptNamed
+	}
+	if path == "" {
+		path = judgedPath(r)
+	}
+	if pr := programSafe(path); pr != nil {
+		return pr.detail
+	}
+	return ""
 }
 
 // removeShape says whether a row may be removed at all: it is broken, and either
@@ -278,20 +328,37 @@ func removeShape(r StartupRow) bool {
 		return false
 	}
 	if r.ProgramState == programMissing {
-		// An item of an installed app goes with its app.
-		return r.App == ""
+		// An item of an installed app goes with its app. Root does not follow a link
+		// when it removes: a program that is a link leading nowhere is still there as
+		// a link, so Remove is not offered for it.
+		return r.App == "" && !danglingLink(r)
 	}
 	_, ok := helperToolOf(r)
 	return ok
 }
 
+// danglingLink says whether the program of a row is a link that leads nowhere:
+// the list says it is missing because it followed the link, and a look-up that
+// does not follow finds the link itself.
+func danglingLink(r StartupRow) bool {
+	return r.ProgramState == programMissing && r.Program != "" && programPresent(r.Program)
+}
+
+// danglingLinkWhy is what the person is told about such a row.
+const danglingLinkWhy = "its program is a link that leads nowhere; remove the link yourself, then Preen can remove the item"
+
 // helperToolOf names the helper tool of a row whose app is gone: the program is
 // directly in /Library/PrivilegedHelperTools and is named by the id of the app.
 func helperToolOf(r StartupRow) (name string, ok bool) {
-	if r.GoneApp == "" || r.Program == "" || filepath.Dir(r.Program) != helperFolder {
+	// The program as the plist names it: a link into the folder does not count.
+	program := r.programNamed
+	if program == "" {
+		program = r.Program
+	}
+	if r.GoneApp == "" || program == "" || filepath.Dir(program) != helperFolder {
 		return "", false
 	}
-	name = filepath.Base(r.Program)
+	name = filepath.Base(program)
 	if !fits(helperFolder, r.GoneApp, name) {
 		return "", false
 	}
@@ -372,10 +439,9 @@ func (k *StartupKeeper) Change(ctx context.Context, p Person, req StartupChangeR
 		}
 	}
 	finish := func(state, reason, detail string) (StartupResult, error) {
-		if !req.DryRun && state != StateDone && !strings.Contains(detail, "take a new") {
-			// A real change uses the row up, also one that was refused.
-			detail += " This row is used up in this snapshot: take a new snapshot."
-		}
+		// A real change uses the row up, also one that was refused (ruling 20).
+		// No sentence says so: the window reads the list again by itself, and the
+		// event of serve carries refresh.
 		out.State, out.Reason, out.Detail = state, reason, detail
 		if req.DryRun {
 			return out, nil
@@ -390,7 +456,7 @@ func (k *StartupKeeper) Change(ctx context.Context, p Person, req StartupChangeR
 	acted := held.acted
 	k.mu.Unlock()
 	if acted {
-		return refuse(ReasonChanged, "this row was already acted on in this snapshot: take a new one")
+		return refuse(ReasonChanged, "this row was already acted on in this list")
 	}
 	if !req.DryRun {
 		k.mu.Lock()
@@ -446,6 +512,8 @@ func notOffered(r StartupRow, action string) (reason, detail string) {
 		return ReasonNotOffered, "the file name of the plist is not its label, so nothing is done to it"
 	case r.Kind == rowAgent && action != StartupRemove:
 		return ReasonPersonAction, "an agent of /Library/LaunchAgents is switched on and off by the person for themselves, in their own session; the root engine does not do it"
+	case action == StartupRemove && danglingLink(r):
+		return ReasonNotOffered, danglingLinkWhy
 	case action == StartupRemove && r.App != "" && r.Broken:
 		return ReasonWithApp, "this item goes with its app: uninstall the app"
 	case action == StartupRemove:
@@ -468,14 +536,14 @@ func (k *StartupKeeper) reread(ctx context.Context, p Person, was rowFacts) (row
 		if f.row.Kind == was.row.Kind && f.row.Label == was.row.Label && f.row.Plist == was.row.Plist {
 			same, why := sameRow(was, f)
 			if !same {
-				return rowFacts{}, problemf(ReasonChanged, "%s: take a new snapshot", why)
+				return rowFacts{}, problemf(ReasonChanged, "%s", why)
 			}
 			f.row.ID = was.row.ID
 			f.row.Actions = was.row.Actions
 			return f, nil
 		}
 	}
-	return rowFacts{}, problemf(ReasonChanged, "the item is not in its folder any more: take a new snapshot")
+	return rowFacts{}, problemf(ReasonChanged, "the item is not in its folder any more")
 }
 
 // switchRow runs disable or enable of a daemon with the built actions.
@@ -542,17 +610,62 @@ func stopAgent(ctx context.Context, log Logger, p Person, label, plist string) (
 	case berr != nil:
 		_, err := r.fail(ReasonRunError, berr.Error())
 		return berr.Error(), err
-	case exit != 0:
-		detail := fmt.Sprintf("launchctl ended with status %d", exit)
-		if tail != "" {
-			detail += ": " + tail
+	}
+	// After any answer of launchctl, status 0 or not, the agent is read until
+	// launchd no longer has it loaded: launchd may answer that it is busy
+	// stopping it. The caller saw the agent loaded.
+	switch waitAgentGone(ctx, p, label) {
+	case launchd.WaitCancelled:
+		d := "The caller stopped waiting. launchd was asked to stop it, and it is not known whether it stopped"
+		_, err := r.fail(ReasonCancelled, d)
+		return d, err
+	case launchd.WaitUnknown:
+		d := "launchd took the request to stop it, and its state could not be read to say whether it stopped"
+		if exit != 0 {
+			d = stopStatus(exit, tail)
+			_, err := r.fail(ReasonStopFailed, d)
+			return d, err
 		}
-		_, err := r.fail(ReasonStopFailed, detail)
-		return detail, err
+		_, err := r.fail(ReasonUnverified, d)
+		return d, err
+	case launchd.WaitListed:
+		d := stillListed
+		if exit != 0 {
+			d = stopStatus(exit, tail)
+		}
+		_, err := r.fail(ReasonStopFailed, d)
+		return d, err
 	}
 	r.res.Stopped = true
+	if exit != 0 {
+		_, err = r.end(StateDone, "", fmt.Sprintf("launchctl ended with status %d, and launchd no longer lists it", exit))
+		return "", err
+	}
 	_, err = r.end(StateDone, "", "")
 	return "", err
+}
+
+// agentLoadedNow asks launchd whether the person has the agent loaded, with the
+// one question of package startup. A test replaces it.
+var agentLoadedNow = func(ctx context.Context, p Person, label string) string {
+	return startup.AgentLoaded(ctx, p.UID(), label)
+}
+
+// waitAgentGone reads the agent's state, one label and nothing else, every
+// 250 ms for at most 25 seconds, until launchd no longer has it loaded in the
+// person's session (package launchd). Each read is one launchctl question, so
+// the wait stays near 25 s: the worst case is that plus one question, which the
+// runner stops after 30 s.
+func waitAgentGone(ctx context.Context, p Person, label string) launchd.Waited {
+	return launchd.StopWaiter().Gone(ctx, func(ctx context.Context) launchd.Seen {
+		switch agentLoadedNow(ctx, p, label) {
+		case stateNo:
+			return launchd.SeenGone
+		case stateYes:
+			return launchd.SeenListed
+		}
+		return launchd.SeenUnknown
+	})
 }
 
 // removal is what a removal moves: the plist, and when the app is gone the
@@ -767,7 +880,7 @@ func (k *StartupKeeper) remove(ctx context.Context, p Person, r *run, out *Start
 		if !out.Stopped {
 			return why
 		}
-		return fmt.Sprintf("%s was stopped and it was not removed; nothing was moved: %s", row.Label, why)
+		return fmt.Sprintf("%s was stopped and it was not removed. Nothing was moved: %s", row.Label, why)
 	}
 	// Stop first.
 	if loaded {
@@ -788,7 +901,7 @@ func (k *StartupKeeper) remove(ctx context.Context, p Person, r *run, out *Start
 			if serr != nil && errors.Is(serr, ErrLog) {
 				rs = ReasonLogFailed
 			}
-			return finish(StateFailed, rs, fmt.Sprintf("%s was not stopped, so nothing was moved: %s", row.Label, failed))
+			return finish(StateFailed, rs, notStoppedText("", row.Label, "nothing was moved", failed))
 		case serr != nil:
 			// The stop worked and its line could not be written: root does not go on
 			// with a log that is not complete.
@@ -847,13 +960,13 @@ func (k *StartupKeeper) remove(ctx context.Context, p Person, r *run, out *Start
 			hp = checkHelperUnused(rm.tool.name, hphys+"/"+rm.tool.name, hst)
 		}
 		if hp != nil {
-			return finish(StateFailed, hp.reason, fmt.Sprintf("%s was moved to your Trash (it can be restored); the helper tool %s was left where it is: %s", rm.plistPath(), toolPath, hp.detail))
+			return finish(StateFailed, hp.reason, fmt.Sprintf("%s was moved to your Trash (it can be restored). The helper tool %s was left where it is: %s", rm.plistPath(), toolPath, hp.detail))
 		}
 		toolReq := MoveRequest{Path: toolPath, Identity: rm.tool.ident, ExpectedOwners: []string{"root"}, NeedRestore: true}
 		tres, terr := m.Move(moveCtx, toolReq)
 		if terr != nil {
 			_, rs, dt := moveOutcome(terr)
-			return finish(StateFailed, rs, fmt.Sprintf("%s was moved to your Trash (it can be restored); the helper tool %s was left where it is: %s", rm.plistPath(), toolPath, dt))
+			return finish(StateFailed, rs, fmt.Sprintf("%s was moved to your Trash (it can be restored). The helper tool %s was left where it is: %s", rm.plistPath(), toolPath, dt))
 		}
 		out.Records = append(out.Records, tres.ID)
 		out.Moved = append(out.Moved, toolPath)

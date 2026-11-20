@@ -70,6 +70,9 @@ type jsonItem struct {
 	// move, after the system asks for a password.
 	ViaFinder bool   `json:"via_finder,omitempty"`
 	Note      string `json:"note,omitempty"`
+	// NeedsHelper is set on an app bundle that root owns: only Preen's helper can
+	// remove it.
+	NeedsHelper bool `json:"needs_helper,omitempty"`
 
 	// The fields below are the files module's and are left out of every other
 	// item. They mean what they mean in the protocol's item; last_used is the date
@@ -135,7 +138,7 @@ func toJSONItem(it scanner.Item) jsonItem {
 		Blocked: it.Blocked, BlockedBy: it.BlockedBy,
 		Label: it.Label, SizeFromTool: it.SizeFromTool, ToolRefuses: it.ToolRefuses,
 		AppKey: it.AppKey, App: it.App, AppName: it.AppName, Part: it.Part, Match: it.Match,
-		Holds: it.Holds, AppDefault: it.AppDefault, ViaFinder: it.ViaFinder, Note: it.Note,
+		Holds: it.Holds, AppDefault: it.AppDefault, ViaFinder: it.ViaFinder, Note: it.Note, NeedsHelper: it.NeedsHelper,
 	}
 	if len(it.AppKeys) > 0 {
 		j.AppKeys = append([]string{}, it.AppKeys...)

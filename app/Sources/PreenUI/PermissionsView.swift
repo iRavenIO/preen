@@ -33,11 +33,16 @@ struct PaneButton: View {
 
 /// The banner of a reading that could not read the privacy lists.
 struct FullDiskBanner: View {
+    /// The sentence of the reason, and whether Full Disk Access is its remedy.
+    var sentence: String = PermissionsText.unknownSentence(reasons: [])
+    var offersAccess = true
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
-            Banner(kind: .note, text: "Preen cannot read which apps hold some permissions, so they are shown as unknown, not as none. Give Preen Full Disk Access to see them.")
-            Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
-                .recordFrame("permissions-allow-access")
+            Banner(kind: .note, text: "Preen cannot read which apps hold some permissions, so they are shown as unknown, not as none. \(sentence)")
+            if offersAccess {
+                Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
+                    .recordFrame("permissions-allow-access")
+            }
         }
     }
 }
@@ -90,7 +95,7 @@ struct PermissionsView: View {
         }
         .padding(.horizontal, Gap.xs)
         if case .failed(let text) = model.phase { Banner(kind: .bad, text: text) }
-        if model.fullDiskAccessNeeded { FullDiskBanner() }
+        if model.fullDiskAccessNeeded { FullDiskBanner(sentence: model.unknownSentence, offersAccess: model.fullDiskAccessHelps) }
         ForEach(Array(model.unreadSources.enumerated()), id: \.offset) { _, s in
             ReasonLine(text: PermissionsText.sourceLine(s), tier: .caution)
                 .padding(.horizontal, Gap.xs)
@@ -186,9 +191,11 @@ struct AppPermissionsSection: View {
                 ReasonLine(text: text, tier: .caution)
             default:
                 if unknown {
-                    ReasonLine(text: "Unknown. Preen cannot read the privacy lists without Full Disk Access.", tier: .caution)
-                    Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
-                        .recordFrame("app-allow-access:\(row.name)")
+                    ReasonLine(text: "Unknown. \(permissions.unknownSentence)", tier: .caution)
+                    if permissions.fullDiskAccessHelps {
+                        Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
+                            .recordFrame("app-allow-access:\(row.name)")
+                    }
                 }
                 if rows.isEmpty, !unknown, permissions.snapshot != nil {
                     Text("No permission or setting of this app was found.").font(Typo.caption).foregroundStyle(Palette.secondary)

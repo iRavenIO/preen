@@ -109,9 +109,14 @@ func (d *Dir) Close() error {
 // openDirAt opens one folder below fd without following a link. A link, which
 // the kernel reports as ENOTDIR or ELOOP, is told apart from a plain file.
 func openDirAt(fd int, name string) (int, error) {
+	return openDirAtFlags(fd, name, dirFlags)
+}
+
+// openDirAtFlags is openDirAt with the open flags given.
+func openDirAtFlags(fd int, name string, flags int) (int, error) {
 	var nfd int
 	err := eintr(func() (err error) {
-		nfd, err = unix.Openat(fd, name, dirFlags, 0)
+		nfd, err = unix.Openat(fd, name, flags, 0)
 		return err
 	})
 	if err == nil {

@@ -536,7 +536,7 @@ func RemoveSystemFile(ctx context.Context, log Logger, id, path string, o Option
 		if loaded {
 			failed, lerr := stopForRemoval(ctx, log, t)
 			if failed != "" {
-				return r.fail(ReasonStopFailed, fmt.Sprintf("the daemon %s was not stopped, so nothing was moved: %s", t.label, failed))
+				return r.fail(ReasonStopFailed, notStoppedText("the daemon ", t.label, "nothing was moved", failed))
 			}
 			if lerr != nil {
 				return r.fail(ReasonLogFailed, "the daemon was stopped but its line could not be written, so nothing was moved: "+lerr.Error())

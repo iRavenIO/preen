@@ -76,12 +76,17 @@ func (d *Dir) List() ([]Entry, error) {
 // closed and an error returned. A link is refused with ErrLink. name is one
 // component.
 func (d *Dir) OpenFile(name string) (*os.File, error) {
+	return openFileAt(d.fd, name)
+}
+
+// openFileAt opens a plain file below the folder fd, with no link followed.
+func openFileAt(dirfd int, name string) (*os.File, error) {
 	if err := checkName(name); err != nil {
 		return nil, err
 	}
 	var fd int
 	err := eintr(func() (err error) {
-		fd, err = unix.Openat(d.fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		fd, err = unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		return err
 	})
 	if err != nil {

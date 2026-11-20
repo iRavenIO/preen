@@ -3,11 +3,19 @@
     "Removal": "trash",
     "Accepted": [
       {
-        "ID": "p1",
-        "Path": "$HOME/Library/Application Support/p1",
-        "RuleID": "apps.part",
+        "ID": "b2",
+        "Path": "$HOME/Applications/b2.app",
+        "RuleID": "apps.bundle",
         "Module": "applications",
-        "AppKey": "k1",
+        "AppKey": "k2",
+        "Action": "trash"
+      },
+      {
+        "ID": "b3",
+        "Path": "$HOME/Applications/b3.app",
+        "RuleID": "apps.bundle",
+        "Module": "applications",
+        "AppKey": "k3",
         "Action": "trash"
       },
       {
@@ -33,22 +41,6 @@
         "Module": "applications",
         "AppKey": "",
         "Action": "trash"
-      },
-      {
-        "ID": "b2",
-        "Path": "$HOME/Applications/b2.app",
-        "RuleID": "apps.bundle",
-        "Module": "applications",
-        "AppKey": "k2",
-        "Action": "trash"
-      },
-      {
-        "ID": "b3",
-        "Path": "$HOME/Applications/b3.app",
-        "RuleID": "apps.bundle",
-        "Module": "applications",
-        "AppKey": "k3",
-        "Action": "trash"
       }
     ],
     "Rejected": [
@@ -69,6 +61,12 @@
         "Path": "$HOME/Applications/b1.app",
         "Reason": "owner-running",
         "Detail": "a part of the app is refused ($HOME/Library/Application Support/p2): quit OneHelper (it runs from inside the item)"
+      },
+      {
+        "ItemID": "p1",
+        "Path": "$HOME/Library/Application Support/p1",
+        "Reason": "app-stays",
+        "Detail": "the app could not be removed, so its files were left alone"
       }
     ]
   },
@@ -92,14 +90,6 @@
         "Action": "delete-permanently"
       },
       {
-        "ID": "p1",
-        "Path": "$HOME/Library/Application Support/p1",
-        "RuleID": "apps.part",
-        "Module": "applications",
-        "AppKey": "k1",
-        "Action": "trash"
-      },
-      {
         "ID": "p3",
         "Path": "$HOME/Library/Application Support/p3",
         "RuleID": "apps.part",
@@ -142,6 +132,12 @@
         "Path": "$HOME/Applications/b1.app",
         "Reason": "owner-running",
         "Detail": "a part of the app is refused ($HOME/Library/Application Support/p2): quit OneHelper (it runs from inside the item)"
+      },
+      {
+        "ItemID": "p1",
+        "Path": "$HOME/Library/Application Support/p1",
+        "Reason": "app-stays",
+        "Detail": "the app could not be removed, so its files were left alone"
       }
     ]
   }

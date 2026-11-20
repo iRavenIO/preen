@@ -20,6 +20,8 @@ public struct ItemOutcome: Equatable, Sendable {
     /// The id of the helper's log line, when it gave one: what a restore names.
     public var record: String = ""
     public var restore: RestoreFacts? = nil
+    /// The engine's sentence about the jobs it stopped, on the result of a bundle that did not move.
+    public var stoppedText: String = ""
 
     /// True for a system item.
     public var isSystem: Bool { by == administratorBy }
@@ -29,6 +31,13 @@ public struct ItemOutcome: Equatable, Sendable {
 
     /// What the report says about the result: the sentence for the reason,
     /// then the engine's remark. A reason without a sentence is shown as its code.
+    /// The same in a short form for a list that sits under a card that already tells the cause: the sentence of the
+    /// reason, with no engine remark after it.
+    public var shortReasonText: String {
+        if isSystem, state == "failed", ["no-answer", "failed", "no-result"].contains(reason) { return SystemText.couldNotConfirm }
+        return ResultText.short(reason: reason, detail: detail)
+    }
+
     public var reasonText: String {
         // The helper may have moved the item before it stopped answering: it says so only as far as it knows.
         if isSystem, state == "failed", ["no-answer", "failed", "no-result"].contains(reason) { return SystemText.couldNotConfirm }
@@ -73,6 +82,19 @@ public struct DoneReport: Equatable, Sendable {
     /// What each app of the applications module went through. Empty for a
     /// run with no app in it.
     public var apps: [AppOutcome] = []
+    /// The ids of the items that an app's card covers, so a list below the card gives them a short reason.
+    public var appItemIDs: Set<String> { Set(apps.flatMap(\.itemIDs)) }
+
+    /// True when something went wrong that changed the Mac or cost data: an item partly deleted, an app damaged or with
+    /// no known end, an app that stayed although some of its files moved, or a run that stopped after it had begun.
+    /// A refusal that changed nothing is not one. Only this gives the title its warning look.
+    public var costsSomething: Bool {
+        if !partlyDeleted.isEmpty { return true }
+        if error != nil && didAnything { return true }
+        if apps.contains(where: { !$0.dryRun && !$0.done && !$0.quiet }) { return true }
+        return results.contains { $0.state == "failed" && $0.bytes > 0 }
+    }
+
     /// True when the helper gave no answer for an app: Scan Again is the next step.
     public var hasUnknownApp: Bool { apps.contains { $0.isUnknown } }
     /// A part of `deleted` and `freedBytes`: what was deleted for good.

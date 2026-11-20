@@ -39,8 +39,15 @@ type world struct {
 	boots    []string
 	loaded   map[string]bool
 	bootExit int
-	bootErr  error
-	loadErr  error
+	// linger is how many reads of the state, after a stop that launchd took,
+	// still list the job: 0 drops it at once, -1 never drops it. lingerSeen
+	// counts the reads of each job that is still listed.
+	linger int
+	// lingerOnFail also lets a stop that ended with a status take effect.
+	lingerOnFail bool
+	lingerSeen   map[string]int
+	bootErr      error
+	loadErr      error
 	// printPath, when set, is the plist path the loaded check reports.
 	printPath func(label string) string
 	given     []string
@@ -106,7 +113,7 @@ func newWorldAt(t *testing.T, sys, eng string) *world {
 		t.Skip("the tests need a user id of at least 501, as the person must have")
 	}
 	w := &world{t: t, sys: sys, eng: eng, uid: uint32(os.Getuid()), gid: uint32(os.Getgid()),
-		log: &testLog{}, loaded: map[string]bool{}}
+		log: &testLog{}, loaded: map[string]bool{}, lingerSeen: map[string]int{}}
 	w.home = filepath.Join(w.sys, "Users", "person")
 	// Tests may set the stubs of package apps; each world starts and ends
 	// with the defaults.
@@ -154,6 +161,14 @@ func newWorldAt(t *testing.T, sys, eng string) *world {
 			if w.printPath != nil {
 				path = w.printPath(label)
 			}
+			if n, ok := w.lingerSeen[label]; ok {
+				n++
+				w.lingerSeen[label] = n
+				if w.linger > 0 && n >= w.linger {
+					w.loaded[label] = false
+					delete(w.lingerSeen, label)
+				}
+			}
 			return w.loaded[label], path, w.loadErr
 		},
 		func(ctx context.Context, label string) (int, string, error) {
@@ -163,6 +178,16 @@ func newWorldAt(t *testing.T, sys, eng string) *world {
 			w.mu.Unlock()
 			if f != nil {
 				f()
+			}
+			if (ex == 0 || w.lingerOnFail) && er == nil {
+				// launchd took the request: the job goes now, or after some reads.
+				w.mu.Lock()
+				if w.linger == 0 {
+					w.loaded[label] = false
+				} else {
+					w.lingerSeen[label] = 0
+				}
+				w.mu.Unlock()
 			}
 			return ex, "stderr text", er
 		}))

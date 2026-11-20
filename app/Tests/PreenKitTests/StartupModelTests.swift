@@ -409,7 +409,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         let clock = MemoryClock()
         let e = ScriptedEngine()
         let m = await suShown(e, clock: clock)
-        e.script("startup_change", [suDone("disable", detail: "switched off, and stopped now", enabled: "off")])
+        e.script("startup_change", [suDone("disable", detail: "Switched off, and stopped now.", enabled: "off")])
         var off = suAlpha; off.enabled = "off"; off.running = "no"
         e.script("startup", [suStep("snap2", rows: suRows.map { $0.id == "r2" ? off : $0 })])
         m.ask(.disable, suAlpha)
@@ -419,7 +419,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         #expect(e.requests.last == .startup && reads(e) == 2)
         #expect(m.snapshot?.id == "snap2" && m.snapshot?.rows.first { $0.id == "r2" }?.enabled == "off")
         #expect(m.outcome?.state == "done" && m.outcome?.text == "Alpha is switched off.")
-        #expect(m.outcome?.detail == "Switched off, and stopped now")
+        #expect(m.outcome?.detail == "Switched off, and stopped now.")
         #expect(m.pending == nil && m.activity == .idle && m.notice == nil)
         #expect(StartupText.control(m.snapshot!.rows[1]) == .person(toggle: .enable, remove: true))
     }
@@ -563,7 +563,7 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         m.ask(.disable, suAlpha)
         clock.advance(1)
         await m.confirm()
-        #expect(m.outcome == nil && m.notice?.contains("without an answer") == true)
+        #expect(m.outcome == nil && m.notice == StartupText.noAnswer)
     }
 
     @Test func nothingElseStartsWhileAChangeWaits() async {

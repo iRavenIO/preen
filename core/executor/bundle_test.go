@@ -357,9 +357,10 @@ func TestNonBundleOutsideTheHomeIsStillRefused(t *testing.T) {
 	f.sameBoth(h, s)
 }
 
-// Bundles are moved last, after the parts and the shared parts, and after a part
-// that did not go the bundle stays, in the system root too.
-func TestBundleOrderAndAppIncompleteInTheSystemRoot(t *testing.T) {
+// Bundles are moved first (fixes 0.2.1, rule 10), before the parts and the shared
+// parts, and when a bundle does not move the parts of its app stay, in the system
+// root too.
+func TestBundleOrderAndAppStaysInTheSystemRoot(t *testing.T) {
 	f := newAppFix(t)
 	pa := f.part("pa", "ka", "com.acme.a")
 	pb := f.part("pb", "kb", "com.acme.b")
@@ -367,7 +368,7 @@ func TestBundleOrderAndAppIncompleteInTheSystemRoot(t *testing.T) {
 	ba := f.sysBundle("A", "ka", "com.acme.a")
 	bb := f.sysBundle("B", "kb", "com.acme.b")
 	res, _ := f.run(false, bb, sh, ba, pb, pa)
-	if got := strings.Join(ids(res), ","); got != "pb,pa,sh,B,A" {
+	if got := strings.Join(ids(res), ","); got != "B,A,pb,pa,sh" {
 		t.Fatalf("order %s", got)
 	}
 	for _, r := range res {
@@ -383,11 +384,12 @@ func TestBundleOrderAndAppIncompleteInTheSystemRoot(t *testing.T) {
 	f2.inside = func(string) (string, bool, error) { return "", false, nil }
 	res, _ = f2.run(false, pa, pb, ba, bb)
 	m := byID(res)
-	want(t, m["pa"], Failed, ReasonTrashFailed)
-	want(t, m["A"], Skipped, ReasonAppIncomplete)
-	want(t, m["B"], Skipped, ReasonAppIncomplete)
-	if !exists(ba.Path) || !exists(bb.Path) {
-		t.Error("a bundle was moved after a part did not go")
+	want(t, m["A"], Failed, ReasonTrashFailed)
+	want(t, m["B"], Failed, ReasonTrashFailed)
+	want(t, m["pa"], Skipped, ReasonAppStays)
+	want(t, m["pb"], Skipped, ReasonAppStays)
+	if !exists(ba.Path) || !exists(bb.Path) || !exists(pa.Path) || !exists(pb.Path) {
+		t.Error("something of an app that stays was moved")
 	}
 }
 

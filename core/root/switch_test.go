@@ -44,11 +44,15 @@ type fakeLaunchd struct {
 	pid      int
 	noPID    bool
 	printBad bool
+	// linger is how many reads of the state after a stop that launchd took
+	// still list the daemon: 0 drops it at once, -1 never drops it.
+	linger     int
+	lingerSeen map[string]int
 }
 
 func newFake(t *testing.T, w *world) *fakeLaunchd {
 	t.Helper()
-	f := &fakeLaunchd{pid: 5555, w: w, overrides: map[string]bool{}, fail: map[string]int{}, failErr: map[string]error{}, applies: map[string]bool{}}
+	f := &fakeLaunchd{pid: 5555, w: w, overrides: map[string]bool{}, fail: map[string]int{}, failErr: map[string]error{}, applies: map[string]bool{}, lingerSeen: map[string]int{}}
 	t.Cleanup(SetFormForTest(f.form))
 	t.Cleanup(SetLaunchctlForTest(f.isLoaded, f.bootout))
 	return f
@@ -70,6 +74,14 @@ func (f *fakeLaunchd) isLoaded(ctx context.Context, label string) (bool, string,
 	if f.loadedFrom != "" {
 		path = f.loadedFrom
 	}
+	if n, ok := f.lingerSeen[label]; ok {
+		n++
+		f.lingerSeen[label] = n
+		if f.linger > 0 && n >= f.linger {
+			f.w.loaded[label] = false
+			delete(f.lingerSeen, label)
+		}
+	}
 	return f.w.loaded[label], path, nil
 }
 
@@ -89,6 +101,10 @@ func (f *fakeLaunchd) bootout(ctx context.Context, label string) (int, string, e
 			f.w.loaded[label] = false
 		}
 		return x, "stderr text", nil
+	}
+	if f.linger != 0 {
+		f.lingerSeen[label] = 0
+		return 0, "", nil
 	}
 	f.w.loaded[label] = false
 	return 0, "", nil
@@ -274,7 +290,7 @@ func TestDisableLoadedDaemonRunsTheFormsInOrder(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	want := "print system/" + dlabel + " | print system/" + dlabel + " | disable system/" + dlabel + " | bootout system/" + dlabel +
-		" | print-disabled system | print system/" + dlabel
+		" | print system/" + dlabel + " | print-disabled system | print system/" + dlabel
 	if got := s.f.all(); got != want {
 		t.Errorf("calls\n got %s\nwant %s", got, want)
 	}
@@ -877,7 +893,7 @@ func TestEnableLooksAtThePlistAgainBeforeLoadingIt(t *testing.T) {
 			if got := strings.Join(s.f.changes(), " | "); got != "enable system/"+dlabel {
 				t.Errorf("changes %s (bootstrap must not run)", got)
 			}
-			if !strings.Contains(res.Detail, "the plist was not loaded") {
+			if !strings.Contains(res.Detail, ". The plist was not loaded") {
 				t.Errorf("detail %q", res.Detail)
 			}
 		})

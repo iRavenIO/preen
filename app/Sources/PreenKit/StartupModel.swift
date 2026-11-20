@@ -193,11 +193,15 @@ public final class StartupModel {
         activity = .idle
     }
 
-    /// One read of the list. The caller holds the activity.
+    /// One read of the list. The caller holds the activity. A read that is cancelled (the screen was left) says nothing
+    /// and tells the engine to stop; a new read starts with no old note.
     private func read() async {
+        readFailure = nil
         var answered = false
+        var callID: String?
         do {
             let call = try await client.startup()
+            callID = call.id
             for try await ev in call.events {
                 switch ev {
                 case .startup(let s):
@@ -213,16 +217,25 @@ public final class StartupModel {
                     }
                 case .error(let e):
                     answered = true
+                    if Task.isCancelled { break }
                     readFailure = e.code == "cancelled"
                         ? "The request was cancelled."
-                        : "The startup items could not be read: \(e.message)"
+                        : "The startup items could not be read: \(StartupText.stopped(e.message))"
                 default: break
                 }
             }
-            if !answered { readFailure = "Preen's helper ended the request without a list." }
+            if Task.isCancelled { await stopRead(callID); return }
+            if !answered { readFailure = StartupText.unreadList }
         } catch {
-            readFailure = "The startup items could not be read: \(Self.describe(error))"
+            if Task.isCancelled { await stopRead(callID); return }
+            readFailure = "The startup items could not be read: \(StartupText.stopped(Self.describe(error)))"
         }
+    }
+
+    /// A cancelled read: no note, and the engine is told to stop.
+    private func stopRead(_ id: String?) async {
+        readFailure = nil
+        if let id { try? await client.cancel(id) }
     }
 
     private static func describe(_ error: Error) -> String {
@@ -400,10 +413,10 @@ public final class StartupModel {
                 }
             }
             if !answered {
-                notice = "Preen's helper ended the request without an answer. Look at the list before trying again."
+                notice = StartupText.noAnswer
             }
         } catch {
-            notice = "The change did not get an answer: \(Self.describe(error)) Look at the list before trying again."
+            notice = "The change did not get an answer: \(StartupText.stopped(Self.describe(error))) Look at the list below before you try again."
         }
         return stale
     }
@@ -411,9 +424,10 @@ public final class StartupModel {
     /// Keeps the outcome. Returns true when the list is old.
     private func record(_ d: StartupDoneEvent, p: StartupPending, name: String) -> Bool {
         if StartupText.isOutOfDate(d) { return true }
+        let text = StartupText.outcome(d, name: name)
         outcome = StartupOutcome(rowID: p.row.id, action: p.action, state: d.state,
-                                 text: StartupText.outcome(d, name: name),
-                                 detail: StartupText.capitalised(StartupText.visible(d.detail)), trashedTo: d.trashedTo,
+                                 text: text,
+                                 detail: StartupText.detailLine(d, text: text), trashedTo: d.trashedTo,
                                  by: d.by, steps: d.steps.map(StartupText.visible), moved: d.moved.map(StartupText.visible),
                                  records: d.records, restore: d.restore)
         return false
@@ -543,8 +557,8 @@ public final class StartupModel {
             for try await ev in call.events {
                 switch ev {
                 case .startupDone(let d):
-                    result = make(d.state, StartupText.outcome(d, name: name),
-                                  detail: StartupText.capitalised(StartupText.visible(d.detail)), trashedTo: d.trashedTo)
+                    let text = StartupText.outcome(d, name: name)
+                    result = make(d.state, text, detail: StartupText.detailLine(d, text: text), trashedTo: d.trashedTo)
                 case .error(let e):
                     switch e.code {
                     case "unknown-snapshot":
@@ -560,9 +574,9 @@ public final class StartupModel {
                 default: break
                 }
             }
-            return (result ?? make("failed", "\(name): Preen's helper ended the request without an answer. Look at the list before trying again."), stale)
+            return (result ?? make("failed", "\(name): \(StartupText.noAnswer)"), stale)
         } catch {
-            return (make("failed", "\(name): no answer came: \(Self.describe(error)) Look at the list before trying again."), false)
+            return (make("failed", "\(name): no answer came: \(StartupText.stopped(Self.describe(error))) Look at the list below before you try again."), false)
         }
     }
 }

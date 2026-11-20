@@ -83,6 +83,29 @@ func TestStartupRowsHaveTheShapeOfTheDesign(t *testing.T) {
 	}
 }
 
+// A row whose switch on would be refused carries one_way, and only such a row.
+func TestAOneWayRowCarriesOneWay(t *testing.T) {
+	e := newEnv(t)
+	one := exampleRow()
+	one.OneWay = true
+	e.fe.snapshot = func(ctx context.Context, p root.Person) (root.StartupView, error) {
+		return root.StartupView{ID: "RS1", Rows: []root.StartupRow{one, exampleRow()}}, nil
+	}
+	e.start()
+	m := e.call(e.dial(502), `{"id":"c1","op":"startup"}`)
+	rows, _ := m["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("rows %v", m)
+	}
+	first, second := rows[0].(map[string]any), rows[1].(map[string]any)
+	if first["one_way"] != true {
+		t.Errorf("first %v", first)
+	}
+	if _, has := second["one_way"]; has {
+		t.Errorf("second %v", second)
+	}
+}
+
 // The reply of startup_change has the shape of the example of design 5.7; for a
 // removal it also has the records and the restore facts, and for a switch it has
 // neither.
@@ -254,7 +277,7 @@ func TestAStartupRowHasNothingToLeak(t *testing.T) {
 	typ := reflect.TypeOf(startupRowBody{})
 	allowed := map[string]bool{}
 	for _, f := range strings.Fields(`id kind scope label plist state detail app app_name match gone_app program program_hidden program_state
-		enabled loaded loaded_from running pid broken broken_why signature signed_by change why_not locks actions no_action`) {
+		enabled loaded loaded_from running pid broken broken_why signature signed_by change why_not locks actions no_action one_way`) {
 		allowed[f] = true
 	}
 	for i := 0; i < typ.NumField(); i++ {

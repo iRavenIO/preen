@@ -87,7 +87,7 @@ struct UninstallRootWireTests {
     @Test func aSkippedPartAndAnUninstallThatDidNotHappenCarryTheEnginesWords() throws {
         let events = try unEvents("un-not-ready")
         let skipped = events.compactMap { if case .result(let r) = $0 { r } else { nil } }.filter { $0.by == "administrator" }
-        #expect(skipped.count == 3 && skipped.allSatisfy { $0.state == "skipped" && $0.reason == "app-incomplete" && $0.detail.contains("did not all go") })
+        #expect(skipped.count == 3 && skipped.allSatisfy { $0.state == "skipped" && $0.reason == "app-incomplete" && $0.detail.contains("nothing was moved") })
         let done = try #require(events.compactMap { if case .appDone(let a) = $0 { a } else { nil } }.first)
         #expect(done.state == "not-uninstalled" && done.reason == "app-incomplete" && done.note.hasPrefix("not uninstalled"))
     }
@@ -102,7 +102,8 @@ struct UninstallRootWireTests {
     @Test func theRefusalByTheHelperIsAnEntryOfItsOwn() throws {
         let plan = try #require(try unPlan("un-root-refuses"))
         let mine = plan.rejected.filter { $0.item == "b1" }
-        #expect(mine.map(\.by) == ["", "administrator"] && mine.map(\.reason) == ["needs-admin", "owner-running"])
+        // The person's own needs-admin entry is cut: the helper's reason is the one word for the app.
+        #expect(mine.map(\.by) == ["administrator"] && mine.map(\.reason) == ["owner-running"])
         let refused = try #require(try unPlan("un-refused-by-person"))
         #expect(refused.rejected.contains { $0.by == "administrator" && $0.reason == "bundle-refused" })
     }
@@ -200,7 +201,7 @@ struct UninstallRootRowTests {
         let m = try await unModel(ScriptedEngine(), golden: "un-none", root: false)
         let row = try #require(m.appRows.first)
         #expect(row.administrator == nil && !m.uninstallTick(row).enabled)
-        #expect(m.uninstallTick(row).reason == "Preen cannot move this app by itself. Move it to the Trash in Finder.")
+        #expect(m.uninstallTick(row).reason == "An administrator must remove this app. Switch on Preen's helper, then scan again.")
     }
 
     @Test func everyBlockedReasonOfTheHelperHasASentence() {
@@ -377,8 +378,8 @@ struct UninstallRootResultTests {
         let o = try #require(AppPlan.outcomes(items: items, requested: ["b1", "p1", "r2", "r3"], accepted: plan.accepted.map(\.item),
                                               rejected: [], results: results, dryRun: false, plan: plan, appDone: done).first)
         #expect(!o.done && o.engineState == "not-uninstalled")
-        #expect(o.engineNote.hasPrefix("Not uninstalled; the files of zoom.us in your home did not all go") && o.engineNote.hasSuffix("."))
-        #expect(o.stays.contains { $0.reason == "app-incomplete" && $0.text.contains("did not all go") })
+        #expect(o.engineNote.hasPrefix("Not uninstalled; zoom.us is running") && o.engineNote.hasSuffix("."))
+        #expect(o.stays.contains { $0.reason == "app-incomplete" && $0.text.contains("nothing was moved") })
     }
 
     @Test func everyResultReasonOfThePartHasASentenceAndNoCode() {

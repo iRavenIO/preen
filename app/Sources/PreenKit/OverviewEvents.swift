@@ -417,13 +417,16 @@ public struct OverviewUnusedApp: Codable, Sendable, Equatable {
     /// RFC 3339 text.
     public var lastOpened: String
     public var viaFinder: Bool
+    /// True for an app that root owns and that has no root part in this scan.
+    public var needsHelper: Bool
     public init(appKey: String, name: String = "", bundleID: String = "", size: Int64 = 0, lastOpened: String = "",
-                viaFinder: Bool = false) {
+                viaFinder: Bool = false, needsHelper: Bool = false) {
+        self.needsHelper = needsHelper
         self.appKey = appKey; self.name = name; self.bundleID = bundleID; self.size = size
         self.lastOpened = lastOpened; self.viaFinder = viaFinder
     }
     enum CodingKeys: String, CodingKey {
-        case appKey = "app_key", name, bundleID = "bundle_id", size, lastOpened = "last_opened", viaFinder = "via_finder"
+        case appKey = "app_key", name, bundleID = "bundle_id", size, lastOpened = "last_opened", viaFinder = "via_finder", needsHelper = "needs_helper"
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -433,6 +436,7 @@ public struct OverviewUnusedApp: Codable, Sendable, Equatable {
         size = try c.value(.size, 0)
         lastOpened = try c.value(.lastOpened, "")
         viaFinder = try c.value(.viaFinder, false)
+        needsHelper = try c.value(.needsHelper, false)
     }
 }
 

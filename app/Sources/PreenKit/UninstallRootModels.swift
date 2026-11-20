@@ -83,11 +83,19 @@ public struct AppDoneEvent: Codable, Sendable, Equatable {
     public var reason: String
     public var note: String
     public var dryRun: Bool
+    /// The jobs Preen stopped before it found the app could not be removed, and the engine's sentence about them.
+    public var stoppedJobs: [String]
+    public var stoppedText: String
+    /// For an uninstalled app of the helper after a real run: the paths that stayed on this Mac.
+    public var left: [String]
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", appKey = "app_key", bundleID = "bundle_id", name, item, state, reason, note, dryRun = "dry_run"
+        case stoppedJobs = "stopped_jobs", stoppedText = "stopped_text", left
     }
     public init(requestID: String = "x", appKey: String, bundleID: String = "", name: String = "", item: String = "",
-                state: String = "", reason: String = "", note: String = "", dryRun: Bool = false) {
+                state: String = "", reason: String = "", note: String = "", dryRun: Bool = false,
+                stoppedJobs: [String] = [], stoppedText: String = "", left: [String] = []) {
+        self.left = left; self.stoppedJobs = stoppedJobs; self.stoppedText = stoppedText
         self.requestID = requestID; self.appKey = appKey; self.bundleID = bundleID; self.name = name; self.item = item
         self.state = state; self.reason = reason; self.note = note; self.dryRun = dryRun
     }
@@ -96,5 +104,6 @@ public struct AppDoneEvent: Codable, Sendable, Equatable {
         requestID = try c.got(.requestID, ""); appKey = try c.got(.appKey, ""); bundleID = try c.got(.bundleID, "")
         name = try c.got(.name, ""); item = try c.got(.item, ""); state = try c.got(.state, "")
         reason = try c.got(.reason, ""); note = try c.got(.note, ""); dryRun = try c.got(.dryRun, false)
+        stoppedJobs = try c.got(.stoppedJobs, []); stoppedText = try c.got(.stoppedText, ""); left = try c.got(.left, [])
     }
 }

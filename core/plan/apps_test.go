@@ -363,9 +363,9 @@ func TestSharedPartNeedsEveryBundleInThePlan(t *testing.T) {
 	if r := rejection(t, pl, "s1"); r.Reason != ReasonShared {
 		t.Errorf("a stranger's bundle: %+v", r)
 	}
-	// Both, the part named after its bundles: it is accepted, before them.
+	// Both, the part named after its bundles: it is accepted, after them.
 	pl = a.plan(nil, "b1", "b2", "s1")
-	if len(pl.Rejected) != 0 || !reflect.DeepEqual(acceptedIDs(pl), []string{"s1", "b1", "b2"}) {
+	if len(pl.Rejected) != 0 || !reflect.DeepEqual(acceptedIDs(pl), []string{"b1", "b2", "s1"}) {
 		t.Errorf("both: accepted %v rejected %+v", acceptedIDs(pl), pl.Rejected)
 	}
 }
@@ -455,9 +455,10 @@ func TestNeverAutoAppItemsNeedTheirOwnConfirmation(t *testing.T) {
 	}
 }
 
-// B4: every item that is not a bundle first, in the request order, then the
-// bundles in theirs. Items of other modules keep their places.
-func TestBundlesGoLast(t *testing.T) {
+// B4 (fixes 0.2.1, rule 10): every bundle first, in the request order, then
+// every item that is not a bundle in theirs. Items of other modules keep their
+// places among the parts.
+func TestBundlesGoFirst(t *testing.T) {
 	a := newAppEnv(t)
 	a.part("p1", "k1", "com.acme.one")
 	a.part("p2", "k2", "com.acme.two")
@@ -467,7 +468,7 @@ func TestBundlesGoLast(t *testing.T) {
 	aid := a.id("a")
 
 	pl := a.plan(nil, "b1", "p1", aid, "b2", "p2", "p3")
-	want := []string{"p1", aid, "p2", "p3", "b1", "b2"}
+	want := []string{"b1", "b2", "p1", aid, "p2", "p3"}
 	if !reflect.DeepEqual(acceptedIDs(pl), want) {
 		t.Errorf("order %v, want %v", acceptedIDs(pl), want)
 	}
@@ -557,22 +558,23 @@ func TestPlanCopiesAppKeys(t *testing.T) {
 	if len(pl.Accepted) != 3 {
 		t.Fatalf("%+v", pl.Rejected)
 	}
+	// The bundles go first, so the shared part is the last accepted item.
 	// Changing what Make returned must not change what is stored.
-	pl.Accepted[0].Item.AppKeys[0] = "changed"
+	pl.Accepted[2].Item.AppKeys[0] = "changed"
 	got, err := a.p.Take(pl.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.Accepted[0].Item.AppKeys, []string{"k1", "k2"}) {
-		t.Errorf("stored keys %v", got.Accepted[0].Item.AppKeys)
+	if !reflect.DeepEqual(got.Accepted[2].Item.AppKeys, []string{"k1", "k2"}) {
+		t.Errorf("stored keys %v", got.Accepted[2].Item.AppKeys)
 	}
 	// An item with no keys has none after a copy, not an empty list.
-	if got.Accepted[1].Item.AppKeys != nil {
-		t.Errorf("keys of a bundle: %#v, want nil", got.Accepted[1].Item.AppKeys)
+	if got.Accepted[0].Item.AppKeys != nil {
+		t.Errorf("keys of a bundle: %#v, want nil", got.Accepted[0].Item.AppKeys)
 	}
 	c := clonePlan(got)
-	c.Accepted[0].Item.AppKeys[1] = "again"
-	if got.Accepted[0].Item.AppKeys[1] != "k2" {
+	c.Accepted[2].Item.AppKeys[1] = "again"
+	if got.Accepted[2].Item.AppKeys[1] != "k2" {
 		t.Error("clonePlan shares the key list")
 	}
 }
@@ -604,9 +606,10 @@ func TestAppItemPredicates(t *testing.T) {
 	}
 }
 
-// Run order: single-app items and items of other modules first, then the parts
-// that several apps share, then the bundles; each group in its request order.
-func TestRunOrderIsSingleThenSharedThenBundles(t *testing.T) {
+// Run order (fixes 0.2.1, rule 10): the bundles first, then single-app items and
+// items of other modules, then the parts that several apps share; each group in
+// its request order.
+func TestRunOrderIsBundlesThenSingleThenShared(t *testing.T) {
 	a := newAppEnv(t)
 	a.part("p1", "k1", "com.acme.one")
 	a.part("p2", "k2", "com.acme.two")
@@ -618,7 +621,7 @@ func TestRunOrderIsSingleThenSharedThenBundles(t *testing.T) {
 	aid := a.id("a")
 
 	pl := a.plan(nil, "b1", "s2", "p1", "b2", "s1", aid, "l1", "p2")
-	want := []string{"p1", aid, "l1", "p2", "s2", "s1", "b1", "b2"}
+	want := []string{"b1", "b2", "p1", aid, "l1", "p2", "s2", "s1"}
 	if len(pl.Rejected) != 0 || !reflect.DeepEqual(acceptedIDs(pl), want) {
 		t.Errorf("order %v (rejected %+v), want %v", acceptedIDs(pl), pl.Rejected, want)
 	}
@@ -634,7 +637,7 @@ func TestRunOrderIsSingleThenSharedThenBundles(t *testing.T) {
 	for _, id := range []string{"b2", "s1", "l1", "b1", "p1"} {
 		hand = append(hand, Accepted{Item: a.items[id], Action: ActionTrash})
 	}
-	if got := acceptedIDs(&Plan{Accepted: RunOrder(hand)}); !reflect.DeepEqual(got, []string{"l1", "p1", "s1", "b2", "b1"}) {
+	if got := acceptedIDs(&Plan{Accepted: RunOrder(hand)}); !reflect.DeepEqual(got, []string{"b2", "b1", "l1", "p1", "s1"}) {
 		t.Errorf("RunOrder: %v", got)
 	}
 }

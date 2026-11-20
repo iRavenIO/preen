@@ -72,7 +72,9 @@ public enum PermissionsText {
     public static func reason(_ r: String) -> String {
         switch r {
         case "no-access": "Give Preen Full Disk Access to see them."
-        case "not-found": "macOS hides this list until Preen has Full Disk Access."
+        case "not-found": "macOS keeps your privacy choices in a place Preen could not find just now."
+        // `vault` is the old name of `macos-refuses`.
+        case "macos-refuses", "vault": "macOS keeps this list to itself on this version."
         case "link", "not-regular", "wrong-owner", "writable-by-others":
             "The file does not look the way macOS keeps it, so Preen does not read it."
         case "untested-version": "macOS changed this list, and Preen cannot read the new form yet."
@@ -82,12 +84,24 @@ public enum PermissionsText {
         case "changed": "It changed while Preen read it. Refresh to try again."
         case "cancelled": "The reading was stopped."
         case "ambiguous": "More than one list looks like yours, so Preen did not choose one."
-        case "vault": "The list is in a place macOS protects, so Preen cannot read it."
         case "other-device": "The list is on another disk than expected, so Preen does not read it."
         case "moved": "macOS 27 keeps these settings where Preen cannot read them."
         case "root-engine": "Preen does not read your list while it runs as an administrator."
         default: "Preen could not read it."
         }
+    }
+
+    /// True when Full Disk Access is the remedy for the reasons the privacy lists could not be read: only `no-access` is.
+    /// No reason at all comes from an older engine, which meant it.
+    public static func fullDiskAccessHelps(reasons: [String]) -> Bool {
+        reasons.isEmpty || reasons.contains("no-access")
+    }
+
+    /// The sentence that says why the apps' permissions are shown as unknown. It names Full Disk Access only when that
+    /// is the remedy.
+    public static func unknownSentence(reasons: [String]) -> String {
+        if fullDiskAccessHelps(reasons: reasons) { return "Give Preen Full Disk Access to see them." }
+        return reason(reasons.first ?? "")
     }
 
     /// "Your privacy settings: Give Preen Full Disk Access to see them." The engine's own sentence comes first when it
@@ -196,7 +210,7 @@ public enum PermissionsText {
         case "reset-left": "macOS took the request, but the permission is still listed."
         case "protected": "Preen does not change the permissions of this app. Change them in the app itself."
         case "generic-id": "The app has no id of its own, so Preen does not reset anything for it."
-        case "unverified": "macOS took the request, but Preen could not check it."
+        case "unverified": "macOS took the reset; Preen could not check it."
         case "log-failed": "Preen could not write its log, so nothing was done."
         case "not-run": "It was not run."
         default: ResultText.isSentence(detail) ? ResultText.sentence(fromDetail: detail) : "Preen did not reset it."
@@ -210,7 +224,7 @@ public enum PermissionsText {
         switch i.verified {
         case "gone": return "\(plain): reset, and gone from the list."
         case "still-there": return "\(plain): macOS took the request, but it is still listed."
-        default: return "\(plain): macOS took the request, but Preen could not check it."
+        default: return "\(plain): macOS took the reset; Preen could not check it."
         }
     }
 

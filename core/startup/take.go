@@ -46,12 +46,14 @@ func Take(ctx context.Context) (*Snapshot, error) {
 	return takeWith(ctx, ownUID(), selfIdentity(), ix, protected)
 }
 
-// programStateOf is the look-up of a program by the rule of the root engine.
+// programStateOf is the look-up of a program by the rule of the root engine,
+// with every link on the way read and followed by handle. A link that leads
+// nowhere is a program that is missing.
 func programStateOf(p string) string {
 	if !filepath.IsAbs(p) {
 		return Unknown
 	}
-	_, f := progpath.LookUp(logicalPath(p), false, progpath.PlainVolume)
+	_, f := progpath.LookUp(logicalPath(p), true, progpath.PlainVolume)
 	switch f {
 	case progpath.FoundNot:
 		return ProgramMissing

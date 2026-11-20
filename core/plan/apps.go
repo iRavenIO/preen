@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"sort"
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/catalogue"
@@ -228,31 +229,84 @@ func dropShared(pl *Plan) {
 	pl.Accepted = kept
 }
 
-// RunOrder returns the accepted items in the order they must run: first the items
-// that belong to one app or to none (parts with an app key, leftovers, items of
-// other modules), then the parts that several apps share, then the bundles, each
-// group in its existing order. A shared part runs after every single-app part
-// of its apps has had its turn, and every bundle runs last. A bundle that is
-// deleted permanently is the exception: it runs first, before any part of its
-// app, because only the attempt shows that macOS lets the bundle go, and a
-// failed bundle must leave the app's parts alone. A list with no shared part
-// and no bundle is returned as it is.
+// RunOrder returns the accepted items in the order they must run: first every
+// bundle, then the items that belong to one app or to none (parts with an app
+// key, leftovers, items of other modules), then the parts that several apps
+// share, each group in its existing order. Nothing of an app's data is touched
+// before its bundle is in the Trash, so a bundle that does not go leaves its
+// parts alone (the executor refuses them as app-stays), and a shared part runs
+// after the bundle of every one of its apps has had its turn. A list with no
+// bundle and no shared part is returned as it is.
 func RunOrder(in []Accepted) []Accepted {
-	var head, first, shared, last []Accepted
+	var head, first, shared []Accepted
 	for _, a := range in {
 		switch {
-		case IsBundle(a.Item) && a.Action == ActionDeletePermanently:
-			head = append(head, a)
 		case IsBundle(a.Item):
-			last = append(last, a)
+			head = append(head, a)
 		case IsShared(a.Item):
 			shared = append(shared, a)
 		default:
 			first = append(first, a)
 		}
 	}
-	if len(head) == 0 && len(shared) == 0 && len(last) == 0 {
+	if len(head) == 0 && len(shared) == 0 {
 		return in
 	}
-	return append(append(append(head, first...), shared...), last...)
+	return append(append(head, first...), shared...)
+}
+
+// ReasonAppStays refuses a part of an app whose bundle the request named and the
+// plan refused: the app stays installed, so its files stay. DetailAppStays is its
+// sentence.
+const (
+	ReasonAppStays Reason = "app-stays"
+	DetailAppStays        = "the app could not be removed, so its files were left alone"
+)
+
+// refuseStayingApps refuses every part of an app whose bundle the request named
+// and that ended neither in Accepted nor in RootApps. A part that several apps
+// share is refused when any of those apps stays: a part shared with an app that
+// stays installed must stay. A leftover has no app and is not touched. It runs
+// last, after every other step has dropped what it drops.
+func (pl *Plan) refuseStayingApps(selected map[string]bool) {
+	going := map[string]bool{}
+	for _, a := range pl.Accepted {
+		if IsBundle(a.Item) && a.Item.AppKey != "" {
+			going[a.Item.AppKey] = true
+		}
+	}
+	for _, ra := range pl.RootApps {
+		going[ra.AppKey] = true
+	}
+	stay := map[string]bool{}
+	for k := range selected {
+		if !going[k] {
+			stay[k] = true
+		}
+	}
+	if len(stay) == 0 {
+		return
+	}
+	for k := range stay {
+		pl.BundlesRefused = append(pl.BundlesRefused, k)
+	}
+	sort.Strings(pl.BundlesRefused)
+	kept := pl.Accepted[:0:0]
+	for _, a := range pl.Accepted {
+		it := a.Item
+		hit := false
+		if IsAppItem(it) && !IsBundle(it) && !IsLeftover(it) {
+			for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
+				if k != "" && stay[k] {
+					hit = true
+				}
+			}
+		}
+		if hit {
+			pl.Rejected = append(pl.Rejected, Rejected{ItemID: it.ID, Path: it.Path, Reason: ReasonAppStays, Detail: DetailAppStays})
+			continue
+		}
+		kept = append(kept, a)
+	}
+	pl.Accepted = kept
 }

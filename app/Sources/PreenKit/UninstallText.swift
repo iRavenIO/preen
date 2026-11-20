@@ -223,10 +223,14 @@ public enum UninstallText {
         let notHeld = s.resets.filter { $0.state == "not-held" }
         let known = Set(["would-reset", "gone", "unknown", "still-there", "failed", "refused", "not-held"])
         let strange = s.resets.filter { !known.contains($0.state) }
+        // The app stayed, so the settings step did not run: the engine says so in one sentence.
+        if s.resets.isEmpty, ResultText.isSentence(s.detail) {
+            out.append(UninstallLine(base + ":stayed", ResultText.sentence(fromDetail: safe(s.detail)), .note))
+        }
         if !would.isEmpty { out.append(UninstallLine(base + ":would", "Would reset: " + names(would) + ".", .note)) }
         if !gone.isEmpty { out.append(UninstallLine(base + ":gone", "Permissions reset: " + names(gone) + ".", .good)) }
         if !unknown.isEmpty {
-            out.append(UninstallLine(base + ":unknown", "macOS took the reset, but Preen could not check it: " + names(unknown) + ".", .note))
+            out.append(UninstallLine(base + ":unknown", "\(names(unknown)): macOS took the reset; Preen could not check it.", .note))
         }
         for r in still {
             out.append(UninstallLine(base + ":still:" + r.key, "Still listed after the reset: \(PermissionsText.shown(r.plain)). Remove it in System Settings.", .warn,

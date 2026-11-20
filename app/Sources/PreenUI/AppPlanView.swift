@@ -263,12 +263,14 @@ struct SharedPartLine: View {
 /// A part that stays, with the path and the reason in words.
 struct StayLine: View {
     let part: StayPart
+    /// True on the result screen, where the card tells the cause once and the part gets the short reason.
+    var short = false
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(part.part).font(Typo.buttonSmall).foregroundStyle(Palette.text)
             Text(part.path.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
                 .lineLimit(1).truncationMode(.middle)
-            ReasonLine(text: part.text, tier: .note)
+            ReasonLine(text: short ? part.resultText : part.text, tier: .note)
         }
     }
 }
@@ -286,8 +288,8 @@ struct AppOutcomesView: View {
                         AppIcon(path: a.path, name: a.name, size: Metrics.appIconSmall)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
-                                Image(systemName: a.done ? "checkmark.circle.fill" : (a.isUnknown ? "questionmark.circle.fill" : "exclamationmark.triangle.fill"))
-                                    .font(Typo.body).foregroundStyle(a.done ? Palette.good : (a.isUnknown ? Palette.secondary : Palette.warn))
+                                Image(systemName: a.done ? "checkmark.circle.fill" : (a.isUnknown ? "questionmark.circle.fill" : (a.quiet ? "info.circle" : "exclamationmark.triangle.fill")))
+                                    .font(Typo.body).foregroundStyle(a.done ? Palette.good : (a.isUnknown || a.quiet ? Palette.secondary : Palette.warn))
                                     .accessibilityHidden(true)
                                 Text(a.headline).font(Typo.rowTitle)
                                     .foregroundStyle(a.done ? Palette.good : Palette.text)
@@ -300,13 +302,21 @@ struct AppOutcomesView: View {
                     if a.byAdministrator {
                         StatusChip(text: "Administrator", symbol: "person.badge.key.fill", tint: Palette.lilac)
                     }
-                    if !a.done && !a.reasonText.isEmpty {
-                        ReasonLine(text: a.reasonText)
+                    // The cause, once: the engine's own sentence when it sent one, else the sentence of the reason.
+                    if !a.cause.isEmpty {
+                        ReasonLine(text: a.cause, tier: a.quiet ? .note : .caution)
                     }
-                    // The engine's own sentence for what this run did to an app, said as sent: an app it did not uninstall,
-                    // one it got no answer for, or one whose files under /Library stayed.
-                    if !a.engineNote.isEmpty {
-                        ReasonLine(text: a.engineNote, tier: .note)
+                    // What stayed on this Mac after the app was uninstalled, once, as a quiet list.
+                    if !a.leftOnMac.isEmpty {
+                        Text("Left on this Mac").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+                        ForEach(a.leftOnMac, id: \.self) { p in
+                            Text(p.shownPath).font(Typo.path).textSelection(.enabled).foregroundStyle(Palette.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    // What was done anyway: the state of its files and the jobs that were stopped.
+                    if !a.afterLine.isEmpty {
+                        ReasonLine(text: a.afterLine, tier: .note)
                     }
                     if let key = a.paneKey {
                         Button(a.paneTitle) { PrivacySettings.open(key) }
@@ -317,7 +327,7 @@ struct AppOutcomesView: View {
                     ForEach(a.lines) { l in OutcomeLineView(appName: a.name, line: l) }
                     if !a.stays.isEmpty || a.notSelectedCount > 0 {
                         Text("Left behind").font(Typo.captionStrong).foregroundStyle(Palette.secondary)
-                        ForEach(a.stays) { StayLine(part: $0) }
+                        ForEach(a.stays) { StayLine(part: $0, short: true) }
                         if a.notSelectedCount > 0 {
                             Text("\(Format.count(a.notSelectedCount, "other part", "other parts")) not selected, \(Format.size(a.notSelectedBytes))")
                                 .font(Typo.caption).foregroundStyle(Palette.secondary)

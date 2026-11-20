@@ -11,10 +11,12 @@ import (
 	"testing"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/perms"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
+	"gitlab.com/koushamad/preen/core/startup"
 	"gitlab.com/koushamad/preen/core/trash"
 )
 
@@ -37,13 +39,31 @@ func (f *qfix) rootPlan(stops ...string) (*plan.Plan, plan.Accepted, plan.Accept
 	return p, fb, bb
 }
 
-// Two apps in one plan and one run: the quit phase of both, the home parts of
-// both, then the settings of the app that goes to root; the bundle of the person's
-// own app goes, the bundle of the other one never does; and the run says that the
-// first app is ready.
+// withRootStep wires the root step the engine passes in: it is traced, records
+// the reports it was given, and says that the bundles of the given apps moved.
+func (f *qfix) withRootStep(moved map[string]bool) *[]RootAppReport {
+	var got []RootAppReport
+	inner := f.h.tweak
+	f.h.tweak = func(d *Deps) {
+		inner(d)
+		d.RootStep = func(_ context.Context, r []RootAppReport) map[string]bool {
+			f.tr.add("rootstep")
+			got = r
+			return moved
+		}
+	}
+	return &got
+}
+
+// Two apps in one plan and one run (fixes 0.2.1, rule 10): the quit phase of both,
+// the bundle and the parts of the person's own app, then the root step, which moves
+// the bundle of the other app; only then its home parts, and last its settings. The
+// bundle of the app that goes to root is never touched here, and the run says that
+// the first app was ready.
 func TestThePersonsSideOfTwoAppsOneOfThemGoingToRoot(t *testing.T) {
 	f := newQFix(t)
 	f.followOwners("com.acme.foo", "com.acme.bar")
+	asReported := f.withRootStep(map[string]bool{"k1": true})
 	var asked [][]string
 	inner := f.h.tweak
 	f.h.tweak = func(d *Deps) {
@@ -70,8 +90,9 @@ func TestThePersonsSideOfTwoAppsOneOfThemGoingToRoot(t *testing.T) {
 	if exists(bb.Item.Path) {
 		t.Error("the person's own bundle stayed")
 	}
-	// The order: both quits, then the home parts, then the settings, then the bundle of Bar.
-	order := []string{"ask:Foo", "trash:foo.data", "trash:bar.data", "reset:kTCCServiceCamera", "trash:Bar.app"}
+	// The order: the quit phase, the person's own app (its bundle, then its part),
+	// the root step, then the parts of the root app, then its settings.
+	order := []string{"ask:Foo", "trash:Bar.app", "trash:bar.data", "rootstep", "trash:foo.data", "reset:kTCCServiceCamera"}
 	last := -1
 	for _, s := range order {
 		i := f.tr.index(s)
@@ -83,9 +104,13 @@ func TestThePersonsSideOfTwoAppsOneOfThemGoingToRoot(t *testing.T) {
 	if f.tr.index("trash:bar.data") < f.tr.index("ask:Foo") {
 		t.Error("a part moved before the quit phase")
 	}
-	// The settings of the root app come after every home part has had its turn.
-	if f.tr.index("reset:kTCCServiceCamera") < f.tr.index("trash:bar.data") {
-		t.Errorf("the settings of the root app ran before the parts of every app: %v", f.tr.steps)
+	// Nothing of the root app is touched before the root step: not its parts, not
+	// its permissions.
+	if f.tr.index("trash:foo.data") < f.tr.index("rootstep") || f.tr.index("reset:kTCCServiceCamera") < f.tr.index("rootstep") {
+		t.Errorf("the root app was touched before its bundle moved: %v", f.tr.steps)
+	}
+	if len(*asReported) != 1 || !(*asReported)[0].Ready || (*asReported)[0].AppKey != "k1" {
+		t.Errorf("the root step was given %+v", *asReported)
 	}
 	// The answer for the caller.
 	if len(sum.RootApps) != 1 || !sum.RootApps[0].Ready || sum.RootApps[0].AppKey != "k1" || sum.RootApps[0].Reason != "" || !sum.RootReady() {
@@ -118,28 +143,67 @@ func TestThePersonsSideOfTwoAppsOneOfThemGoingToRoot(t *testing.T) {
 	}
 }
 
-// A home part that did not go keeps the app from being ready, and its settings
-// are not done (the bundle that stays keeps its permissions).
-func TestAHomePartThatDidNotGoMeansNotReady(t *testing.T) {
+// The root part did not move the bundle (or did not run): the home parts of the
+// app are refused as app-stays, its permissions are left alone, and the person's
+// own app went all the same.
+func TestARootAppWhoseBundleDidNotMoveKeepsItsPartsAndSettings(t *testing.T) {
+	for name, moved := range map[string]map[string]bool{"the root part ran and did not move it": {}, "no root part": nil} {
+		t.Run(name, func(t *testing.T) {
+			f := newQFix(t)
+			f.followOwners("com.acme.foo", "com.acme.bar")
+			p, _, _ := f.rootPlan()
+			if moved != nil {
+				f.withRootStep(moved)
+			}
+			f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true)}}
+			res, sum := f.mustRun(false, p)
+			want(t, byID(res)["foo.data"], Skipped, ReasonAppStays)
+			if byID(res)["foo.data"].Detail != DetailAppStays {
+				t.Errorf("detail %q", byID(res)["foo.data"].Detail)
+			}
+			if f.tr.count("trash:foo.data") != 0 {
+				t.Errorf("the part moved: %v", f.tr.steps)
+			}
+			if n := f.tr.count("reset:kTCCServiceCamera"); n != 0 {
+				t.Errorf("the settings of an app that stays ran: %v", f.tr.steps)
+			}
+			if len(f.setRep) < 1 {
+				t.Fatalf("no settings report")
+			}
+			var rep SettingsReport
+			for _, r := range f.setRep {
+				if r.AppKey == "k1" {
+					rep = r
+				}
+			}
+			if rep.Detail != DetailSettingsAppStays || len(rep.Resets) != 0 {
+				t.Errorf("report %+v", rep)
+			}
+			// The other app is the person's own and went all the same.
+			want(t, byID(res)["Bar"], Trashed, "")
+			if len(sum.RootApps) != 1 || !sum.RootApps[0].Ready {
+				t.Fatalf("root apps %+v", sum.RootApps)
+			}
+		})
+	}
+}
+
+// A home part that fails after the root part moved the bundle is a leftover: the
+// permissions are reset all the same.
+func TestAHomePartThatFailsAfterTheRootPartMovedTheBundleIsALeftover(t *testing.T) {
 	f := newQFix(t)
 	f.followOwners("com.acme.foo", "com.acme.bar")
 	p, _, _ := f.rootPlan()
+	f.withRootStep(map[string]bool{"k1": true})
 	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "foo.data"}
 	f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true)}}
 	res, sum := f.mustRun(false, p)
 	want(t, byID(res)["foo.data"], Failed, ReasonTrashFailed)
-	if len(sum.RootApps) != 1 || sum.RootApps[0].Ready || sum.RootApps[0].Reason != ReasonAppIncomplete || sum.RootReady() {
-		t.Fatalf("root apps %+v", sum.RootApps)
+	if f.tr.count("reset:kTCCServiceCamera") != 1 {
+		t.Errorf("the settings did not run: %v", f.tr.steps)
 	}
-	if n := f.tr.count("reset:kTCCServiceCamera"); n != 0 {
-		t.Errorf("the settings of an app that is not ready ran: %v", f.tr.steps)
-	}
-	// The other app is the person's own and went all the same.
-	want(t, byID(res)["Bar"], Trashed, "")
-	first, ok := sum.FirstNotReady()
-	if !ok || first.AppKey != "k1" || !strings.Contains(RootSkipDetail(first), "the files of Foo in your home did not all go") ||
-		!strings.Contains(RootSkipDetail(first), "so nothing was moved as administrator") {
-		t.Errorf("skip text %q", RootSkipDetail(first))
+	if len(sum.RootApps) != 1 || !sum.RootApps[0].Ready {
+		t.Errorf("root apps %+v", sum.RootApps)
 	}
 }
 
@@ -179,15 +243,13 @@ func TestADryRunSaysTheRootAppWouldBeReady(t *testing.T) {
 	}
 }
 
-// The report text of an app whose root part failed or was skipped.
+// The cause text of an app whose root part failed or was skipped holds the cause
+// only. What the run did all the same (its jobs were stopped) is said apart.
 func TestRootNote(t *testing.T) {
-	a := RootAppReport{Name: "Foo", Stopped: []string{"com.acme.foo.agent"}, Reset: []string{"Camera", "Microphone"}, Trashed: true}
+	a := RootAppReport{Name: "Foo", Stopped: []string{"com.acme.foo.agent"}, Reset: []string{"Camera"}, Trashed: true}
 	got := RootNote(a, "its bundle could not be moved: macOS did not let Preen remove apps")
-	for _, w := range []string{"not uninstalled; its bundle could not be moved", "its jobs were stopped: com.acme.foo.agent",
-		"its permissions were reset (Camera, Microphone), so it will ask again when opened", "part of its data is in the Trash"} {
-		if !strings.Contains(got, w) {
-			t.Errorf("%q lacks %q", got, w)
-		}
+	if got != "not uninstalled; its bundle could not be moved: macOS did not let Preen remove apps" {
+		t.Errorf("%q", got)
 	}
 	if got := RootNote(RootAppReport{}, ""); got != "not uninstalled" {
 		t.Errorf("nothing done: %q", got)
@@ -195,8 +257,11 @@ func TestRootNote(t *testing.T) {
 	if got := RootNote(RootAppReport{}, "the root part was skipped"); got != "not uninstalled; the root part was skipped" {
 		t.Errorf("only a reason: %q", got)
 	}
-	if got := RootNote(RootAppReport{Reset: []string{"Camera"}}, ""); !strings.HasPrefix(got, "not uninstalled; its permissions were reset") {
-		t.Errorf("only a reset: %q", got)
+	if got := JobsText([]string{"com.acme.foo.agent", "other"}); got != "Preen stopped its jobs: com.acme.foo.agent, other. They start again at the next login." {
+		t.Errorf("jobs: %q", got)
+	}
+	if JobsText(nil) != "" {
+		t.Error("a sentence for no job")
 	}
 	if !(Summary{}).RootReady() {
 		t.Error("a summary with no root app is not ready")
@@ -408,15 +473,19 @@ func TestALogFailureBeforeTheRootSideResetsNothing(t *testing.T) {
 	}
 }
 
-// B4: with two root apps, one not ready: no permission of either is reset, both
-// are reported not ready, and the text names the app that held the run back.
+// B4: with two root apps, one not ready: no job of either is stopped and no
+// permission reset, both are reported not ready, and the text names the app that
+// held the run back.
 func TestOneRootAppThatIsNotReadyCostsNoOtherAppItsPermissions(t *testing.T) {
 	f := newQFix(t)
 	f.followOwners("com.acme.foo", "com.acme.bar")
 	fb, fp, fq := f.app("Foo", "k1", "com.acme.foo", "foo.data")
 	bb, bp, bq := f.app("Bar", "k2", "com.acme.bar", "bar.data")
+	fq.Refused = &plan.QuitRefusal{Reason: plan.ReasonQuitRefused, Detail: "it is a protected app: quit it yourself"}
 	sf := settingsOf("k1", "Foo", "com.acme.foo", fb.Item.Path, "kTCCServiceCamera")
 	sb := settingsOf("k2", "Bar", "com.acme.bar", bb.Item.Path, "kTCCServiceMicrophone")
+	sb.Stop = []plan.JobFact{{Label: "bar.agent", Loaded: startup.Yes}}
+	f.jobs.rows = []startup.Row{{ID: "r1", Domain: "gui", Match: startup.MatchProgram, Label: "bar.agent", App: "com.acme.bar", Loaded: startup.Yes, LoadedFrom: bb.Item.Path + "/a"}}
 	f.perms.snap = &perms.Snapshot{ID: "p-1", Apps: []perms.AppRef{{Key: "a1", ID: "com.acme.foo", Path: fb.Item.Path}, {Key: "a2", ID: "com.acme.bar", Path: bb.Item.Path}},
 		Rows: []perms.Row{{Source: perms.SourcePersonTCC, Service: "kTCCServiceCamera", Tie: perms.Tie{AppKey: "a1"}},
 			{Source: perms.SourcePersonTCC, Service: "kTCCServiceMicrophone", Tie: perms.Tie{AppKey: "a2"}}}}
@@ -424,11 +493,15 @@ func TestOneRootAppThatIsNotReadyCostsNoOtherAppItsPermissions(t *testing.T) {
 	p.RootApps = []plan.RootAppPlan{
 		{AppKey: "k1", Name: "Foo", BundleID: "com.acme.foo", BundlePath: fb.Item.Path, BundleItem: fb.Item.ID, Identity: fb.Item.Identity, Bundle: plan.BundleByAdministrator, Item: fb.Item},
 		{AppKey: "k2", Name: "Bar", BundleID: "com.acme.bar", BundlePath: bb.Item.Path, BundleItem: bb.Item.ID, Identity: bb.Item.Identity, Bundle: plan.BundleByAdministrator, Item: bb.Item}}
-	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "foo.data"}
 	f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true)}}
-	_, sum := f.mustRun(false, p)
-	if f.tr.count("reset:") != 0 {
-		t.Errorf("a permission was reset although the root part is skipped: %v", f.tr.steps)
+	res, sum := f.mustRun(false, p)
+	if f.tr.count("reset:") != 0 || f.tr.count("stop:") != 0 {
+		t.Errorf("a job was stopped or a permission reset although the root part is skipped: %v", f.tr.steps)
+	}
+	for _, id := range []string{"foo.data", "bar.data"} {
+		if r := byID(res)[id]; r.State != Skipped {
+			t.Errorf("%s: %+v", id, r)
+		}
 	}
 	if len(sum.RootApps) != 2 || sum.RootReady() {
 		t.Fatalf("root apps %+v", sum.RootApps)
@@ -442,7 +515,7 @@ func TestOneRootAppThatIsNotReadyCostsNoOtherAppItsPermissions(t *testing.T) {
 	if bar.Reason != ReasonAppIncomplete || !strings.Contains(bar.Detail, "Foo") {
 		t.Errorf("Bar: %+v", bar)
 	}
-	if note := RootNote(bar, bar.Detail); !strings.Contains(note, "part of its data is in the Trash") || strings.Contains(note, "permissions were reset") {
+	if note := RootNote(bar, bar.Detail); !strings.HasPrefix(note, "not uninstalled; ") || strings.Contains(note, "reset") || strings.Contains(note, "Trash") {
 		t.Errorf("note %q", note)
 	}
 }
@@ -450,7 +523,7 @@ func TestOneRootAppThatIsNotReadyCostsNoOtherAppItsPermissions(t *testing.T) {
 // S4: the sentence names the real cause.
 func TestRootSkipDetailNamesTheRealCause(t *testing.T) {
 	cases := map[string][2]string{
-		ReasonAppIncomplete:            {"the files of Foo in your home did not all go (d)", ""},
+		ReasonAppIncomplete:            {"Foo was not made ready (d)", ""},
 		string(plan.ReasonQuitRefused): {"Foo could not be handled (d)", "files"},
 		ReasonOwnerRunning:             {"Foo is running (d)", "files"},
 		ReasonCancelled:                {"the run was stopped before Foo was finished", "files"},
@@ -465,13 +538,46 @@ func TestRootSkipDetailNamesTheRealCause(t *testing.T) {
 	}
 }
 
-// S5: the note says where the home files are even with no stop and no reset.
-func TestRootNoteSaysTheFilesAreInTheTrashWithoutAStopOrAReset(t *testing.T) {
-	got := RootNote(RootAppReport{Name: "Foo", Trashed: true}, "its bundle could not be moved")
-	if got != "not uninstalled; its bundle could not be moved; part of its data is in the Trash" {
+// S5: the note holds the cause and nothing else, whatever was done.
+func TestRootNoteHoldsTheCauseOnly(t *testing.T) {
+	got := RootNote(RootAppReport{Name: "Foo", Trashed: true, Deleted: true, Reset: []string{"Camera"}, ResetUnchecked: []string{"Mic"}}, "its bundle could not be moved")
+	if got != "not uninstalled; its bundle could not be moved" {
 		t.Errorf("%q", got)
 	}
-	if got := RootNote(RootAppReport{Deleted: true}, ""); got != "not uninstalled; part of its data was deleted" {
-		t.Errorf("%q", got)
+}
+
+// Fixes 0.2.1, finding 4e: the job of a launch-agent part of a root app is stopped
+// before the root step, because afterwards launchd no longer ties it to the app.
+func TestTheAgentJobOfARootAppIsStoppedBeforeTheRootStep(t *testing.T) {
+	f := newQFix(t)
+	f.followOwners("com.acme.foo", "com.acme.bar")
+	p, _, _ := f.rootPlan()
+	it := f.part("com.acme.foo.plist", "k1", "com.acme.foo")
+	it.Part = catalogue.PartLaunchAgent
+	f.items[it.ID] = it
+	p.Accepted = append(p.Accepted, plan.Accepted{Item: it, Action: plan.ActionTrash})
+	f.jobs.rows = []startup.Row{{ID: "r1", Domain: "gui", Match: startup.MatchProgram, Label: "com.acme.foo.agent", App: "com.acme.foo", Kind: startup.KindAgent,
+		Plist: it.Path, Loaded: startup.Yes, LoadedFrom: it.Path}}
+	f.withRootStep(map[string]bool{"k1": true})
+	f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true)}}
+	res, _ := f.mustRun(false, p)
+	if f.tr.index("stop:com.acme.foo.agent") < 0 || f.tr.index("stop:com.acme.foo.agent") > f.tr.index("rootstep") || f.tr.count("stop:") != 1 {
+		t.Errorf("the job was not stopped once before the root step: %v", f.tr.steps)
+	}
+	want(t, byID(res)["com.acme.foo.plist"], Trashed, "")
+}
+
+// Fixes 0.2.1, finding 4c: a home part that fails after the root part moved the
+// bundle is named in the report.
+func TestTheReportNamesTheHomePartsThatStayedAfterTheRootMove(t *testing.T) {
+	f := newQFix(t)
+	f.followOwners("com.acme.foo", "com.acme.bar")
+	p, _, _ := f.rootPlan()
+	f.withRootStep(map[string]bool{"k1": true})
+	f.h.mover = traceMover{tr: f.tr, inner: trash.Default(), fail: "foo.data"}
+	f.apps.set = memory.QuitSet{Members: []memory.SetMember{f.member("Foo", true)}}
+	res, sum := f.mustRun(false, p)
+	if len(sum.RootApps) != 1 || !reflect.DeepEqual(sum.RootApps[0].Leftovers, []string{byID(res)["foo.data"].Path}) {
+		t.Errorf("leftovers %+v", sum.RootApps)
 	}
 }

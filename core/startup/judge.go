@@ -29,6 +29,18 @@ func ParseDisabledOverrides(text string) (overrides map[string]bool, ok bool) {
 	return parseDisabled(text)
 }
 
+// JudgeProgram says which path a daemon is judged by, and why it cannot be
+// judged when it cannot: the one rule the list and the change both use. The
+// program and script are the row's, hidden is whether the plist's program was
+// left out of the list.
+func JudgeProgram(program, script string, hidden bool) (judged, why string) {
+	return judgedProgram(Row{Program: program, Script: script, ProgramHidden: hidden})
+}
+
+// IsInterpreter says whether the program is one of the fixed interpreters, whose
+// first absolute argument is the script they run.
+func IsInterpreter(program string) bool { return isInterpreter(program) }
+
 // SystemProgram says whether the path lies in the places that are macOS:
 // /System, /usr (but not /usr/local), /bin, /sbin and /Library/Apple.
 func SystemProgram(path string) bool { return systemProgram(path) }
@@ -63,8 +75,11 @@ type DaemonJudgement struct {
 	// Judged is the path the daemon is judged by: the script of an interpreter,
 	// else the program. ProgramWhy is not empty when what the daemon runs cannot
 	// be judged, and says why.
-	Judged     string
-	ProgramWhy string
+	Judged string
+	// JudgedAsWritten is the same path as the plist names it, before a link was
+	// followed. A switch on trusts the way to the program, so it walks this one.
+	JudgedAsWritten string
+	ProgramWhy      string
 	// Locks are the locks that hold among apple, preen, protected and
 	// index-unsure, in the order of the table of the design.
 	Locks []string
@@ -118,6 +133,11 @@ func judgementOf(rows []Row, complete bool) DaemonJudgement {
 		}
 	}
 	out.Judged, out.ProgramWhy = judgedProgram(r)
+	if isInterpreter(r.Program) {
+		out.JudgedAsWritten = r.ScriptAsWritten
+	} else {
+		out.JudgedAsWritten = r.ProgramAsWritten
+	}
 	return out
 }
 
