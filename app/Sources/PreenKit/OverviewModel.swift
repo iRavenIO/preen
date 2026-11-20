@@ -183,6 +183,9 @@ public struct OverviewReport: Equatable, Sendable {
         return storage.problemCount + startupProblems + startupRejections.count + (interrupted != nil ? 1 : 0)
     }
 
+    /// True when something went wrong that changed the Mac or cost data. Only this gives the Done mark its warning look.
+    public var costsSomething: Bool { storage.costsSomething || interrupted != nil || (startupTotals?.failed ?? 0) > 0 }
+
     /// True when the green tick is honest: nothing went wrong, and the run did something.
     public var wentWell: Bool { problemCount == 0 && !isPartial && (dryRun || didAnything) }
 
@@ -237,6 +240,29 @@ public final class OverviewModel {
     /// The one selection of the four storage modules.
     public let selection = OverviewSelection(isOpen: false)
     public private(set) var notes: [NoteBody] = []
+    /// True while Preen's helper is ready. Set by the window's model.
+    public internal(set) var helperReady = false
+    /// True when the engine offers the uninstall that the helper finishes: only then a root part exists.
+    public internal(set) var supportsRootUninstall = false
+    /// True when the last scan had no root part: the helper was not ready when it began, or the engine said so in a note.
+    public private(set) var scanHadNoRootPart = false
+    @ObservationIgnored private var helperReadyAtScan = false
+    /// True when the helper became ready after a scan that had no root part: the summary says so, quietly, and offers
+    /// Scan Again.
+    public var rootPartMissing: Bool {
+        guard supportsRootUninstall, helperReady, scanHadNoRootPart else { return false }
+        switch state {
+        case .summary: return true
+        default: return false
+        }
+    }
+    /// Called by the window's model when the helper's readiness changes. With nothing ticked and no question open the
+    /// Overview scans again by itself; otherwise `rootPartMissing` shows the quiet line.
+    func helperReadinessChanged(ready: Bool) async {
+        helperReady = ready
+        guard ready, supportsRootUninstall, scanHadNoRootPart, case .summary = state, selection.selected.isEmpty, tickedRows.isEmpty else { return }
+        await scan()
+    }
     public private(set) var groups: [GroupBody] = []
     public private(set) var free = FreeBody()
     public private(set) var scanFinishedAt: Date?
@@ -426,6 +452,8 @@ public final class OverviewModel {
         generation += 1
         let g = generation
         reset()
+        helperReadyAtScan = helperReady
+        scanHadNoRootPart = false
         state = .scanning
         steps = startSteps.enumerated().map { OverviewStepRow(id: $1.id, title: $1.name, index: $0 + 1) }
         noteScanEvent()
@@ -506,6 +534,7 @@ public final class OverviewModel {
         }
         session = d.session
         notes = d.notes
+        scanHadNoRootPart = !helperReadyAtScan || d.notes.contains { $0.reason == AppRootText.noRootPartReason }
         groups = d.groups
         items = ModuleModel.markIncomplete(items, groups: d.groups)
         systemSummary = ov.system

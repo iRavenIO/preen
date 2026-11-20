@@ -17,6 +17,21 @@ public enum AppRootText {
     public static let openAppManagement = "Open App Management"
     public static let openBackgroundItems = "Open Login Items and Extensions"
 
+    /// The line of an app that root owns while no root part is linked to it. It cannot be ticked. With the helper ready,
+    /// a new scan links it.
+    public static func needsHelperLine(ready: Bool) -> String {
+        ready ? "Scan again to remove it as administrator."
+              : "An administrator must remove this app. Switch on Preen's helper, then scan again."
+    }
+
+    /// The scan note that says the helper is ready now but the scan had no root part. The engine names it; this is the
+    /// name the window listens for.
+    public static let noRootPartReason = "no-root-part"
+
+    /// The quiet line when the helper became ready after a scan that had no root part.
+    public static let helperReadyLine = "Preen's helper is ready. Scan again to include apps that need an administrator."
+    public static let scanAgain = "Scan Again"
+
     /// An app that holds a system extension (design 6.6). macOS removes it only through the Finder.
     public static func systemExtension(_ name: String) -> String {
         "\(name) holds a system extension. macOS removes it only when you drag \(name) to the Trash in the Finder. Then check Login Items and Extensions in System Settings."
@@ -96,6 +111,7 @@ public enum AppRootText {
             "no-app-row": "Files under /Library belong to an app that is not shown, so they are not shown either.",
             "no-app-link": "Files under /Library belong to an app that is not shown, so they are not shown either.",
             "app-groups": "The administrator part could not read your groups, so no app is offered to it in this scan. Apps are removed without it.",
+            AppRootText.noRootPartReason: helperReadyLine,
             "app-known": "Leftovers of removed apps are not shown: macOS still knows the app for your account.",
             "app-unsure": "Leftovers of removed apps are not shown: Preen could not tell whether macOS still knows the app.",
         ]

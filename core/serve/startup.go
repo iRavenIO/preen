@@ -49,11 +49,14 @@ type startupRowBody struct {
 	// NoAction why it offers none. Grants are what the program and the app of the
 	// row may do, from the privacy grants; GrantsState is ok, or unknown with
 	// GrantsReason when the source could not be read.
-	By           string            `json:"by,omitempty"`
-	Signature    string            `json:"signature,omitempty"`
-	SignedBy     string            `json:"signed_by,omitempty"`
-	Actions      []string          `json:"actions,omitempty"`
-	NoAction     string            `json:"no_action,omitempty"`
+	By        string   `json:"by,omitempty"`
+	Signature string   `json:"signature,omitempty"`
+	SignedBy  string   `json:"signed_by,omitempty"`
+	Actions   []string `json:"actions,omitempty"`
+	NoAction  string   `json:"no_action,omitempty"`
+	// OneWay is true for a daemon that can be switched off and whose switch on
+	// would be refused because its program is not the system's own.
+	OneWay       bool              `json:"one_way,omitempty"`
 	Grants       []engine.RowGrant `json:"grants,omitempty"`
 	GrantsState  string            `json:"grants_state,omitempty"`
 	GrantsReason string            `json:"grants_reason,omitempty"`

@@ -87,6 +87,7 @@ type cand struct {
 	registered bool   // launchd reports it through service management
 	stem       string
 	scriptSt   string
+	helperPath string // the login helper of the same label that was merged into this service
 	tie        tieResult
 	namedGone  []string
 }
@@ -203,6 +204,10 @@ func buildRows(in input) []Row {
 		}
 		cs = append(cs, c)
 	}
+	// A service that launchd reports through service management and that no
+	// plist names stands by itself, unless a login helper in an app's bundle has
+	// the same label: that is the same login item, and it is one row.
+	svcOnly := map[string]*cand{}
 	for _, s := range in.LD.AppServices {
 		if merged[s.Domain+"/"+s.Label] {
 			continue
@@ -217,10 +222,27 @@ func buildRows(in input) []Row {
 			c.row.Scope = ScopeSystem
 		}
 		cs = append(cs, c)
+		if s.Domain == "gui" {
+			svcOnly[s.Label] = c
+		}
 	}
 	usedRecord := map[string]bool{}
 	for i := range in.Helpers {
 		h := &in.Helpers[i]
+		// Only when the helper lies in the app the service is registered for: with
+		// two copies of an app, or another app's helper of the same label, the
+		// row would be tied to the wrong one.
+		if sc := svcOnly[h.ID]; sc != nil && sc.container == nil && h.App != nil &&
+			sc.svc.Info.Parent != "" && strings.EqualFold(h.App.BundleID, sc.svc.Info.Parent) {
+			// One row, with the facts of both: the service keeps its own, the helper
+			// gives the app it lies in, its path and its record.
+			sc.container, sc.helperPath = h.App, h.Path
+			if v, ok := in.Records.Records[h.ID]; ok {
+				sc.recordVal, sc.hasRecord = v, true
+				usedRecord[h.ID] = true
+			}
+			continue
+		}
 		c := &cand{container: h.App, stem: h.ID}
 		c.row = Row{Kind: KindLoginHelper, Scope: ScopeUser, Label: h.ID, State: StateOK, Domain: "gui", Program: h.Path}
 		if v, ok := in.Records.Records[h.ID]; ok {
@@ -311,6 +333,9 @@ func (b *builder) first(c *cand) {
 			}
 		}
 	}
+	if program == "" && c.helperPath != "" {
+		program = c.helperPath
+	}
 	// A program that was joined from text, or read from a name in a folder, is
 	// kept only when the shown-path rule holds for it, or when it is a path
 	// with plain spaces that is found by handle. Otherwise the row has no
@@ -319,6 +344,15 @@ func (b *builder) first(c *cand) {
 	if program != "" && !b.vetProgram(program) {
 		program, hidden = "", true
 	}
+	// A program that is a link is judged by the path the link leads to, and the
+	// row shows that path. An interpreter stays as it is written: it is told by
+	// its name.
+	r.ProgramAsWritten = program
+	if !isInterpreter(program) {
+		program = b.followed(program)
+	}
+	r.ScriptAsWritten = script
+	script = b.followed(script)
 	r.Program, r.Script = program, script
 	r.ProgramHidden = hidden
 	if c.parsed {
@@ -386,6 +420,22 @@ func bundleIDShape(id string) bool {
 		}
 	}
 	return true
+}
+
+// followed gives the path a program or script leads to when it is a link, with
+// every link on the way read and followed. The path as written stays when it is
+// not a link, when the way cannot be followed, or when the end is not a path
+// that may be shown. A link that leads nowhere stays as written: its state is
+// then missing.
+func (b *builder) followed(p string) string {
+	if p == "" || b.in.Resolve == nil || !filepath.IsAbs(p) {
+		return p
+	}
+	rp, ok := b.in.Resolve(p)
+	if !ok || samePath(rp, logicalPath(p)) || !apps.ShownPath(rp) {
+		return p
+	}
+	return rp
 }
 
 // vetProgram says whether a program path may be kept and shown.

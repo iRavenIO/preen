@@ -665,6 +665,7 @@ type hwStartupRow struct {
 	Locks         []string `json:"locks"`
 	Actions       []string `json:"actions"`
 	NoAction      string   `json:"no_action"`
+	OneWay        bool     `json:"one_way"`
 }
 
 type hwStartupRows struct {

@@ -389,15 +389,16 @@ func TestBundleStillGetsTheOtherChecks(t *testing.T) {
 	}
 }
 
-// The order of a plan with bundles from both roots: parts, shared, bundles.
-func TestBundlesOfBothRootsGoLast(t *testing.T) {
+// The order of a plan with bundles from both roots: bundles, parts, shared (fixes
+// 0.2.1, rule 10).
+func TestBundlesOfBothRootsGoFirst(t *testing.T) {
 	a := newAppEnv(t)
 	a.sysBundle("bs", "Sys", "com.acme.sys")
 	a.bundle("bu", "ku", "com.acme.usr")
 	a.part("p1", "k-bs", "com.acme.sys")
 	a.part("p2", "ku", "com.acme.usr")
 	pl := a.plan(nil, "bs", "bu", "p1", "p2")
-	if want := []string{"p1", "p2", "bs", "bu"}; !reflect.DeepEqual(acceptedIDs(pl), want) {
+	if want := []string{"bs", "bu", "p1", "p2"}; !reflect.DeepEqual(acceptedIDs(pl), want) {
 		t.Errorf("%v rejected %+v, want %v", acceptedIDs(pl), pl.Rejected, want)
 	}
 }
@@ -703,13 +704,14 @@ func TestBundleNotStoppedByAnIgnoredPart(t *testing.T) {
 
 // The verdict of the plan and the executor, over every combination of what
 // makes a bundle need more than a plain move. Only the two ownership reasons
-// alone give "through the Finder"; every other combination keeps today's
-// refusal, in today's order. Mutations this catches: dropping any one of the
+// alone give "through the Finder", and only when root is not the owner (a bundle
+// that root owns is needs-helper: fixes 0.2.1, rule 6); every other combination
+// keeps today's refusal, in today's order. Mutations this catches: dropping any one of the
 // four "nothing else against it" terms in BundleVerdict; letting the Apple, the
 // Preen or the engine rule come after the Finder result.
 func TestBundleVerdictTable(t *testing.T) {
 	it := scanner.Item{App: "com.acme.foo", Path: "/Applications/Foo.app", Identity: apps.BundleFacts{}.Identity}
-	for mask := 0; mask < 1<<9; mask++ {
+	for mask := 0; mask < 1<<10; mask++ {
 		var (
 			notOwned   = mask&1 != 0
 			notWritten = mask&2 != 0
@@ -720,9 +722,13 @@ func TestBundleVerdictTable(t *testing.T) {
 			apple      = mask&64 != 0
 			preen      = mask&128 != 0
 			engine     = mask&256 != 0
+			rootOwns   = mask&512 != 0
 		)
-		f := apps.BundleFacts{ID: "com.acme.foo", OwnedByUser: !notOwned, ParentWritable: !notWritten,
+		f := apps.BundleFacts{ID: "com.acme.foo", OwnedByUser: !notOwned, ParentWritable: !notWritten, OwnerUID: 503,
 			HasDaemon: daemon, SystemExtension: ext, Dev: 1, ParentDev: 1}
+		if notOwned && rootOwns {
+			f.OwnerUID = 0
+		}
 		if device {
 			f.ParentDev = 2
 		}
@@ -749,6 +755,8 @@ func TestBundleVerdictTable(t *testing.T) {
 			want = ReasonNoID
 		case apple, preen, engine:
 			want = ReasonProtected
+		case notOwned && rootOwns:
+			want = ReasonNeedsHelper
 		case notOwned, notWritten, daemon:
 			want = ReasonNeedsAdmin
 		case ext:
@@ -761,8 +769,8 @@ func TestBundleVerdictTable(t *testing.T) {
 			want = ""
 		}
 		if reason != want || via != wantVia {
-			t.Errorf("owner %v folder %v daemon %v ext %v device %v noID %v apple %v preen %v engine %v: got %q via %v, want %q via %v",
-				notOwned, notWritten, daemon, ext, device, noID, apple, preen, engine, reason, via, want, wantVia)
+			t.Errorf("owner %v root %v folder %v daemon %v ext %v device %v noID %v apple %v preen %v engine %v: got %q via %v, want %q via %v",
+				notOwned, rootOwns, notWritten, daemon, ext, device, noID, apple, preen, engine, reason, via, want, wantVia)
 		}
 		if via && reason != "" {
 			t.Errorf("mask %d: through the Finder with a refusal %q", mask, reason)
@@ -861,12 +869,12 @@ func TestBundleThroughTheFinderGetsEveryOtherCheck(t *testing.T) {
 	}
 	a.inside = func(string) (string, bool, error) { return "", false, nil }
 
-	// Parts come first, the bundle last.
+	// The bundle comes first, the parts after it.
 	pl = a.plan([]string{"b"}, "b", "p")
-	if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p", "b"}) {
+	if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"b", "p"}) {
 		t.Fatalf("order %v, rejected %+v", got, pl.Rejected)
 	}
-	if pl.Accepted[0].Action != ActionTrash || pl.Accepted[1].Action != ActionRecycle {
+	if pl.Accepted[0].Action != ActionRecycle || pl.Accepted[1].Action != ActionTrash {
 		t.Errorf("actions %v %v", pl.Accepted[0].Action, pl.Accepted[1].Action)
 	}
 
@@ -953,9 +961,147 @@ func TestPlanRefusesEveryBundleWhenRunningAsRoot(t *testing.T) {
 			if r.Reason != ReasonPolicy || r.Detail != RootRefusal {
 				t.Errorf("%+v", r)
 			}
-			if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p"}) {
+			// The bundle is refused, so the app stays and so does its part (fixes
+			// 0.2.1, rule 10): nothing of an app's data goes before its bundle does.
+			if got := acceptedIDs(pl); len(got) != 0 {
 				t.Errorf("accepted %v", got)
 			}
+			if r := rejection(t, pl, "p"); r.Reason != ReasonAppStays || r.Detail != DetailAppStays {
+				t.Errorf("the part: %+v", r)
+			}
+			if !reflect.DeepEqual(pl.BundlesRefused, []string{it.AppKey}) {
+				t.Errorf("bundles refused %v", pl.BundlesRefused)
+			}
 		})
+	}
+}
+
+// Rule 10 (fixes 0.2.1): when the request names a bundle and the plan refuses it
+// (here: root owns it, so needs-helper), every part of its app is refused as
+// app-stays, a part shared with an app that stays too, and a part shared with an
+// app that goes is refused as well, because the app that stays still needs it. A
+// leftover of a gone app is not an app's part and goes. An app that goes keeps its
+// parts. A part named without any bundle (reset an app, keep the app) is not
+// touched by this rule.
+func TestPartsOfAnAppWhoseBundleIsRefusedAreRefused(t *testing.T) {
+	a := newAppEnv(t)
+	bad := a.sysBundle("bad", "Bad", "com.acme.bad")
+	a.put(bad)
+	a.p.d.InspectBundle = func(p string) (apps.BundleFacts, error) {
+		f, err := apps.InspectBundle(p)
+		if p == bad.Path {
+			f.OwnerUID, f.OwnedByUser, f.ParentWritable = 0, false, true
+		}
+		return f, err
+	}
+	a.part("pbad", bad.AppKey, "com.acme.bad")
+	a.bundle("bgood", "kg", "com.acme.good")
+	a.part("pgood", "kg", "com.acme.good")
+	a.shared("sboth", "com.acme.shared", bad.AppKey, "kg")
+	a.leftover("l1", "com.gone.app")
+	a.part("pkeep", "kk", "com.acme.keep") // its bundle is not named: reset, keep the app
+	pl := a.plan([]string{"bgood"}, "bad", "pbad", "bgood", "pgood", "sboth", "l1", "pkeep")
+	if r := rejection(t, pl, "bad"); r.Reason != ReasonNeedsHelper {
+		t.Fatalf("the bundle: %+v", r)
+	}
+	for _, id := range []string{"pbad", "sboth"} {
+		if r := rejection(t, pl, id); r.Reason != ReasonAppStays && r.Reason != ReasonShared {
+			t.Errorf("%s: %+v", id, r)
+		}
+	}
+	want := []string{"bgood", "pgood", "l1", "pkeep"}
+	if got := acceptedIDs(pl); !reflect.DeepEqual(got, want) {
+		t.Errorf("accepted %v, want %v (rejected %+v)", got, want, pl.Rejected)
+	}
+	if !reflect.DeepEqual(pl.BundlesRefused, []string{bad.AppKey}) {
+		t.Errorf("bundles refused %v", pl.BundlesRefused)
+	}
+	if r := rejection(t, pl, "pbad"); r.Reason != ReasonAppStays {
+		t.Errorf("pbad: %+v", r)
+	}
+}
+
+// Rule 6 (fixes 0.2.1): a bundle that root owns is never offered to the Finder,
+// which the engine cannot answer a password to. The plan refuses it as
+// needs-helper, also when the person confirmed it; the Finder route stays for
+// another person's bundle and for a folder the person cannot write.
+func TestABundleThatRootOwnsNeedsTheHelper(t *testing.T) {
+	facts := func(a *appEnv, uid uint32, owned, writable bool) {
+		a.p.d.InspectBundle = func(p string) (apps.BundleFacts, error) {
+			f, err := apps.InspectBundle(p)
+			f.OwnerUID, f.OwnedByUser, f.ParentWritable = uid, owned, writable
+			return f, err
+		}
+	}
+	t.Run("root owns it", func(t *testing.T) {
+		a := newAppEnv(t)
+		it := a.sysBundle("b", "Foo", "com.acme.foo")
+		a.put(it)
+		facts(a, 0, false, true)
+		for _, confirmed := range [][]string{nil, {"b"}} {
+			pl := a.plan(confirmed, "b")
+			r := rejection(t, pl, "b")
+			if r.Reason != ReasonNeedsHelper || r.Detail != NeedsHelperDetail || len(pl.Accepted) != 0 {
+				t.Errorf("confirmed %v: %+v accepted %v", confirmed, r, acceptedIDs(pl))
+			}
+		}
+	})
+	t.Run("root owns it and its folder is not writable", func(t *testing.T) {
+		a := newAppEnv(t)
+		it := a.sysBundle("b", "Foo", "com.acme.foo")
+		a.put(it)
+		facts(a, 0, false, false)
+		if r := rejection(t, a.plan([]string{"b"}, "b"), "b"); r.Reason != ReasonNeedsHelper {
+			t.Errorf("%+v", r)
+		}
+	})
+	t.Run("another person owns it", func(t *testing.T) {
+		a := newAppEnv(t)
+		it := a.sysBundle("b", "Foo", "com.acme.foo")
+		a.put(it)
+		facts(a, 503, false, true)
+		pl := a.plan([]string{"b"}, "b")
+		if len(pl.Rejected) != 0 || len(pl.Accepted) != 1 || pl.Accepted[0].Action != ActionRecycle {
+			t.Errorf("accepted %+v rejected %+v", pl.Accepted, pl.Rejected)
+		}
+	})
+	t.Run("the person owns it and cannot write its folder", func(t *testing.T) {
+		a := newAppEnv(t)
+		it := a.sysBundle("b", "Foo", "com.acme.foo")
+		a.put(it)
+		facts(a, 501, true, false)
+		pl := a.plan([]string{"b"}, "b")
+		if len(pl.Rejected) != 0 || len(pl.Accepted) != 1 || pl.Accepted[0].Action != ActionRecycle {
+			t.Errorf("accepted %+v rejected %+v", pl.Accepted, pl.Rejected)
+		}
+	})
+}
+
+// Rule 9 (fixes 0.2.1): when the root side refused the bundle of an app, every item
+// of that app is refused in the person's plan too, with the root side's reason;
+// another app of the request is not touched.
+func TestAnAppTheRootSideRefusedLeavesNothingInThePlan(t *testing.T) {
+	a := newAppEnv(t)
+	a.part("p1", "k1", "com.acme.one")
+	a.part("p2", "k2", "com.acme.two")
+	a.shared("s1", "com.acme.shared", "k1", "k2")
+	a.bundle("b1", "k1", "com.acme.one")
+	a.bundle("b2", "k2", "com.acme.two")
+	pl, err := a.p.Make(Request{Session: "s", Items: []string{"p1", "p2", "s1", "b1", "b2"},
+		RootRefused: []RootRefused{{AppKey: "k1", Reason: "app-management", Detail: "macOS refused the move"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"b1", "p1", "s1"} {
+		r := rejection(t, pl, id)
+		if r.Reason != "app-management" || !strings.Contains(r.Detail, "macOS refused the move") {
+			t.Errorf("%s: %+v", id, r)
+		}
+	}
+	if r := rejection(t, pl, "b1"); r.Detail != "macOS refused the move" {
+		t.Errorf("the bundle says the root side's sentence as it is: %q", r.Detail)
+	}
+	if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"b2", "p2"}) {
+		t.Errorf("accepted %v, want only the other app", got)
 	}
 }

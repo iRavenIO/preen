@@ -71,6 +71,9 @@ const (
 	ReasonAppInstalled  = "app-installed"
 	ReasonAppUnknown    = "app-unknown"
 	ReasonAppIncomplete = "app-incomplete"
+	// ReasonAppStays ends a part of an app whose bundle did not move: nothing of
+	// the app's data is touched before its bundle is in the Trash.
+	ReasonAppStays = "app-stays"
 	// ReasonStopFailed is the root engine's: a job of an app that is uninstalled
 	// could not be stopped, so nothing of the app moves. ReasonAppManagement is
 	// the root engine's too: macOS refused the move of a bundle (App Management).
@@ -80,6 +83,7 @@ const (
 	// person sees one name for one cause: ReasonProtected, ReasonChanged and
 	// ReasonOtherDevice above are used too.
 	ReasonNeedsAdmin      = "needs-admin"
+	ReasonNeedsHelper     = "needs-helper"
 	ReasonSystemExtension = "system-extension"
 	ReasonNoID            = "no-id"
 	ReasonBundleUnknown   = "bundle-unknown"
@@ -88,9 +92,14 @@ const (
 // Details of permanent deletes.
 const (
 	DetailPermanentDryRun = "would delete permanently"
-	// DetailAppNotUninstalled is the Detail of an item skipped because the
-	// bundle of its app, which is deleted first, did not go.
-	DetailAppNotUninstalled = "the app was not uninstalled, so none of its data was removed"
+	// DetailAppStays is the Detail of a part skipped because the bundle of its
+	// app, which goes first, did not move.
+	DetailAppStays = "the app could not be removed, so its files were left alone"
+	// DetailAppGone and DetailAppLeftItsPlace are the words for the parts of an app
+	// whose bundle was gone already when its turn came, or left its place and could
+	// not be checked in the Trash (it may be there: look in the Trash).
+	DetailAppGone         = "the app was already gone, so its files were left alone"
+	DetailAppLeftItsPlace = "the app left its place but could not be checked in the Trash, so its files were left alone; look in your Trash"
 	// DetailBundleDamaged ends the Detail of a bundle that is partly deleted.
 	DetailBundleDamaged = "the app is damaged; remove the rest in Finder"
 )
@@ -127,6 +136,13 @@ type Result struct {
 	// whether it is. Nil for the person's items.
 	Restore *plan.RestoreFacts
 
+	// StoppedJobs are the labels of the jobs this run stopped for the app of a
+	// bundle that did not move, and StoppedText the sentence that says so and says
+	// that they start again at the next login. They are set on that bundle's
+	// result only. They are kept apart from Detail, which holds the cause.
+	StoppedJobs []string
+	StoppedText string
+
 	// MoveID is the id that names the move in root's log (the id Restore takes),
 	// set only for a root item that was really moved. Empty otherwise.
 	MoveID string
@@ -147,9 +163,9 @@ type Summary struct {
 	// that has none, and for a dry run.
 	Quits, Settings int
 	// RootApps says, for each app of the plan that goes to root, in plan order,
-	// whether its side here ended well enough for the root engine to take its
-	// bundle and its files under /Library (see RootAppReport). Empty for a plan
-	// with no such app.
+	// whether it was ready for the root engine to take its bundle and its files
+	// under /Library, and what the run did to it (see RootAppReport). Empty for a
+	// plan with no such app.
 	RootApps []RootAppReport
 }
 
@@ -244,6 +260,10 @@ type Deps struct {
 	// phase and its re-check leave out exactly the programs of the jobs the root
 	// engine stops (design 6.5). Nil, or an error, passes nothing.
 	RootJobs func(ctx context.Context, labels []string) ([]memory.RootJob, error)
+	// RootStep runs the root part of a plan that has root apps (see RootStep).
+	// Nil means the root part does not run: no bundle of a root app moves, and
+	// every part of those apps is refused as app-stays.
+	RootStep RootStep
 }
 
 // RootMover is the root mover of package root, as an executor sees it. Begin
@@ -330,17 +350,26 @@ type run struct {
 	checker *paths.Checker
 	ignored []string
 	dryRun  bool
-	// incomplete holds the app keys of apps with a part that did not go, so
-	// that their bundle is left in place.
+	// incomplete holds the app keys of apps with a part that did not go. A part
+	// that several apps share waits for them all.
 	incomplete map[string]bool
 	// planID names the plan in the lines the run writes itself.
 	planID string
 	// removal is the plan's removal choice.
 	removal plan.Removal
-	// permBundle holds, for each app whose bundle the plan deletes
-	// permanently, how that bundle ended: the bundle runs first, and no part
-	// of the app goes unless the bundle did.
-	permBundle map[string]bundleState
+	// bundleOf holds, for each app whose bundle is in the plan (a root app's too),
+	// how that bundle ended. The bundle runs first, and no part of the app goes
+	// unless the bundle did.
+	bundleOf map[string]bundleState
+	// bundleWhy holds, for a bundle that did not move, the true words for its
+	// parts when the general ones would be wrong (the bundle was gone already, or
+	// left its place and could not be checked).
+	bundleWhy map[string]string
+	// leftPaths holds, by app key, the paths of the parts of a root app that did
+	// not go.
+	leftPaths map[string][]string
+	// rootKeys holds the app keys of the plan's root apps.
+	rootKeys map[string]bool
 	// keepBundle holds the app keys of bundles in the plan that are not deleted
 	// permanently: no part of those apps may be.
 	keepBundle map[string]bool
@@ -445,13 +474,20 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 			r.keepBundle = map[string]bool{}
 		}
 		r.keepBundle[ra.AppKey] = true
+		if r.rootKeys == nil {
+			r.rootKeys = map[string]bool{}
+		}
+		r.rootKeys[ra.AppKey] = true
+		r.setBundle(ra.AppKey, bundlePending)
+	}
+	// A bundle the request named and the plan did not accept: its app stays, and
+	// so do its parts, whatever the plan holds.
+	for _, k := range p.BundlesRefused {
+		r.setBundle(k, bundleFailed)
 	}
 	for _, a := range p.Accepted {
-		if plan.IsBundle(a.Item) && a.Action == plan.ActionDeletePermanently && a.Item.AppKey != "" {
-			if r.permBundle == nil {
-				r.permBundle = map[string]bundleState{}
-			}
-			r.permBundle[a.Item.AppKey] = bundlePending
+		if plan.IsBundle(a.Item) && a.Item.AppKey != "" {
+			r.setBundle(a.Item.AppKey, bundlePending)
 		}
 		if plan.IsBundle(a.Item) && a.Action != plan.ActionDeletePermanently && a.Item.AppKey != "" {
 			if r.keepBundle == nil {
@@ -469,23 +505,23 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 	order := plan.RunOrder(p.Accepted)
 	if e.d.RootMover != nil {
 		// A root plan is in the order of design 6.3 already (per app: its bundle, then
-		// its files); the person's order, which puts bundles last, is not used.
+		// its files); the person's order is not used.
 		order = p.Accepted
 	}
-	rootDone := false
+	// Every bundle runs before the parts of its app. The parts of an app that goes
+	// to root wait for the root part, which moves its bundle (see rootStep).
+	var now, later []plan.Accepted
 	for _, a := range order {
+		if r.waitsForRoot(a.Item) {
+			later = append(later, a)
+		} else {
+			now = append(now, a)
+		}
+	}
+	process := func(a plan.Accepted) {
 		var res Result
 		var panicked bool
 		var pv any
-		// The settings step of the apps that go to root comes after the home parts
-		// of every app, and before the first bundle that is the person's own.
-		if !rootDone && len(p.RootApps) > 0 && plan.IsBundle(a.Item) && a.Action != plan.ActionDeletePermanently {
-			rootDone = true
-			sum.RootApps = r.rootSide(ctx, p, logErr)
-			if r.logErr != nil && logErr == nil {
-				logErr = r.logErr
-			}
-		}
 		switch {
 		case logErr != nil:
 			res = r.skip(a.Item, ReasonLogFailed)
@@ -497,15 +533,10 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 				logErr = r.logErr
 			}
 		}
-		// A bundle that stayed says what was really done to its app: jobs stopped,
-		// permissions reset, where its data went.
+		// A bundle that stayed says which jobs of its app were stopped: they start
+		// again at the next login. The cause stays in the detail.
 		if plan.IsBundle(a.Item) && res.State != Trashed && res.State != Deleted {
-			if n := r.u.bundleNote(a.Item.AppKey); n != "" {
-				if res.Detail != "" {
-					res.Detail += "; "
-				}
-				res.Detail += n
-			}
+			r.u.noteStopped(&res, a.Item.AppKey)
 		}
 		if plan.IsAppItem(a.Item) && !plan.IsBundle(a.Item) && !plan.IsShared(a.Item) {
 			r.u.notePart(a.Item.AppKey, res)
@@ -513,13 +544,18 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 		res.Action = a.Action
 		sum.add(res)
 		r.noteApp(a.Item, res)
+		r.noteLeft(a.Item, res)
 		r.noteBundle(a, res)
 		if logErr == nil {
+			detail := res.Detail
+			if res.StoppedText != "" {
+				detail = joinDetail(detail, res.StoppedText)
+			}
 			rec := records.Record{
 				Time: e.d.Now(), Session: a.Item.Session, Plan: p.ID, Item: res.ItemID,
 				Rule: res.RuleID, Path: res.Path, State: records.State(res.State),
 				Reason: res.Reason, Bytes: res.Bytes, DryRun: res.DryRun, TrashedTo: res.TrashedTo,
-				Binary: res.Binary, Args: res.Args, Exit: res.Exit, Stderr: res.Stderr, Detail: res.Detail,
+				Binary: res.Binary, Args: res.Args, Exit: res.Exit, Stderr: res.Stderr, Detail: detail,
 			}
 			if err := e.d.Log(rec); err != nil {
 				logErr = fmt.Errorf("executor: log: %w", err)
@@ -533,11 +569,26 @@ func (e *Executor) run(ctx context.Context, p *plan.Plan, dryRun bool, emit func
 			panic(pv)
 		}
 	}
-	if len(p.RootApps) > 0 && !rootDone {
-		sum.RootApps = r.rootSide(ctx, p, logErr)
+	for _, a := range now {
+		process(a)
+	}
+	if len(p.RootApps) > 0 {
+		sum.RootApps = r.rootStep(ctx, p, logErr)
 		if r.logErr != nil && logErr == nil {
 			logErr = r.logErr
 		}
+	}
+	for _, a := range later {
+		process(a)
+	}
+	// The settings step of every app whose bundle moved: its permissions, after
+	// its parts.
+	r.finishSettings(ctx, p)
+	if r.logErr != nil && logErr == nil {
+		logErr = r.logErr
+	}
+	if len(p.RootApps) > 0 {
+		r.refreshRootReports(sum.RootApps)
 	}
 	if !dryRun {
 		sum.Quits, sum.Settings = r.u.quits, r.u.sets
@@ -659,12 +710,12 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		if it.Remove != catalogue.RemoveTrash || plan.AppPolicy(it, a.Action) != "" {
 			return r.fail(it, ReasonPolicy)
 		}
-		// The bundle of an app that is deleted permanently goes first. Until it
-		// has gone, nothing of its app is removed, whichever way the item would
-		// go: an app that stays must keep its data.
+		// The bundle of an app goes first, whichever way it goes. Until it has
+		// moved, nothing of its app is removed, whichever way the item would go: an
+		// app that stays must keep its data.
 		if !plan.IsBundle(it) && r.bundleBlocks(it) {
-			res := r.skip(it, ReasonAppIncomplete)
-			res.Detail = DetailAppNotUninstalled
+			res := r.skip(it, ReasonAppStays)
+			res.Detail = r.stayDetail(it)
 			return res
 		}
 		// A part that several apps share goes only when none of its apps has a
@@ -676,13 +727,8 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 				}
 			}
 		}
-		if plan.IsBundle(it) {
-			switch {
-			case it.AppKey == "":
-				return r.fail(it, ReasonPolicy)
-			case a.Action != plan.ActionDeletePermanently && r.incomplete[it.AppKey]:
-				return r.skip(it, ReasonAppIncomplete)
-			}
+		if plan.IsBundle(it) && it.AppKey == "" {
+			return r.fail(it, ReasonPolicy)
 		}
 	}
 	if a.Action == plan.ActionCommand {
@@ -892,8 +938,9 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	}
 
 	// The job of a launch agent is stopped before its plist moves, and the
-	// settings of an app are handled right before its bundle goes (design 6.2
-	// and 6.6). A dry run only says what would be done.
+	// remaining jobs of an app are stopped right before its bundle goes (design 6.2
+	// and 6.6). Its permissions are reset only after the bundle moved. A dry run
+	// only says what would be done.
 	var notes []string
 	if n := r.dryNote(it); n != "" {
 		notes = append(notes, n)
@@ -903,16 +950,27 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	} else if n != "" {
 		notes = append(notes, n)
 	}
+	agentsAsked := false
+	if bundle && !r.dryRun {
+		// The jobs of the app's launch-agent parts are stopped before its bundle
+		// moves: once it is in the Trash, launchd's list no longer ties them to the
+		// app, and the plist of a loaded job is never moved.
+		var res *Result
+		if res, agentsAsked = r.stopAgentJobs(ctx, it); res != nil {
+			return *res
+		}
+	}
 	if bundle {
 		before := r.u.done[it.AppKey]
-		if n, stop := r.settings(ctx, a); stop != nil {
+		if n, stop := r.settingsBefore(ctx, a); stop != nil {
 			return *stop
 		} else if n != "" {
 			notes = append(notes, n)
 		}
-		// The settings took time and changed things: what runs and what the
-		// bundle is are asked once more, so that the answers are fresh again.
-		if !before && r.u.done[it.AppKey] && !r.dryRun {
+		// A stop of a job or the settings took time and changed things: what runs and
+		// what the bundle is are asked once more, so that the answers are fresh
+		// again right before the move.
+		if (agentsAsked || !before && r.u.done[it.AppKey]) && !r.dryRun {
 			if reason, detail := r.recheckQuit(ctx, it.AppKey); reason != "" {
 				res := r.skip(it, reason)
 				res.Detail = detail
@@ -1043,7 +1101,9 @@ func (r *run) appRecheck(it scanner.Item, resolved string) string {
 // noteApp records that an app has a part that did not go. A part counts as done
 // when it was moved to the Trash and verified, or was already gone, or is on an
 // ignore list (the person's own choice). Anything else, a part that could not be
-// verified included, keeps the bundle of its app in place.
+// verified included, keeps a part that the app shares with another app in place.
+// It no longer keeps the bundle: that went before its parts (a part that stays is
+// a leftover).
 func (r *run) noteApp(it scanner.Item, res Result) {
 	if !plan.IsAppItem(it) {
 		return
@@ -1143,32 +1203,103 @@ func (r *run) partOfKeptApp(it scanner.Item) bool {
 	return false
 }
 
-// bundleBlocks says whether the bundle of one of the item's apps is deleted
-// permanently in this plan and has not gone: the item then waits for nothing
-// and is skipped.
+// bundleBlocks says whether the bundle of one of the item's apps is in the plan
+// and has not moved: the item then waits for nothing and is skipped. A dry run
+// counts a bundle that would move as moved.
 func (r *run) bundleBlocks(it scanner.Item) bool {
-	if len(r.permBundle) == 0 {
+	if len(r.bundleOf) == 0 {
 		return false
 	}
 	for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
-		if st, ok := r.permBundle[k]; ok && k != "" && st != bundleDeleted {
+		if st, ok := r.bundleOf[k]; ok && k != "" && st != bundleDeleted {
 			return true
 		}
 	}
 	return false
 }
 
-// noteBundle records how a bundle that is deleted permanently ended. Only a
-// bundle that went (a dry run says it would) lets the rest of its app go.
+// stayDetail is the sentence for a part that waits for a bundle that did not
+// move: the true reason when the bundle was gone already, or left its place and
+// could not be checked in the Trash; the general one otherwise.
+func (r *run) stayDetail(it scanner.Item) string {
+	for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
+		if st, ok := r.bundleOf[k]; ok && k != "" && st != bundleDeleted {
+			if d := r.bundleWhy[k]; d != "" {
+				return d
+			}
+		}
+	}
+	return DetailAppStays
+}
+
+// setBundle records how the bundle of an app ended.
+func (r *run) setBundle(key string, st bundleState) {
+	if key == "" {
+		return
+	}
+	if r.bundleOf == nil {
+		r.bundleOf = map[string]bundleState{}
+	}
+	r.bundleOf[key] = st
+}
+
+// noteBundle records how a bundle ended. Only a bundle that moved (a dry run
+// says it would) lets the rest of its app go. A bundle that moved but could not
+// be verified in the Trash has moved all the same.
 func (r *run) noteBundle(a plan.Accepted, res Result) {
-	if !plan.IsBundle(a.Item) || a.Action != plan.ActionDeletePermanently || a.Item.AppKey == "" {
+	if !plan.IsBundle(a.Item) || a.Item.AppKey == "" {
 		return
 	}
 	st := bundleFailed
-	if res.State == Deleted && res.Reason == "" {
+	if (res.State == Deleted || res.State == Trashed) && (res.Reason == "" || res.Reason == ReasonUnverified) {
 		st = bundleDeleted
 	}
-	r.permBundle[a.Item.AppKey] = st
+	r.setBundle(a.Item.AppKey, st)
+	delete(r.bundleWhy, a.Item.AppKey)
+	switch {
+	case st == bundleDeleted:
+	case res.Reason == ReasonGone:
+		r.setWhy(a.Item.AppKey, DetailAppGone)
+	case res.Reason == ReasonChangedDuringTrash:
+		r.setWhy(a.Item.AppKey, DetailAppLeftItsPlace)
+	}
+}
+
+func (r *run) setWhy(key, why string) {
+	if r.bundleWhy == nil {
+		r.bundleWhy = map[string]string{}
+	}
+	r.bundleWhy[key] = why
+}
+
+// noteLeft records a part of a root app that did not go, for the report.
+func (r *run) noteLeft(it scanner.Item, res Result) {
+	if len(r.rootKeys) == 0 || !plan.IsAppItem(it) || plan.IsBundle(it) || plan.IsLeftover(it) || plan.IsShared(it) || !r.rootKeys[it.AppKey] {
+		return
+	}
+	done := (res.State == Trashed || res.State == Deleted) && res.Reason == "" ||
+		res.State == Skipped && (res.Reason == ReasonGone || res.Reason == ReasonIgnored)
+	if done {
+		return
+	}
+	if r.leftPaths == nil {
+		r.leftPaths = map[string][]string{}
+	}
+	r.leftPaths[it.AppKey] = append(r.leftPaths[it.AppKey], it.Path)
+}
+
+// waitsForRoot says whether the item is a part of an app that goes to root, or a
+// part it shares: it runs after the root part moved the bundle of the app.
+func (r *run) waitsForRoot(it scanner.Item) bool {
+	if len(r.rootKeys) == 0 || !plan.IsAppItem(it) || plan.IsBundle(it) || plan.IsLeftover(it) {
+		return false
+	}
+	for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
+		if k != "" && r.rootKeys[k] {
+			return true
+		}
+	}
+	return false
 }
 
 // leftoverRecheck asks about every id the scan tied a leftover to: the id of its

@@ -152,7 +152,7 @@ public enum StartupText {
     /// What the row's program and app may do: the first three grants in the design's order, then "and N more", or
     /// the unknown line when a privacy list could not be read. Nil when there is nothing to say.
     public static func grantsLine(_ row: StartupRowBody) -> String? {
-        if row.grantsState == "unknown" { return "What it may do: unknown (Give Preen Full Disk Access)" }
+        if row.grantsState == "unknown" { return "What it may do: unknown. \(PermissionsText.unknownSentence(reasons: [row.grantsReason].filter { !$0.isEmpty }))" }
         guard !row.grants.isEmpty else { return nil }
         func rank(_ g: StartupGrant) -> Int { grantOrder.firstIndex(of: g.name) ?? grantOrder.count }
         let sorted = row.grants.enumerated().sorted { a, b in
@@ -431,8 +431,12 @@ public enum StartupText {
         case .remove: out.append("It stops \(program(row)). Its file goes to the Trash, so you can put it back.")
         }
         if hasApp(row) { out.append("Part of \(appNames(row).joined(separator: ", ")).") }
+        if row.oneWay, action == .disable { out.append(oneWayLine) }
         return out
     }
+
+    /// Said in the confirmation of a switch off for a row that Preen cannot switch on again.
+    public static let oneWayLine = "Preen cannot switch it on again: its program is not the system's own."
 
     /// True when the program of a row is a helper tool of an app that is gone, and goes to the Trash with the plist.
     static func hasHelperTool(_ row: StartupRowBody) -> Bool {
@@ -455,6 +459,7 @@ public enum StartupText {
         else if !row.goneApp.isEmpty { out.append("Its app, \(visible(row.goneApp)), is no longer on this Mac.") }
         // Who it is for: a daemon is for every user of this Mac.
         if row.kind == "daemon" { out.append("This changes it for every user of this Mac. Preen's helper does it as administrator.") }
+        if row.oneWay, action == .disable { out.append(oneWayLine) }
         return out
     }
 
@@ -473,7 +478,7 @@ public enum StartupText {
         case .remove:
             if hasApp(row) { out.append("The app may write the file again the next time it starts.") }
         case .disable:
-            out.append("You can switch it on again here.")
+            if !row.oneWay { out.append("You can switch it on again here.") }
         case .enable:
             out.append("It is switched on and loaded now.")
         }
@@ -493,13 +498,38 @@ public enum StartupText {
         }
         switch action {
         case .remove: if hasApp(row) { out.append("The app may write the file again the next time it starts.") }
-        case .disable: out.append("You can switch it on again here.")
+        case .disable: if !row.oneWay { out.append("You can switch it on again here.") }
         case .enable: out.append("It is switched on and loaded now.")
         }
         return out
     }
 
     // MARK: Outcomes
+
+    /// A sentence of the engine or of the system with a full stop at its end, so that a sentence joined after it starts clean.
+    public static func stopped(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard let last = t.last else { return t }
+        return ".!?".contains(last) ? t : t + "."
+    }
+
+    /// Said when a read ended with no list, and nothing says the helper is the cause.
+    public static let unreadList = "The startup items could not be read. Try Refresh."
+    /// Said when a change got no answer. The list is read again by itself.
+    public static let noAnswer = "The change got no answer. Look at the list below before you try again."
+
+    /// The engine's own detail line under a result, as it sends it: a complete sentence. Nothing is added or changed
+    /// here, and nothing matches its words. A refusal has its reason in words already, so its detail is
+    /// shown only for a reason the window has no words for.
+    public static func detailLine(_ d: StartupDoneEvent, text: String) -> String {
+        let line = visible(d.detail).trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty else { return "" }
+        if d.state == "refused" {
+            let known = answerCodes.contains(d.reason) || lockCodes.contains(d.reason) || d.reason == "changed"
+            if known { return "" }
+        }
+        return line
+    }
 
     public static let outOfDate = "The list was out of date, so nothing was changed."
     /// The same, once the list has been read again.

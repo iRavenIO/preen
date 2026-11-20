@@ -290,6 +290,17 @@ func TestEachEngineSeesItsOwnEntriesOnly(t *testing.T) {
 			if rt == reflect.TypeOf(plan.Request{}) && rt.Field(i).Name == "RootApps" {
 				continue
 			}
+			// plan.Request.RootRefused names the apps whose bundle the root side
+			// refused, so that the person's plan refuses every item of them (fixes
+			// 0.2.1, rule 9). ExecuteOptions.RootStep is the function the relay hands
+			// to a run, which the executor calls in the middle of its run to let the
+			// root side move the bundles of the apps it finishes (rule 10). Neither
+			// gives the person's engine a root power: the executor never moves a
+			// bundle of a root app itself, and without the function no root part runs.
+			if rt == reflect.TypeOf(plan.Request{}) && rt.Field(i).Name == "RootRefused" ||
+				rt == reflect.TypeOf(ExecuteOptions{}) && rt.Field(i).Name == "RootStep" {
+				continue
+			}
 			if n := strings.ToLower(rt.Field(i).Name); strings.Contains(n, "root") || strings.Contains(n, "admin") {
 				t.Errorf("%s has the field %s", rt, rt.Field(i).Name)
 			}

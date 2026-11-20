@@ -74,6 +74,11 @@ type StartupRow struct {
 	// NoAction says in a word why Actions is empty when it is not a lock: "name"
 	// for a plist whose file name is not its label.
 	NoAction string `json:"no_action,omitempty"`
+	// OneWay is true for a daemon that can be switched off and whose switch on
+	// would be refused, because its program is not the system's own (not owned by
+	// root, or open to its group or to others). The window says so before the
+	// switch off.
+	OneWay bool `json:"one_way,omitempty"`
 
 	// The fields below are read by the uninstall of an app (which jobs are tied
 	// to it) and never sent: Apps lists the installed apps a plist names when it
@@ -82,6 +87,15 @@ type StartupRow struct {
 	Apps    []string `json:"-"`
 	AppPath string   `json:"-"`
 	Domain  string   `json:"-"`
+	// Script is the script of an interpreter, the path a daemon is judged by.
+	Script string `json:"-"`
+	// programNamed is the program as the plist names it, before a link was
+	// followed. The helper tool of a gone app must be named directly.
+	programNamed string
+	scriptNamed  string
+	// switchOnWhy is why a switch on would be refused for the program, or "".
+	// It is worked out when the snapshot is made.
+	switchOnWhy string
 }
 
 // rowFacts is a row with what the checks right before an action compare: the
@@ -149,7 +163,7 @@ func rowOf(r startup.Row) StartupRow {
 	return StartupRow{
 		ID: r.ID, Kind: r.Kind, Scope: r.Scope, Label: r.Label, Plist: r.Plist, State: r.State, Detail: r.Detail,
 		App: r.App, AppName: r.AppName, Match: r.Match, GoneApp: r.GoneApp,
-		Program: r.Program, ProgramHidden: r.ProgramHidden, ProgramState: r.ProgramState,
+		Program: r.Program, Script: r.Script, programNamed: r.ProgramAsWritten, scriptNamed: r.ScriptAsWritten, ProgramHidden: r.ProgramHidden, ProgramState: r.ProgramState,
 		Enabled: r.Enabled, Loaded: r.Loaded, LoadedFrom: r.LoadedFrom, Running: r.Running, PID: r.PID,
 		Broken: r.Broken, BrokenWhy: r.BrokenWhy, Signature: r.Signature, SignedBy: r.SignedBy,
 		Change: startup.ChangeAdministrator, WhyNot: r.WhyNot, Locks: append([]string(nil), r.Locks...),

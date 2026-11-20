@@ -134,9 +134,15 @@ type Row struct {
 	Script  string `json:"script,omitempty"`
 	// ProgramHidden is set when the plist names a program that is not shown,
 	// because it is not an absolute path that is safe to show.
-	ProgramHidden bool     `json:"program_hidden,omitempty"`
-	ProgramState  string   `json:"program_state"`
-	Starts        []string `json:"starts,omitempty"`
+	ProgramHidden bool `json:"program_hidden,omitempty"`
+	// ProgramAsWritten is the program as the plist names it, before a link was
+	// followed. It is not sent: the root engine reads it where the design says
+	// the program must be named directly.
+	ProgramAsWritten string `json:"-"`
+	// ScriptAsWritten is the same for the script of an interpreter.
+	ScriptAsWritten string   `json:"-"`
+	ProgramState    string   `json:"program_state"`
+	Starts          []string `json:"starts,omitempty"`
 
 	Enabled    string `json:"enabled"`
 	Loaded     string `json:"loaded"`

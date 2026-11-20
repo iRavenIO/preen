@@ -39,6 +39,8 @@ public enum ResultText {
         "app-unknown": "Preen could not ask macOS whether this app is installed, so the data was left alone. Try again.",
         "still-loaded": "macOS still has this startup item loaded, so Preen did not move its file.",
         "bundle-not-moved": "The app was not moved, so its files stay where they are.",
+        "needs-helper": "An administrator must remove this app. Switch on Preen's helper, then scan again.",
+        "app-stays": "The app could not be removed, so its files were left alone.",
         "stop-failed": "A program of this app could not be stopped, so nothing of the app was moved.",
         "app-management": "macOS did not let Preen move this app. Allow Preen under App Management in System Settings, Privacy and Security, then try again.",
         "app-incomplete": "Part of this app's data was not moved, so the app itself was left in place and still starts. Fix the cause and clean again.",
@@ -125,12 +127,24 @@ public enum ResultText {
     /// What a result row says: the sentence for the reason, with the engine's
     /// remark after it in brackets; for no reason, the remark alone. A code
     /// the table does not know is never shown.
-    private static let restatingReasons: Set<String> = ["ignored", "bundle-refused", "busy"]
+    private static let restatingReasons: Set<String> = ["ignored", "bundle-refused", "busy", "needs-helper"]
+
+    /// The short reason a list shows under an item when the same fact is told once elsewhere: the sentence of the
+    /// table alone, with no remark of the engine after it. A code the table does not know keeps its remark.
+    public static func short(reason: String, detail: String) -> String {
+        if reason.isEmpty { return detail }
+        if reason == "owner-running" || reason == "recycle-failed" || reason == "app-stays" { return text(reason: reason, detail: detail) }
+        if let f = FilesText.reason(reason, detail: detail) { return f }
+        if let s = sentences[reason] { return s }
+        return words(reason: reason, detail: detail)
+    }
 
     public static func text(reason: String, detail: String) -> String {
         if reason.isEmpty { return detail }
         // The engine's own words for a part left because its app was not uninstalled.
         if reason == "app-incomplete", !detail.isEmpty { return Self.sentence(fromDetail: detail) }
+        // The engine says why the app stayed (it was already gone, it could not be checked in the Trash): its words.
+        if reason == "app-stays", isSentence(detail) { return Self.sentence(fromDetail: detail) }
         if reason == "owner-running" {
             guard let name = ownerName(detail) else { return sentences[reason]! }
             return "\(name) is open, so this was left alone. Quit \(name) and clean again."

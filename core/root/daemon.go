@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"gitlab.com/koushamad/preen/core/launchd"
+	"gitlab.com/koushamad/preen/core/records"
 )
 
 // launchctlBinary is the one program the root engine ever starts, by its
@@ -322,26 +323,91 @@ func (r *run) dryStop(ctx context.Context, id, label, path string) (Result, erro
 }
 
 // stop runs launchctl bootout for the label of a checked plist and writes the
-// outcome line. The asked line of the action is already written.
+// outcome line. The asked line of the action is already written. The callers
+// have seen the daemon loaded. After any answer of launchctl, status 0 or not,
+// the state is read until the job is gone: launchd may answer that it is busy
+// stopping it. The result follows what that read says, and the record keeps the
+// run with its exit status.
 func (r *run) stop(ctx context.Context, t *target) (Result, error) {
-	if _, err := bootoutArgs(t.label); err != nil {
-		return r.refuse(ReasonLabel, err.Error())
+	args, aerr := bootoutArgs(t.label)
+	if aerr != nil {
+		return r.refuse(ReasonLabel, aerr.Error())
 	}
 	exit, tail, err := launchctlBootout(ctx, callerStop, t.label)
+	rec := records.StartupRun{Form: formText(args), Exit: exit}
+	if err != nil {
+		rec.Exit = -1
+	}
+	r.runs = append(r.runs, rec)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return r.fail(ReasonCancelled, "the caller stopped waiting")
 	case err != nil:
 		return r.fail(ReasonRunError, err.Error())
-	case exit != 0:
-		detail := fmt.Sprintf("launchctl ended with status %d", exit)
-		if tail != "" {
-			detail += ": " + tail
+	}
+	switch waitDaemonGone(ctx, callerStop, t.label) {
+	case launchd.WaitCancelled:
+		return r.fail(ReasonCancelled, "The caller stopped waiting. launchd was asked to stop it, and it is not known whether it stopped")
+	case launchd.WaitUnknown:
+		if exit != 0 {
+			return r.fail(ReasonStopFailed, stopStatus(exit, tail))
 		}
-		return r.fail(ReasonStopFailed, detail)
+		return r.fail(ReasonUnverified, "launchd took the request to stop it, and its state could not be read to say whether it stopped")
+	case launchd.WaitListed:
+		if exit != 0 {
+			return r.fail(ReasonStopFailed, stopStatus(exit, tail))
+		}
+		return r.fail(ReasonStopFailed, stillListed)
 	}
 	r.res.Stopped = true
+	if exit != 0 {
+		return r.end(StateDone, "", fmt.Sprintf("launchctl ended with status %d, and launchd no longer lists it", exit))
+	}
 	return r.end(StateDone, "", "")
+}
+
+// stopUnsure marks a stop whose outcome is not known: the request was taken or
+// the caller stopped waiting, and nobody saw whether the job went.
+const stopUnsure = "whether it stopped"
+
+// notStoppedText says in one sentence that is true why a request ends after a
+// stop: what the label did not do and what is then left alone. A stop whose
+// outcome is not known is not called "not stopped".
+func notStoppedText(what, label, then, failed string) string {
+	if strings.Contains(failed, stopUnsure) {
+		return fmt.Sprintf("%s%s: it is not known whether it stopped, so %s: %s", what, label, then, failed)
+	}
+	return fmt.Sprintf("%s%s was not stopped, so %s: %s", what, label, then, failed)
+}
+
+// stopStatus is what a stop says when launchctl ended with a status and the job
+// is still there or its state could not be read.
+func stopStatus(exit int, tail string) string {
+	detail := fmt.Sprintf("launchctl ended with status %d", exit)
+	if tail != "" {
+		detail += ": " + tail
+	}
+	return detail
+}
+
+// stillListed is what a stop says when launchd took the request and still
+// lists the job after the wait. The record keeps the runs.
+const stillListed = "launchd was asked to stop it and still lists it; nothing was moved"
+
+// waitDaemonGone reads whether the system domain still has the service, every
+// 250 ms for at most 25 seconds, until it is gone (package launchd). It reads
+// and changes nothing else.
+func waitDaemonGone(ctx context.Context, c caller, label string) launchd.Waited {
+	return launchd.StopWaiter().Gone(ctx, func(ctx context.Context) launchd.Seen {
+		loaded, _, err := launchctlLoaded(ctx, c, label)
+		switch {
+		case err != nil:
+			return launchd.SeenUnknown
+		case loaded:
+			return launchd.SeenListed
+		}
+		return launchd.SeenGone
+	})
 }
 
 // stopForRemoval stops the daemon of a plist that is about to be moved, as an

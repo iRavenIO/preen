@@ -24,6 +24,8 @@ func appReasonText(rule, reason string) string {
 		return "Other apps share this folder, so it stays unless the bundle of every one of them is in the same run."
 	case "app-incomplete":
 		return "Part of this app's data was not moved, so the app itself was left in place and still starts. Fix the cause and clean again."
+	case "app-stays":
+		return "The app could not be removed, so its files were left alone."
 	case "app-installed":
 		return "An app with this id is installed now, so this is not a leftover."
 	case "app-unknown":
@@ -43,6 +45,8 @@ func appReasonText(rule, reason string) string {
 	switch reason {
 	case "needs-admin":
 		return "Preen cannot move this app by itself. Move it to the Trash in Finder."
+	case "needs-helper":
+		return "Root owns this app, so an administrator must remove it. Switch on Preen's helper in the window, then scan again."
 	case "system-extension":
 		return "This app holds a system extension. Remove it in Finder, so that macOS removes the extension too."
 	case "no-id":
@@ -175,6 +179,8 @@ func appWords(it scanner.Item) []string {
 	case scanner.BlockedNeedsAdmin:
 		if it.Part == scanner.PartSystem {
 			w = append(w, visible(it.BlockedBy), "needs an administrator")
+		} else if it.NeedsHelper {
+			w = append(w, appReasonText(it.RuleID, "needs-helper"))
 		} else if s := appReasonText(it.RuleID, it.Blocked); s != "" {
 			w = append(w, s)
 		} else {

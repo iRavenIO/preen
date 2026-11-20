@@ -545,16 +545,12 @@ func TestEngineLaunchAgentIsNotMovedBeforeItsJobIsStopped(t *testing.T) {
 	if id == "" {
 		t.Fatal("no launch-agent part")
 	}
-	var bundle string
-	for _, it := range sess.Items() {
-		if it.Part == "bundle" {
-			bundle = it.ID
-		}
-	}
+	// The bundle is not in the plan: with it, the bundle would move first (rule 10)
+	// and the second run below would have no bundle left to plan.
 	run := func(failStop bool) (executor.Result, bool) {
 		job.FailStop, job.Loaded = failStop, true
 		put(t, agent, "<plist/>")
-		p, err := r.e.Plan(plan.Request{Session: sess.ID(), Items: []string{id, bundle}})
+		p, err := r.e.Plan(plan.Request{Session: sess.ID(), Items: []string{id}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -658,4 +654,80 @@ func TestEnginePlanReadsTheControls(t *testing.T) {
 		t.Errorf("planning asked the system to act: %v", u.sim.Log())
 	}
 	_ = scanner.Item{}
+}
+
+// The real planner and the real executor with a root step like serve's (fixes 0.2.1,
+// rule 10): the step runs once, in the middle of the run; with "moved" the parts and
+// the settings of the app go after it, with "not moved" the parts are refused as
+// app-stays, the permissions are left alone and the bundle is never touched here.
+func TestRealRunWithTheRootStep(t *testing.T) {
+	for _, moved := range []bool{true, false} {
+		name := "not moved"
+		if moved {
+			name = "moved"
+		}
+		t.Run(name, func(t *testing.T) {
+			u := newUninstallRun(t, false, 0)
+			var b scanner.Item
+			for _, it := range u.sess.Items() {
+				if it.ID == u.bundle {
+					b = it
+				}
+			}
+			p, err := u.e.Plan(plan.Request{Session: u.sess.ID(), Items: u.items(), QuitApps: []string{u.key}, SettingsApps: []string{u.key},
+				RootApps: []plan.RootApp{{AppKey: u.key, Path: b.Path, Identity: b.Identity}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.RootApps) != 1 || len(p.Accepted) != 3 {
+				t.Fatalf("root apps %d accepted %d rejected %+v", len(p.RootApps), len(p.Accepted), p.Rejected)
+			}
+			calls := 0
+			var sawLog []string
+			o := u.opts(true)
+			o.RootStep = func(_ context.Context, reps []executor.RootAppReport) map[string]bool {
+				calls++
+				sawLog = append([]string(nil), u.sim.Log()...)
+				if len(reps) != 1 || !reps[0].Ready {
+					t.Errorf("reports %+v", reps)
+				}
+				if moved {
+					return map[string]bool{u.key: true}
+				}
+				return nil
+			}
+			var sets []executor.SettingsReport
+			o.OnSettings = func(s executor.SettingsReport) { sets = append(sets, s) }
+			res, out, err := u.exec(p, false, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 {
+				t.Errorf("the root step ran %d times", calls)
+			}
+			if len(sawLog) != 0 {
+				t.Errorf("the system was asked before the root step: %v", sawLog)
+			}
+			if _, err := os.Lstat(u.bundlePath); err != nil {
+				t.Error("the executor moved the bundle of a root app")
+			}
+			for _, r := range res {
+				switch {
+				case r.ItemID == u.bundle:
+					t.Errorf("a result for the bundle of a root app: %+v", r)
+				case moved && r.State != executor.Trashed:
+					t.Errorf("moved: %+v", r)
+				case !moved && (r.State != executor.Skipped || r.Reason != executor.ReasonAppStays):
+					t.Errorf("not moved: %+v", r)
+				}
+			}
+			reset := strings.Contains(strings.Join(u.sim.Log(), "|"), "reset Camera")
+			if reset != moved || (moved && out.Summary.Settings != 1) || (!moved && out.Summary.Settings != 0) {
+				t.Errorf("reset %v, summary %+v, log %v", reset, out.Summary, u.sim.Log())
+			}
+			if len(sets) != 1 || (moved && len(sets[0].Resets) != 1) || (!moved && len(sets[0].Resets) != 0) {
+				t.Errorf("settings reports %+v", sets)
+			}
+		})
+	}
 }

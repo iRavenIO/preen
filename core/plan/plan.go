@@ -171,6 +171,11 @@ type Plan struct {
 	// bundle is "by administrator" and not in Accepted (part 8, 6.2). Empty for
 	// a request that named none.
 	RootApps []RootAppPlan
+	// BundlesRefused are the app keys of the bundles the request named and that
+	// the plan did not accept, and did not send to root either: those apps stay
+	// installed, so none of their parts is accepted (fixes 0.2.1, rule 10). The
+	// executor checks it again.
+	BundlesRefused []string
 }
 
 // Request names the items to plan. Confirmed holds the per-item
@@ -196,6 +201,11 @@ type Request struct {
 	// the settings step only. Each needs the app's bundle among Items, with the
 	// path and identity named here, or the request is refused (see RootApp).
 	RootApps []RootApp
+	// RootRefused names the apps whose bundle the root side refused for this
+	// plan. Every item of such an app (the bundle, its parts, the parts it shares)
+	// is refused here with the reason the root side gave, so that nothing of it
+	// goes the person's way (the Finder included).
+	RootRefused []RootRefused
 	// ConfirmedCount is the number of Files items the person typed or was shown
 	// as removed. A plan that needs it (25 or more Files items, or 10 GB or more
 	// on disk) cannot be run for real without the number of its accepted items.
@@ -456,6 +466,14 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	}
 	pl := &Plan{ID: id, Session: req.Session, Created: now, Removal: removal}
 	st := &makeState{quit: qs, root: rs}
+	if len(req.RootRefused) > 0 {
+		st.refused = map[string]RootRefused{}
+		for _, r := range req.RootRefused {
+			if r.AppKey != "" && r.Reason != "" {
+				st.refused[r.AppKey] = r
+			}
+		}
+	}
 	if filesCount(items) > 0 {
 		h, herr := st.homeForms()
 		if herr != nil {
@@ -475,7 +493,10 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 			continue
 		}
 		st.needsQuit = false
-		act, rej := p.check(f.item, checker, ignored, req.Confirmed[f.id], st)
+		act, rej := Action(""), st.refusedByRoot(f.item)
+		if rej == nil {
+			act, rej = p.check(f.item, checker, ignored, req.Confirmed[f.id], st)
+		}
 		needsQuit := st.needsQuit && rej == nil
 		if rej == nil {
 			// Last, so that every other refusal wins and keeps its order.
@@ -514,6 +535,9 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		qs.fill(pl)
 	}
 	st.moveRootBundles(pl)
+	if !p.d.RootEngine {
+		pl.refuseStayingApps(selected)
+	}
 	pl.filesPlan(req)
 	if p.d.RootEngine {
 		if err := rootCaps(pl); err != nil {
@@ -833,6 +857,7 @@ func clonePlan(p *Plan) *Plan {
 		n := *p.ConfirmedCount
 		c.ConfirmedCount = &n
 	}
+	c.BundlesRefused = append([]string(nil), p.BundlesRefused...)
 	cloneQuit(&c, p)
 	cloneRoot(&c, p)
 	return &c

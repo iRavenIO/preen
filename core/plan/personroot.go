@@ -52,7 +52,7 @@ const firstPersonUID = 500
 
 // RootBundleVerdict is BundleVerdict for a bundle that the root engine moves: the
 // person's engine does not judge whether it can move the bundle, so only the
-// needs-admin verdict and the Finder route are lifted. Everything else stays: an
+// needs-admin and needs-helper verdicts and the Finder route are lifted. Everything else stays: an
 // Apple app, Preen's own app, the program that runs this engine, another id or
 // identity, a system extension, another device, another person's app (owner id
 // 500 or more that is not the person's) and an app that macOS keeps. The plan and
@@ -60,10 +60,10 @@ const firstPersonUID = 500
 // executable.
 func RootBundleVerdict(it scanner.Item, f apps.BundleFacts, exe string) (Reason, string) {
 	r, detail, _ := BundleVerdict(it, f, exe)
-	if r != "" && r != ReasonNeedsAdmin {
+	if r != "" && r != ReasonNeedsAdmin && r != ReasonNeedsHelper {
 		return r, detail
 	}
-	if r == ReasonNeedsAdmin {
+	if r == ReasonNeedsAdmin || r == ReasonNeedsHelper {
 		// needs-admin is the first answer and hides the other doubts: look at them.
 		switch {
 		case f.SystemExtension:
@@ -143,6 +143,36 @@ type RootAppPlan struct {
 	// Bundle is BundleByAdministrator.
 	Bundle string
 	Item   scanner.Item
+}
+
+// RootRefused is an app whose bundle the root side refused for this plan, with
+// its reason and detail as the root side gave them.
+type RootRefused struct {
+	AppKey string
+	Reason Reason
+	Detail string
+}
+
+// refusedByRoot refuses an item of an app that the root side refused: the bundle
+// with the root side's own sentence, every part of the app (and every part it
+// shares with another app) with a sentence that names the cause. A leftover has no
+// app and is never refused here.
+func (s *makeState) refusedByRoot(it scanner.Item) *Rejected {
+	if len(s.refused) == 0 || !IsAppItem(it) || IsLeftover(it) {
+		return nil
+	}
+	for _, k := range append([]string{it.AppKey}, it.AppKeys...) {
+		r, ok := s.refused[k]
+		if k == "" || !ok {
+			continue
+		}
+		detail := r.Detail
+		if !IsBundle(it) {
+			detail = "the administrator's part refused its app (" + r.Detail + "), so none of its files are removed"
+		}
+		return &Rejected{ItemID: it.ID, Path: it.Path, Reason: r.Reason, Detail: detail}
+	}
+	return nil
 }
 
 // rootState is the root apps of one Make, by app key.

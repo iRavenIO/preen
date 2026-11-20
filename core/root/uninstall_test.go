@@ -80,10 +80,30 @@ func newUW(t *testing.T) *uw {
 	prev := readSystemRows
 	readSystemRows = u.read
 	t.Cleanup(func() { readSystemRows = prev })
+	prevLoaded := agentLoadedNow
+	agentLoadedNow = func(ctx context.Context, p Person, label string) string {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		for _, r := range u.rows {
+			if r.Kind == rowAgent && r.Label == label {
+				return r.Loaded
+			}
+		}
+		return "unknown"
+	}
+	t.Cleanup(func() { agentLoadedNow = prevLoaded })
 	t.Cleanup(SetAgentBootoutForTest(func(ctx context.Context, uid uint32, label string) (int, string, error) {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		u.agents = append(u.agents, fmt.Sprintf("%d %s", uid, label))
+		if u.agentX == 0 {
+			// launchd took the request: the agent is gone from its list.
+			for i := range u.rows {
+				if u.rows[i].Kind == rowAgent && u.rows[i].Label == label {
+					u.rows[i].Loaded = "no"
+				}
+			}
+		}
 		return u.agentX, "", nil
 	}))
 	t.Cleanup(SetBundleSignerForTest(u.signer))

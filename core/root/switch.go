@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/apps"
+	"gitlab.com/koushamad/preen/core/launchd"
 	"gitlab.com/koushamad/preen/core/progpath"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/startup"
@@ -120,30 +120,42 @@ func folderSafe(st *unix.Stat_t, name string) *problem {
 }
 
 // checkProgramSafe makes sure that what a daemon runs cannot be replaced by
-// another user: the program (the script of an interpreter), found by a look-up
-// through handles, must be a file owned by root and closed to the group and to
-// others, and so must its folder.
+// another user. Only a switch on asks it: a switch off never depends on who
+// owns the program. See programSafe.
 func checkProgramSafe(cd *checkedDaemon) *problem {
-	path := cd.judge.Judged
+	path := cd.judge.JudgedAsWritten
+	if path == "" {
+		path = cd.judge.Judged
+	}
+	return programSafe(path)
+}
+
+// programSafe says why a program (the script of an interpreter) may not be
+// started again by Preen. Every hop of the way counts: the look-up follows each
+// link and returns each folder it walked through, each link and the last file,
+// and each of them must be owned by root. The folders and the last file must
+// also be closed to the group and to others. A link a person owns, or a folder a
+// person can write, could be pointed elsewhere after the switch on, so what
+// launchd then runs would be theirs. A program that fails this is not the
+// system's own.
+func programSafe(path string) *problem {
 	if path == "" {
 		return problemf(ReasonProgramNotSafe, "what the daemon runs is not known")
 	}
-	st, got, f := progpath.LookUpPath(path, true, volumeID)
+	st, got, hops, f := progpath.LookUpHops(path, volumeID)
 	if f != foundYes {
 		return problemf(ReasonProgramNotSafe, "%s cannot be found, so it cannot be looked at", path)
 	}
 	if kindOf(&st) != unix.S_IFREG {
-		return problemf(ReasonProgramNotSafe, "%s is not a plain file", path)
+		return problemf(ReasonProgramNotSafe, "%s is not a plain file", got)
 	}
-	if st.Uid != programOwner(got) || uint32(st.Mode)&0o022 != 0 {
-		return problemf(ReasonProgramNotSafe, "%s is not owned by root, or can be written by its group or by others", path)
-	}
-	dst, dgot, df := progpath.LookUpPath(filepath.Dir(got), true, volumeID)
-	if df != foundYes || kindOf(&dst) != unix.S_IFDIR {
-		return problemf(ReasonProgramNotSafe, "the folder of %s cannot be looked at", path)
-	}
-	if dst.Uid != programOwner(dgot) || uint32(dst.Mode)&0o022 != 0 {
-		return problemf(ReasonProgramNotSafe, "the folder %s is not owned by root, or can be written by its group or by others", dgot)
+	for _, h := range hops {
+		if h.Uid != programOwner(h.Path) {
+			return problemf(ReasonProgramNotSafe, "its program %s is not the system's own: %s is not owned by root, so Preen cannot switch it on again", got, h.Path)
+		}
+		if !h.Link && h.Mode&0o022 != 0 {
+			return problemf(ReasonProgramNotSafe, "its program %s is not the system's own: its group or others can write %s, so Preen cannot switch it on again", got, h.Path)
+		}
 	}
 	return nil
 }
@@ -563,13 +575,13 @@ func (r *run) readBack(ctx context.Context, cd *checkedDaemon) daemonState {
 // failRun ends the action as failed. A caller that stopped waiting is told so.
 func (r *run) failRun(ctx context.Context, reason, detail string) (Result, error) {
 	if ctx.Err() != nil && reason != ReasonChanged {
-		return r.fail(ReasonCancelled, "the caller stopped waiting; "+detail)
+		return r.fail(ReasonCancelled, startup.Sentences("The caller stopped waiting", detail))
 	}
 	return r.fail(reason, detail)
 }
 
 func (r *run) unread(ctx context.Context, what string) (Result, error) {
-	return r.failRun(ctx, ReasonUnverified, what+"; the state of launchd could not be read, so it is not known what was changed")
+	return r.failRun(ctx, ReasonUnverified, startup.Sentences(what, "The state of launchd could not be read, so it is not known what was changed"))
 }
 
 func (r *run) doDisable(ctx context.Context, cd *checkedDaemon, loaded bool) (Result, error) {
@@ -582,12 +594,25 @@ func (r *run) doDisable(ctx context.Context, cd *checkedDaemon, loaded bool) (Re
 			return r.failRun(ctx, ReasonDisableFailed, "launchctl did not end well; "+st.describe())
 		}
 	}
-	if loaded && !r.runBootout(ctx, label) {
-		switch st := r.readBack(ctx, cd); {
-		case st.loaded == stateUnknown:
+	if loaded {
+		took := r.runBootout(ctx, label)
+		// After any answer of launchctl, status 0 or not, the daemon is read until
+		// launchd no longer lists it: launchd may answer that it is busy stopping it.
+		switch waitDaemonGone(ctx, r.who, label) {
+		case launchd.WaitGone:
+		case launchd.WaitCancelled:
+			return r.failRun(ctx, ReasonUnverified, "launchd was asked to stop it, and it is not known whether it stopped")
+		case launchd.WaitUnknown:
+			r.readBack(ctx, cd)
+			if took {
+				return r.unread(ctx, "launchd took the request to stop the daemon")
+			}
 			return r.unread(ctx, "launchctl did not end well when it stopped the daemon")
-		case st.loaded != stateNo:
-			return r.failRun(ctx, ReasonStopFailed, "launchctl did not stop it; "+st.describe())
+		default:
+			if took {
+				return r.failRun(ctx, ReasonStopFailed, "launchd was asked to stop it and still lists it. It is switched off, and stays off after a restart")
+			}
+			return r.failRun(ctx, ReasonStopFailed, "launchctl did not stop it; "+r.readBack(ctx, cd).describe())
 		}
 	}
 	st := r.readBack(ctx, cd)
@@ -620,10 +645,10 @@ func (r *run) doEnable(ctx context.Context, cd *checkedDaemon, loaded bool) (Res
 	if !loaded {
 		beforeLoad()
 		if pr := recheckPlist(cd); pr != nil {
-			return r.failRun(ctx, ReasonChanged, pr.detail+"; the plist was not loaded")
+			return r.failRun(ctx, ReasonChanged, startup.Sentences(pr.detail, "The plist was not loaded"))
 		}
 		if pr := checkProgramSafe(cd); pr != nil {
-			return r.failRun(ctx, ReasonProgramNotSafe, pr.detail+"; the plist was not loaded")
+			return r.failRun(ctx, ReasonProgramNotSafe, startup.Sentences(pr.detail, "The plist was not loaded"))
 		}
 		if !r.runChange(ctx, formBootstrap, label) {
 			switch st := r.readBack(ctx, cd); {

@@ -58,6 +58,7 @@ struct OverviewSummaryView: View {
         if model.afterCleaning { Banner(kind: .info, text: OverviewText.afterCleaning) }
         if let n = model.notice { Banner(kind: .note, text: n) }
         if let n = app.overviewNotice { Banner(kind: .note, text: n) }
+        if model.rootPartMissing { RootPartLine { Task { await model.scan() } } }
         if let s = model.adjustedSummary, !s.storage.noAccess.isEmpty {
             HStack(alignment: .center, spacing: Gap.m) {
                 Banner(kind: .note, text: OverviewText.noAccessLine)

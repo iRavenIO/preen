@@ -34,7 +34,10 @@ type stWorld struct {
 	gotUID []uint32 // the person of each reading
 	agents []string // "uid label" of each stop of an agent
 	agentX int      // the exit status of the stop of an agent
-	notLis map[string]bool
+	// keepLoaded leaves a stopped agent listed as loaded, so that a test says
+	// when launchd drops it.
+	keepLoaded bool
+	notLis     map[string]bool
 }
 
 const (
@@ -57,10 +60,30 @@ func newST(t *testing.T) *stWorld {
 	prev := readSystemRows
 	readSystemRows = w.read
 	t.Cleanup(func() { readSystemRows = prev })
+	prevLoaded := agentLoadedNow
+	agentLoadedNow = func(ctx context.Context, p Person, label string) string {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for _, r := range w.rows {
+			if r.Kind == rowAgent && r.Label == label {
+				return r.Loaded
+			}
+		}
+		return "unknown"
+	}
+	t.Cleanup(func() { agentLoadedNow = prevLoaded })
 	t.Cleanup(SetAgentBootoutForTest(func(ctx context.Context, uid uint32, label string) (int, string, error) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.agents = append(w.agents, fmt.Sprintf("%d %s", uid, label))
+		if w.agentX == 0 && !w.keepLoaded {
+			// launchd took the request: the agent is gone from its list.
+			for i := range w.rows {
+				if w.rows[i].Kind == rowAgent && w.rows[i].Label == label {
+					w.rows[i].Loaded = "no"
+				}
+			}
+		}
 		return w.agentX, "", nil
 	}))
 	return w
@@ -91,6 +114,11 @@ func (w *stWorld) read(ctx context.Context, p Person) (startupList, error) {
 func (w *stWorld) set(r StartupRow) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// A row that says its program is missing names one that is: root does not
+	// follow a link at removal, and offers Remove only for a program that is gone.
+	if r.ProgramState == "missing" && r.Program == "/usr/local/bin/exampled" {
+		r.Program = "/usr/local/bin/gone"
+	}
 	for i := range w.rows {
 		if w.rows[i].Kind == r.Kind && w.rows[i].Label == r.Label {
 			w.rows[i] = r
@@ -909,7 +937,7 @@ func TestRemoveRefusalsSayWhy(t *testing.T) {
 		if !exists(plist) || !exists(tool) || w.f.changesAny() || len(w.trashNames()) != 0 || len(res.Records) != 0 {
 			t.Errorf("something was done: %+v", res)
 		}
-		if !strings.Contains(res.Detail, "take a new snapshot") {
+		if strings.Contains(res.Detail, "snapshot") {
 			t.Errorf("detail %q", res.Detail)
 		}
 		for _, l := range w.mw.lines() {
@@ -945,7 +973,7 @@ func TestRemoveRefusalsSayWhy(t *testing.T) {
 		wantResult(t, dry, StateWould, "") // a dry run cannot know what still runs after the stop
 		res := w.mustChange(v, goneHelperLabel, "remove")
 		wantResult(t, res, StateFailed, ReasonHelperRunning)
-		if !res.Stopped || !strings.Contains(res.Detail, "was stopped and it was not removed; nothing was moved") ||
+		if !res.Stopped || !strings.Contains(res.Detail, "was stopped and it was not removed. Nothing was moved") ||
 			!exists(plist) || !exists(tool) || len(w.trashNames()) != 0 || len(res.Records) != 0 {
 			t.Errorf("result %+v", res)
 		}
@@ -1193,7 +1221,7 @@ func TestAStopWhoseLineCannotBeWrittenMovesNothing(t *testing.T) {
 			if !exists(plist) || len(w.trashNames()) != 0 || len(res.Records) != 0 || !res.Stopped {
 				t.Errorf("result %+v", res)
 			}
-			if !strings.Contains(res.Detail, "was stopped and it was not removed; nothing was moved") {
+			if !strings.Contains(res.Detail, "was stopped and it was not removed. Nothing was moved") {
 				t.Errorf("detail %q", res.Detail)
 			}
 			for _, l := range w.mw.lines() {
@@ -1274,7 +1302,7 @@ func TestAFailedMoveAfterTheStopSaysStoppedNotRemoved(t *testing.T) {
 	if !res.Stopped || !exists(plist) || len(w.trashNames()) != 0 || len(res.Records) != 0 {
 		t.Errorf("result %+v", res)
 	}
-	for _, want := range []string{"com.d.broken was stopped and it was not removed; nothing was moved", "take a new snapshot"} {
+	for _, want := range []string{"com.d.broken was stopped and it was not removed. Nothing was moved"} {
 		if !strings.Contains(res.Detail, want) {
 			t.Errorf("detail %q lacks %q", res.Detail, want)
 		}
@@ -1393,7 +1421,8 @@ func TestRemoveUnderTheFirstConditionNeedsNoInstalledApp(t *testing.T) {
 	}
 }
 
-// R3. A refused real change uses the row up, and the detail says so.
+// R3. A refused real change uses the row up. No sentence tells the person to take
+// a new snapshot: the window reads the list again by itself.
 func TestARefusedRealChangeUsesTheRowUpAndSaysSo(t *testing.T) {
 	w := newST(t)
 	w.plist("com.a.daemon", "")
@@ -1404,7 +1433,7 @@ func TestARefusedRealChangeUsesTheRowUpAndSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantResult(t, res, StateRefused, ReasonProgramPresent)
-	if !strings.Contains(res.Detail, "take a new snapshot") {
+	if strings.Contains(res.Detail, "snapshot") {
 		t.Errorf("detail %q", res.Detail)
 	}
 	res, _ = w.change(v, "com.a.daemon", "disable", false)
@@ -1425,15 +1454,26 @@ func TestARefusedRealChangeUsesTheRowUpAndSaysSo(t *testing.T) {
 // listing on purpose: the built actions and the checks of root refuse it on
 // their own. Mutation caught: the lock of the listing is the only guard.
 func TestPreensOwnDaemonCanNeitherBeSwitchedNorRemoved(t *testing.T) {
-	cases := map[string]func(w *stWorld) (label string, plist string){
-		"by its label": func(w *stWorld) (string, string) {
+	cases := map[string]func(w *stWorld, action string) (label string, plist string){
+		"by its label": func(w *stWorld, action string) (string, string) {
 			label := "dev.koushamad.preen.helper"
-			plist := w.plist(label, programKeys("/usr/local/bin/gone"))
+			prog := "/usr/local/bin/gone"
+			if action == "enable" {
+				// A switch on is offered only for a program that can be trusted.
+				prog = w.program()
+			}
+			plist := w.plist(label, programKeys(prog))
 			return label, plist
 		},
-		"by a program inside Preen.app": func(w *stWorld) (string, string) {
+		"by a program inside Preen.app": func(w *stWorld, action string) (string, string) {
 			label := "com.example.insidepreen"
-			plist := w.plist(label, programKeys("/Applications/Preen.app/Contents/MacOS/preen-helper"))
+			prog := "/Applications/Preen.app/Contents/MacOS/preen-helper"
+			if action == "enable" {
+				f := filepath.Join(w.sys, prog)
+				w.write(f, "#!/bin/sh\n")
+				os.Chmod(f, 0o755)
+			}
+			plist := w.plist(label, programKeys(prog))
 			return label, plist
 		},
 	}
@@ -1442,11 +1482,12 @@ func TestPreensOwnDaemonCanNeitherBeSwitchedNorRemoved(t *testing.T) {
 			t.Run(name+" "+action, func(t *testing.T) {
 				w := newST(t)
 				t.Cleanup(SetSelfExeForTest("/Applications/Preen.app/Contents/MacOS/preen"))
-				label, plist := setup(w)
+				label, plist := setup(w, action)
 				r := daemonRow(label)
 				r.ProgramState, r.Broken = "missing", true
 				if action == "enable" {
 					r.Enabled = "off"
+					r.ProgramState, r.Broken = "present", false
 				}
 				w.set(r)
 				v := w.snap()

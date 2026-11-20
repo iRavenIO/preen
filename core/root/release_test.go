@@ -340,6 +340,8 @@ var allowedStartup = map[string]bool{
 	"ParseDaemonKeys": true, "ParseDisabledOverrides": true, "SystemProgram": true, "JudgeDaemon": true,
 	"DaemonFacts": true, "DaemonJudgement": true, "WalkAncestors": true, "ParseDaemonRun": true,
 	"ReasonApple": true, "ReasonPreen": true, "ReasonProtected": true, "ReasonIndexUnsure": true,
+	// Two pure rules: which programs are interpreters, and how sentences are joined.
+	"IsInterpreter": true, "Sentences": true, "JudgeProgram": true, "AgentLoaded": true,
 	// The rows of the two system folders (step B3): read only, in startuprows.go
 	// and nowhere else.
 	"SystemRows": true, "Person": true, "Row": true, "ChangeAdministrator": true,

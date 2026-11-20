@@ -144,7 +144,8 @@ func TestOnlyTheListedServicesAreResettable(t *testing.T) {
 func TestReasonTextCoversEveryReason(t *testing.T) {
 	for _, r := range []string{ReasonNoAccess, ReasonNotFound, ReasonLink, ReasonNotRegular, ReasonWrongOwner,
 		ReasonWritableByOther, ReasonNotDatabase, ReasonUntestedVersion, ReasonWrongColumns, ReasonTooManyRows,
-		ReasonTooSlow, ReasonChanged, ReasonOpenFailed, ReasonReadFailed, ReasonNoHome, ReasonCancelled} {
+		ReasonTooSlow, ReasonChanged, ReasonOpenFailed, ReasonReadFailed, ReasonNoHome, ReasonCancelled,
+		ReasonMacOSRefuses, ReasonOtherDevice, ReasonMoved, ReasonRootEngine} {
 		if reasonText[r] == "" {
 			t.Errorf("%s has no text", r)
 		}
@@ -154,6 +155,12 @@ func TestReasonTextCoversEveryReason(t *testing.T) {
 	}
 	if ReasonText(ReasonUntestedVersion) != "macOS changed its privacy database; Preen cannot read it yet" {
 		t.Error("the untested-version text changed")
+	}
+	if strings.Contains(ReasonText(ReasonMacOSRefuses), "Full Disk Access") {
+		t.Error("only the no-access text may name Full Disk Access")
+	}
+	if ReasonMacOSRefuses != "macos-refuses" {
+		t.Error("the reason is named macos-refuses")
 	}
 	if ReasonText("made-up") == "" {
 		t.Error("an unknown reason needs a text")

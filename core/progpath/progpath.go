@@ -252,8 +252,13 @@ func pathParts(p string) []string {
 // With follow true a link is read and followed, at most maxLinks times; a
 // ".." in a link's target goes one folder up, a ".." in the path itself
 // cannot be told. It returns the description of what is there.
-func lookUpPath(logical string, follow bool, volume func(role string, st *unix.Stat_t) uint64) (unix.Stat_t, string, Found) {
+func lookUpPath(logical string, follow bool, volume func(role string, st *unix.Stat_t) uint64, hops *[]Hop) (unix.Stat_t, string, Found) {
 	var none unix.Stat_t
+	note := func(path string, st *unix.Stat_t, link bool) {
+		if hops != nil {
+			*hops = append(*hops, Hop{Path: path, Link: link, Uid: st.Uid, Mode: uint32(st.Mode)})
+		}
+	}
 	if !filepath.IsAbs(logical) || strings.IndexByte(logical, 0) >= 0 {
 		return none, "", FoundUnsure
 	}
@@ -281,6 +286,11 @@ func lookUpPath(logical string, follow bool, volume func(role string, st *unix.S
 	devs, ok := systemVolumes(rootFd, volume)
 	if !ok {
 		return none, "", FoundUnsure
+	}
+	if hops != nil {
+		if rst, err := StatFolder(rootFd); err == nil {
+			note("/", &rst, false)
+		}
 	}
 	pending := pathParts(LogicalForm(filepath.Clean(logical)))
 	links := 0
@@ -317,6 +327,7 @@ func lookUpPath(logical string, follow bool, volume func(role string, st *unix.S
 			if links++; links > maxLinks {
 				return none, "", FoundUnsure
 			}
+			note(cur, &st, true)
 			target, err := ReadLink(fd, c)
 			if err != nil || strings.IndexByte(target, 0) >= 0 {
 				return none, "", FoundUnsure
@@ -341,11 +352,13 @@ func lookUpPath(logical string, follow bool, volume func(role string, st *unix.S
 		case unix.S_IFDIR:
 		default:
 			if len(pending) == 0 {
+				note(joinPath(append(names, c)), &st, false)
 				return st, joinPath(append(names, c)), FoundYes
 			}
 			return none, "", FoundNot
 		}
 		if len(pending) == 0 {
+			note(joinPath(append(names, c)), &st, false)
 			return st, joinPath(append(names, c)), FoundYes
 		}
 		nfd, err := OpenChildFolder(fd, c, st)
@@ -356,6 +369,7 @@ func lookUpPath(logical string, follow bool, volume func(role string, st *unix.S
 			return none, "", FoundUnsure
 		}
 		fds, names = append(fds, nfd), append(names, c)
+		note(joinPath(names), &st, false)
 	}
 	st, err := StatFolder(fds[len(fds)-1])
 	if err != nil {
@@ -369,7 +383,7 @@ func joinPath(names []string) string { return "/" + strings.Join(names, "/") }
 
 // LookUp is LookUpPath without the path.
 func LookUp(logical string, follow bool, volume func(role string, st *unix.Stat_t) uint64) (unix.Stat_t, Found) {
-	st, _, f := lookUpPath(logical, follow, volume)
+	st, _, f := lookUpPath(logical, follow, volume, nil)
 	return st, f
 }
 
@@ -377,5 +391,25 @@ func LookUp(logical string, follow bool, volume func(role string, st *unix.Stat_
 // with every link on the way read and followed when follow is true. The path
 // is empty unless something was found.
 func LookUpPath(logical string, follow bool, volume func(role string, st *unix.Stat_t) uint64) (unix.Stat_t, string, Found) {
-	return lookUpPath(logical, follow, volume)
+	return lookUpPath(logical, follow, volume, nil)
+}
+
+// Hop is one thing a look-up passed: a folder it walked through, a link it
+// followed, or the file it ended at. Path is the logical path of the entry.
+// Link says that it is a link; Uid and Mode are what lstat or fstat said.
+type Hop struct {
+	Path string
+	Link bool
+	Uid  uint32
+	Mode uint32
+}
+
+// LookUpHops is LookUpPath with links followed that also returns every hop of
+// the walk, in order: the root folder, each folder below it, each link and the
+// last entry. A caller that must trust the whole way, not only the end, checks
+// each hop.
+func LookUpHops(logical string, volume func(role string, st *unix.Stat_t) uint64) (unix.Stat_t, string, []Hop, Found) {
+	var hops []Hop
+	st, got, f := lookUpPath(logical, true, volume, &hops)
+	return st, got, hops, f
 }

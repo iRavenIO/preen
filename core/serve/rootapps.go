@@ -297,7 +297,7 @@ func (s *server) flushRootApps(ctx context.Context, rs *rootScan, ok bool) []not
 		if !la.offered {
 			// What the root scan blocks keeps its block, with the root's sentence.
 			if b.Blocked == "" || b.Blocked == scanner.BlockedNeedsAdmin {
-				b.Blocked, b.BlockedBy, b.ViaFinder, b.Note = la.bundle.blocked, la.bundle.raw.BlockedBy, false, ""
+				b.Blocked, b.BlockedBy, b.ViaFinder, b.Note, b.NeedsHelper = la.bundle.blocked, la.bundle.raw.BlockedBy, false, "", false
 			}
 			continue
 		}
@@ -313,7 +313,7 @@ func (s *server) flushRootApps(ctx context.Context, rs *rootScan, ok bool) []not
 		}
 		// The bundle goes as administrator: not through the Finder, and to the Trash
 		// only.
-		b.ViaFinder, b.Note, b.CanDeletePermanently = false, "", false
+		b.ViaFinder, b.Note, b.NeedsHelper, b.CanDeletePermanently = false, "", false, false
 		text := "The app is removed as administrator."
 		if files == 1 {
 			text = "The app and 1 file are removed as administrator."

@@ -55,11 +55,14 @@ const (
 	ReasonNoProgram       = "no-program"
 	ReasonRunFailed       = "run-failed"
 	ReasonAmbiguous       = "ambiguous"
-	ReasonVault           = "vault"
+	ReasonMacOSRefuses    = "macos-refuses"
 	ReasonOtherDevice     = "other-device"
 	ReasonMoved           = "moved"
 	ReasonRootEngine      = "root-engine"
 )
+
+// ReasonVault is the old name of ReasonMacOSRefuses.
+const ReasonVault = ReasonMacOSRefuses
 
 var reasonText = map[string]string{
 	ReasonNoAccess:        "Give Preen Full Disk Access to see them",
@@ -83,7 +86,7 @@ var reasonText = map[string]string{
 	ReasonNoProgram:       "The system program that lists them could not be started safely",
 	ReasonRunFailed:       "The system program that lists them failed",
 	ReasonAmbiguous:       "macOS showed more than one place for your privacy choices, so Preen does not read any.",
-	ReasonVault:           "macOS 27 does not let other apps read your privacy choices. Preen shows what macOS lets it read.",
+	ReasonMacOSRefuses:    "macOS keeps this list to itself on this version.",
 	ReasonOtherDevice:     "The privacy database is on another disk than expected, so Preen does not read it",
 	ReasonMoved:           "macOS 27 keeps notification settings where Preen cannot read them.",
 	ReasonRootEngine:      "The engine of the administrator never reads the privacy choices of a person.",
@@ -163,6 +166,16 @@ type TCCResult struct {
 	// Place says where the person's database was read: legacy or container.
 	// It is empty for the system database and when no place was found.
 	Place string
+	// Container is the UUID of the container folder, when Place is container.
+	Container string
+	// Path is the file that was meant to be read, empty when no place was
+	// found. It is for the doctor report only.
+	Path string
+	// Step names the folder, or the file, at which the read stopped, and Errno
+	// the name of the system error there (for example EPERM). Both are empty
+	// when the read worked, and Errno is empty when a check failed, not a call.
+	Step  string
+	Errno string
 	// MayBeBehind is true when changes of the last minutes may be missing.
 	MayBeBehind bool
 	// Skipped counts rows that were left out: a value that is too long, or a
@@ -173,6 +186,41 @@ type TCCResult struct {
 
 func unknown(w Which, reason string) TCCResult {
 	return TCCResult{Which: w, State: StateUnknown, Reason: reason, Detail: ReasonText(reason)}
+}
+
+// trace records where a read went and where it stopped. Only the first stop
+// counts.
+type trace struct {
+	place, uuid, path string
+	step, errno       string
+}
+
+// note records the step at which a read stopped and, when err is a system
+// error, its name. A nil trace records nothing.
+func (t *trace) note(step string, err error) {
+	if t == nil || t.step != "" {
+		return
+	}
+	t.step = step
+	if err != nil {
+		t.errno = errnoName(err)
+	}
+}
+
+// errnoName names the system error in err, for example EPERM. A link found
+// where a folder was needed is named "link". Anything else has no name.
+func errnoName(err error) string {
+	var e unix.Errno
+	switch {
+	case errors.As(err, &e):
+		if n := unix.ErrnoName(e); n != "" {
+			return n
+		}
+		return "errno " + strconv.Itoa(int(e))
+	case errors.Is(err, fsx.ErrLink):
+		return "link"
+	}
+	return ""
 }
 
 // location says where a database lies: the base folder it is named below, and
@@ -226,23 +274,30 @@ func sameFile(a, b unix.Stat_t) bool {
 
 // openLegacy opens the folder of a database that lies below a base folder:
 // the person's home, or the root of the system.
-func openLegacy(w Which) (*fsx.Dir, string) {
+//
+// Every folder is opened for search only. A folder that macOS keeps closed for
+// reading can still be walked, and nothing here can list one.
+func openLegacy(w Which, tr *trace) (*fsx.SearchDir, string) {
 	loc, err := locate(w)
 	if err != nil {
 		return nil, ReasonNoHome
 	}
 	base, err := filepath.EvalSymlinks(loc.base)
 	if err != nil {
+		tr.note(loc.base, err)
 		return nil, mapOSError(err)
 	}
-	cur, err := fsx.OpenRoot(base)
+	tr.path = filepath.Join(append(append([]string{base}, loc.parts...), tccFile)...)
+	cur, err := fsx.OpenRootSearch(base)
 	if err != nil {
+		tr.note(base, err)
 		return nil, mapOSError(err)
 	}
 	for _, p := range loc.parts {
-		next, oerr := cur.OpenDir(p)
+		next, oerr := cur.OpenDirSearch(p)
 		cur.Close()
 		if oerr != nil {
+			tr.note(p, oerr)
 			return nil, mapOSError(oerr)
 		}
 		cur = next
@@ -253,9 +308,9 @@ func openLegacy(w Which) (*fsx.Dir, string) {
 // openPlace finds and opens the folder of a database. For the person's database
 // on macOS 27 and later the locator names the place first; before that the old
 // place is opened as it always was.
-func openPlace(w Which) (dir *fsx.Dir, place, reason string) {
+func openPlace(w Which, tr *trace) (dir *fsx.SearchDir, place, reason string) {
 	if w != PersonDB {
-		d, r := openLegacy(w)
+		d, r := openLegacy(w, tr)
 		return d, "", r
 	}
 	// The root engine never reads the person's database (design 4.2).
@@ -263,7 +318,8 @@ func openPlace(w Which) (dir *fsx.Dir, place, reason string) {
 		return nil, "", ReasonRootEngine
 	}
 	if m := macOSMajor(); m != 0 && m < firstContainerMajor {
-		d, r := openLegacy(w)
+		tr.place = PlaceLegacy
+		d, r := openLegacy(w, tr)
 		return d, PlaceLegacy, r
 	}
 	f, r := locatePerson()
@@ -271,10 +327,12 @@ func openPlace(w Which) (dir *fsx.Dir, place, reason string) {
 		return nil, "", r
 	}
 	if f.place == PlaceLegacy {
-		d, r := openLegacy(w)
+		tr.place = PlaceLegacy
+		d, r := openLegacy(w, tr)
 		return d, PlaceLegacy, r
 	}
-	d, r := openContainer(f.uuid)
+	tr.place = PlaceContainer
+	d, r := openContainer(f.uuid, tr)
 	return d, PlaceContainer, r
 }
 
@@ -285,15 +343,18 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 	if err := ctx.Err(); err != nil {
 		return unknown(w, ReasonCancelled)
 	}
-	dir, place, reason := openPlace(w)
-	// fail makes the result of a failure. A refusal of the container while Full
-	// Disk Access is on means the system keeps the file from every other app.
+	var tr trace
+	dir, place, reason := openPlace(w, &tr)
+	// fail makes the result of a failure. A refusal while Full Disk Access is
+	// on means the system keeps the file from every other app: the reason then
+	// is not a missing grant, and the person is not sent to the settings.
 	fail := func(reason string) TCCResult {
-		if place == PlaceContainer && reason == ReasonNoAccess && fdaGranted() {
-			reason = ReasonVault
+		if reason == ReasonNoAccess && fdaGranted() {
+			reason = ReasonMacOSRefuses
 		}
 		r := unknown(w, reason)
 		r.Place = place
+		r.Container, r.Path, r.Step, r.Errno = tr.uuid, tr.path, tr.step, tr.errno
 		return r
 	}
 	if reason != "" {
@@ -303,22 +364,28 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 
 	id, st, err := dir.Lstat(tccFile)
 	if err != nil {
+		tr.note(tccFile, err)
 		return fail(mapOSError(err))
 	}
 	switch id.Type {
 	case unix.S_IFREG:
 	case unix.S_IFLNK:
+		tr.note(tccFile, nil)
 		return fail(ReasonLink)
 	default:
+		tr.note(tccFile, nil)
 		return fail(ReasonNotRegular)
 	}
 	if st.Uid != expectedOwner(w) {
+		tr.note(tccFile, nil)
 		return fail(ReasonWrongOwner)
 	}
 	if st.Mode&0o022 != 0 {
+		tr.note(tccFile, nil)
 		return fail(ReasonWritableByOther)
 	}
 	if st.Size > maxDatabaseBytes {
+		tr.note(tccFile, nil)
 		return fail(ReasonTooLarge)
 	}
 	if w == PersonDB && place == PlaceContainer {
@@ -328,7 +395,7 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 		}
 	}
 
-	res := TCCResult{Which: w, State: StateOK, Place: place}
+	res := TCCResult{Which: w, State: StateOK, Place: place, Container: tr.uuid, Path: tr.path}
 	// Both databases are read as they are on disk (immutable): SQLite takes no
 	// lock and creates or touches neither a -wal nor a -shm file. A log that
 	// still holds changes is therefore not seen.
@@ -346,6 +413,7 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 	// as /dev/fd/N: it opens that very file, not a name.
 	f, err := dir.OpenFile(tccFile)
 	if err != nil {
+		tr.note(tccFile, err)
 		return fail(mapOSError(err))
 	}
 	defer f.Close()
@@ -355,6 +423,7 @@ func ReadTCC(ctx context.Context, w Which) TCCResult {
 	}
 	d, err := openReadOnly("/dev/fd/"+strconv.Itoa(int(f.Fd())), true)
 	if err != nil {
+		tr.note(tccFile, nil)
 		return fail(mapSQL(err, ReasonOpenFailed))
 	}
 	defer d.close()

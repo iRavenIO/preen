@@ -39,7 +39,10 @@ struct AppsReviewView: View {
                 Scroller {
                     RowStack {
                         if let n = model.planNotice { Banner(kind: .note, text: n).padding(.bottom, Gap.xs) }
-                        if !model.notes.isEmpty { notes }
+                        if model.rootPartMissing {
+                            RootPartLine { Task { await model.scan() } }.padding(.bottom, Gap.xs)
+                        }
+                        if !model.listedNotes.isEmpty { notes }
                         if !query.isEmpty {
                             Text(apps.isEmpty ? "No app matches the search."
                                  : "\(apps.count) of \(Format.count(allApps.count, "app", "apps")) match the search.")
@@ -144,7 +147,7 @@ struct AppsReviewView: View {
                         .rotationEffect(.degrees(showNotes ? 90 : 0))
                         .motion(.snappy, value: showNotes)
                     Image(systemName: "info.circle").font(Typo.icon(.s)).accessibilityHidden(true)
-                    Text(Format.count(model.notes.count, "thing", "things") + " Preen did not list")
+                    Text(Format.count(model.listedNotes.count, "thing", "things") + " Preen did not list")
                     Text(showNotes ? "Hide" : "Show").foregroundStyle(Palette.lilac)
                 }
                 .font(Typo.buttonSmall).foregroundStyle(Palette.secondary)
@@ -154,7 +157,7 @@ struct AppsReviewView: View {
             .recordFrame("apps-notes")
             .accessibilityValue(showNotes ? "Open" : "Closed")
             if showNotes {
-                ForEach(Array(model.notes.enumerated()), id: \.offset) { _, n in
+                ForEach(Array(model.listedNotes.enumerated()), id: \.offset) { _, n in
                     Text(Self.noteSentence(n)).font(Typo.caption).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(n.path)

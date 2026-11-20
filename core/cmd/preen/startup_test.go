@@ -687,7 +687,7 @@ func TestStartupAllUsersAgentSaysOnlyForYou(t *testing.T) {
 	sim.AllUsersAgent("com.example.everyone", true, 77)
 	r := runCmd(t, opts{}, "startup", "disable", "com.example.everyone", "--apply", "--yes")
 	if r.code != exitOK || !strings.Contains(r.stdout, "This is only for you: the item stays on for the other users of this Mac.") ||
-		!strings.Contains(r.stdout, "it stays on for the other users of this Mac") {
+		!strings.Contains(r.stdout, "It stays on for the other users of this Mac") {
 		t.Errorf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	if got := startupNotes(startup.Row{Scope: startup.ScopeUser}, engine.StartupDisable); len(got) != 0 {

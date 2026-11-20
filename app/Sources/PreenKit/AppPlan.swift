@@ -11,6 +11,11 @@ public struct StayPart: Equatable, Sendable, Identifiable {
     public var reason: String
     /// The sentence for the reason, or the engine's remark, or the code.
     public var text: String
+    /// The same without the engine's remark, for a result that tells the cause once elsewhere. Empty when `text` is
+    /// the short form already.
+    public var shortText = ""
+    /// What the result screen shows under the part.
+    public var resultText: String { shortText.isEmpty ? text : shortText }
 }
 
 /// What the person asked for one app and what the plan made of it.
@@ -398,6 +403,62 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
     public var paneTitle = ""
     /// True when the helper moved part of the app.
     public var byAdministrator = false
+    /// The ids of the items the card covers: what the plan accepted and what it refused. The lists below the card
+    /// name them with a short reason, since the card tells the cause.
+    public var itemIDs: [String] = []
+
+    /// The cause of an app that did not end well, said once: the engine's own sentence when it sent one, else the
+    /// sentence of the reason. Empty for an app that ended well.
+    public var cause: String {
+        // An app that ended well may still have a note: files of it that stayed.
+        if done || isUnknown { return engineNote }
+        if !reasonText.isEmpty { return reasonText }
+        return engineCause.isEmpty ? "" : ResultText.sentence(fromDetail: engineCause)
+    }
+
+    /// The cause inside the engine's note "not uninstalled; <cause>". Empty for the plain "not uninstalled".
+    var engineCause: String {
+        let n = engineNote.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let lead = "not uninstalled"
+        guard n.lowercased().hasPrefix(lead) else { return n }
+        return String(n.dropFirst(lead.count)).trimmingCharacters(in: CharacterSet(charactersIn: ";: "))
+    }
+
+    /// The engine's sentence about the jobs it stopped before the app turned out to stay.
+    public var stoppedText = ""
+    /// The engine's words for why the files stayed, from the result of a part left because the app stayed. Said once.
+    public var staysDetail = ""
+    /// The paths that stayed on this Mac after the app was uninstalled: files under /Library, and parts that failed after
+    /// the bundle moved. Shown once, as a quiet list.
+    public var leftOnMac: [String] = []
+
+    /// The second line of the card of an app that did not end well: what was done anyway. The state of its files, then
+    /// the jobs that were stopped. Empty for an app that ended well.
+    public var afterLine: String {
+        guard !done, !isUnknown, !damaged, deletedPermanently == 0, (!bundleUnreported || leftWhole) else { return "" }
+        var parts: [String] = []
+        let would = dryRun
+        if leftWhole && mode == .uninstall {
+            parts.append(would ? "It would be left whole." : "It was left whole and nothing of it was removed.")
+        } else if permanentPlan && inTrash == 0 && unreported == 0 {
+            parts.append(would ? "None of its files would be removed." : "None of its files were removed.")
+        } else if inTrash > 0 {
+            parts.append(unreported > 0 ? "Some of its files are in the Trash, and no result was received for others."
+                                        : (would ? "Some of its files would go to the Trash." : "Its files are in the Trash."))
+        } else if unreported > 0 {
+            parts.append("No result was received for its items. Preen's log has what was done.")
+        } else if ResultText.isSentence(staysDetail) {
+            parts.append(ResultText.sentence(fromDetail: staysDetail))
+        } else {
+            parts.append(would ? "None of its files would be moved." : "None of its files were moved.")
+        }
+        if !stoppedText.isEmpty { parts.append(ResultText.sentence(fromDetail: stoppedText)) }
+        return parts.joined(separator: " ")
+    }
+
+    /// True for an app that did not end well but whose run changed nothing on the Mac: a refusal. The window shows it as
+    /// a quiet line, not as a warning.
+    public var quiet: Bool { !done && !isUnknown && !damaged && inTrash == 0 && deletedPermanently == 0 && unreported == 0 }
 
     /// A real run whose helper call ended without an answer: what happened to the app is not known.
     public var isUnknown: Bool { engineState == AppRootText.unknownState }
@@ -407,8 +468,7 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
         if isUnknown { return "It is not known whether \(name) was uninstalled" }
         if damaged { return damagedHeadline }
         if leftWhole && mode == .uninstall {
-            return would ? "\(name) would not be uninstalled; it would be left whole"
-                         : "\(name) was not uninstalled; it was left whole and nothing of it was removed"
+            return would ? "\(name) would not be uninstalled" : "\(name) was not uninstalled"
         }
         if deletedPermanently > 0 { return permanentHeadline }
         switch (mode, done) {
@@ -417,13 +477,11 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
         case (.reset, true):
             return would ? "\(name) would be reset: its data would go to the Trash" : "\(name) was reset: its data is in the Trash"
         case (.uninstall, false):
-            if bundleUnreported {
-                return "\(name) may not be uninstalled; no result was received for the app. Preen's log has what was done"
-            }
-            return (would ? "\(name) would not be uninstalled; " : "\(name) was not uninstalled; ") + movedPhrase
+            if bundleUnreported { return "\(name) may not be uninstalled" }
+            return would ? "\(name) would not be uninstalled" : "\(name) was not uninstalled"
         default:
-            if acceptedCount == 0 { return would ? "Nothing of \(name) would be moved" : "\(name) was not reset; nothing of it was moved" }
-            return (would ? "\(name) would not be fully reset; " : "\(name) was not fully reset; ") + movedPhrase
+            if acceptedCount == 0 { return would ? "Nothing of \(name) would be moved" : "\(name) was not reset" }
+            return would ? "\(name) would not be fully reset" : "\(name) was not fully reset"
         }
     }
 
@@ -456,13 +514,6 @@ public struct AppOutcome: Equatable, Sendable, Identifiable {
         }
     }
 
-    private var movedPhrase: String {
-        if permanentPlan && inTrash == 0 && unreported == 0 { return dryRun ? "none of its files would be removed" : "none of its files were removed" }
-        if inTrash > 0 { return unreported > 0 ? "some of its files are in the Trash, and no result was received for others"
-                                              : (dryRun ? "some of its files would go to the Trash" : "its files are in the Trash") }
-        if unreported > 0 { return "no result was received for its items; Preen's log has what was done" }
-        return dryRun ? "none of its files would be moved" : "none of its files were moved"
-    }
 }
 
 /// Decimal sizes as the window shows them: three significant digits
@@ -489,6 +540,14 @@ public enum AppPlan {
         if let s = AppText.reason(reason, detail: detail, isBundle: isBundle) { return s }
         // One path for every reason: the table of sentences, never the code.
         return ResultText.text(reason: reason, detail: detail)
+    }
+
+    /// The sentence for a reason with no engine remark after it: what a list under a card shows, since the card tells the
+    /// cause once.
+    static func shortReasonText(_ reason: String, detail: String, isBundle: Bool) -> String {
+        if reason == "quit-refused" || reason == "this-session" { return reasonText(reason, detail: detail, isBundle: isBundle) }
+        if let s = AppText.reason(reason, isBundle: isBundle) { return s }
+        return ResultText.short(reason: reason, detail: detail)
     }
 
     private struct Parsed {
@@ -539,7 +598,8 @@ public enum AppPlan {
         for r in rejected where no[r.item] == nil || r.by == administratorBy { no[r.item] = r }
         func stay(_ it: ItemBody, _ r: RejectedBody) -> StayPart {
             StayPart(id: it.id, part: AppText.part(it.part), path: it.path, reason: r.reason,
-                     text: reasonText(r.reason, detail: r.detail, isBundle: it.part == "bundle"))
+                     text: reasonText(r.reason, detail: r.detail, isBundle: it.part == "bundle"),
+                     shortText: shortReasonText(r.reason, detail: r.detail, isBundle: it.part == "bundle"))
         }
 
         var handled = Set<String>()
@@ -671,7 +731,7 @@ public enum AppPlan {
             var inTrash = 0, unreported = 0, forGood = 0
             var bundleMoved = false, bundleUnreported = false
             var bundleWhy = "", partWhy = "", partWords = "", bundleWords = ""
-            var damagedDetail = "", isDamaged = false
+            var damagedDetail = "", isDamaged = false, bundleStopped = "", staysDetail = ""
             var allPartsTrashed = true
             var pane: String?
             var byAdmin = false
@@ -704,6 +764,7 @@ public enum AppPlan {
                 let why = r.reason.isEmpty ? r.state : r.reason
                 var words = reasonText(why, detail: r.detail, isBundle: isBundle)
                 if isBundle {
+                    if !r.stoppedText.isEmpty { bundleStopped = r.stoppedText }
                     // The helper refused the app because macOS asks first: the person switches Preen on in App Management.
                     if why == "app-management" { pane = AppRootText.appManagementPane }
                     // The helper says an app's own background item still runs: its words, and the page where it is switched off.
@@ -718,8 +779,13 @@ public enum AppPlan {
                 }
                 allPartsTrashed = false
                 if partWhy.isEmpty { partWhy = why; partWords = words }
-                let fine = r.state == "skipped" && (r.reason == "gone" || r.reason == "ignored")
-                if !fine { stays.append(StayPart(id: id, part: AppText.part(it.part), path: it.path, reason: why, text: words)) }
+                // A part left alone because the app stayed is said once, in the card's line about its files.
+                if r.reason == "app-stays", staysDetail.isEmpty { staysDetail = r.detail }
+                let fine = r.state == "skipped" && (r.reason == "gone" || r.reason == "ignored" || r.reason == "app-stays")
+                if !fine {
+                    stays.append(StayPart(id: id, part: AppText.part(it.part), path: it.path, reason: why, text: words,
+                                          shortText: shortReasonText(why, detail: r.detail, isBundle: false)))
+                }
             }
             stays.sort { $0.path < $1.path }
             let done = app.mode == .uninstall ? bundleMoved : (app.itemCount > 0 && allPartsTrashed && unreported == 0)
@@ -731,6 +797,7 @@ public enum AppPlan {
                                notSelectedCount: app.notSelectedCount, notSelectedBytes: app.notSelectedBytes)
             o.deletedPermanently = forGood
             o.permanentPlan = pv.permanent != nil
+            o.itemIDs = app.acceptedIDs + app.refused.map(\.id)
             if isDamaged && app.mode == .uninstall {
                 o.damaged = true
                 o.damagedDetail = damagedDetail
@@ -742,6 +809,8 @@ public enum AppPlan {
             o.byAdministrator = byAdmin
             if let ev = appDone.last(where: { $0.appKey == app.id }) {
                 o.engineState = ev.state
+                if !ev.stoppedText.isEmpty { bundleStopped = ev.stoppedText }
+                o.leftOnMac = ev.left
                 o.engineNote = ev.note.isEmpty ? "" : AppRootText.note(ev.note, appName: app.name)
                 // The engine's note says it all: the failed lines of an app with no answer are not listed as parts left behind.
                 if o.isUnknown { o.reasonText = ""; o.stays = [] }
@@ -750,6 +819,8 @@ public enum AppPlan {
                 o.paneKey = pane
                 o.paneTitle = pane == AppRootText.appManagementPane ? AppRootText.openAppManagement : AppRootText.openBackgroundItems
             }
+            o.stoppedText = bundleStopped
+            o.staysDetail = staysDetail
             o.bundleUnreported = bundleUnreported && app.mode == .uninstall
             out.append(o)
         }

@@ -27,11 +27,18 @@ const (
 	// ReasonNeedsAdmin: the bundle is owned by another user, its folder cannot
 	// be written by the user, or it holds a launch daemon or privileged helper.
 	ReasonNeedsAdmin Reason = "needs-admin"
+	// ReasonNeedsHelper: the bundle is owned by root. Only Preen's helper can move
+	// it; the Finder cannot be asked for a password by this engine.
+	ReasonNeedsHelper Reason = "needs-helper"
 	// ReasonSystemExtension: the bundle holds a system extension.
 	ReasonSystemExtension Reason = "system-extension"
 	// ReasonOtherDevice: the bundle is not on the device of its folder.
 	ReasonOtherDevice Reason = "other-device"
 )
+
+// NeedsHelperDetail is the detail of a bundle that root owns and that is not
+// linked to the helper's part of the plan.
+const NeedsHelperDetail = "an administrator must remove this app; switch on Preen's helper, then scan again"
 
 // AppleIDPrefix starts the id of every bundle of Apple's.
 const AppleIDPrefix = "com.apple."
@@ -48,10 +55,13 @@ func HoldsEngine(bundle, exe string) bool { return apps.HoldsEngine(bundle, exe)
 //
 // The third result is true when the bundle is accepted but only the Finder may
 // move it: the reason is "" and the only things against a plain move are that
-// the bundle is owned by another user (root) or that its folder cannot be
-// written by the person. Any other doubt as well (a launch daemon or helper, a
-// system extension, another device, another identity) leaves the refusal as it
-// is for a bundle that has nothing to do with ownership.
+// the bundle is owned by another user (not root) or that its folder cannot be
+// written by the person. A bundle that root owns is never offered to the
+// Finder: it is refused as needs-helper, because the engine cannot ask the
+// Finder for a password and only the helper can move it. Any other doubt as well
+// (a launch daemon or helper, a system extension, another device, another
+// identity) leaves the refusal as it is for a bundle that has nothing to do with
+// ownership.
 func BundleVerdict(it scanner.Item, f apps.BundleFacts, exe string) (Reason, string, bool) {
 	if it.App == "" {
 		return ReasonNoID, "the item names no bundle id", false
@@ -72,9 +82,14 @@ func BundleVerdict(it scanner.Item, f apps.BundleFacts, exe string) (Reason, str
 	}
 	if (!f.OwnedByUser || !f.ParentWritable) && !f.HasDaemon && !f.SystemExtension &&
 		f.Dev == f.ParentDev && apps.SameIdentity(f.Identity, it.Identity) {
+		if !f.OwnedByUser && f.OwnerUID == 0 {
+			return ReasonNeedsHelper, NeedsHelperDetail, false
+		}
 		return "", "", true
 	}
 	switch {
+	case !f.OwnedByUser && f.OwnerUID == 0:
+		return ReasonNeedsHelper, NeedsHelperDetail, false
 	case !f.OwnedByUser:
 		return ReasonNeedsAdmin, fmt.Sprintf("the bundle is owned by user %d; move it to the Trash in Finder", f.OwnerUID), false
 	case !f.ParentWritable:

@@ -3,7 +3,7 @@ DATE  startup com.example.alpha was switched off, ran launchctl disable gui/UID/
 DATE  startup asked to switch on com.example.beta
 DATE  startup com.example.beta was switched on, ran launchctl enable gui/UID/com.example.beta (exit status 0), launchctl bootstrap gui/UID $HOME/Library/LaunchAgents/com.example.beta.plist (exit status 0): switched on, and loaded now
 DATE  startup asked to move to the Trash com.example.gamma
-DATE  startup com.example.gamma was moved to the Trash (now $HOME/.Trash/com.example.gamma.plist), ran launchctl bootout gui/UID/com.example.gamma (exit status 0): the plist is in your Trash; Put Back in Finder restores it, and Enable then loads it; the job was stopped
+DATE  startup com.example.gamma was moved to the Trash (now $HOME/.Trash/com.example.gamma.plist), ran launchctl bootout gui/UID/com.example.gamma (exit status 0): The plist is in your Trash. Put Back in Finder restores it, and Enable then loads it. The job was stopped.
 DATE  startup the request to switch off com.apple.thing was refused: apple (locked: apple)
 DATE  startup the request to switch on com.example.beta (com.foo.app) failed, ran launchctl enable gui/777/com.example.beta (exit status 0), launchctl bootstrap gui/777 /x.plist (exit status 5): load-failed (it is switched on from the next login)
 DATE  root  asked disable-daemon com.example.daemon (asked to switch it off)

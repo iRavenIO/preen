@@ -143,6 +143,35 @@ public final class ModuleModel {
     /// True when the engine offers the uninstall that the administrator helper finishes (`uninstall-root`): an app that
     /// goes to the helper is chosen like any other, and one plan and one confirmation cover both sides.
     public internal(set) var supportsRootUninstall = false
+    /// True while Preen's helper is ready. Set by the window's model; it changes the line of an app that needs the helper.
+    public internal(set) var helperReady = false
+    /// True when the last scan had no root part: the helper was not ready when it began, or the engine said so in a note.
+    /// Said once the scan is over; it ends with the next scan.
+    public private(set) var scanHadNoRootPart = false
+    @ObservationIgnored private var helperReadyAtScan = false
+    /// True when the helper became ready after a scan that had no root part: the window says so, quietly, and offers
+    /// Scan Again. Only the applications module has a root part.
+    public var rootPartMissing: Bool {
+        isApplications && supportsRootUninstall && helperReady && scanHadNoRootPart && showsResults
+    }
+    /// Called by the window's model when the helper's readiness changes. With nothing ticked and no question open the
+    /// module scans again by itself; otherwise `rootPartMissing` shows the quiet line.
+    func helperReadinessChanged(ready: Bool) async {
+        helperReady = ready
+        guard ready, rootPartMissing, canScanAgainByItself else { return }
+        await scan()
+    }
+    /// True while the screen shows the results of a scan: the tiles or the review.
+    private var showsResults: Bool {
+        switch state {
+        case .results, .review: true
+        default: false
+        }
+    }
+    /// True when nothing is ticked, no question is open and nothing is running: a scan may start without asking.
+    var canScanAgainByItself: Bool {
+        showsResults && selected.isEmpty && cleanPrompt == nil && pendingConfirmations.isEmpty && pending == nil
+    }
     /// The permissions of the apps, for the applications module when the
     /// engine offers `permissions`.
     public var permissions: PermissionsModel?
@@ -306,6 +335,7 @@ public final class ModuleModel {
         // A partial command item is allowed: partial there means its size may
         // be incomplete, and the tool removes the whole thing.
         (!item.partial || item.isCommandItem) && item.blocked.isEmpty && !item.toolRefuses && !item.commandUnknown && !item.incomplete
+            && !item.needsHelper
     }
 
     /// Marks the system items of the groups whose scan stopped part way. They are listed but cannot be ticked.
@@ -321,6 +351,7 @@ public final class ModuleModel {
     /// Why an item cannot be ticked, in our own words. Nil when it can.
     public func unselectableReason(_ item: ItemBody) -> String? {
         if item.incomplete { return SystemText.incompleteItem }
+        if item.needsHelper { return AppRootText.needsHelperLine(ready: helperReady) }
         switch item.blocked {
         case "owner-running":
             return item.blockedBy.isEmpty ? "Its app is open. Quit it to clean this." : "\(item.blockedBy) is open. Quit it to clean this."
@@ -443,11 +474,14 @@ public final class ModuleModel {
         return out
     }
 
+    /// The notes the screen lists: the one about a missing root part is said by the quiet line, so it is not listed too.
+    public var listedNotes: [NoteBody] { notes.filter { $0.reason != AppRootText.noRootPartReason } }
+
     /// The notes that say something could not be read.
     public var unreadNotes: [NoteBody] { notes.filter(NoteText.isUnread) }
 
     /// The notes that are information: no failure, and no tile line.
-    public var infoNotes: [NoteBody] { notes.filter { !NoteText.isUnread($0) && !NoteText.isTileNote($0) } }
+    public var infoNotes: [NoteBody] { notes.filter { !NoteText.isUnread($0) && !NoteText.isTileNote($0) && $0.reason != AppRootText.noRootPartReason } }
 
     private func groupTitle(_ g: GroupBody) -> String {
         if let t = g.title, !t.isEmpty { return t }
@@ -577,6 +611,8 @@ public final class ModuleModel {
         let g = generation
         adoption = nil
         reset()
+        helperReadyAtScan = helperReady
+        scanHadNoRootPart = false
         state = .scanning(items: 0, bytes: 0)
         noteScanEvent()
         let batch = ScanBatch()
@@ -632,6 +668,7 @@ public final class ModuleModel {
         }
         session = d.session
         notes = d.notes
+        scanHadNoRootPart = !helperReadyAtScan || d.notes.contains { $0.reason == AppRootText.noRootPartReason }
         free = d.free
         scanGroups = d.groups
         items = Self.markIncomplete(items, groups: d.groups)
@@ -1074,7 +1111,7 @@ public final class ModuleModel {
                     runOutcomes.append(ItemOutcome(itemID: r.item, path: path, state: r.state, reason: r.reason,
                                                    bytes: r.bytes, trashedTo: r.trashedTo, detail: r.detail,
                                                    label: byID[r.item]?.label ?? "", action: r.action,
-                                                   by: r.by, record: r.record, restore: r.restore))
+                                                   by: r.by, record: r.record, restore: r.restore, stoppedText: r.stoppedText))
                     state = .running(done: runOutcomes.count, total: total, current: path, dryRun: dry)
                 case .appDone(let a): runAppDone.append(a)
                 case .appQuit(let q): noteQuit(q)
@@ -1340,6 +1377,7 @@ public final class ModuleModel {
     private func rootsRequest(_ op: RootsOp, path: String?) async -> [String]? {
         do {
             let call = try await client.roots(op, module: id, path: path)
+            defer { if Task.isCancelled { Task { try? await client.cancel(call.id) } } }
             var paths: [String]?
             for try await ev in call.events {
                 switch ev {
@@ -1351,7 +1389,8 @@ public final class ModuleModel {
                 }
             }
             guard let paths else {
-                searchFolderMessage = "Preen's helper ended the request without an answer."
+                // A cancelled read (the screen was left) says nothing.
+                if !Task.isCancelled { searchFolderMessage = "Preen's helper ended the request without an answer." }
                 return nil
             }
             searchFolderMessage = nil

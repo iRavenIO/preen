@@ -239,6 +239,10 @@ type itemBody struct {
 	// the system asks for a password. Note says so in a sentence.
 	ViaFinder bool   `json:"via_finder,omitempty"`
 	Note      string `json:"note,omitempty"`
+	// NeedsHelper is set on an app bundle that root owns and that is not linked to
+	// a part of the helper's scan: only the helper can remove it, so the row is
+	// listed with its size, blocked, and is not offered to the Finder.
+	NeedsHelper bool `json:"needs_helper,omitempty"`
 	// Command is the argument list of the owner command that removes the
 	// item, only for items whose remove is "command". Label names the listed
 	// thing the item stands for (a simulator, a runtime, a model, a project).
@@ -485,6 +489,12 @@ type resultEvent struct {
 	// Action is "delete-permanently" for an item the plan deletes permanently,
 	// and left out for every other item.
 	Action string `json:"action,omitempty"`
+	// StoppedJobs and StoppedText are on the result of an app bundle that did not
+	// move, when the run stopped jobs of its app all the same: the labels, and the
+	// sentence that says they start again at the next login. Detail holds only the
+	// cause.
+	StoppedJobs []string `json:"stopped_jobs,omitempty"`
+	StoppedText string   `json:"stopped_text,omitempty"`
 	// By is "administrator" for an item that the root helper moved or skipped.
 	// Restore is what the root engine said about putting it back, and Record
 	// the id of its line in root's log, when it gave one.

@@ -147,7 +147,8 @@ struct LeftoverGroupTests {
     @Test func aNewReasonIsWordedByTheEnginesDetailAndOtherwiseByTheTable() {
         let said = PermSourceBody(name: "tcc-person", state: "unknown", reason: "vault", detail: "The list is in a vault this Mac keeps.", place: "container")
         #expect(PermissionsText.sourceLine(said) == "Your privacy settings: The list is in a vault this Mac keeps.")
-        for r in ["not-found", "ambiguous", "vault", "other-device", "moved", "root-engine"] {
+        #expect(PermissionsText.reason("vault") == "macOS keeps this list to itself on this version." && PermissionsText.reason("macos-refuses") == PermissionsText.reason("vault"))
+        for r in ["not-found", "ambiguous", "vault", "macos-refuses", "other-device", "moved", "root-engine"] {
             let own = PermissionsText.sourceLine(PermSourceBody(name: "tcc-person", state: "unknown", reason: r))
             #expect(own.hasSuffix(".") && !own.contains(r) || r == "moved", "\(r): \(own)")
             #expect(!own.hasSuffix(": Preen could not read it."), "\(r) has its own sentence")

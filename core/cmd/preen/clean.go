@@ -492,8 +492,17 @@ func newCleanCmd(a *app) *cobra.Command {
 					if r.Action == plan.ActionDeletePermanently {
 						act = string(r.Action)
 					}
+					// The command line has one detail field: the cause, then what was done
+					// anyway (the jobs that were stopped), as two sentences.
+					detail := r.Detail
+					if r.StoppedText != "" {
+						if detail != "" {
+							detail = strings.TrimRight(detail, ". ") + ". "
+						}
+						detail += r.StoppedText
+					}
 					out.Results = append(out.Results, jsonResult{r.ItemID, r.Path, r.RuleID,
-						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, r.Detail,
+						string(r.State), r.Reason, r.Bytes, r.DryRun, r.TrashedTo, detail,
 						r.Args, filepath.Base(r.Binary), act})
 				}
 				var o engine.Outcome
@@ -916,6 +925,8 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 			fmt.Fprintf(w, "      %s\n", recycleFailedText(r.Detail))
 		case r.Detail == executor.DetailPermanentDryRun && r.Reason == "":
 			// The state column already says it.
+		case r.Reason == executor.ReasonAppStays && r.Detail == executor.DetailAppStays:
+			// The sentence of the reason above says it.
 		case r.Detail != "" && r.Reason == "":
 			fmt.Fprintf(w, "      %s\n", r.Detail)
 		case r.Detail != "":

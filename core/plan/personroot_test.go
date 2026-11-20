@@ -54,18 +54,22 @@ func TestAnAppThatGoesToRootHasNoBundleInThePersonsPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p1", "p2"}) {
+	// p2 is refused with its app: b2 is root-owned and not sent to root (rule 10).
+	if got := acceptedIDs(pl); !reflect.DeepEqual(got, []string{"p1"}) {
 		t.Fatalf("accepted %v rejected %+v", got, pl.Rejected)
+	}
+	if r := rejection(t, pl, "p2"); r.Reason != ReasonAppStays {
+		t.Errorf("p2: %+v", r)
 	}
 	for _, r := range pl.Rejected {
 		if r.ItemID == "b1" {
 			t.Errorf("the bundle that goes to root was refused: %+v", r)
 		}
 	}
-	// An app that is not named behaves as before: the Finder route, which needs its
-	// own yes. (The bundle of the app that goes to root is owned by root here, so
-	// the lifted verdict is needs-admin or the Finder route.)
-	if r := rejection(t, pl, "b2"); r.Reason != ReasonNeedsConfirmation {
+	// An app that is not named does not go to root: root owns its bundle here, so
+	// the person's plan refuses it as needs-helper (fixes 0.2.1, rule 6) and never
+	// offers it to the Finder.
+	if r := rejection(t, pl, "b2"); r.Reason != ReasonNeedsHelper || r.Detail != NeedsHelperDetail {
 		t.Errorf("the other app: %+v", r)
 	}
 	if len(pl.RootApps) != 1 {

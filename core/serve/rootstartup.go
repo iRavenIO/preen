@@ -148,7 +148,7 @@ func rootRowBody(id string, h *hwStartupRow) startupRowBody {
 		App: h.App, AppName: h.AppName, Match: h.Match, GoneApp: h.GoneApp, Program: h.Program, ProgramHidden: h.ProgramHidden,
 		ProgramState: h.ProgramState, Enabled: h.Enabled, Loaded: h.Loaded, LoadedFrom: h.LoadedFrom, Running: h.Running,
 		PID: h.PID, Broken: h.Broken, BrokenWhy: h.BrokenWhy, Change: h.Change, WhyNot: h.WhyNot,
-		Signature: h.Signature, SignedBy: h.SignedBy, By: byAdmin, NoAction: h.NoAction,
+		Signature: h.Signature, SignedBy: h.SignedBy, By: byAdmin, NoAction: h.NoAction, OneWay: h.OneWay,
 	}
 	if len(h.Locks) > 0 {
 		b.Locks = append([]string{}, h.Locks...)

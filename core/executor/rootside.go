@@ -4,34 +4,48 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"gitlab.com/koushamad/preen/core/plan"
 )
 
 // The person's side of an uninstall that the root engine finishes (part 8, design
 // 6.2 and 6.3). For an app of the plan's RootApps this executor runs the quit
-// phase, the home parts and the settings step, and never touches the bundle. The
-// run then says, per app, whether its side ended well enough for the bundle to
-// go: the root plan runs only when every such app is ready (ruling 29).
+// phase and stops the person's jobs of the app, and never touches the bundle.
+// The root part then moves the bundle (RootStep). Only when it did, the home
+// parts and the settings step of the app run; when it did not run or did not move
+// the bundle, they do not run and are refused as app-stays.
+
+// RootStep runs the root part of the plan. The executor calls it once, after the
+// quit phase and the person's items of every app that does not go to root, with
+// one report for each app that goes to root, in plan order. Ready says whether the
+// app may go to root: when any report is not ready, the callee does not run the
+// root part. It returns the app keys whose bundle the root part moved (in a dry
+// run: would move). It must not return before the root part has ended.
+type RootStep func(ctx context.Context, apps []RootAppReport) (moved map[string]bool)
 
 // RootAppReport is what became of the person's side of one app that goes to
 // root.
 type RootAppReport struct {
 	AppKey, Name, BundleID, BundlePath string
-	// Ready is true when every home part of the app went (a dry run: would go),
-	// the app does not run, and its settings step is done. Reason is then empty.
+	// Ready is true when the app may go to root: the log works, the run was not
+	// stopped, the quit was not refused, the app does not run, its bundle is still
+	// the one the plan saw, and its person's jobs are stopped. Reason is then empty.
 	Ready bool
-	// Reason is why not: the reason of the quit that was refused, app-incomplete
-	// for a home part that did not go, cancelled or log-failed. Detail is the
-	// sentence for the person.
+	// Reason is why not: the reason of the quit that was refused, cancelled or
+	// log-failed. Detail is the sentence for the person.
 	Reason, Detail string
-	// What the run really did, for RootNote: the jobs stopped, the permissions
-	// reset, and whether part of the data went to the Trash or was deleted.
-	Stopped []string
-	Reset   []string
-	Trashed bool
-	Deleted bool
+	// What the run really did: the jobs stopped, the permissions reset and checked
+	// as gone, the permissions macOS took the reset of and Preen could not check,
+	// and whether part of the data went to the Trash or was deleted. They are
+	// filled in at the end of the run.
+	Stopped        []string
+	Reset          []string
+	ResetUnchecked []string
+	Trashed        bool
+	Deleted        bool
+	// Leftovers are the paths in the home of the parts of the app that did not go,
+	// for an app whose bundle the root part moved.
+	Leftovers []string
 }
 
 // RootReady says whether every app that goes to root is ready: the rule that lets
@@ -66,7 +80,7 @@ func RootSkipDetail(a RootAppReport) string {
 	var lead string
 	switch a.Reason {
 	case ReasonAppIncomplete:
-		lead = fmt.Sprintf("the files of %s in your home did not all go (%s)", a.Name, why)
+		lead = fmt.Sprintf("%s was not made ready (%s)", a.Name, why)
 	case ReasonOwnerRunning:
 		lead = fmt.Sprintf("%s is running (%s)", a.Name, why)
 	case ReasonCancelled:
@@ -82,26 +96,19 @@ func RootSkipDetail(a RootAppReport) string {
 	return lead + ", so nothing was moved as administrator"
 }
 
-// RootNote is the report text of an app whose root part failed or was skipped
-// (design 6.3, last paragraph): it was not uninstalled, and what this run did to
-// it is said, the home files that went to the Trash included. why is the sentence
-// for the root side (the bundle's detail, or RootSkipDetail); it may be empty.
-// Nothing is returned for an app whose bundle went: the caller does not call it
-// then.
+// RootNote is the cause text of an app whose root part failed or was skipped
+// (design 6.3, last paragraph): it was not uninstalled. why is the sentence for
+// the root side (the bundle's detail, or RootSkipDetail); it may be empty. What
+// this run did to the app all the same (its jobs were stopped) is not in the note:
+// it is in the report's Stopped list and JobsText says it. Nothing is returned
+// for an app whose bundle went: the caller does not call it then.
 //
-//	not uninstalled; <why>; its jobs were stopped: ...; its permissions were reset
-//	(...), so it will ask again when opened; part of its data is in the Trash
+//	not uninstalled; <why>
 func RootNote(a RootAppReport, why string) string {
-	done := doneTextWith(a.Stopped, a.Reset, a.Trashed, a.Deleted, true)
-	switch {
-	case done == "" && why == "":
+	if why == "" {
 		return "not uninstalled"
-	case done == "":
-		return "not uninstalled; " + why
-	case why == "":
-		return done
 	}
-	return "not uninstalled; " + why + strings.TrimPrefix(done, "not uninstalled")
+	return "not uninstalled; " + why
 }
 
 // rootRecheck asks again what the plan asked about the bundle of a root app,
@@ -156,20 +163,17 @@ func (r *run) rootStillRuns(ctx context.Context, ra plan.RootAppPlan) (string, s
 	return "", ""
 }
 
-// rootSide ends the person's side of every app that goes to root, after every
-// home part has had its turn, in two passes (ruling 29).
+// rootSide decides, for every root app, whether it may go to root, and stops its
+// person's jobs, in two passes (ruling 29). It runs before the root part.
 //
-// Pass 1 decides, for every root app, whether it is ready up to the settings
-// step and changes nothing: no log failure, no cancel, the quit was not refused,
-// every home part went, the app does not run again, and its bundle is still the
-// one the plan saw. "Went" is the person's own rule for a bundle (noteApp): a
-// part moved to the Trash or deleted, already gone or on the ignore list counts.
+// Pass 1 changes nothing: no log failure, no cancel, the quit was not refused, the
+// app does not run again, and its bundle is still the one the plan saw.
 //
-// Only when every app passed does pass 2 run the settings steps (the permission
-// reset cannot be undone). If one app is not ready no permission of any root app
-// is reset, every app is reported not ready, and the detail names the app that
-// held the run back. A settings step that fails for one app makes that app not
-// ready; the others keep their state, and each report says what was reset.
+// Only when every app passed does pass 2 stop the person's jobs of each app and
+// read what its permission reset will need (settingsBefore). If one app is not
+// ready no job of any root app is stopped, every app is reported not ready, and
+// the detail names the app that held the run back. A step that fails for one app
+// makes that app not ready; the others keep their state.
 func (r *run) rootSide(ctx context.Context, p *plan.Plan, logErr error) []RootAppReport {
 	reports := make([]RootAppReport, len(p.RootApps))
 	notReady := func(i int, reason, detail string) {
@@ -189,10 +193,6 @@ func (r *run) rootSide(ctx context.Context, p *plan.Plan, logErr error) []RootAp
 		}
 		if b, blocked := r.u.blocked[key]; blocked {
 			notReady(i, b.reason, b.detail)
-			continue
-		}
-		if r.incomplete[key] {
-			notReady(i, ReasonAppIncomplete, "a file of the app in your home was not removed")
 			continue
 		}
 		if reason, detail := r.rootStillRuns(ctx, ra); reason != "" {
@@ -219,41 +219,76 @@ func (r *run) rootSide(ctx context.Context, p *plan.Plan, logErr error) []RootAp
 				notReady(i, ReasonAppIncomplete, RootSkipDetail(held))
 			}
 		}
-	} else {
-		// Pass 2: the settings steps. Each is asked again whether the app runs and
-		// whether its bundle is the same, right before its own reset.
-		for i, ra := range p.RootApps {
-			if logErr != nil || r.logErr != nil {
-				notReady(i, ReasonLogFailed, "the operations log could not be written")
+		return reports
+	}
+	// Pass 2: the person's jobs. Each app is asked again whether it runs and
+	// whether its bundle is the same, right before.
+	for i, ra := range p.RootApps {
+		if logErr != nil || r.logErr != nil {
+			notReady(i, ReasonLogFailed, "the operations log could not be written")
+			continue
+		}
+		if ctx.Err() != nil {
+			notReady(i, ReasonCancelled, "the run was stopped")
+			continue
+		}
+		if reason, detail := r.rootStillRuns(ctx, ra); reason != "" {
+			notReady(i, reason, detail)
+			continue
+		}
+		if reason, detail := r.rootRecheck(ra); reason != "" {
+			notReady(i, reason, detail)
+			continue
+		}
+		// The jobs of the app's launch-agent parts are stopped now: once the root part
+		// moved the bundle, launchd's list no longer ties them to the app.
+		if !r.dryRun {
+			if res, _ := r.stopAgentJobs(ctx, ra.Item); res != nil {
+				notReady(i, res.Reason, "the job of a launch agent of the app could not be stopped: the operations log could not be written")
 				continue
-			}
-			if ctx.Err() != nil {
-				notReady(i, ReasonCancelled, "the run was stopped")
-				continue
-			}
-			if reason, detail := r.rootStillRuns(ctx, ra); reason != "" {
-				notReady(i, reason, detail)
-				continue
-			}
-			if reason, detail := r.rootRecheck(ra); reason != "" {
-				notReady(i, reason, detail)
-				continue
-			}
-			a := plan.Accepted{Item: ra.Item, Action: plan.ActionTrash}
-			if _, stop := r.settings(ctx, a); stop != nil {
-				notReady(i, stop.Reason, "its settings step did not finish: "+stop.Detail)
-				continue
-			}
-			if reason, detail := r.rootStillRuns(ctx, ra); reason != "" {
-				notReady(i, reason, detail)
 			}
 		}
-	}
-	for i, ra := range p.RootApps {
-		key := ra.AppKey
-		reports[i].Stopped = append([]string(nil), r.u.jobsStopped[key]...)
-		reports[i].Reset = append([]string(nil), r.u.resetDone[key]...)
-		reports[i].Trashed, reports[i].Deleted = r.u.trashed[key], r.u.deleted[key]
+		a := plan.Accepted{Item: ra.Item, Action: plan.ActionTrash}
+		if _, stop := r.settingsBefore(ctx, a); stop != nil {
+			notReady(i, stop.Reason, "its settings step did not finish: "+stop.Detail)
+			continue
+		}
+		if reason, detail := r.rootStillRuns(ctx, ra); reason != "" {
+			notReady(i, reason, detail)
+		}
 	}
 	return reports
+}
+
+// rootStep is the root part of a run. The apps are made ready (rootSide), then
+// RootStep runs the root plan, which moves their bundles; the bundle of each app
+// is then moved or it is not. The parts and the settings step of an app run only
+// after its bundle moved.
+func (r *run) rootStep(ctx context.Context, p *plan.Plan, logErr error) []RootAppReport {
+	reports := r.rootSide(ctx, p, logErr)
+	var moved map[string]bool
+	if r.e.d.RootStep != nil {
+		moved = r.e.d.RootStep(ctx, append([]RootAppReport(nil), reports...))
+	}
+	for _, ra := range p.RootApps {
+		st := bundleFailed
+		if moved[ra.AppKey] {
+			st = bundleDeleted
+		}
+		r.setBundle(ra.AppKey, st)
+	}
+	return reports
+}
+
+// refreshRootReports fills in, at the end of the run, what the run did to each
+// root app all the same.
+func (r *run) refreshRootReports(reports []RootAppReport) {
+	for i := range reports {
+		key := reports[i].AppKey
+		reports[i].Stopped = append([]string(nil), r.u.jobsStopped[key]...)
+		reports[i].Reset = append([]string(nil), r.u.resetDone[key]...)
+		reports[i].ResetUnchecked = append([]string(nil), r.u.resetUnchecked[key]...)
+		reports[i].Trashed, reports[i].Deleted = r.u.trashed[key], r.u.deleted[key]
+		reports[i].Leftovers = append([]string(nil), r.leftPaths[key]...)
+	}
 }

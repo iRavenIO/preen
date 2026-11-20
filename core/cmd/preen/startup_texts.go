@@ -44,7 +44,7 @@ var startupReasons = map[string]string{
 	"too-big":          "The plist is larger than Preen reads.",
 	"program-unknown":  "Preen cannot tell what the daemon runs, so it cannot judge it.",
 	"folder-not-safe":  "A folder on the way to the plist can be changed by someone other than root.",
-	"program-not-safe": "The program, or its folder, can be replaced by another user.",
+	"program-not-safe": "The program is not the system's own: it, or its folder, is not owned by root or can be written by others. Preen cannot switch it on again.",
 
 	// The reasons of a startup change through the administrator helper.
 	"with-app":      "This item goes with its app. Uninstall the app to remove it.",

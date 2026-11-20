@@ -215,6 +215,8 @@ public final class MemoryModel {
         defer { if readToken == mine { readToken = nil } }
         do {
             let call = try await client.memory()
+            // A read that is cancelled (the screen was left) tells the engine to stop.
+            defer { if Task.isCancelled { Task { try? await client.cancel(call.id) } } }
             for try await ev in call.events {
                 // The answer of a read that a quit or a free has dropped is ignored.
                 guard readToken == mine else { continue }
@@ -225,7 +227,7 @@ public final class MemoryModel {
                 }
             }
         } catch {
-            if readToken == mine { readFailure = Self.describe(error) }
+            if readToken == mine, !Task.isCancelled { readFailure = Self.describe(error) }
         }
     }
 

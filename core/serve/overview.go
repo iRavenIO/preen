@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
@@ -265,9 +266,13 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 	if len(rootMods) > 0 && s.relay.ready() {
 		rs = s.startRootScan(id, rootMods, tick)
 	}
+	var sawNeedsHelper atomic.Bool
 	hooks := engine.OverviewHooks{
 		Item: func(it scanner.Item) {
 			body := s.itemOf(it)
+			if body.NeedsHelper {
+				sawNeedsHelper.Store(true)
+			}
 			if rs.personItem(it, body) {
 				return
 			}
@@ -367,7 +372,7 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 		}
 	}
 	if len(rootMods) > 0 {
-		s.mergeRoot(&done, rootMods, rs, rootOut, stopped)
+		s.mergeRoot(&done, rootMods, rs, rootOut, stopped, sawNeedsHelper.Load())
 		if rs != nil && rootOut.ok && done.Overview != nil {
 			n, size := rs.sess.totals()
 			done.Overview.System = &systemBody{Items: n, Size: size}

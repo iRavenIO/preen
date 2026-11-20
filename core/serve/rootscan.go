@@ -405,10 +405,33 @@ func (s *server) finishRootScan(ctx context.Context, rs *rootScan) rootScanOutco
 	return out
 }
 
+// reasonNoRootPart is the code of the note that says the scan listed the apps
+// without the helper's part: the helper was not ready when the scan began, or its
+// part of the scan failed. A row of an app that root owns is then listed as
+// needs_helper. The window uses the code, with the helper's state, to say "Scan
+// again to remove it as administrator" when the helper is ready now.
+const reasonNoRootPart = "no-root-part"
+
+// noRootPartNote is that note, or nil. It is sent only to an app that knows the
+// relay, only when the scan covers the applications module and listed at least one
+// row that is needs_helper, and not for a scan that was cancelled.
+func (s *server) noRootPartNote(rootMods []string, rs *rootScan, out rootScanOutcome, cancelled, sawNeedsHelper bool) *noteBody {
+	if cancelled || !sawNeedsHelper || !containsString(rootMods, applicationsModule) || !s.relay.isKnown() {
+		return nil
+	}
+	if rs != nil && out.ok {
+		return nil
+	}
+	return &noteBody{Reason: reasonNoRootPart, Detail: "The helper was not part of this scan, so an app that root owns is listed but cannot be removed yet. Scan again to remove it as administrator."}
+}
+
 // mergeRoot adds the root part to a scan_done: the groups and totals add up,
 // the notes of the helper and its failure are notes, and without a helper the
 // root groups say what they need.
-func (s *server) mergeRoot(done *scanDoneEvent, rootMods []string, rs *rootScan, out rootScanOutcome, cancelled bool) {
+func (s *server) mergeRoot(done *scanDoneEvent, rootMods []string, rs *rootScan, out rootScanOutcome, cancelled, sawNeedsHelper bool) {
+	if n := s.noRootPartNote(rootMods, rs, out, cancelled, sawNeedsHelper); n != nil {
+		done.Notes = append(done.Notes, *n)
+	}
 	if rs == nil {
 		// An app that never sent helper_state does not know the relay: it sees
 		// no new group.

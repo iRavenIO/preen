@@ -87,6 +87,12 @@ type Item struct {
 	// ticked with its app. Note is the short sentence that says so.
 	ViaFinder bool
 	Note      string
+	// NeedsHelper is set on a bundle that root owns. The Finder cannot be asked
+	// for it (the engine cannot answer a password dialog), so only Preen's helper
+	// can remove it. The row is listed with its size and blocked; it is not
+	// ViaFinder. A scan that has the helper's part clears it in serve, for a
+	// bundle the helper links.
+	NeedsHelper bool
 	// Unused is set on an app bundle whose last-opened date is known and is more
 	// than six calendar months before the scan (apps.Unused). It is the rule
 	// only: whether the app is worth suggesting is decided elsewhere.

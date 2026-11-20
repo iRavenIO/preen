@@ -2,12 +2,15 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/plan"
@@ -35,6 +38,19 @@ type fakeUninstall struct {
 	// in a folder the person can write is; extraRow adds a second app that has no
 	// root part; daemonRuns adds the quit set of an app whose daemon runs.
 	unblocked, extraRow, daemonRuns bool
+	// stopped are the jobs the person's side stopped for the app.
+	stopped []string
+	// stepOpts are the options of the run being made: the fake calls their RootStep
+	// as the executor does.
+	stepOpts engine.ExecuteOptions
+}
+
+// ExecuteWith keeps the options of the run, so that execute can call the root step.
+func (f *fakeUninstall) ExecuteWith(ctx context.Context, id string, dry bool, opts engine.ExecuteOptions, emit func(executor.Result)) (engine.Outcome, error) {
+	f.mu.Lock()
+	f.stepOpts = opts
+	f.mu.Unlock()
+	return f.fakeEngine.ExecuteWith(ctx, id, dry, opts, emit)
 }
 
 var uninstallBirth = time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
@@ -52,9 +68,10 @@ func newFakeUninstall(t *testing.T, gate chan struct{}) *fakeUninstall {
 		}
 		b1 := scanner.Item{ID: "b1", Session: "x", Path: "/Applications/zoom.us.app", RuleID: plan.RuleBundle, Module: "applications", Group: "installed-apps",
 			Title: "zoom.us", Risk: "review", Remove: "trash", SizeOnDisk: 1100, NominalSize: 1000, AppKey: "k1", App: "us.zoom.xos", AppName: "zoom.us",
-			Part: "bundle", Match: "bundle", Blocked: scanner.BlockedNeedsAdmin, BlockedBy: "needs an administrator", Identity: f.ident}
+			Part: "bundle", Match: "bundle", Blocked: scanner.BlockedNeedsAdmin, BlockedBy: "needs an administrator", Identity: f.ident,
+			NeedsHelper: true} // root owns it
 		if f.unblocked {
-			b1.Blocked, b1.BlockedBy, b1.ViaFinder = "", "", true
+			b1.Blocked, b1.BlockedBy, b1.ViaFinder, b1.NeedsHelper = "", "", true, false
 		}
 		emit(b1)
 		if f.extraRow {
@@ -73,7 +90,16 @@ func newFakeUninstall(t *testing.T, gate chan struct{}) *fakeUninstall {
 		for _, ra := range req.RootApps {
 			roots[ra.AppKey] = ra
 		}
+		refused := map[string]plan.RootRefused{}
+		for _, r := range req.RootRefused {
+			refused[r.AppKey] = r
+		}
 		for _, id := range req.Items {
+			if r, ok := refused["k1"]; ok && (id == "b1" || id == "p1") {
+				// The root side refused the app: nothing of it is planned (rule 9).
+				p.Rejected = append(p.Rejected, plan.Rejected{ItemID: id, Reason: r.Reason, Detail: r.Detail})
+				continue
+			}
 			if id != "b1" {
 				p.Accepted = append(p.Accepted, plan.Accepted{Item: scanner.Item{ID: id, SizeOnDisk: 200, AppKey: "k1"}, Action: plan.ActionTrash})
 				continue
@@ -96,22 +122,43 @@ func newFakeUninstall(t *testing.T, gate chan struct{}) *fakeUninstall {
 		f.mu.Unlock()
 		return p, nil
 	}
-	f.execute = func(_ context.Context, id string, dry bool, emit func(executor.Result)) (executor.Summary, error) {
+	// The run is the person's engine's, in the order of fixes 0.2.1, rule 10: its
+	// quit phase, then the root step, which moves the bundle of the app that goes
+	// to root; the person's parts of that app run only when it moved.
+	f.execute = func(ctx context.Context, id string, dry bool, emit func(executor.Result)) (executor.Summary, error) {
 		f.mu.Lock()
 		p := f.plans[id]
+		opts := f.stepOpts
 		f.mu.Unlock()
-		emit(executor.Result{ItemID: "p1", Path: "/fake/home/Library/Application Support/zoom.us", State: executor.Trashed, Bytes: 200, DryRun: dry})
-		sum := executor.Summary{Trashed: 1, TrashedBytes: 200, DryRun: dry}
-		if p != nil {
+		sum := executor.Summary{DryRun: dry}
+		moved := map[string]bool{}
+		if p != nil && len(p.RootApps) > 0 {
 			for _, ra := range p.RootApps {
-				rep := executor.RootAppReport{AppKey: ra.AppKey, Name: ra.Name, BundleID: ra.BundleID, BundlePath: ra.BundlePath, Ready: f.ready,
-					Stopped: nil, Reset: []string{"Camera"}, Trashed: true}
+				rep := executor.RootAppReport{AppKey: ra.AppKey, Name: ra.Name, BundleID: ra.BundleID, BundlePath: ra.BundlePath, Ready: f.ready}
 				if !f.ready {
-					rep.Reason, rep.Detail = executor.ReasonAppIncomplete, "a file of the app in your home was not removed"
+					rep.Reason, rep.Detail = executor.ReasonOwnerRunning, "zoom.us is still running"
 				}
 				sum.RootApps = append(sum.RootApps, rep)
 			}
+			if opts.RootStep != nil {
+				moved = opts.RootStep(ctx, append([]executor.RootAppReport(nil), sum.RootApps...))
+			}
+			for i := range sum.RootApps {
+				sum.RootApps[i].Stopped = f.stopped
+				if moved[sum.RootApps[i].AppKey] {
+					sum.RootApps[i].Reset = []string{"Camera"}
+				}
+			}
 		}
+		if p != nil && len(p.RootApps) > 0 && !moved["k1"] {
+			// The bundle did not move: the person's part of the app is left alone.
+			emit(executor.Result{ItemID: "p1", Path: "/fake/home/Library/Application Support/zoom.us", State: executor.Skipped, Reason: executor.ReasonAppStays,
+				Detail: executor.DetailAppStays, DryRun: dry})
+			sum.Skipped = 1
+			return sum, nil
+		}
+		emit(executor.Result{ItemID: "p1", Path: "/fake/home/Library/Application Support/zoom.us", State: executor.Trashed, Bytes: 200, DryRun: dry})
+		sum.Trashed, sum.TrashedBytes = 1, 200
 		return sum, nil
 	}
 	return f
@@ -227,5 +274,80 @@ func TestRelayEvictedCombinedPlanIsSpent(t *testing.T) {
 	}
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Rule 7 (fixes 0.2.1): a scan that listed the apps without the helper's part says
+// so, with a code the window words ("Scan again to remove it as administrator")
+// when the helper is ready now. No other scan says it.
+func TestAScanWithoutTheHelpersPartSaysSo(t *testing.T) {
+	s := testServer(&fakeEngine{store: openStore(t)})
+	apps := []string{applicationsModule}
+	if n := s.noRootPartNote(apps, nil, rootScanOutcome{}, false, true); n != nil {
+		t.Errorf("an app that does not know the relay was told: %+v", n)
+	}
+	s.relay.known = true
+	n := s.noRootPartNote(apps, nil, rootScanOutcome{}, false, true)
+	if n == nil || n.Reason != "no-root-part" || !strings.Contains(n.Detail, "Scan again to remove it as administrator") {
+		t.Fatalf("no helper in the scan: %+v", n)
+	}
+	rs := &rootScan{}
+	if n := s.noRootPartNote(apps, rs, rootScanOutcome{ok: true}, false, true); n != nil {
+		t.Errorf("a scan with the helper's part: %+v", n)
+	}
+	if n := s.noRootPartNote(apps, rs, rootScanOutcome{ok: false, code: "no-answer"}, false, true); n == nil || n.Reason != "no-root-part" {
+		t.Errorf("a helper part that failed: %+v", n)
+	}
+	if n := s.noRootPartNote(apps, nil, rootScanOutcome{}, true, true); n != nil {
+		t.Errorf("a cancelled scan: %+v", n)
+	}
+	if n := s.noRootPartNote([]string{"cleanup"}, nil, rootScanOutcome{}, false, true); n != nil {
+		t.Errorf("a scan that does not cover the apps: %+v", n)
+	}
+	if n := s.noRootPartNote(apps, nil, rootScanOutcome{}, false, false); n != nil {
+		t.Errorf("a scan that found no app that root owns: %+v", n)
+	}
+}
+
+// Fixes 0.2.1, review finding 1: when the helper refuses one part of an app (a cut
+// app), every item of the app is refused in the plan, the person's files too, and the
+// bundle is named once. The stream is the recorded one of un-part-refused, which
+// TestRelayUninstallScripts checks against the code.
+func TestACutAppLeavesNothingInThePlan(t *testing.T) {
+	b, err := os.ReadFile("testdata/rootrelay/un-part-refused.out.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.Contains(line, `"type":"plan_ready"`) {
+			continue
+		}
+		found = true
+		var ev struct {
+			Accepted []struct{ Item string }         `json:"accepted"`
+			Rejected []struct{ Item, Reason string } `json:"rejected"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range ev.Accepted {
+			if a.Item == "p1" || a.Item == "b1" {
+				t.Errorf("%s is accepted", a.Item)
+			}
+		}
+		seen := map[string]int{}
+		for _, r := range ev.Rejected {
+			seen[r.Item]++
+			if (r.Item == "p1" || r.Item == "b1") && r.Reason == "" {
+				t.Errorf("%s: no reason", r.Item)
+			}
+		}
+		if seen["p1"] != 1 || seen["b1"] != 1 {
+			t.Errorf("rejected %v, want p1 and b1 once each", seen)
+		}
+	}
+	if !found {
+		t.Fatal("no plan_ready in the stream")
 	}
 }

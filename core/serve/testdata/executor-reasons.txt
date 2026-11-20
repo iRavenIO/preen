@@ -1,6 +1,7 @@
 app-incomplete
 app-installed
 app-management
+app-stays
 app-unknown
 bundle-unknown
 cancelled
@@ -18,6 +19,7 @@ locate-failed
 locate-mismatch
 log-failed
 needs-admin
+needs-helper
 no-id
 not-removable
 open-failed

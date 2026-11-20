@@ -362,13 +362,13 @@ func TestRootPlanCapsHoldForApps(t *testing.T) {
 	}
 }
 
-// The person's planner is unchanged: bundles last, and the items of the module
-// that carry the person's rules. (The root planner's order is its own.)
+// The person's planner puts bundles first (fixes 0.2.1, rule 10), and the items
+// of the module carry the person's rules. (The root planner's order is its own.)
 func TestThePersonsPlannerKeepsItsOrder(t *testing.T) {
 	in := []Accepted{{Item: scanner.Item{ID: "b", Module: "applications", Part: PartBundle, RuleID: RuleBundle, AppKey: "k"}},
 		{Item: scanner.Item{ID: "p", Module: "applications", Part: "support", AppKey: "k"}}}
 	got := RunOrder(in)
-	if got[0].Item.ID != "p" || got[1].Item.ID != "b" {
+	if got[0].Item.ID != "b" || got[1].Item.ID != "p" {
 		t.Errorf("order %v %v", got[0].Item.ID, got[1].Item.ID)
 	}
 }

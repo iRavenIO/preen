@@ -212,7 +212,7 @@ struct AppsScreenTests {
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
         let byName = Dictionary(uniqueKeysWithValues: r.apps.map { ($0.name, $0) })
         #expect(byName["Old Notes"]?.headline == "Old Notes was uninstalled and is in the Trash")
-        #expect(byName["Pixel Studio"]?.headline == "Pixel Studio was not uninstalled; its files are in the Trash")
+        #expect(byName["Pixel Studio"]?.headline == "Pixel Studio was not uninstalled")
         #expect(byName["Quiet Helper"]?.headline == "Quiet Helper was reset: its data is in the Trash")
         try await snapshot("49-apps-result", window(app), tall: true)
     }
@@ -233,7 +233,7 @@ struct AppsScreenTests {
         clock.advance(1)
         await m.confirmPlan()
         guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
-        #expect(r.apps.first?.headline == "Pixel Studio was not fully reset; its files are in the Trash")
+        #expect(r.apps.first?.headline == "Pixel Studio was not fully reset")
         try await snapshot("52-apps-result-not-fully-reset", window(app), tall: true)
     }
 

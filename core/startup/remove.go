@@ -12,6 +12,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/launchd"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/trash"
@@ -113,13 +114,21 @@ func moveToTrash(abs string) (string, error) {
 func doRemove(x *exec, h *held) {
 	stopped := false
 	if h.row.Loaded == Yes {
-		x.run(changeBootout, "")
-		row, read := x.readBack(h)
+		took := x.run(changeBootout, "")
+		// After any answer of launchctl the job is read until it is gone: launchd
+		// may say it is busy stopping it.
+		_, w := x.stopWaited(h, took)
 		switch {
-		case !read || row.Loaded == Unknown:
-			x.fail(ReasonUnverified, "the state of the job could not be read after it was stopped, so nothing was moved; it may be stopped, and Enable loads it again")
+		case w == launchd.WaitCancelled:
+			x.fail(ReasonUnverified, "launchd was asked to stop the job, and it is not known whether it stopped, so nothing was moved")
 			return
-		case row.Loaded != No:
+		case w == launchd.WaitUnknown:
+			x.fail(ReasonUnverified, "the state of the job could not be read after it was stopped, so nothing was moved. It may be stopped, and Enable loads it again")
+			return
+		case w == launchd.WaitListed && took:
+			x.fail(ReasonStopFailed, "launchd was asked to stop it and still lists it; nothing was moved")
+			return
+		case w == launchd.WaitListed:
 			x.fail(ReasonStopFailed, "the job could not be stopped, so nothing was moved")
 			return
 		}
@@ -127,7 +136,7 @@ func doRemove(x *exec, h *held) {
 	}
 	note := ""
 	if stopped {
-		note = "; the job is stopped, and Enable loads it again"
+		note = ". The job is stopped, and Enable loads it again"
 	}
 	name := h.name
 	beforeMoving(x.row.Plist)
@@ -180,7 +189,7 @@ func doRemove(x *exec, h *held) {
 		x.fail(ReasonChangedInTrash, "the system gave no place in the Trash, so the plist may be there; look in your Trash"+note)
 		return
 	case lerr == unix.EPERM || lerr == unix.EACCES:
-		x.res.Detail = "the Trash cannot be looked at, so it was not checked that the right file is there"
+		x.res.Detail = "The Trash cannot be looked at, so it was not checked that the right file is there"
 	case lerr != nil,
 		uint64(uint32(st.Dev)) != x.row.Identity.Dev, st.Ino != x.row.Identity.Ino,
 		uint32(st.Mode)&unix.S_IFMT != x.row.Identity.Type,
@@ -195,19 +204,16 @@ func doRemove(x *exec, h *held) {
 		return
 	}
 	x.res.State, x.res.MovedTo = ResultDone, to
-	detail := "the plist is in your Trash; Put Back in Finder restores it, and Enable then loads it"
-	if x.res.Detail != "" {
-		detail += "; " + x.res.Detail
-	}
+	parts := []string{"The plist is in your Trash", "Put Back in Finder restores it, and Enable then loads it", x.res.Detail}
 	if stopped {
-		detail += "; the job was stopped"
+		parts = append(parts, "The job was stopped")
 	}
 	if h.row.App != "" {
 		who := h.row.AppName
 		if who == "" {
 			who = h.row.App
 		}
-		detail += "; " + strings.TrimSpace(who) + " may write it again on its next launch"
+		parts = append(parts, strings.TrimSpace(who)+" may write it again on its next launch")
 	}
-	x.res.Detail = detail
+	x.res.Detail = Sentences(parts...)
 }

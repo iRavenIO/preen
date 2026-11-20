@@ -413,16 +413,16 @@ func TestBundleWithoutKeyFails(t *testing.T) {
 	}
 }
 
-// C2: the bundle goes last, whatever the order of the plan, and goes when every
-// part went.
-func TestBundleGoesAfterItsParts(t *testing.T) {
+// C2 (fixes 0.2.1, rule 10): the bundle goes first, whatever the order of the
+// plan, and its parts go after it.
+func TestBundleGoesBeforeItsParts(t *testing.T) {
 	f := newAppFix(t)
 	b := f.bundle("Foo", "k1", "com.acme.foo")
 	p1 := f.part("one", "k1", "com.acme.foo")
 	p2 := f.part("two", "k1", "com.acme.foo")
-	// The plan names the bundle first, as a plan built by other means might.
-	res, sum := f.run(false, b, p1, p2)
-	if len(res) != 3 || res[2].ItemID != "Foo" {
+	// The plan names the parts first, as a plan built by other means might.
+	res, sum := f.run(false, p1, p2, b)
+	if len(res) != 3 || res[0].ItemID != "Foo" {
 		t.Fatalf("order: %v", ids(res))
 	}
 	for _, r := range res {
@@ -444,8 +444,92 @@ func ids(rs []Result) []string {
 	return out
 }
 
-// C2: any part that did not go keeps the bundle, whatever the way it did not.
-func TestBundleStaysAfterAPartThatDidNotGo(t *testing.T) {
+// C2 (rule 10): a bundle that does not move leaves every part of its app alone,
+// whatever the way it did not move. The parts are refused as app-stays and the
+// detail says so; nothing of the app is touched.
+func TestAppStaysWhenItsBundleDoesNotMove(t *testing.T) {
+	type tc struct {
+		name   string
+		set    func(f *appFix, b *scanner.Item)
+		state  State
+		reason string
+	}
+	cases := []tc{
+		{"owner by id runs", func(f *appFix, b *scanner.Item) {
+			f.h.ownerRun["com.acme.foo"] = true
+		}, Skipped, ReasonOwnerRunning},
+		{"running inside the bundle", func(f *appFix, b *scanner.Item) {
+			bp := b.Path
+			f.inside = func(dir string) (string, bool, error) { return "Foo", dir == bp, nil }
+		}, Skipped, ReasonOwnerRunning},
+		{"cannot tell", func(f *appFix, b *scanner.Item) {
+			f.inside = func(string) (string, bool, error) { return "", false, procs.ErrIncomplete }
+		}, Skipped, ReasonOwnerUnknown},
+		{"changed since the scan", func(f *appFix, b *scanner.Item) {
+			if err := removeAll(b.Path); err != nil {
+				f.t.Fatal(err)
+			}
+			put(f.t, filepath.Join(b.Path, "other"), "new folder")
+		}, Skipped, ReasonChanged},
+		{"trash failed", func(f *appFix, b *scanner.Item) { f.h.mover = errMover{} }, Failed, ReasonTrashFailed},
+		{"moved to another object", func(f *appFix, b *scanner.Item) {
+			lstatTrashed = func(p string, st *unix.Stat_t) error {
+				err := unix.Lstat(p, st)
+				st.Ino++
+				return err
+			}
+			f.t.Cleanup(func() { lstatTrashed = unix.Lstat })
+		}, Failed, ReasonChangedDuringTrash},
+		{"policy", func(f *appFix, b *scanner.Item) { b.Remove = catalogue.RemoveDelete }, Failed, ReasonPolicy},
+	}
+	for _, c := range cases {
+		for _, dry := range []bool{false, true} {
+			name := c.name
+			if dry {
+				name += " (dry run)"
+			}
+			t.Run(name, func(t *testing.T) {
+				if dry && (c.state == Failed && c.reason != ReasonPolicy || c.reason == ReasonChanged) {
+					t.Skip("the real Trash move is not part of a dry run")
+				}
+				f := newAppFix(t)
+				p := f.part("one", "k1", "com.acme.foo")
+				ok := f.part("two", "k1", "com.acme.foo")
+				b := f.bundle("Foo", "k1", "com.acme.foo")
+				c.set(f, &b)
+				res, sum := f.run(dry, p, ok, b)
+				m := byID(res)
+				want(t, m["Foo"], c.state, c.reason)
+				for _, id := range []string{"one", "two"} {
+					want(t, m[id], Skipped, ReasonAppStays)
+					wantDetail := DetailAppStays
+					if c.reason == ReasonChangedDuringTrash {
+						wantDetail = DetailAppLeftItsPlace
+					}
+					if m[id].Detail != wantDetail {
+						t.Errorf("%s: detail %q", id, m[id].Detail)
+					}
+				}
+				if !exists(p.Path) || !exists(ok.Path) {
+					t.Error("a part of an app that stays was moved")
+				}
+				if sum.Skipped < 2 {
+					t.Errorf("summary %+v", sum)
+				}
+				// The log carries the reason of each part.
+				last := f.h.logged[len(f.h.logged)-1]
+				if last.Item != "two" || last.Reason != ReasonAppStays {
+					t.Errorf("last log line %+v", last)
+				}
+			})
+		}
+	}
+}
+
+// C2 (rule 10): a part that does not go after the bundle moved is a leftover. The
+// bundle stays in the Trash, where Put Back can undo it; the part says why it
+// stayed, and the other parts go.
+func TestAPartThatDidNotGoLeavesTheBundleInTheTrash(t *testing.T) {
 	type tc struct {
 		name   string
 		set    func(f *appFix, part scanner.Item)
@@ -456,11 +540,13 @@ func TestBundleStaysAfterAPartThatDidNotGo(t *testing.T) {
 		{"running", func(f *appFix, p scanner.Item) {
 			f.inside = func(dir string) (string, bool, error) { return "Foo", dir == p.Path, nil }
 		}, Skipped, ReasonOwnerRunning},
-		{"owner by id runs", func(f *appFix, p scanner.Item) {
-			f.h.ownerRun["com.acme.foo"] = true
-		}, Skipped, ReasonOwnerRunning},
 		{"cannot tell", func(f *appFix, p scanner.Item) {
-			f.inside = func(string) (string, bool, error) { return "", false, procs.ErrIncomplete }
+			f.inside = func(dir string) (string, bool, error) {
+				if dir == p.Path {
+					return "", false, procs.ErrIncomplete
+				}
+				return "", false, nil
+			}
 		}, Skipped, ReasonOwnerUnknown},
 		{"changed since the scan", func(f *appFix, p scanner.Item) {
 			if err := removeAll(p.Path); err != nil {
@@ -468,19 +554,6 @@ func TestBundleStaysAfterAPartThatDidNotGo(t *testing.T) {
 			}
 			put(f.t, filepath.Join(p.Path, "other"), "new folder")
 		}, Skipped, ReasonChanged},
-		{"trash failed", func(f *appFix, p scanner.Item) { f.h.mover = errMover{} }, Failed, ReasonTrashFailed},
-		{"unverified", func(f *appFix, p scanner.Item) {
-			lstatTrashed = func(string, *unix.Stat_t) error { return unix.EPERM }
-			f.t.Cleanup(func() { lstatTrashed = unix.Lstat })
-		}, Trashed, ReasonUnverified},
-		{"moved to another object", func(f *appFix, p scanner.Item) {
-			lstatTrashed = func(p string, st *unix.Stat_t) error {
-				err := unix.Lstat(p, st)
-				st.Ino++
-				return err
-			}
-			f.t.Cleanup(func() { lstatTrashed = unix.Lstat })
-		}, Failed, ReasonChangedDuringTrash},
 		{"policy", func(f *appFix, p scanner.Item) {}, Failed, ReasonPolicy},
 	}
 	for _, c := range cases {
@@ -490,7 +563,7 @@ func TestBundleStaysAfterAPartThatDidNotGo(t *testing.T) {
 				name += " (dry run)"
 			}
 			t.Run(name, func(t *testing.T) {
-				if dry && (c.state == Failed || c.reason == ReasonUnverified || c.reason == ReasonChanged) {
+				if dry && c.reason == ReasonChanged {
 					t.Skip("the real Trash move is not part of a dry run")
 				}
 				f := newAppFix(t)
@@ -501,20 +574,19 @@ func TestBundleStaysAfterAPartThatDidNotGo(t *testing.T) {
 				if c.name == "policy" {
 					p.Remove = catalogue.RemoveDelete
 				}
-				res, sum := f.run(dry, p, ok, b)
+				res, _ := f.run(dry, p, ok, b)
 				m := byID(res)
+				want(t, m["Foo"], Trashed, "")
 				want(t, m["one"], c.state, c.reason)
-				want(t, m["Foo"], Skipped, ReasonAppIncomplete)
-				if !exists(b.Path) {
-					t.Error("the bundle was moved after a part did not go")
+				want(t, m["two"], Trashed, "")
+				if !dry && exists(b.Path) {
+					t.Error("the bundle did not move")
 				}
-				if sum.Skipped < 1 {
-					t.Errorf("summary %+v", sum)
+				if dry && !exists(b.Path) {
+					t.Error("a dry run moved the bundle")
 				}
-				// The log carries the reason of the bundle.
-				last := f.h.logged[len(f.h.logged)-1]
-				if last.Item != "Foo" || last.Reason != ReasonAppIncomplete {
-					t.Errorf("last log line %+v", last)
+				if !exists(p.Path) {
+					t.Error("the part that did not go is gone")
 				}
 			})
 		}
@@ -549,8 +621,8 @@ func TestBundleGoesWhenPartsAreGoneOrIgnored(t *testing.T) {
 	}
 }
 
-// C2: only the parts that carry the bundle's key count; those of another app
-// do not hold it back, and a shared part holds back every bundle it names.
+// C2 (rule 10): the bundles go first, so a part that does not go (a single-app
+// part, a shared one) is a leftover and holds back no bundle.
 func TestBundleRuleFollowsTheAppKey(t *testing.T) {
 	f := newAppFix(t)
 	a1 := f.part("a1", "ka", "com.acme.a")
@@ -565,27 +637,32 @@ func TestBundleRuleFollowsTheAppKey(t *testing.T) {
 	want(t, m["a1"], Trashed, "")
 	want(t, m["b1"], Skipped, ReasonOwnerRunning)
 	want(t, m["sh"], Skipped, ReasonOwnerRunning)
-	want(t, m["A"], Skipped, ReasonAppIncomplete) // the shared part names ka
-	want(t, m["B"], Skipped, ReasonAppIncomplete)
-	want(t, m["C"], Skipped, ReasonAppIncomplete) // and kc
+	for _, id := range []string{"A", "B", "C"} {
+		want(t, m[id], Trashed, "")
+	}
 	for _, it := range []scanner.Item{ba, bb, bc} {
-		if !exists(it.Path) {
-			t.Errorf("%s was moved", it.Path)
+		if exists(it.Path) {
+			t.Errorf("%s stayed", it.Path)
 		}
 	}
-	// Without the running parts, an unrelated failure holds back only its own app.
+	// A bundle that does not move holds back only the parts of its own app, and a
+	// shared part that names it.
 	f2 := newAppFix(t)
 	a := f2.part("a1", "ka", "com.acme.a")
 	b := f2.part("b1", "kb", "com.acme.b")
+	s2 := f2.shared("sh", "com.acme.shared", "ka", "kb")
 	bA := f2.bundle("A", "ka", "com.acme.a")
 	bB := f2.bundle("B", "kb", "com.acme.b")
-	f2.inside = func(dir string) (string, bool, error) { return "x", dir == b.Path, nil }
-	res, _ = f2.run(false, a, b, bA, bB)
+	f2.h.ownerRun["com.acme.b"] = true
+	res, _ = f2.run(false, a, b, s2, bA, bB)
 	m = byID(res)
 	want(t, m["A"], Trashed, "")
-	want(t, m["B"], Skipped, ReasonAppIncomplete)
-	if exists(bA.Path) || !exists(bB.Path) {
-		t.Error("only the bundle of the app that is whole may go")
+	want(t, m["B"], Skipped, ReasonOwnerRunning)
+	want(t, m["a1"], Trashed, "")
+	want(t, m["b1"], Skipped, ReasonAppStays)
+	want(t, m["sh"], Skipped, ReasonAppStays)
+	if exists(bA.Path) || !exists(bB.Path) || exists(a.Path) || !exists(b.Path) || !exists(s2.Path) {
+		t.Error("only the app whose bundle moved may lose its parts")
 	}
 }
 
@@ -684,7 +761,7 @@ func TestAppItemAsksBothFormsOfAPathWhenTheHomeIsALink(t *testing.T) {
 
 // A shared part goes only when no app that claims it has a part that did not
 // go. The scenario: S is shared by A and B, a part of B has something running
-// inside it. S stays, and so do both bundles.
+// inside it. S stays, behind the bundles, which moved first.
 func TestSharedPartStaysWhenAnotherPartOfOneOfItsAppsDidNotGo(t *testing.T) {
 	for _, dry := range []bool{false, true} {
 		f := newAppFix(t)
@@ -696,28 +773,28 @@ func TestSharedPartStaysWhenAnotherPartOfOneOfItsAppsDidNotGo(t *testing.T) {
 		f.inside = func(dir string) (string, bool, error) { return "x", dir == pb.Path, nil }
 		// The plan is given in the worst order: shared part first, bundles before parts.
 		res, _ := f.run(dry, s, bb, ba, pb, pa)
-		// Single-app parts in plan order, then the shared part, then the bundles.
-		if got := strings.Join(ids(res), ","); got != "pb,pa,s,B,A" {
+		// The bundles in plan order, then single-app parts, then the shared part.
+		if got := strings.Join(ids(res), ","); got != "B,A,pb,pa,s" {
 			t.Fatalf("order %s", got)
 		}
 		m := byID(res)
+		want(t, m["B"], Trashed, "")
+		want(t, m["A"], Trashed, "")
 		want(t, m["pb"], Skipped, ReasonOwnerRunning)
 		want(t, m["pa"], Trashed, "")
 		want(t, m["s"], Skipped, ReasonAppIncomplete)
-		want(t, m["A"], Skipped, ReasonAppIncomplete)
-		want(t, m["B"], Skipped, ReasonAppIncomplete)
-		if !exists(s.Path) || !exists(ba.Path) || !exists(bb.Path) || !exists(pb.Path) {
+		if !exists(s.Path) || !exists(pb.Path) {
 			t.Errorf("dry=%v: something that had to stay was moved", dry)
 		}
-		if exists(pa.Path) == !dry {
-			t.Errorf("dry=%v: part of A: exists=%v", dry, exists(pa.Path))
+		if exists(pa.Path) == !dry || exists(ba.Path) == !dry || exists(bb.Path) == !dry {
+			t.Errorf("dry=%v: bundle or part of A or B: exists=%v %v %v", dry, exists(ba.Path), exists(bb.Path), exists(pa.Path))
 		}
 	}
 }
 
-// When every single-app part went, the shared part goes after them and before
-// the bundles.
-func TestSharedPartGoesAfterSingleAppPartsAndBeforeBundles(t *testing.T) {
+// When both bundles moved and every single-app part went, the shared part goes
+// last.
+func TestSharedPartGoesAfterBundlesAndSingleAppParts(t *testing.T) {
 	f := newAppFix(t)
 	pa := f.part("pa", "ka", "com.acme.a")
 	pb := f.part("pb", "kb", "com.acme.b")
@@ -725,11 +802,31 @@ func TestSharedPartGoesAfterSingleAppPartsAndBeforeBundles(t *testing.T) {
 	ba := f.bundle("A", "ka", "com.acme.a")
 	bb := f.bundle("B", "kb", "com.acme.b")
 	res, _ := f.run(false, ba, s, bb, pb, pa)
-	if got := strings.Join(ids(res), ","); got != "pb,pa,s,A,B" {
+	if got := strings.Join(ids(res), ","); got != "A,B,pb,pa,s" {
 		t.Fatalf("order %s", got)
 	}
 	for _, r := range res {
 		want(t, r, Trashed, "")
+	}
+}
+
+// A shared part waits for the bundle of every app that names it: when one of
+// them does not move, the part stays, whatever the other did.
+func TestSharedPartStaysWhenOneOfItsBundlesDidNotMove(t *testing.T) {
+	f := newAppFix(t)
+	pa := f.part("pa", "ka", "com.acme.a")
+	s := f.shared("s", "com.acme.shared", "ka", "kb")
+	ba := f.bundle("A", "ka", "com.acme.a")
+	bb := f.bundle("B", "kb", "com.acme.b")
+	f.h.ownerRun["com.acme.b"] = true
+	res, _ := f.run(false, ba, bb, pa, s)
+	m := byID(res)
+	want(t, m["A"], Trashed, "")
+	want(t, m["B"], Skipped, ReasonOwnerRunning)
+	want(t, m["pa"], Trashed, "")
+	want(t, m["s"], Skipped, ReasonAppStays)
+	if !exists(s.Path) || !exists(bb.Path) {
+		t.Error("the shared part or the bundle that stays was moved")
 	}
 }
 

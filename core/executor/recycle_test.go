@@ -457,20 +457,21 @@ func TestRecycleDryRunAsksNothing(t *testing.T) {
 	f.sameBoth(h, s)
 }
 
-// Parts go first, then the bundle through the Finder; a part that did not go
-// stops the bundle, and the Finder is not asked. Mutation caught: running the
-// bundle before its parts; dropping the incomplete check for ActionRecycle.
-func TestRecyclePartsFirstAndAFailedPartStopsTheBundle(t *testing.T) {
+// The bundle goes first, through the Finder, and its parts after it (fixes 0.2.1,
+// rule 10); when the Finder does not move the bundle, its parts stay and the
+// Finder is asked once. Mutation caught: running the parts before the bundle;
+// dropping the app-stays check for ActionRecycle.
+func TestRecycleBundleFirstAndAFailedBundleKeepsTheParts(t *testing.T) {
 	f := newRecycleFix(t)
 	part := f.part("pa", "ka", "com.acme.a")
 	b := f.sysBundle("A", "ka", "com.acme.a")
 	p := &plan.Plan{ID: "p", Accepted: []plan.Accepted{
-		{Item: b, Action: plan.ActionRecycle}, {Item: part, Action: plan.ActionTrash}}}
+		{Item: part, Action: plan.ActionTrash}, {Item: b, Action: plan.ActionRecycle}}}
 	res, _, err := f.h.run(p, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(ids(res), ","); got != "pa,A" {
+	if got := strings.Join(ids(res), ","); got != "A,pa" {
 		t.Fatalf("order %s", got)
 	}
 	want(t, res[0], Trashed, "")
@@ -479,10 +480,11 @@ func TestRecyclePartsFirstAndAFailedPartStopsTheBundle(t *testing.T) {
 		t.Errorf("recycler %v mover %v", f.rec.calls, f.mover.calls)
 	}
 
+	// The Finder does not move the bundle: the part is left alone.
 	g := newRecycleFix(t)
 	part = g.part("pa", "ka", "com.acme.a")
 	b = g.sysBundle("A", "ka", "com.acme.a")
-	g.h.mover = errMover{}
+	g.rec.answer = func(string) (string, error) { return "", errors.New("no") }
 	p = &plan.Plan{ID: "p", Accepted: []plan.Accepted{
 		{Item: part, Action: plan.ActionTrash}, {Item: b, Action: plan.ActionRecycle}}}
 	res, _, err = g.h.run(p, false)
@@ -490,21 +492,26 @@ func TestRecyclePartsFirstAndAFailedPartStopsTheBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := byID(res)
-	want(t, m["pa"], Failed, ReasonTrashFailed)
-	want(t, m["A"], Skipped, ReasonAppIncomplete)
-	g.neverAsked()
-	if !exists(b.Path) {
-		t.Error("the bundle moved")
+	want(t, m["A"], Failed, ReasonRecycleFailed)
+	want(t, m["pa"], Skipped, ReasonAppStays)
+	if m["pa"].Detail != DetailAppStays {
+		t.Errorf("detail %q", m["pa"].Detail)
+	}
+	if len(g.rec.calls) != 1 || len(g.mover.calls) != 0 {
+		t.Errorf("recycler %v mover %v", g.rec.calls, g.mover.calls)
+	}
+	if !exists(b.Path) || !exists(part.Path) {
+		t.Error("something of the app moved")
 	}
 }
 
-// A failed Finder request leaves the parts that already went in the Trash, and
-// says so through the results (the per-app report reads them).
-func TestRecycleFailureLeavesThePartsInTheTrash(t *testing.T) {
+// A part that fails after the Finder moved the bundle is a leftover: the bundle
+// stays in the Trash and the result names the part.
+func TestRecycleAPartThatFailsAfterTheBundleMovedIsALeftover(t *testing.T) {
 	f := newRecycleFix(t)
 	part := f.part("pa", "ka", "com.acme.a")
 	b := f.sysBundle("A", "ka", "com.acme.a")
-	f.rec.answer = func(string) (string, error) { return "", errors.New("no") }
+	f.h.mover = errMover{}
 	p := &plan.Plan{ID: "p", Accepted: []plan.Accepted{
 		{Item: part, Action: plan.ActionTrash}, {Item: b, Action: plan.ActionRecycle}}}
 	res, _, err := f.h.run(p, false)
@@ -512,10 +519,10 @@ func TestRecycleFailureLeavesThePartsInTheTrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := byID(res)
-	want(t, m["pa"], Trashed, "")
-	want(t, m["A"], Failed, ReasonRecycleFailed)
-	if !exists(m["pa"].TrashedTo) || !exists(b.Path) {
-		t.Error("a part came back or the bundle moved")
+	want(t, m["A"], Trashed, "")
+	want(t, m["pa"], Failed, ReasonTrashFailed)
+	if exists(b.Path) || !exists(part.Path) {
+		t.Error("the bundle did not move or the part did")
 	}
 }
 

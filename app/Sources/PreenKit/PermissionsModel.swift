@@ -91,25 +91,37 @@ public final class PermissionsModel {
         phase = .reading
         generation += 1
         let g = generation
+        var callID: String?
         do {
             let call = try await client.permissions()
+            callID = call.id
             var got: PermissionsEvent?
             for try await ev in call.events {
                 switch ev {
                 case .permissions(let p): got = p
                 case .error(let e):
                     guard g == generation else { return }
+                    if Task.isCancelled { break }
                     phase = .failed(PermissionsText.errorText(e.code)); return
                 default: break
                 }
             }
             guard g == generation else { return }
+            // A read that was cancelled (the view was left) says nothing and tells the engine to stop.
+            if Task.isCancelled && got == nil { await stopRead(callID); return }
             if let got { snapshot = got; takenAt = now(); phase = .ready }
-            else { phase = .failed("Preen's helper ended the request without an answer.") }
+            else { phase = .failed("The permissions could not be read. Try Refresh.") }
         } catch {
             guard g == generation else { return }
+            if Task.isCancelled { await stopRead(callID); return }
             phase = .failed(Self.describe(error))
         }
+    }
+
+    /// A cancelled read: the reading is not marked as failed, and the engine is told to stop.
+    private func stopRead(_ id: String?) async {
+        phase = .idle
+        if let id { try? await client.cancel(id) }
     }
 
     /// Reads once, when nothing has been read.
@@ -138,6 +150,14 @@ public final class PermissionsModel {
     public var fullDiskAccessNeeded: Bool { snapshot?.fullDiskAccessNeeded ?? false }
     /// The sources that could not be read, each with its reason.
     public var unreadSources: [PermSourceBody] { (snapshot?.sources ?? []).filter { $0.state != "ok" } }
+    /// The reasons the two privacy databases could not be read.
+    public var privacyReasons: [String] {
+        unreadSources.filter { $0.name == "tcc-person" || $0.name == "tcc-system" }.map(\.reason).filter { !$0.isEmpty }
+    }
+    /// True when Full Disk Access would let Preen read the privacy lists: the button is offered only then.
+    public var fullDiskAccessHelps: Bool { PermissionsText.fullDiskAccessHelps(reasons: privacyReasons) }
+    /// Why the permissions are unknown, in one sentence that ends with a full stop.
+    public var unknownSentence: String { PermissionsText.unknownSentence(reasons: privacyReasons) }
     /// True when a source says its list may be a few minutes behind.
     public var mayBeBehind: Bool { (snapshot?.sources ?? []).contains { $0.mayBeBehind } }
 

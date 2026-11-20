@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.1
+
+Fixes after the first run of 0.2.0 on a real Mac (macOS 27.2.1). The rules are in
+`docs/design/2026-11-20-fixes-0.2.1.md`.
+
+- Uninstall: an app that root owns is never sent to the Finder, which cannot ask for a password here. Without the
+  helper's part of the scan the app is listed with its size and says "an administrator must remove this app"; when
+  the helper is ready the window offers to scan again.
+- Uninstall: nothing of an app's data or settings is touched before its bundle is in the Trash. When the bundle
+  does not move, its files and permissions are left alone, and the result names the jobs that were stopped.
+- Uninstall: a permission reset that macOS took and Preen could not check is no longer called "reset".
+- Startup: after a stop, Preen waits up to 25 seconds for launchd to drop the job before it says what happened.
+- Startup: a daemon whose program is reached through a link can be judged and switched off. Preen does not switch
+  such a daemon on again when its program is not the system's own, and says so before the switch off.
+- Startup: one row for a login item that macOS reports twice; the list is read again after every change.
+- Permissions: the privacy databases are reached without reading the folders macOS closes on macOS 27. When macOS
+  still refuses, the row says "macOS keeps this list to itself on this version" instead of asking for Full Disk
+  Access. `preen doctor` names the place, the step that failed and the error.
+- The result of a run says each fact once.
+- Not yet run on a real Mac; the hand tests are H-F1 to H-F5 in the design document.
+
 ## 0.2.0
 
 - Permissions: Preen finds your own privacy choices on macOS 27, where macOS moved them. A new group lists the

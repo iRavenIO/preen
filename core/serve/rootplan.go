@@ -219,6 +219,9 @@ type plainPlanner struct {
 	apps []*linkedApp
 	// made is the person's plan, for the apps that really go to root.
 	made *plan.Plan
+	// refused are the apps whose bundle the root side refused: the person's plan
+	// refuses every item of them.
+	refused []plan.RootRefused
 }
 
 func (pp *plainPlanner) allows(*rootItem) bool    { return true }
@@ -239,6 +242,7 @@ func (pp *plainPlanner) plan(id string, own []string, confirmed map[string]bool)
 	for _, la := range pp.apps {
 		r.RootApps = append(r.RootApps, plan.RootApp{AppKey: la.appKey, Path: la.path, Identity: la.ident, Stops: append([]string(nil), la.stops...)})
 	}
+	r.RootRefused = append(r.RootRefused, pp.refused...)
 	made, err := pp.s.eng.Plan(r)
 	if pp.s.planFailure(id, err) {
 		return planReadyEvent{}, time.Time{}, partTotalsBody{}, false
@@ -358,8 +362,19 @@ func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, ow
 	}
 	var going, cut []*linkedApp
 	cutWhy := map[*linkedApp]rejectedBody{}
+	// An app whose bundle the root side refused is not removed by anyone: every
+	// item of it leaves the person's plan too, refused with the root side's reason,
+	// so that nothing of it goes to the Finder or the Trash.
+	var refusedApps []plan.RootRefused
+	refusedBundle := map[string]bool{}
 	for _, la := range apps {
 		if !accepted[la.bundle] {
+			w, ok := whyID[la.bundle.id]
+			if !ok {
+				w = rejectedBody{Item: la.bundle.id, Reason: "not-planned", Detail: "the helper's plan did not take this app"}
+			}
+			refusedApps = append(refusedApps, plan.RootRefused{AppKey: la.appKey, Reason: plan.Reason(w.Reason), Detail: w.Detail})
+			refusedBundle[la.personID] = true
 			continue
 		}
 		var miss *rootItem
@@ -379,9 +394,14 @@ func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, ow
 			w = rejectedBody{Item: miss.id, Reason: "not-planned", Detail: "the helper's plan did not take this file"}
 		}
 		cutWhy[la] = w
+		// A cut app stays whole: the person's plan refuses every item of it too, with
+		// the reason of the file the helper refused.
+		refusedApps = append(refusedApps, plan.RootRefused{AppKey: la.appKey, Reason: plan.Reason(w.Reason), Detail: w.Detail})
+		refusedBundle[la.personID] = true
 	}
 	if ap, isPlain := pp.(*plainPlanner); isPlain {
 		ap.apps = going
+		ap.refused = refusedApps
 	}
 
 	// The person's plan.
@@ -515,6 +535,25 @@ func (s *server) planCombined(req request, rs *rootSession, root []*rootItem, ow
 			admin.Items++
 			admin.Bytes += it.size
 		}
+	}
+	// The root side already says why it refused the bundle of an app: the person's
+	// plan says the same under the same id, and the window hears it once.
+	if len(refusedBundle) > 0 {
+		said := map[string]bool{}
+		for _, r := range rejects {
+			said[r.Item] = true
+		}
+		for _, r := range info.refused {
+			said[r.Item] = true
+		}
+		kept := ev.Rejected[:0:0]
+		for _, r := range ev.Rejected {
+			if refusedBundle[r.Item] && said[r.Item] {
+				continue
+			}
+			kept = append(kept, r)
+		}
+		ev.Rejected = kept
 	}
 	ev.Rejected = append(ev.Rejected, rejects...)
 	ev.Rejected = append(ev.Rejected, info.refused...)

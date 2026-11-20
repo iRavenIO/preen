@@ -16,7 +16,7 @@ import (
 // or change anything, open a file with a flag that is not a named read-only
 // flag, read the environment, start a program, or import what is not listed.
 
-var rules = relguard.Rules{AllowedImports: map[string]bool{"errors": true, "fmt": true, "strings": true}}
+var rules = relguard.Rules{AllowedImports: map[string]bool{"context": true, "sync": true, "time": true, "errors": true, "fmt": true, "strings": true}}
 
 func sources(t *testing.T) map[string][]byte {
 	t.Helper()

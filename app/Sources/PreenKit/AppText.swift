@@ -198,6 +198,7 @@ public enum AppText {
         if item.appKey.isEmpty, item.appKeys.count > 1 {
             out.append("Used by \(item.appKeys.count) apps. Kept unless both go")
         }
+        if item.needsHelper { out.append("An administrator must remove this app"); return out }
         switch item.blocked {
         case "": break
         case "owner-running":
@@ -212,8 +213,9 @@ public enum AppText {
 
     /// Why an app cannot be ticked for uninstall, from its bundle item alone.
     /// Nil when the engine marks the bundle as ticked with its app.
-    public static func uninstallBlocked(bundle: ItemBody?) -> String? {
+    public static func uninstallBlocked(bundle: ItemBody?, helperReady: Bool = false) -> String? {
         guard let b = bundle else { return "Preen found no app to uninstall, only its data" }
+        if b.needsHelper { return AppRootText.needsHelperLine(ready: helperReady) }
         if (b.appDefault || b.viaFinder) && b.blocked.isEmpty && !b.partial { return nil }
         // An app that goes to the administrator's helper is chosen like any other.
         if b.administrator != nil && b.blocked.isEmpty && !b.partial { return nil }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"gitlab.com/koushamad/preen/core/apps"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/perms"
 	"gitlab.com/koushamad/preen/core/startup"
@@ -78,4 +79,27 @@ func (systemPerms) Reset(ctx context.Context, l perms.Logger, snapshotID, appKey
 
 func (systemPerms) ResetAll(ctx context.Context, l perms.Logger, bundlePath string, o perms.ResetOptions) (perms.ResetResult, error) {
 	return perms.ResetAllApp(ctx, l, bundlePath, o)
+}
+
+// ReadApp reads the list of installed apps and returns the app at bundlePath.
+func (systemPerms) ReadApp(ctx context.Context, bundlePath string) (apps.App, error) {
+	ix, err := apps.Build(ctx)
+	if err != nil {
+		return apps.App{}, err
+	}
+	for _, a := range ix.Apps() {
+		if a.Path == bundlePath {
+			return a, nil
+		}
+	}
+	return apps.App{}, errors.New("executor: the app is not in the list of installed apps")
+}
+
+// IndexWith reads the list of installed apps again and adds app to it.
+func (systemPerms) IndexWith(ctx context.Context, app apps.App) (perms.AppIndex, error) {
+	ix, err := apps.Build(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ix.WithApp(app), nil
 }

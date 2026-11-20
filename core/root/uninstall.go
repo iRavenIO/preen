@@ -297,7 +297,7 @@ func (m *Mover) StopJobs(ctx context.Context, req StopRequest) (StopResult, erro
 			if serr != nil && errors.Is(serr, ErrLog) {
 				rs = ReasonLogFailed
 			}
-			return res, failedWith(rs, "%s was not stopped, so nothing of %s was moved: %s", label, req.App, failed)
+			return res, failedWith(rs, "%s", notStoppedText("", label, "nothing of "+req.App+" was moved", failed))
 		case serr != nil:
 			res.Stopped = append(res.Stopped, label)
 			return res, failedWith(ReasonLogFailed, "%s was stopped and the line of the stop could not be written to root's log, so nothing of %s was moved: %v", label, req.App, serr)
@@ -814,7 +814,7 @@ func (m *Mover) plistNotLoaded(ctx context.Context, req PartRequest, t *target, 
 		failed, serr := stopForRemoval(ctx, m.store, t)
 		switch {
 		case failed != "":
-			return nil, failedWith(ReasonStopFailed, "%s was not stopped, so its plist was not moved: %s", t.label, failed)
+			return nil, failedWith(ReasonStopFailed, "%s", notStoppedText("", t.label, "its plist was not moved", failed))
 		case serr != nil:
 			return nil, failedWith(ReasonLogFailed, "%s was stopped and its line could not be written, so its plist was not moved: %v", t.label, serr)
 		}

@@ -262,8 +262,8 @@ func TestPermanentBundleThatDoesNotGoKeepsAllOfItsApp(t *testing.T) {
 			m := byID(res)
 			want(t, m["Foo"], Skipped, c.reason)
 			for _, id := range []string{"foo-data", "foo-trash"} {
-				want(t, m[id], Skipped, ReasonAppIncomplete)
-				if m[id].Detail != DetailAppNotUninstalled {
+				want(t, m[id], Skipped, ReasonAppStays)
+				if m[id].Detail != DetailAppStays {
 					t.Errorf("%s detail %q", id, m[id].Detail)
 				}
 			}
@@ -300,7 +300,7 @@ func TestPermanentSharedPartWaitsForEveryBundle(t *testing.T) {
 	t.Cleanup(func() { checkRemovable = checkReal })
 	sh := f.shared("shared", "com.acme.foo", "k1", "k2")
 	res, _ := f.mustRun(false, perm(b), acc(sh, plan.ActionTrash))
-	want(t, byID(res)["shared"], Skipped, ReasonAppIncomplete)
+	want(t, byID(res)["shared"], Skipped, ReasonAppStays)
 	if !exists(sh.Path) {
 		t.Error("removed")
 	}
@@ -329,7 +329,7 @@ func TestPermanentDryRunOfAnUninstallDoesEveryCheck(t *testing.T) {
 	t.Cleanup(func() { checkRemovable = real })
 	res, _ = f.mustRun(true, perm(b), perm(p))
 	want(t, byID(res)["Foo"], Skipped, ReasonNotRemovable)
-	want(t, byID(res)["foo-data"], Skipped, ReasonAppIncomplete)
+	want(t, byID(res)["foo-data"], Skipped, ReasonAppStays)
 }
 
 // The real walk, nothing replaced: a bundle with a locked file inside is not
@@ -346,7 +346,7 @@ func TestPermanentRealWalkStopsALockedBundle(t *testing.T) {
 	t.Cleanup(func() { chflagsClear(locked) })
 	res, _ := f.mustRun(false, perm(b), perm(p))
 	want(t, byID(res)["Foo"], Skipped, ReasonNotRemovable)
-	want(t, byID(res)["foo-data"], Skipped, ReasonAppIncomplete)
+	want(t, byID(res)["foo-data"], Skipped, ReasonAppStays)
 	if !exists(b.Path) || !exists(p.Path) {
 		t.Error("removed")
 	}
@@ -396,7 +396,7 @@ func TestPermanentPartlyDeletedBundleIsDamagedAndItsPartsStay(t *testing.T) {
 	if !strings.Contains(m["Foo"].Detail, DetailBundleDamaged) || !strings.Contains(m["Foo"].Detail, "cannot be put back") {
 		t.Errorf("detail %q", m["Foo"].Detail)
 	}
-	want(t, m["foo-data"], Skipped, ReasonAppIncomplete)
+	want(t, m["foo-data"], Skipped, ReasonAppStays)
 	if !exists(p.Path) {
 		t.Error("the part was deleted")
 	}

@@ -391,7 +391,7 @@ private func toConfirmation(_ m: ModuleModel) async throws {
         guard case .done(let r) = m.state else { Issue.record("not done"); return }
         let app = try #require(r.apps.first)
         #expect(app.leftWhole && !app.done)
-        #expect(app.headline.contains("left whole"))
+        #expect(app.afterLine.contains("left whole"))
         #expect(app.lines.contains { $0.text.contains("still open, so Preen left it whole") })
     }
 
@@ -523,7 +523,7 @@ private func toConfirmation(_ m: ModuleModel) async throws {
         #expect(texts.contains("Acme Foo quit when asked."))
         #expect(texts.contains("Stopped its login item com.acme.foo.helper."))
         #expect(texts.contains("Permissions reset: Camera."))
-        #expect(texts.contains("macOS took the reset, but Preen could not check it: Microphone."))
+        #expect(texts.contains("Microphone: macOS took the reset; Preen could not check it."))
         let still = try #require(app.lines.first { $0.text.hasPrefix("Still listed after the reset: Screen recording") })
         #expect(still.pane == "screen-recording")
         #expect(app.lines.contains { $0.pane == "location" && $0.text == "Left for you in System Settings: Location Services." })
@@ -1101,7 +1101,7 @@ extension QuitToUninstallModelTests {
         #expect(gone.title == "Permissions of Acme Foo reset" && gone.allGone)
         #expect(unknown.title == "Result for Acme Foo" && !unknown.allGone)
         #expect(still.title == "Result for Acme Foo" && none.title == "Result for Acme Foo")
-        #expect(unknown.lines == ["Camera: macOS took the request, but Preen could not check it."], "\(unknown.lines)")
+        #expect(unknown.lines == ["Camera: macOS took the reset; Preen could not check it."], "\(unknown.lines)")
         #expect(still.lines == ["Camera: macOS took the request, but it is still listed."] && still.stillThere.count == 1)
     }
 

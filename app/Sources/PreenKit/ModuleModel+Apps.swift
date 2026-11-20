@@ -73,7 +73,7 @@ extension ModuleModel {
             }
             return UninstallTick(state: state, enabled: true, reason: Self.opensFirstNote, opensFirst: true)
         }
-        if let why = AppText.uninstallBlocked(bundle: row.bundle) {
+        if let why = AppText.uninstallBlocked(bundle: row.bundle, helperReady: helperReady) {
             return UninstallTick(state: state, enabled: false, reason: why)
         }
         if let held = defaultParts(of: row).first(where: { !canSelect($0) }) {

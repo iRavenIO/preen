@@ -532,25 +532,37 @@ func TestAPlistSwappedBeforeItIsOpenedIsRefused(t *testing.T) {
 	}
 }
 
-// design 3.2: a program that is a link is unknown, not present. Mutation
-// caught: the look-up of programs following links.
-func TestAProgramThatIsALinkIsUnknown(t *testing.T) {
+// Fixes 0.2.1, rule 14: a program that is a link is looked up through the link.
+// The row is judged by, and shows, the path the link leads to. A link that leads
+// nowhere is a program that is missing. Mutation caught: the look-up of programs
+// not following links; the row showing the link.
+func TestAProgramThatIsALinkIsFollowed(t *testing.T) {
 	m := newMac(t)
 	m.base()
 	put(t, filepath.Join(m.sys, "usr/local/bin/real"), "x")
 	if err := os.Symlink("real", filepath.Join(m.sys, "usr/local/bin/lnk")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink("gone", filepath.Join(m.sys, "usr/local/bin/dead")); err != nil {
+		t.Fatal(err)
+	}
 	put(t, filepath.Join(m.agentDir(), "com.example.a.plist"), agentPlist("com.example.a", "/usr/local/bin/lnk", ""))
 	put(t, filepath.Join(m.agentDir(), "com.example.b.plist"), agentPlist("com.example.b", "/usr/local/bin/real", ""))
+	put(t, filepath.Join(m.agentDir(), "com.example.c.plist"), agentPlist("com.example.c", "/usr/local/bin/dead", ""))
 	snap, err := Take(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range snap.Rows {
-		want := map[string]string{"com.example.a": Unknown, "com.example.b": ProgramPresent}[r.Label]
-		if r.ProgramState != want || r.Broken {
-			t.Errorf("%s: %s", r.Label, r.ProgramState)
+		want := map[string]string{"com.example.a": ProgramPresent, "com.example.b": ProgramPresent, "com.example.c": ProgramMissing}[r.Label]
+		if r.ProgramState != want || r.Broken != (want == ProgramMissing) {
+			t.Errorf("%s: %s broken %v", r.Label, r.ProgramState, r.Broken)
+		}
+		if r.Label == "com.example.a" && r.Program != "/usr/local/bin/real" {
+			t.Errorf("a shows %q", r.Program)
+		}
+		if r.Label == "com.example.c" && r.Program != "/usr/local/bin/dead" {
+			t.Errorf("c shows %q", r.Program)
 		}
 	}
 }
