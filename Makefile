@@ -33,13 +33,15 @@ helper:
 	rm -f build/preen-helper-arm64 build/preen-helper-amd64
 
 # The two-architecture form of swift build does not work with the command line
-# tools: build each architecture and join them. The joined file is not named
+# tools: build each architecture and join them. The native build system keeps one
+# folder per architecture; the newer default writes both to one place, so the
+# second build would replace the first. The joined file is not named
 # build/Preen: on a Mac's usual file system that is the same file as
 # build/preen, the engine, and one would overwrite the other.
 swift-app:
 	mkdir -p build
-	cd app && swift build -c release --arch arm64
-	cd app && swift build -c release --arch x86_64
+	cd app && swift build -c release --arch arm64 --build-system native
+	cd app && swift build -c release --arch x86_64 --build-system native
 	lipo -create -output build/window-app app/.build/arm64-apple-macosx/release/Preen app/.build/x86_64-apple-macosx/release/Preen
 
 test:
