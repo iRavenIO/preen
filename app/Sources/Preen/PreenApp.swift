@@ -28,10 +28,14 @@ enum Shared {
             await helper.ensureChecked()
             await relay.engineStarted(capabilities: capabilities)
         }
+        // One chain: changes are handled one after another in the order they happened, and the engine hears each
+        // change before any screen does (design 10, rule 23).
+        let chain = HelperChangeChain(
+            engine: { ready, build in await relay.helperChanged(ready: ready, build: build) },
+            screens: { ready in await model.helperReadinessChanged(ready: ready) })
         helper.onChange = { ready, build in
             model.restores.helperReady = ready
-            Task { await model.helperReadinessChanged(ready: ready) }
-            Task { await relay.helperChanged(ready: ready, build: build) }
+            chain.yield(ready: ready, build: build)
         }
         // The helper is not updated while a call is open, and a failed connection takes `ready` back.
         helper.hasOpenCalls = { relay.openCalls > 0 }

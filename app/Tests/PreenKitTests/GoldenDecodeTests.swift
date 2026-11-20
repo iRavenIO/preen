@@ -271,7 +271,7 @@ private func fill(_ line: String) -> String {
     #expect(StartupText.control(r1) == .locked("apple"))
     #expect(StartupText.control(r2) == .person(toggle: .disable, remove: true))
     #expect(StartupText.control(r3) == .person(toggle: .enable, remove: true))
-    #expect(StartupText.control(r5) == .administrator(command: "sudo preen root disable-daemon com.example.daemon", action: .disable))
+    #expect(StartupText.control(r5) == .administrator(command: EngineCommand.sudo("root disable-daemon com.example.daemon"), action: .disable))
 
     let dones = all.compactMap { if case .startupDone(let d) = $0 { d } else { nil } }
     #expect(Set(dones.map(\.state)) == ["done", "refused"])

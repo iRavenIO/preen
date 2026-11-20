@@ -315,7 +315,7 @@ public enum StartupText {
 
     /// The `sudo preen root` line for a daemon, or nil when the label has a
     /// character that would need care in a shell.
-    public static func sudoCommand(_ row: StartupRowBody, _ action: StartupAction) -> String? {
+    public static func sudoCommand(_ row: StartupRowBody, _ action: StartupAction, enginePath: String? = nil) -> String? {
         let verb: String
         switch action {
         case .disable: verb = "disable-daemon"
@@ -323,7 +323,7 @@ public enum StartupText {
         case .remove: return nil
         }
         guard isShellSafe(row.label) else { return nil }
-        return "sudo preen root \(verb) \(row.label)"
+        return EngineCommand.sudo("root \(verb) \(row.label)", enginePath: enginePath)
     }
 
     /// A label made of letters, digits, dots, dashes and underscores, and not

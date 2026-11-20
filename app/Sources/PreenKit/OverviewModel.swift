@@ -256,11 +256,23 @@ public final class OverviewModel {
         default: return false
         }
     }
-    /// Called by the window's model when the helper's readiness changes. With nothing ticked and no question open the
-    /// Overview scans again by itself; otherwise `rootPartMissing` shows the quiet line.
+    /// Set by the window's model: true while the Overview's own summary is the screen shown. The Overview scans again
+    /// by itself only then (design 10, rule 25). Without it, never.
+    @ObservationIgnored public var summaryIsShown: @MainActor () -> Bool = { false }
+    /// True once the Overview scanned again by itself for the helper's present state.
+    @ObservationIgnored private var scannedByItself = false
+    /// Called by the window's model when the helper's readiness changes: the first of the two moments at which the
+    /// Overview may scan again by itself (the second is the end of a scan).
     func helperReadinessChanged(ready: Bool) async {
         helperReady = ready
-        guard ready, supportsRootUninstall, scanHadNoRootPart, case .summary = state, selection.selected.isEmpty, tickedRows.isEmpty else { return }
+        scannedByItself = false
+        await scanAgainByItselfIfDue()
+    }
+    /// The one decision (design 10, rule 25), as the Applications module makes it. An open confirmation, question or
+    /// run is not the summary, so it holds the scan back.
+    func scanAgainByItselfIfDue() async {
+        guard rootPartMissing, !selection.changedByPerson, !scannedByItself, summaryIsShown() else { return }
+        scannedByItself = true
         await scan()
     }
     public private(set) var groups: [GroupBody] = []
@@ -454,6 +466,7 @@ public final class OverviewModel {
         reset()
         helperReadyAtScan = helperReady
         scanHadNoRootPart = false
+        selection.changedByPerson = false
         state = .scanning
         steps = startSteps.enumerated().map { OverviewStepRow(id: $1.id, title: $1.name, index: $0 + 1) }
         noteScanEvent()
@@ -491,6 +504,7 @@ public final class OverviewModel {
             }
             guard g == generation else { return }
             if !finished { await fail(message: "Preen's helper ended the scan without an answer.", generation: g) }
+            else { await scanAgainByItselfIfDue() }
         } catch {
             await handle(error, generation: g)
         }
@@ -665,6 +679,7 @@ public final class OverviewModel {
     /// that cannot be ticked, is ignored.
     public func toggle(_ item: ItemBody) {
         guard selectionOpen, ModuleModel.overviewStorageModules.contains(item.module), ModuleModel.canSelect(item) else { return }
+        selection.changedByPerson = true
         if selection.selected.contains(item.id) { selection.selected.remove(item.id) } else { selection.selected.insert(item.id) }
     }
 
@@ -686,6 +701,7 @@ public final class OverviewModel {
     /// Ticks every ready item, or unticks them when all are ticked.
     public func toggleReady() {
         guard selectionOpen else { return }
+        selection.changedByPerson = true
         let ready = readyItems
         if readyTick == .on { for i in ready { selection.selected.remove(i.id) } }
         else { for i in ready { selection.selected.insert(i.id) } }
@@ -705,12 +721,14 @@ public final class OverviewModel {
     /// Ticks or unticks one startup row. A row that cannot be removed here has no tick.
     public func toggleStartupRow(_ id: String) {
         guard selectionOpen, let i = startupRows.firstIndex(where: { $0.id == id }), startupRows[i].removable else { return }
+        selection.changedByPerson = true
         startupRows[i].ticked.toggle()
     }
 
     /// Ticks every removable startup row, or unticks them when all are ticked.
     public func toggleStartup() {
         guard selectionOpen else { return }
+        selection.changedByPerson = true
         let on = startupTick != .on
         for i in startupRows.indices where startupRows[i].removable { startupRows[i].ticked = on }
     }
@@ -1285,7 +1303,8 @@ public final class OverviewModel {
     /// The Overview's scan as a module screen takes it. Nil before a scan has finished.
     public var moduleSession: OverviewSession? {
         guard let at = scanFinishedAt, !session.isEmpty else { return nil }
-        return OverviewSession(id: session, items: items, notes: notes, groups: groups, free: free, scannedAt: at)
+        return OverviewSession(id: session, items: items, notes: notes, groups: groups, free: free, scannedAt: at,
+                               scanHadNoRootPart: scanHadNoRootPart)
     }
 
     // MARK: Failure

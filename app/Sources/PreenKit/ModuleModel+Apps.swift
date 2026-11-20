@@ -127,6 +127,7 @@ extension ModuleModel {
     /// parts, as `--app` does. Unticking clears everything ticked for the app.
     public func toggleUninstall(_ row: AppRow) {
         guard selectionOpen, let b = row.bundle else { return }
+        notePersonChangedTick()
         if selected.contains(b.id) { clear(row); return }
         guard uninstallTick(row).enabled else { return }
         selected.insert(b.id)
@@ -137,6 +138,7 @@ extension ModuleModel {
     /// without the bundle.
     public func toggleReset(_ row: AppRow) {
         guard selectionOpen else { return }
+        notePersonChangedTick()
         if isReset(row) { clear(row); return }
         guard canReset(row) else { return }
         applyReset(row)

@@ -429,7 +429,7 @@ struct AppPartRow: View {
                         : AppText.remarks(item), id: \.self) { r in
                     ReasonLine(text: r, tier: model.asksAppToQuitFirst(item) ? .note : RemarkTier.of(r, item: item))
                 }
-                if AppText.isSystem(item) { SystemFileNote(item: item) }
+                if AppText.isSystem(item) { SystemFileNote(item: item, rootPartMissing: model.rootPartMissing) }
                 if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
@@ -492,7 +492,7 @@ struct LeftoverRowView: View {
                 ForEach(AppText.remarks(item), id: \.self) { r in
                     ReasonLine(text: r, tier: RemarkTier.of(r, item: item))
                 }
-                if AppText.isSystem(item) { SystemFileNote(item: item) }
+                if AppText.isSystem(item) { SystemFileNote(item: item, rootPartMissing: model.rootPartMissing) }
                 if let n = model.permanentNote(for: item) { PermanentNote(text: n) }
             }
             Spacer(minLength: Gap.s)
@@ -517,8 +517,9 @@ struct LeftoverRowView: View {
 /// copied; nothing in the window runs them.
 struct SystemFileNote: View {
     let item: ItemBody
+    var rootPartMissing = false
     var body: some View {
-        let note = AppText.systemNote(item)
+        let note = AppText.systemNote(item, rootPartMissing: rootPartMissing)
         VStack(alignment: .leading, spacing: 2) {
             ReasonLine(text: note.text, tier: .locked)
             ForEach(note.commands, id: \.self) { c in

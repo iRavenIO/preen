@@ -145,7 +145,7 @@ struct Fixes021ScreenTests {
         // The helper is ready now, but this scan had no root part, and something is ticked.
         m.toggle(try #require(m.items.first { $0.id == "k1-support" }))
         await m.helperReadinessChanged(ready: true)
-        #expect(m.rootPartMissing && m.uninstallTick(row).reason == "Scan again to remove it as administrator.")
+        #expect(m.rootPartMissing && m.uninstallTick(row).reason == "Preen's helper took no part in this scan.")
         try await fixShot("apps-helper-ready-scan-again", window(app))
     }
 

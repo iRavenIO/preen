@@ -303,7 +303,8 @@ public final class AppModel {
     public func continueWithoutAccess() { continuedWithoutAccess = true }
 
     /// Tells every screen that the helper became ready or stopped being ready. A screen whose scan had no root part
-    /// scans again by itself when nothing is ticked and no question is open; the others say so in a quiet line.
+    /// scans again by itself, once, when the person changed no tick and nothing is on screen to answer (the Overview only while its
+    /// summary is shown); the others say so in a quiet line.
     public func helperReadinessChanged(ready: Bool) async {
         for m in modules { await m.helperReadinessChanged(ready: ready) }
         await overview?.helperReadinessChanged(ready: ready)
@@ -371,6 +372,7 @@ public final class AppModel {
                 o.supportsRootUninstall = rootUninstall
                 o.helperReady = restores.helperReady
                 o.onRestart = { [weak self] in await self?.restartEngine() }
+                o.summaryIsShown = { [weak self] in self?.overviewSelected == true }
                 o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
                 startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }
                 overview = o

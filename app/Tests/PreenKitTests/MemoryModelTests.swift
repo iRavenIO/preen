@@ -843,7 +843,6 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
         #expect(e.requests.contains(.free))
         #expect(m.freeOutcome?.kind == .needsAdmin)
         #expect(m.freeOutcome?.text.contains("needs an administrator") == true)
-        #expect(m.freeOutcome?.text.contains("sudo preen memory free") == true)
         #expect(m.notice == nil && m.readFailure == nil)
         #expect(m.activity == .idle)
         m.screenLeft()
@@ -931,7 +930,7 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
 
     @Test func theAdministratorTextDoesNotPromiseAHelper() {
         for t in [MemoryText.needsAdmin, MemoryText.freeHelp] {
-            #expect(t.contains("needs an administrator") && t.contains("sudo preen memory free"))
+            #expect(t.contains("needs an administrator") && !t.contains("sudo preen"))
             #expect(!t.lowercased().contains("helper") && !t.contains("will"))
         }
     }

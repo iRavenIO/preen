@@ -360,7 +360,7 @@ struct FreeOutcomeCard: View {
                     .buttonStyle(ChipButtonStyle())
                     .accessibilityLabel("Set up Preen's helper")
                     .recordFrame("memory:set-up-helper")
-                CopyCommandView(command: MemoryText.freeCommand, about: "freeing memory")
+                CopyCommandView(command: MemoryText.freeCommand(), about: "freeing memory")
             }
             if outcome.kind == .done {
                 if let b = outcome.before, let a = outcome.after {

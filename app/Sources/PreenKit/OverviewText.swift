@@ -405,7 +405,7 @@ public enum OverviewText {
         case .removable:
             return ticked ? "Will be moved to your Trash and stopped" : "Left as it is"
         case .needsAdmin:
-            return r.command.isEmpty ? "An administrator removes it" : "An administrator removes it: \(r.command)"
+            return r.command.isEmpty ? "An administrator removes it" : "An administrator removes it: \(EngineCommand.fromEngine(r.command))"
         case .cannotRemove:
             return r.cannotWhy.isEmpty ? "Preen cannot remove it from here" : StartupText.capitalised(r.cannotWhy)
         }

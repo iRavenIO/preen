@@ -124,7 +124,10 @@ public final class HelperModel {
                     hello: hello, appBuild: appBuild, appBundlePath: bundlePath, updateTries: updateTries)
     }
 
-    private func apply(_ f: HelperFacts) {
+    /// Sets the state from facts. An `interim` set (a read has begun, or has had its first silence) never changes a
+    /// helper that is ready: only the result of a finished read does (design 10, rule 22).
+    private func apply(_ f: HelperFacts, interim: Bool = false) {
+        if interim, state == .ready { return }
         serviceStatus = f.status
         state = HelperRules.state(f)
         if case .answered(let h) = f.hello, state == .ready { hello = h } else if state != .ready { hello = nil }
@@ -138,11 +141,13 @@ public final class HelperModel {
     private func reload() async {
         message = nil
         var f = facts(.notAsked)
-        apply(f)
         guard f.hasTeam, f.inPlace, f.status == .enabled else {
+            // Nothing to ask: these facts are the result of the read.
+            apply(f)
             if f.status != .enabled { updateTries = 0 }
             return
         }
+        apply(f, interim: true)
         f.hello = await askHello()
         f.updateTries = updateTries
         apply(f)
@@ -166,8 +171,8 @@ public final class HelperModel {
         }
         do { try service.register() } catch { message = HelperText.installFailed(Self.reason(error)) }
         var f = facts(.notAsked)
-        apply(f)
-        guard f.status == .enabled else { return }
+        guard f.status == .enabled else { apply(f); return }
+        apply(f, interim: true)
         f.hello = await askHello()
         f.updateTries = updateTries
         apply(f)
@@ -192,7 +197,7 @@ public final class HelperModel {
             }
             if silent >= HelperRules.silentLimit { return .silent(times: silent) }
             // The first silence leaves the state at `starting` while the second try runs.
-            apply(facts(.silent(times: silent)))
+            apply(facts(.silent(times: silent)), interim: true)
         }
     }
 

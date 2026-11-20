@@ -98,23 +98,26 @@ public enum AppText {
     /// daemon, then remove-system-file. They are text to read and copy; the
     /// window never runs them. A file of an installed app has none: it goes
     /// after the app is uninstalled.
-    public static func systemCommands(_ item: ItemBody) -> [String] {
+    public static func systemCommands(_ item: ItemBody, enginePath: String? = nil) -> [String] {
         guard isSystem(item), AppList.isLeftover(item), !item.app.isEmpty else { return [] }
         let id = shellQuote(item.app)
         var out: [String] = []
         let url = URL(fileURLWithPath: item.path)
         if url.deletingLastPathComponent().path.hasSuffix("/Library/LaunchDaemons") {
             let label = url.lastPathComponent.hasSuffix(".plist") ? String(url.lastPathComponent.dropLast(6)) : url.lastPathComponent
-            out.append("sudo preen root stop-daemon \(id) \(shellQuote(label))")
+            out.append(EngineCommand.sudo("root stop-daemon \(id) \(shellQuote(label))", enginePath: enginePath))
         }
-        out.append("sudo preen root remove-system-file \(id) \(shellQuote(item.path))")
+        out.append(EngineCommand.sudo("root remove-system-file \(id) \(shellQuote(item.path))", enginePath: enginePath))
         return out
     }
 
     /// What a row of a system file says about it, and the commands to show
     /// under it. The text is the lead-in of the commands.
-    public static func systemNote(_ item: ItemBody) -> (text: String, commands: [String]) {
-        let cmds = systemCommands(item)
+    /// With a ready helper and a scan that had no root part (`rootPartMissing`), a new scan removes the file as
+    /// administrator: the text says so and no command is shown.
+    public static func systemNote(_ item: ItemBody, rootPartMissing: Bool = false, enginePath: String? = nil) -> (text: String, commands: [String]) {
+        let cmds = systemCommands(item, enginePath: enginePath)
+        if rootPartMissing, !cmds.isEmpty { return (AppRootText.needsHelperLine(ready: true), []) }
         if cmds.isEmpty {
             return ("Needs an administrator. Preen lists it but does not remove it.", [])
         }

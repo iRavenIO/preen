@@ -17,10 +17,14 @@ public enum AppRootText {
     public static let openAppManagement = "Open App Management"
     public static let openBackgroundItems = "Open Login Items and Extensions"
 
+    /// The row of an app that root owns, or of a system file a gone app left, when the helper is ready and the scan had
+    /// no administrator part: a failure of that scan, said as one.
+    public static let tookNoPart = "Preen's helper took no part in this scan."
+
     /// The line of an app that root owns while no root part is linked to it. It cannot be ticked. With the helper ready,
     /// a new scan links it.
     public static func needsHelperLine(ready: Bool) -> String {
-        ready ? "Scan again to remove it as administrator."
+        ready ? tookNoPart
               : "An administrator must remove this app. Switch on Preen's helper, then scan again."
     }
 
@@ -29,8 +33,8 @@ public enum AppRootText {
     public static let noRootPartReason = "no-root-part"
 
     /// The quiet line when the helper became ready after a scan that had no root part.
-    public static let helperReadyLine = "Preen's helper is ready. Scan again to include apps that need an administrator."
-    public static let scanAgain = "Scan Again"
+    public static let helperReadyLine = "Preen's helper took no part in this scan, so apps that need an administrator cannot be removed yet."
+    public static let scanAgain = "Try Again"
 
     /// An app that holds a system extension (design 6.6). macOS removes it only through the Finder.
     public static func systemExtension(_ name: String) -> String {

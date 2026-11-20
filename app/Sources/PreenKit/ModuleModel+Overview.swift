@@ -8,6 +8,9 @@ import Observation
 @Observable
 public final class OverviewSelection {
     public internal(set) var selected: Set<String>
+    /// True once the person ticked or unticked something since the Overview's scan began. Ticks the scan set are no
+    /// change. The Overview and a module that shares this selection both set it.
+    public internal(set) var changedByPerson = false
     /// True while the ticks may change: the Overview is on its summary with no
     /// question pending. A module screen opened from the Overview checks it.
     public internal(set) var isOpen: Bool
@@ -24,10 +27,12 @@ public struct OverviewSession: Sendable {
     public var groups: [GroupBody]
     public var free: FreeBody
     public var scannedAt: Date
+    /// True when the Overview's scan had no root part. The module that shows it says so, quietly.
+    public var scanHadNoRootPart: Bool
     public init(id: String, items: [ItemBody], notes: [NoteBody] = [], groups: [GroupBody] = [],
-                free: FreeBody = FreeBody(), scannedAt: Date) {
+                free: FreeBody = FreeBody(), scannedAt: Date, scanHadNoRootPart: Bool = false) {
         self.id = id; self.items = items; self.notes = notes; self.groups = groups
-        self.free = free; self.scannedAt = scannedAt
+        self.free = free; self.scannedAt = scannedAt; self.scanHadNoRootPart = scanHadNoRootPart
     }
 }
 
@@ -92,6 +97,7 @@ extension ModuleModel {
         free = s.free
         scanFinishedAt = s.scannedAt
         let shared = Self.overviewStorageModules.contains(id) ? selection : nil
+        scanHadNoRootPart = s.scanHadNoRootPart
         adoption = OverviewAdoption(sessionID: s.id, scannedAt: s.scannedAt, selection: shared, onRunResults: onRunResults)
         if shared == nil {
             ownSelected = Set(mine.filter { $0.preselected && canSelect($0) }.map(\.id))
