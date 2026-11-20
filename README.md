@@ -109,18 +109,21 @@ What was run on a real Mac:
 - The Junk files scan.
 - Installing the helper, allowing it in Login Items, and the helper's Full Disk Access line in Settings.
 - The helper's scan of system caches, system crash reports and system logs, and `sudo preen root scan`.
-- On macOS 27.2.1, finding where macOS now keeps your own privacy choices (read only; reading them needs
-  Full Disk Access and was not tried yet).
+- On macOS 27.2.1, reading the privacy permissions: with Full Disk Access Preen reads the Mac's own list
+  (Accessibility, Developer Tools, Full Disk Access). macOS keeps your own list (Camera, Microphone and
+  the like) to itself on that version, and Preen says so.
+- The Overview scan and the Apps list with the helper on: apps that root owns are offered for removal as
+  administrator, and the helper stays ready while the window comes and goes.
 
 Everything else is tested, not yet run on a real Mac. That includes a real clean, a real uninstall
-and reset, Quit, `purge`, Startup changes, the Overview, Permissions reset, the menu bar item,
-and every clean and restore through the helper. Everything new in 0.2.0 is in that list: reading your
-privacy choices on macOS 27, the leftover permissions, the startup items of the whole Mac, the uninstall
+and reset, Quit, `purge`, Startup changes, a clean from the Overview, Permissions reset, the menu bar
+item, and every clean and restore through the helper. Most of what is new in 0.2.0 is in that list: the
+leftover permissions, the changes to the startup items of the whole Mac, the uninstall
 of apps that need an administrator and their Restore, the installer's pages, the smallest window, and
 the crash fix on macOS 26. The hand tests are listed in `docs/design/`, those of 0.2.0 in order in
-`docs/design/2026-11-17-part8-permissions-startup-uninstall-all.md` section 11. The fixes of 0.2.1 are in
-that list too; their hand tests are in `docs/design/2026-11-20-fixes-0.2.1.md` section 9. Treat these
-features as new.
+`docs/design/2026-11-17-part8-permissions-startup-uninstall-all.md` section 11. Of the fixes of 0.2.1, the
+real uninstall of an app that root owns and the startup changes are in that list too; their hand tests are
+in `docs/design/2026-11-20-fixes-0.2.1.md` section 9. Treat these features as new.
 
 What is coming:
 

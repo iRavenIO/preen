@@ -23,7 +23,9 @@ Fixes after the first run of 0.2.0 on a real Mac (macOS 27.2.1). The rules are i
   still refuses, the row says "macOS keeps this list to itself on this version" instead of asking for Full Disk
   Access. `preen doctor` names the place, the step that failed and the error.
 - The result of a run says each fact once.
-- Not yet run on a real Mac; the hand tests are H-F1 to H-F5 in the design document.
+- Run on a real Mac (macOS 27.2.1): the reading of the privacy permissions, the list of apps with the helper on,
+  and the helper's state while the window comes and goes. Not yet run there: a real uninstall of an app that root
+  owns and the startup changes (hand tests H-F3 to H-F5 in the design document).
 
 ## 0.2.0
 
