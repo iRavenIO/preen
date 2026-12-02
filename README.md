@@ -4,7 +4,7 @@ Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choos
 reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
 that pile up there. It hides no finding.
 
-Preen is a preview (version 0.2.1). It is free to install and use, and its source can be read; the
+Preen is a preview (version 0.2.2). It is free to install and use, and its source can be read; the
 terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
 
 New in 0.2.0:
@@ -23,6 +23,9 @@ New in 0.2.0:
 
 Version 0.2.1 fixes what the first run of 0.2.0 on a real Mac showed (see `CHANGELOG.md`): the uninstall of
 apps that root owns, the order of an uninstall, the wait after a stop, and the reading of privacy permissions.
+
+Version 0.2.2 opens Preen at login, with only its menu bar item, once it is installed in Applications. It can
+be turned off in Settings. Preen has a new icon, and its source code has a new licence (see Licence).
 
 All of this is tested by Preen's own tests and has not yet been run on a real Mac (see Status).
 
