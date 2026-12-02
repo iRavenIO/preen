@@ -17,12 +17,15 @@ public struct SettingsView: View {
     @Bindable var preferences: Preferences
     let app: AppModel?
     let helper: HelperModel?
+    let login: LoginLaunchModel?
     @Environment(\.openWindow) private var openWindow
 
     /// `app` is only read, for the engine version. `helper` adds the section of the
-    /// administrator helper; without it the section is not shown.
-    public init(preferences: Preferences, app: AppModel? = nil, helper: HelperModel? = nil) {
-        self.preferences = preferences; self.app = app; self.helper = helper
+    /// administrator helper; without it the section is not shown. `login` adds the
+    /// switch for opening at login.
+    public init(preferences: Preferences, app: AppModel? = nil, helper: HelperModel? = nil,
+                login: LoginLaunchModel? = nil) {
+        self.preferences = preferences; self.app = app; self.helper = helper; self.login = login
     }
 
     /// The panes as they are, or, on a screen too short for them, the same panes scrolling.
@@ -42,6 +45,10 @@ public struct SettingsView: View {
                 .font(Typo.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, Gap.xs)
+            if let login {
+                LoginLaunchSettings(login: login)
+                Divider().padding(.vertical, Gap.xs)
+            }
             Toggle(SettingsText.developerMode, isOn: $preferences.developerMode)
                 .accessibilityLabel(SettingsText.developerMode)
             Text(SettingsText.developerModeDetail)
@@ -75,5 +82,33 @@ public struct SettingsView: View {
         }
         .padding(Gap.l)
         .frame(width: 420, alignment: .leading)
+    }
+}
+
+/// The switch for opening at login, with what macOS said about it.
+struct LoginLaunchSettings: View {
+    let login: LoginLaunchModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            Toggle(LoginLaunchText.title, isOn: Binding(get: { login.isOn }, set: { login.set($0) }))
+                .accessibilityLabel(LoginLaunchText.title)
+            Text(LoginLaunchText.detail)
+                .font(Typo.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if login.state == .needsApproval {
+                HStack(spacing: Gap.sm) {
+                    Text(LoginLaunchText.needsApproval).font(Typo.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(LoginLaunchText.openLoginItems) { LoginItemsSettings.openPage() }
+                        .accessibilityLabel(LoginLaunchText.openLoginItems)
+                }
+            }
+            if let problem = login.problem {
+                Text(problem).font(Typo.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear { login.refresh() }
     }
 }

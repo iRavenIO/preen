@@ -234,8 +234,10 @@ $dyn"
 		[ -z "$jd" ] || say "a call by name, split over lines, in $f" ;;
 	esac
 	# Who may register or remove the helper, and who may make the service.
+	# LoginLaunch.swift registers Preen's own login item; its row above allows
+	# SMAppService.mainApp and nothing else of service management.
 	case "$f" in
-	*/PreenKit/HelperModel.swift|*/PreenKit/HelperService.swift) ;;
+	*/PreenKit/HelperModel.swift|*/PreenKit/HelperService.swift|*/PreenKit/LoginLaunch.swift) ;;
 	*)
 		reg=$(printf '%s\n' "$lines" | grep -nE '\.(register\(\)|unregister\()' || true)
 		[ -z "$reg" ] || say "register or unregister outside PreenKit/HelperModel.swift in $f:

@@ -14,6 +14,8 @@ enum Shared {
     static let helperClient = XPCHelperClient()
     /// The root helper's state. Reading it registers nothing.
     static let helper = HelperModel.live(client: helperClient)
+    /// Preen's own login item.
+    static let login = LoginLaunchModel(service: MainAppLoginLaunch())
     /// Carries the engine's calls to the helper.
     static let relay = RootRelay(transport: client, helper: helperClient)
 
@@ -54,6 +56,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Shared.wire()
+        // Opening at login is on by default: turned on once, the first time Preen runs from Applications.
+        // The state is read first, so the launch that turns it on never counts as a login launch.
+        let login = Shared.login
+        let atLogin = LoginLaunchModel.isLoginLaunch(uptime: ProcessInfo.processInfo.systemUptime, state: login.state)
+        login.turnOnOnce(preferences: Shared.model.preferences, installed: Bundle.main.bundlePath.hasPrefix("/Applications/"))
+        // At login only the menu bar item opens. Without the item the window stays, or Preen could not be reached.
+        if atLogin, Shared.model.preferences.showInMenuBar {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    for window in NSApp.windows where AppDelegate.isPersonWindow(window) { window.close() }
+                    AppDelegate.applyActivationPolicy()
+                }
+            }
+        }
         // The Dock icon follows the windows: none open and Preen in the menu bar, no icon.
         let center = NotificationCenter.default
         for name in [NSWindow.willCloseNotification, NSWindow.didBecomeMainNotification, NSWindow.didBecomeKeyNotification] {
@@ -65,8 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The windows a person sees as windows: not the menu bar panel, not a menu or a popover.
-    static func countWindows() -> Int {
-        NSApp.windows.filter { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) && $0.level == .normal }.count
+    static func countWindows() -> Int { NSApp.windows.filter(isPersonWindow).count }
+
+    static func isPersonWindow(_ w: NSWindow) -> Bool {
+        w.isVisible && w.canBecomeMain && !(w is NSPanel) && w.level == .normal
     }
 
     static func applyActivationPolicy() {
@@ -161,7 +179,8 @@ struct PreenApp: App {
         .menuBarExtraStyle(.window)
         // The standard Settings window, opened with Command-comma.
         Settings {
-            SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper)
+            SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper,
+                         login: Shared.login)
         }
     }
 }
