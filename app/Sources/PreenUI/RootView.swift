@@ -134,15 +134,15 @@ struct BrandMark: View {
         let corner = side * 0.225
         ZStack {
             if breathes {
-                Circle().fill(RadialGradient(colors: [Palette.pink.opacity(0.35), .clear], center: .center,
+                Circle().fill(RadialGradient(colors: [Palette.ravenViolet.opacity(0.35), .clear], center: .center,
                                              startRadius: 0, endRadius: side * 1.3))
                     .frame(width: side * 3, height: side * 3)
                     .opacity(moves ? (big ? 1 : 0.6) : 0.8)
             }
-            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Palette.accent)
-                .overlay(PreenGlyph().fill(Color.white.opacity(0.95)))
+            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Palette.ravenTile)
+                .overlay(RavenMark(glyph: PreenGlyph(weight: side < 48 ? 1.6 : 1.25), style: Palette.raven))
                 .frame(width: side, height: side)
-                .shadow(color: Palette.pink.opacity(0.35), radius: side * 0.22, y: side * 0.07)
+                .shadow(color: Palette.ravenViolet.opacity(0.35), radius: side * 0.22, y: side * 0.07)
                 .scaleEffect(moves && big ? 1.04 : 1)
         }
         .animation(moves ? Motion.breatheFast : nil, value: big)

@@ -59,7 +59,11 @@ struct BrandScreenTests {
     }
 
     @Test func theGlyphFillsItsRectWhenFitted() {
-        let b = PreenGlyph(fitted: true).path(in: CGRect(x: 0, y: 0, width: 100, height: 100)).boundingRect
+        // The drawn line reaches half its width past the centre line.
+        let g = PreenGlyph(fitted: true)
+        let r = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let half = g.lineWidth(in: r) / 2
+        let b = g.path(in: r).boundingRect.insetBy(dx: -half, dy: -half)
         #expect(abs(b.midX - 50) < 0.5 && abs(b.midY - 50) < 0.5)
         #expect(max(b.width, b.height) > 99)
     }
