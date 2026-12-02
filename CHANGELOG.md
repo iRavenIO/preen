@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+- Preen opens at login. The first time it runs from Applications it turns on "Open Preen at login" once;
+  after that only the switch in Settings changes it. At a login launch only the menu bar item opens. The
+  rules are in `docs/design/2026-11-15-menu-bar.md` section 9.
+- A new icon: the iRaven raven, mirrored, in the Dock, the window and the menu bar.
+- Licence: from this version on the source code is under the PolyForm Noncommercial License 1.0.0. The app
+  and its installer keep their own short terms in `LICENSE-APP.md`. Versions up to 0.1.1 stay under the MIT
+  licence, and 0.2.0 and 0.2.1 under the Microsoft Reference Source License.
+
 ## 0.2.1
 
 Fixes after the first run of 0.2.0 on a real Mac (macOS 27.2.1). The rules are in
