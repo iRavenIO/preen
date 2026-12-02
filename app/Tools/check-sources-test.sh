@@ -377,6 +377,11 @@ refuse_file PreenKit/LoginLaunch.swift 'import ServiceManagement
 enum LoginLaunch { static var on: Bool { SMAppService.daemon(plistName: "x.plist").status == .enabled } }' 'a LoginLaunch.swift with another call'
 refuse_file PreenKit/LoginLaunch.swift 'import ServiceManagement
 enum LoginLaunch { static func go() { SMAppService.openSystemSettingsLoginItems() } }' 'a LoginLaunch.swift that opens Login Items'
+accept_file PreenKit/LoginLaunch.swift 'import ServiceManagement
+enum LoginLaunch { static func on() throws { try SMAppService.mainApp.register() }; static func off() throws { try SMAppService.mainApp.unregister() } }' 'a LoginLaunch.swift that registers mainApp'
+refuse_file PreenKit/LoginLaunch.swift 'import ServiceManagement
+enum LoginLaunch { static func on() throws { try SMAppService.daemon(plistName: "x.plist").register() } }' 'a LoginLaunch.swift that registers a daemon'
+refuse_append PreenKit/LoginLaunchModel.swift 'func r1() throws { try SMAppService.mainApp.register() }'
 
 # HelperClient.swift
 accept_append "$HC" 'func okData(_ o: xpc_object_t) { var n = 0; _ = xpc_dictionary_get_data(o, "json", &n) }'

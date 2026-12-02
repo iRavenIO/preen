@@ -88,6 +88,14 @@ public final class Preferences {
         didSet { if setupDone != oldValue { store.set(setupDone, forKey: Self.setupDoneKey) } }
     }
 
+    /// The one key under which the first turning on of opening at login is kept.
+    public static let loginLaunchOfferedKey = "loginLaunchOffered"
+
+    /// True once Preen turned on opening at login by itself. It does so only once.
+    public var loginLaunchOffered: Bool {
+        didSet { if loginLaunchOffered != oldValue { store.set(loginLaunchOffered, forKey: Self.loginLaunchOfferedKey) } }
+    }
+
     @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
 
     /// Calls `change` at once, on the main actor, whenever developer mode changes.
@@ -109,6 +117,7 @@ public final class Preferences {
         lastScreen = store.string(forKey: Self.lastScreenKey)
         showInMenuBar = !store.bool(forKey: Self.menuBarHiddenKey)
         setupDone = store.bool(forKey: Self.setupDoneKey)
+        loginLaunchOffered = store.bool(forKey: Self.loginLaunchOfferedKey)
     }
 
     /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.
