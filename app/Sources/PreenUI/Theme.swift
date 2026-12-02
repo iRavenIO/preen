@@ -9,6 +9,15 @@ enum Palette {
     // The icon's colours (app/Tools/make-icon.swift).
     static let purple = Color(red: 0.36, green: 0.16, blue: 0.78)
     static let pink = Color(red: 0.93, green: 0.30, blue: 0.62)
+    // The raven of the icon: its tile and the two ends of its line.
+    static let ravenTile = Color(red: 0.071, green: 0.075, blue: 0.192)
+    static let ravenViolet = Color(red: 0.796, green: 0.369, blue: 0.933)
+    static let ravenCyan = Color(red: 0.294, green: 0.882, blue: 0.925)
+    /// The line of the raven: violet at the head, cyan at the feet.
+    static var raven: LinearGradient {
+        LinearGradient(colors: [ravenViolet, ravenCyan], startPoint: UnitPoint(x: 0.62, y: 0.12),
+                       endPoint: UnitPoint(x: 0.42, y: 0.88))
+    }
     /// The ground of the window.
     static let base = Color(red: 0.067, green: 0.051, blue: 0.102)
     /// A dialog's own surface, and the sidebar when no material can draw.

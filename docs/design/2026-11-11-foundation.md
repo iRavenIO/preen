@@ -640,6 +640,13 @@ Part 8, permissions of every app, Startup extended, uninstall every app (design 
 | Apps that need an administrator | Its helper removes them after one administrator approval | The helper moves them to the person's Trash, with their daemons stopped first and their files under `/Library`; Restore within its bounds | https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-agent |
 | System extensions | Not documented | Refused with steps; Apple's supported way is the Finder | https://developer.apple.com/forums/thread/132992 |
 
+The icon (owner's decision, 2026-12-02). Every iRaven product uses the raven of iraven.io; Preen uses it
+mirrored, beak to the left. It replaces the brush sweep in the Dock icon (`app/Tools/make-icon.swift`), the
+mark in the window and the menu bar item (`app/Sources/PreenUI/PreenMark.swift`). The source drawing is
+`app/Tools/brand/raven.svg`; `app/Tools/brand/raven-path.py` turns it into the outline both files use. The
+line runs from violet at the head to cyan at the feet on a deep navy tile, as on the site. It is drawn by
+stroking its centre line with round ends; a filled outline of the line leaves gaps.
+
 ## Appendix: feature list for later parts
 
 Part 3, Developer:
