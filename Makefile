@@ -3,6 +3,10 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BUILD_NUMBER ?= $(shell printf '%08d' $$(git rev-list --count HEAD 2>/dev/null || echo 0))
 SIGN_ID ?= -
+# The window is built against the macOS 26.5 SDK while it is installed. The SwiftUI of the
+# macOS 27 SDK needs a macro plugin (SwiftUIMacros) that the command line tools do not ship.
+APP_SDK ?= $(wildcard /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk)
+SWIFT := $(if $(APP_SDK),SDKROOT=$(APP_SDK) )swift
 LDFLAGS := -X main.version=$(VERSION)
 
 # A real identity gets the hardened runtime and a timestamp. Ad hoc gets neither.
@@ -40,21 +44,21 @@ helper:
 # build/preen, the engine, and one would overwrite the other.
 swift-app:
 	mkdir -p build
-	cd app && swift build -c release --arch arm64 --build-system native
-	cd app && swift build -c release --arch x86_64 --build-system native
+	cd app && $(SWIFT) build -c release --arch arm64 --build-system native
+	cd app && $(SWIFT) build -c release --arch x86_64 --build-system native
 	lipo -create -output build/window-app app/.build/arm64-apple-macosx/release/Preen app/.build/x86_64-apple-macosx/release/Preen
 
 test:
 	cd core && go test -count=1 ./...
 	cd core && go test -count=1 -tags preentest ./...
-	cd app && swift test
+	cd app && $(SWIFT) test
 	app/Tools/check-sources-test.sh
 
 vet:
 	cd core && go vet ./...
 	cd core && go vet -tags preentest ./...
 	@out=$$(cd core && gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
-	cd app && swift build
+	cd app && $(SWIFT) build
 	app/Tools/check-sources.sh
 
 app: build helper swift-app
@@ -88,7 +92,7 @@ app: build helper swift-app
 	codesign --verify --deep --strict $(APP)
 
 app-test:
-	cd app && swift test
+	cd app && $(SWIFT) test
 
 screens:
 	cd app && PREEN_SCREENS_DIR=$(CURDIR)/docs/screens swift test --filter ScreenTests
