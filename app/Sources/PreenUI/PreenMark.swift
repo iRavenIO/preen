@@ -228,16 +228,15 @@ struct BrandRaven: View {
 @MainActor
 public enum MenuBarGlyph {
     /// The height of the item in points.
-    static let height: CGFloat = 18
+    static let height: CGFloat = 22
     /// Thicker than in the icon, so the line holds at this size.
-    static let weight: CGFloat = 2.2
+    static let weight: CGFloat = 2.0
 
     public static let image: NSImage = make()
 
     private static func make() -> NSImage {
         let side = height
         let view = RavenMark(glyph: PreenGlyph(fitted: true, weight: weight), style: Color.black)
-            .frame(width: side - 2, height: side - 2)
             .frame(width: side, height: side)
         let r = ImageRenderer(content: view)
         r.scale = 3
