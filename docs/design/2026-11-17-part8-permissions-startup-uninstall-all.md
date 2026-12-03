@@ -104,7 +104,7 @@ the folder (root helper T2).
 | Store files (found by `stat` of guessed names) | `BackgroundItems-v9.btm` (2024), `-v13.btm` (2025), `-v16.btm` (last changed 2026-11-14, before the upgrade), `-v18.btm` (859 bytes, changed now). Four layout versions on one Mac in two years; on macOS 27 the live file is tiny, so the data may have moved again (not verified) |
 | `sfltool` usage | `sfltool csinfo|dumpbtm|archive|clear|resetbtm|resetlist|list|list-info [options]`. Its manual page (2012) documents only `archive` |
 | `sfltool dumpbtm` | Needs root (not run). Its text form is not documented by Apple; public reports show records per user id with Name, Developer Name, Type, Flags, Disposition, Identifier, URL, Executable Path, Bundle Identifier, Parent Identifier and associated bundle ids (not verified on macOS 27: H-B2) |
-| Destructive verbs | `clear`, `resetbtm`, `resetlist` reset macOS's whole list. Never run |
+| Destructive verbs | `clear`, `resetbtm`, `resetlist` reset macOS's whole list. `resetbtm` runs only as the confirmed Startup reset of the phase 1 design (`2026-12-03-phase1-trust.md`, section 2); `clear` and `resetlist` are never run |
 
 ### 3.4 launchd and the folders under `/Library`
 
@@ -460,7 +460,8 @@ screen; the row links to the app's Permissions.
   shape the owner pastes in H-B2, values masked.
 - Shown read only, as a fourth section "As macOS lists them", each with "Open Login Items". Items whose program is
   missing are marked broken; macOS removes a legacy item's record when its plist goes (not verified on macOS 27).
-- Never `sfltool clear`, `resetbtm`, `resetlist`, `archive`, and nothing writes the store.
+- Never `sfltool clear`, `resetlist`, `archive`, and nothing else writes the store. `resetbtm` runs only as the confirmed
+  Startup reset of the phase 1 design (`2026-12-03-phase1-trust.md`, section 2).
 - Format stability: poor. The store's layout went through versions 9, 13, 16 and 18 on this Mac in two years, and
   the text form is not documented. The parser is tied to tested macOS versions, like the privacy schema.
 

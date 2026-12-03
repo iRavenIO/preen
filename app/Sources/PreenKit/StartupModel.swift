@@ -90,6 +90,8 @@ public final class StartupModel {
         case changing(name: String, action: StartupAction)
         /// The batch "Remove N Broken Items" is going: one row after another.
         case removingBroken(done: Int, total: Int, name: String)
+        /// The reset of the background items list: the owner check, then the request.
+        case resetting
     }
 
     public private(set) var snapshot: StartupSnapshot? { didSet { sectionsCache = nil } }
@@ -139,6 +141,9 @@ public final class StartupModel {
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let now: @Sendable () -> Date
 
+    /// Asked before a change the helper makes, and before a reset of the list.
+    @ObservationIgnored public var ownerCheck: any OwnerCheck = LocalOwnerCheck()
+
     public init(client: any EngineService, now: @escaping @Sendable () -> Date = { Date() }) {
         self.client = client; self.now = now
     }
@@ -175,6 +180,7 @@ public final class StartupModel {
         visible = false
         cancelPending()
         cancelBatch()
+        cancelReset()
     }
 
     public var busy: Bool { activity != .idle }
@@ -328,7 +334,7 @@ public final class StartupModel {
 
     /// True when a change may be asked for this row now: the controls are
     /// offered and nothing else is going on.
-    public var canAsk: Bool { activity == .idle && pending == nil && batchPending == nil && engineGone == nil }
+    public var canAsk: Bool { activity == .idle && pending == nil && batchPending == nil && !resetPending && engineGone == nil }
 
     /// Opens the confirmation for one action on one row of the list on
     /// screen. Nothing is sent. An action the row's controls do not offer is
@@ -375,11 +381,22 @@ public final class StartupModel {
     /// again, whatever the answer was.
     public func confirm() async {
         guard let p = pending, canConfirm, let snap = snapshot else { return }
+        let name = StartupText.name(p.row)
+        // A row the helper acts on needs the owner's word first. On a refusal the confirmation stays as it was.
+        if case .root = StartupText.control(p.row) {
+            activity = .changing(name: name, action: p.action)
+            let line = await ownerCheck.confirm(reason: OwnerText.changeStartup).line
+            activity = .idle
+            if let line {
+                notice = line
+                shownAt = now()
+                return
+            }
+        }
         pending = nil
         shownAt = nil
         notice = nil
         outcome = nil
-        let name = StartupText.name(p.row)
         activity = .changing(name: name, action: p.action)
         let stale = await send(snapshot: snap.id, p: p, name: name)
         activity = .reading
@@ -438,6 +455,98 @@ public final class StartupModel {
         outcome = nil
         notice = nil
         batchOutcomes = []
+    }
+
+    // MARK: Reset the background items list
+
+    /// How the last reset ended. `warning` is true only for "unknown": the Mac may have changed.
+    public struct ResetOutcome: Equatable, Sendable {
+        public var text: String
+        public var warning: Bool
+    }
+
+    /// The confirmation of the reset, while it waits for the person.
+    public private(set) var resetPending = false
+    public private(set) var resetOutcome: ResetOutcome?
+
+    /// True when a broken row is on the list and macOS offers no supported way to remove it one by one.
+    /// The engine must also offer the helper's rows (`startup-root`).
+    public var offersReset: Bool {
+        guard rootEnabled, let s = snapshot else { return false }
+        return s.rows.contains { Self.passes($0, filter: .broken) && !Self.offers(StartupText.control($0), .remove) }
+    }
+
+    /// Opens the confirmation of the reset. Nothing is sent.
+    public func askReset() {
+        guard canAsk, offersReset else { return }
+        notice = nil; outcome = nil; resetOutcome = nil
+        resetPending = true
+        shownAt = now()
+    }
+
+    /// Closes the confirmation of the reset. Nothing is sent.
+    public func cancelReset() {
+        guard resetPending else { return }
+        resetPending = false
+        shownAt = nil
+    }
+
+    /// True once the confirmation has been on screen for `ModuleModel.armAfter`.
+    public var canConfirmReset: Bool {
+        _ = armingTick
+        guard resetPending, let t = shownAt, activity == .idle, engineGone == nil else { return false }
+        return now().timeIntervalSince(t) >= ModuleModel.armAfter
+    }
+
+    /// The person's yes to the reset: the owner check first, then `startup_reset` with `dry_run` false.
+    /// A refusal sends nothing and the confirmation stays as it was.
+    public func confirmReset() async {
+        guard canConfirmReset else { return }
+        activity = .resetting
+        let line = await ownerCheck.confirm(reason: OwnerText.resetBackgroundItems).line
+        if let line {
+            activity = .idle
+            notice = line
+            shownAt = now()
+            return
+        }
+        resetPending = false
+        shownAt = nil
+        notice = nil
+        resetOutcome = await sendReset()
+        // The list is read again, whatever the answer was: a reset can change what the rows say.
+        if resetOutcome?.text != StartupResetText.unsupported { activity = .reading; await read() }
+        activity = .idle
+    }
+
+    private func sendReset() async -> ResetOutcome {
+        func quiet(_ t: String) -> ResetOutcome { ResetOutcome(text: t, warning: false) }
+        do {
+            let call = try await client.startupReset(dryRun: false)
+            for try await ev in call.events {
+                switch ev {
+                case .startupResetDone(let d):
+                    guard !d.dryRun else { return quiet(StartupResetText.noAnswer) }
+                    switch d.outcome {
+                    case "done": return quiet(StartupResetText.done + " " + StartupResetText.notUndoable)
+                    case "failed": return quiet(StartupResetText.failed(exitCode: d.exitCode, message: d.message))
+                    case "unknown": return ResetOutcome(text: StartupResetText.unknown, warning: true)
+                    default: return quiet(StartupResetText.noAnswer)
+                    }
+                case .error(let e):
+                    if e.code == "unsupported" { return quiet(StartupResetText.unsupported) }
+                    if e.code == "cancelled" { return quiet("The request was cancelled before anything was changed.") }
+                    return quiet(StartupText.changeFailed(code: e.code, message: e.message))
+                default: break
+                }
+            }
+            return quiet(StartupResetText.noAnswer)
+        } catch let e as EngineError {
+            if case .engine(let code, _) = e, code == "unsupported" { return quiet(StartupResetText.unsupported) }
+            return quiet(StartupResetText.noAnswer)
+        } catch {
+            return quiet(StartupResetText.noAnswer)
+        }
     }
 
     // MARK: Removing every broken item

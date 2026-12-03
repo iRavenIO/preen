@@ -1,6 +1,6 @@
 # Preen: the whole system in phases (proposal)
 
-Status: proposal, waiting for Kousha's answers (section 4). Date: 2026-12-03.
+Status: approved (answers in section 4). Date: 2026-12-03.
 
 ## 1. Where Preen stands
 
@@ -12,6 +12,9 @@ Built since 0.2.2, on `main`, not released: Aviary's look, light and dark mode, 
 raven (commits `f6f4d45`, `d98f3e6`).
 
 Waiting outside Preen: Apple's answer on the Endpoint Security entitlement (asked 2026-11-17).
+
+Apple account (2026-12-03): Network Extensions and System Extension are on for the App IDs, a filter App ID
+`dev.koushamad.preen.network` exists, and the Developer ID profiles are made.
 
 ## 2. What CleanMyMac has that Preen lacks
 

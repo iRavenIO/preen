@@ -635,3 +635,17 @@ func (r *Registry) Get(id string) (*Session, bool) {
 	s, ok := r.byID[id]
 	return s, ok
 }
+
+// Prune drops every session for which drop says true and returns their ids.
+func (r *Registry) Prune(drop func(*Session) bool) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var gone []string
+	for id, s := range r.byID {
+		if drop(s) {
+			delete(r.byID, id)
+			gone = append(gone, id)
+		}
+	}
+	return gone
+}

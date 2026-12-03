@@ -518,7 +518,8 @@ Its own action, not part of a clean:
 ### 6.9 What never happens
 
 - A privacy database, `clients.plist`, `ncprefs.plist`, launchd's files or the background task store
-  is never written, copied, moved or replaced. No `sfltool resetbtm`, no `tccutil reset` without a
+  is never written, copied, moved or replaced. `sfltool resetbtm` only as the confirmed Startup reset of the phase 1 design (`2026-12-03-phase1-trust.md`,
+  section 2), never `sfltool clear` or `resetlist`, no `tccutil reset` without a
   bundle id, no `systemextensionsctl uninstall`, no `profiles remove`.
 - No reset for an id that is not the app's own (6.1), and none for an app the person did not name.
 - Root never reads or resets a person's database.

@@ -48,6 +48,30 @@ type faultStore struct {
 	failState records.RootState
 	failPut   string
 	puts      []string
+	// failMarker makes the marker of a Restore fail to be written.
+	failMarker bool
+	// failHasMarker makes the check for a marker fail.
+	failHasMarker bool
+}
+
+func (f *faultStore) HasRestoreMarker(id string) (bool, error) {
+	f.mu.Lock()
+	fail := f.failHasMarker
+	f.mu.Unlock()
+	if fail {
+		return false, errors.New("i/o error")
+	}
+	return f.Store.HasRestoreMarker(id)
+}
+
+func (f *faultStore) PutRestoreMarker(id string) error {
+	f.mu.Lock()
+	fail := f.failMarker
+	f.mu.Unlock()
+	if fail {
+		return errors.New("disk full")
+	}
+	return f.Store.PutRestoreMarker(id)
 }
 
 func (f *faultStore) AppendRoot(r records.RootRecord) error {

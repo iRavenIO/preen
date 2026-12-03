@@ -26,6 +26,7 @@ private func restoreScene(_ answers: [[Step]], ready: Bool = true) -> (RootResto
     let e = ScriptedEngine()
     e.scriptEach("root_restore", answers)
     let m = RootRestoreModel(client: e)
+    m.ownerCheck = FakeOwnerCheck(.approved)
     m.helperReady = ready
     return (m, e)
 }

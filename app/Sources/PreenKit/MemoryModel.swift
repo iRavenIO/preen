@@ -446,9 +446,22 @@ public final class MemoryModel {
         activity = .sending
         notice = nil
         freeOutcome = nil
+        // With a ready helper the engine empties the cache there, as administrator: the owner is asked first.
+        if restores?.helperReady == true {
+            let line = await ownerCheck.confirm(reason: OwnerText.freeMemory).line
+            if let line {
+                notice = line
+                activity = .idle
+                return
+            }
+        }
         await sendFree()
         await reread(always: false)
     }
+
+    /// Set by the window's model: the helper's state, which decides whether `free` is done as administrator.
+    @ObservationIgnored public var restores: RootRestoreModel?
+    @ObservationIgnored public var ownerCheck: any OwnerCheck = LocalOwnerCheck()
 
     private func sendFree() async {
         do {

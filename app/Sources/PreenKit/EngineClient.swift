@@ -310,6 +310,15 @@ public actor EngineClient {
         return try open(.rootRestore(record: record, dryRun: dryRun))
     }
 
+    /// Resets the background items list through the helper. Only an engine that lists `startup-root` takes it.
+    public func startupReset(dryRun: Bool) throws -> EngineCall {
+        try requireHello()
+        guard helloInfo?.capabilities.contains(StartupText.rootCapability) == true else {
+            throw EngineError.engine(code: "unsupported", message: "This engine does not offer this.")
+        }
+        return try open(.startupReset(dryRun: dryRun))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

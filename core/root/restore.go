@@ -99,6 +99,15 @@ func (m *Mover) loadRestore(id string, person Person) (*restoreLoad, *problem) {
 	if !l.move.Restorable {
 		return nil, problemf(ReasonNotRestorable, "this move is not restorable: its record says so")
 	}
+	// A marker means an earlier Restore reached its rename and did not write
+	// that it was done: the item may be back in its old place already.
+	switch has, err := m.store.HasRestoreMarker(id); {
+	case err != nil:
+		// It cannot be told that no Restore ran: the safe reading is that one did.
+		return nil, problemf(ReasonMayHaveBeenPutBack, "This may have been put back already. Look at its place. (The marker of an earlier Restore cannot be read: %v)", err)
+	case has:
+		return nil, problemf(ReasonMayHaveBeenPutBack, "This may have been put back already. Look at its place.")
+	}
 	read := func(stage string, into any) *problem {
 		data, err := m.store.GetRestore(id, stage)
 		switch {
@@ -365,17 +374,30 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 		return failed(pr)
 	}
 	again.close()
+	// The marker comes before the rename and is cleared only after the moved
+	// line: an engine that dies in between leaves it, and the next Restore of
+	// this move is refused (loadRestore).
+	if err := m.store.PutRestoreMarker(id); err != nil {
+		return failed(problemf(ReasonRecordFailed, "the marker of this Restore could not be written, so nothing was put back: %v", err))
+	}
 	restoreStep("rename")
 	if err := eintr(func() error {
 		return renameat(st.dir, l.pre.Name, t.parent.fd, l.pre.Name, unix.RENAME_EXCL|unix.RENAME_NOFOLLOW_ANY)
 	}); err != nil {
+		// Nothing was renamed: the marker goes.
+		unmark := func(pr *problem) *problem {
+			if cerr := m.store.ClearRestoreMarker(id); cerr != nil {
+				pr.detail += "; the marker of this Restore could not be cleared, so it is not offered again: " + cerr.Error()
+			}
+			return pr
+		}
 		switch err {
 		case unix.EEXIST:
-			return failed(problemf(ReasonPlaceTaken, "%s was taken just now; nothing was put there", l.pre.Place))
+			return failed(unmark(problemf(ReasonPlaceTaken, "%s was taken just now; nothing was put there", l.pre.Place)))
 		case unix.EXDEV:
-			return failed(problemf(ReasonOtherVolume, "the staging folder is not on the volume of %s", l.pre.Place))
+			return failed(unmark(problemf(ReasonOtherVolume, "the staging folder is not on the volume of %s", l.pre.Place)))
 		}
-		return failed(problemf(ReasonMoveFailed, "the copy could not be moved into %s: %v", l.pre.Place, err))
+		return failed(unmark(problemf(ReasonMoveFailed, "the copy could not be moved into %s: %v", l.pre.Place, err)))
 	}
 	// The rename is made: the old place holds the copy. A line says so before
 	// anything else is done, so that an engine that dies from here on is never
@@ -384,6 +406,8 @@ func (m *Mover) Restore(ctx context.Context, id string, o Options) (Result, erro
 	var movedNote string
 	if err := r.line(records.RootMoved); err != nil {
 		movedNote = "the line that says the copy was put in its place could not be written: " + err.Error()
+	} else if cerr := m.store.ClearRestoreMarker(id); cerr != nil {
+		movedNote = "the marker of this Restore could not be cleared, so it is not offered again: " + cerr.Error()
 	}
 	detail := "The item was made again in its old place from its record, and the contents of every file were checked byte for byte. " +
 		attributesClause(l.pre.Attributes) + ". What is in your Trash at " + l.move.TrashedTo + " is yours to remove"

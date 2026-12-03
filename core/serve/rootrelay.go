@@ -271,15 +271,16 @@ func (s *server) callFor(req request) (*rcall, bool) {
 
 // replyTypes are the replies each op may end with.
 var replyTypes = map[string][]string{
-	opScan:    {"scan_done"},
-	opPlan:    {"plan_ready"},
-	opExecute: {"run_done"},
-	opFree:    {"free_done"},
-	opMoves:   {"moves"},
-	opRestore: {"restore_done"},
-	opCancel:  {"ok"},
-	opStartup: {"startup_rows"},
-	opChange:  {"startup_done"},
+	opScan:     {"scan_done"},
+	opPlan:     {"plan_ready"},
+	opExecute:  {"run_done"},
+	opFree:     {"free_done"},
+	opBTMReset: {"btm_reset_done"},
+	opMoves:    {"moves"},
+	opRestore:  {"restore_done"},
+	opCancel:   {"ok"},
+	opStartup:  {"startup_rows"},
+	opChange:   {"startup_done"},
 }
 
 func (c *rcall) replyOK(typ string) bool {

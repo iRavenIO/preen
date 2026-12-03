@@ -260,6 +260,9 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall {
         try open(.rootRestore(record: record, dryRun: dryRun))
     }
+    func startupReset(dryRun: Bool) async throws -> EngineCall {
+        try open(.startupReset(dryRun: dryRun))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }

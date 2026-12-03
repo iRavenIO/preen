@@ -112,6 +112,12 @@ func (fakeEng) StartupChange(context.Context, root.Person, root.StartupChangeReq
 	return root.StartupResult{}, errors.New("no")
 }
 
+func (fakeEng) BTMReset(context.Context, root.Person, bool) (root.Result, error) {
+	return root.Result{}, errors.New("not in this test")
+}
+
+func (fakeEng) Prune() {}
+
 func (fakeEng) Free(context.Context, root.Person) (memory.FreeResult, error) {
 	return memory.FreeResult{}, errors.New("no")
 }

@@ -37,6 +37,11 @@ type Engine interface {
 	// person (root.StartupKeeper).
 	StartupSnapshot(ctx context.Context, p root.Person) (root.StartupView, error)
 	StartupChange(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error)
+	// BTMReset resets macOS's background items list for the person
+	// (root.BTMResetFor). An error with an empty result means nothing ran.
+	BTMReset(ctx context.Context, p root.Person, dryRun bool) (root.Result, error)
+	// Prune drops the sessions and plans that are past their time.
+	Prune()
 }
 
 // Adapt makes the real root engine an Engine.
@@ -98,3 +103,9 @@ func (a adapter) StartupSnapshot(ctx context.Context, p root.Person) (root.Start
 func (a adapter) StartupChange(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error) {
 	return a.e.StartupChange(ctx, p, req)
 }
+
+func (a adapter) BTMReset(ctx context.Context, p root.Person, dryRun bool) (root.Result, error) {
+	return a.e.BTMReset(ctx, p, dryRun)
+}
+
+func (a adapter) Prune() { a.e.Prune() }

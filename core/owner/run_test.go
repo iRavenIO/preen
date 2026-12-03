@@ -2,6 +2,7 @@ package owner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -270,5 +271,41 @@ func TestDirAndFileReasons(t *testing.T) {
 		if (tc.got != "") != tc.fail {
 			t.Errorf("%s: reason %q", name, tc.got)
 		}
+	}
+}
+
+// Every refusal before the start wraps ErrNotStarted, and keeps the error it
+// wraps. A run that started and ended, even with a bad status, is no error.
+func TestRunMarksErrorsBeforeTheStart(t *testing.T) {
+	b := script(t, "exit 4\n")
+	loose := script(t, "exit 0\n")
+	if err := os.Chmod(loose.resolved, 0o757); err != nil {
+		t.Fatal(err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, run := range map[string]func() error{
+		"zero timeout": func() error { _, err := Run(context.Background(), b, nil, baseEnv, 0, LogLimit); return err },
+		"odd limit":    func() error { _, err := Run(context.Background(), b, nil, baseEnv, time.Minute, 12345); return err },
+		"hand-made": func() error {
+			_, err := Run(context.Background(), Binary{}, nil, baseEnv, time.Minute, LogLimit)
+			return err
+		},
+		"changed": func() error {
+			_, err := Run(context.Background(), loose, nil, baseEnv, time.Minute, LogLimit)
+			return err
+		},
+		"cancelled": func() error { _, err := Run(gone, b, nil, baseEnv, time.Minute, LogLimit); return err },
+	} {
+		err := run()
+		if err == nil || !errors.Is(err, ErrNotStarted) {
+			t.Errorf("%s: %v does not say it did not start", name, err)
+		}
+	}
+	if _, err := Run(gone, b, nil, baseEnv, time.Minute, LogLimit); !errors.Is(err, context.Canceled) {
+		t.Errorf("the cancel is no longer wrapped: %v", err)
+	}
+	if out, err := Run(context.Background(), b, nil, baseEnv, time.Minute, LogLimit); err != nil || out.Exit != 4 {
+		t.Errorf("a started run: %+v %v", out, err)
 	}
 }

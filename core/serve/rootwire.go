@@ -581,6 +581,8 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 		v = new(hwStartupRows)
 	case "startup_done":
 		v = new(hwStartupDone)
+	case "btm_reset_done":
+		v = new(hwBTMResetDone)
 	case "error":
 		v = new(hwError)
 	case "ok":
@@ -627,6 +629,8 @@ func (m helperMsg) id() string {
 	case *hwStartupRows:
 		return v.ID
 	case *hwStartupDone:
+		return v.ID
+	case *hwBTMResetDone:
 		return v.ID
 	case *hwHead:
 		return v.ID

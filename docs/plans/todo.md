@@ -12,9 +12,6 @@ points are listed here with where they came from.
 - Leftover attempt folders in the staging folder after a crash: clean them at the helper's start.
 - The person's ignore lists are not read for system paths.
 - Nested admin groups: the admin check calls `mbr_check_membership` (built in R4, which follows nested groups); the hand test R4-3 in the design has not run.
-- Prune sessions, plans and the per-person maps (`owners`, the session registry, the planner's plans) in a long-running helper. (Review of R4, finding 10.)
-- Restore: write a marker file in root's restore folder before the rename and clear it after the `moved` line, so that a `moved` line that cannot be written (or a crash right after the rename) refuses a second Restore of the same id as "may have been put back: look at the place"; also stop Restore before anything if the `asked` line cannot be written, with a test. (Review of R4, finding 8.)
-- Finish: when the `post` record already exists, reuse it after checking it against the `pre` record instead of refusing with EEXIST, so the move stays restorable. (Review of R4, finding 9.)
 - R5, not built yet: memory of root and system processes.
 - R5 follow-up: the scan lists `/Library/Logs/DiagnosticReports` as an item of `/Library/Logs`, and the executor refuses it (a place is never an item). Make the root scan skip a place that is inside another place.
 - The helper's `read` op answers `unsupported`: the root engine has no system reads yet (part 8 step A5, only if
@@ -23,8 +20,6 @@ points are listed here with where they came from.
   lives only seconds is unaffected, so this is low. (Review of R4, point 10.)
 - The helper links `overview`, `disk`, `perms` and `owner` as well (through `engine`); the link check lists only what
   must never be linked.
-- The helper's table of sessions and plans (256 entries) is shared by all users: cap it per user id. (Review of R5 to
-  R7, point 9.)
 - `finish` of a stopped hand-over has no request in `preen serve`, and the window has no button for it. (R9.)
 - Restore in the window was built against a scripted engine; run it against the real helper (hand test T5).
 - `helper_state` `none` does not end open relay calls; they wait for their timers. (Review of R9, notes.)
@@ -103,6 +98,9 @@ points are listed here with where they came from.
     "signed by". Sign them too, within a time budget, or drop the line. (Review of B5, point 8.)
   - The smaller points of the reviews of B5, C4, C5 (both parts) that were not fixed are listed in
     `docs/research/review-part8-b5.md`, `-c4.md`, `-c5a.md` and `-c5b.md`, sections "Smaller points".
+  - A Restore marker (`<id>.restoring`) left by a crash between the marker and the rename blocks that record for
+    good ("may have been put back"). Decide how the person clears it once they have looked at the place.
+    (Review of phase 1, N2.)
 
 ## Engine wording and names
 
@@ -117,4 +115,5 @@ points are listed here with where they came from.
 See `docs/design/2026-11-17-part8-permissions-startup-uninstall-all.md` section 11 (part 8, in the order to run
 them), `docs/design/2026-11-15-uninstall-and-permissions.md` (H1 to H10), the root helper design
 (T1 to T15 and the five checks of the R4 review), the Files design (the cloud-only read and the
-iCloud Desktop Trash test), and `sudo xcodebuild -license accept` for `swift test`.
+iCloud Desktop Trash test), the phase designs from 2026-12-03 (H-P1-1, H-P1-2, H-P2-1 and later), and
+`sudo xcodebuild -license accept` for `swift test`.

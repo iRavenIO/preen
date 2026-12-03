@@ -58,7 +58,10 @@ const (
 	ReasonNoSpace         = "no-space"         // not enough free space for Restore's copy
 	ReasonNotUnfinished   = "not-unfinished"   // the move has an outcome line: there is no hand-over to finish
 	ReasonInterrupted     = "interrupted"      // an earlier Restore or hand-over stopped without an outcome
-	ReasonMoveDenied      = "move-denied"      // the system answered "Operation not permitted" to the rename
+	// ReasonMayHaveBeenPutBack: a marker says an earlier Restore of this move
+	// reached its rename and did not clear the marker.
+	ReasonMayHaveBeenPutBack = "may-have-been-put-back"
+	ReasonMoveDenied         = "move-denied" // the system answered "Operation not permitted" to the rename
 )
 
 // ErrBusy is wrapped by the error of an action refused because another root run
@@ -164,6 +167,11 @@ type Store interface {
 	PutRestore(id, stage string, data []byte) error
 	GetRestore(id, stage string) ([]byte, error)
 	LockRun() (release func(), err error)
+	// The marker of a Restore that is about to rename, or renamed, the copy
+	// into the old place (design phase 1, section 3.3).
+	PutRestoreMarker(id string) error
+	HasRestoreMarker(id string) (bool, error)
+	ClearRestoreMarker(id string) error
 }
 
 // Mover is the root executor's mover. Build it with NewMover.
