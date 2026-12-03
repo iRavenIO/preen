@@ -15,7 +15,7 @@ SIGN := codesign --force $(SIGN_OPTS) -s "$(SIGN_ID)"
 
 # The disk image people download is made by app/Tools/release.sh <version>, not by a target here:
 # it needs SIGN_ID and the NOTARY_ variables in the environment.
-.PHONY: build helper swift-app test vet clean app app-test app-check screens
+.PHONY: build helper swift-app test vet clean app app-test app-check screens data
 
 APP := build/Preen.app
 
@@ -61,6 +61,11 @@ vet:
 	cd app && $(SWIFT) build
 	app/Tools/check-sources.sh
 
+# Signs the data files with the key in Vault. The seed goes to the tool through a pipe, never a
+# flag or variable. Run by hand before a release; the result is committed in data/built/.
+data:
+	vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind malware --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --rules ../data/malware-rules.json --out ../data/built/malware.pdat)
+
 app: build helper swift-app
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers $(APP)/Contents/Resources $(APP)/Contents/Library/LaunchDaemons
@@ -70,6 +75,9 @@ app: build helper swift-app
 	cp app/Bundle/dev.koushamad.preen.helper.plist $(APP)/Contents/Library/LaunchDaemons/dev.koushamad.preen.helper.plist
 	swift app/Tools/make-icon.swift $(APP)/Contents/Resources/Preen.icns
 	cp LICENSE LICENSE-APP.md THIRD-PARTY-NOTICES $(APP)/Contents/Resources/
+	mkdir -p $(APP)/Contents/Resources/data
+	cp data/built/*.pdat $(APP)/Contents/Resources/data/
+	cp data/test-sample/preen-test-sample.sh $(APP)/Contents/Resources/
 	printf '%s\n' \
 		'<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
