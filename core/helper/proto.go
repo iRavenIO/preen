@@ -54,8 +54,12 @@ const (
 	OpFinish        = "finish"
 	OpMoves         = "moves"
 	OpFree          = "free"
-	OpRead          = "read"
-	OpExit          = "exit"
+	// OpBTMReset resets macOS's background items list with sfltool resetbtm. It
+	// takes dry_run and nothing else: no verb, path or argument comes from a
+	// client.
+	OpBTMReset = "btm_reset"
+	OpRead     = "read"
+	OpExit     = "exit"
 )
 
 // Error codes (design section 10, plus Failed, Unsupported, ConfirmMismatch and
@@ -175,6 +179,7 @@ var specs = map[string]spec{
 	OpFinish:        {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
 	OpMoves:         {},
 	OpFree:          {},
+	OpBTMReset:      {required: []string{"dry_run"}},
 	OpRead:          {required: []string{"read"}, optional: []string{"apps"}},
 	OpExit:          {},
 }

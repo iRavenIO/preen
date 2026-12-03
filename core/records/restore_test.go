@@ -236,3 +236,37 @@ func TestRestoreFolderMustBeOwnersAlone(t *testing.T) {
 	}
 	os.Chmod(folder, 0o700)
 }
+
+// A write that fails or stops after the file was made leaves no record under
+// the name, and no leftover: a later try stores the whole record. A record
+// that is there is never replaced.
+func TestPutRestoreLeavesNoTornRecord(t *testing.T) {
+	s, dir := open(t)
+	restoreWriteHook = func(string) error { return errors.New("disk full") }
+	err := s.PutRestore(idA, "post", []byte(`{"a":1}`))
+	restoreWriteHook = func(string) error { return nil }
+	if err == nil {
+		t.Fatal("the failed write was not reported")
+	}
+	if _, err := s.GetRestore(idA, "post"); !errors.Is(err, ErrNoRestoreFile) {
+		t.Fatalf("a torn record is under the name: %v", err)
+	}
+	if es, _ := os.ReadDir(filepath.Join(dir, "restore")); len(es) != 0 {
+		t.Fatalf("left behind: %v", es)
+	}
+	if err := s.PutRestore(idA, "post", []byte(`{"a":2}`)); err != nil {
+		t.Fatalf("the try after a failed write: %v", err)
+	}
+	if got, err := s.GetRestore(idA, "post"); err != nil || string(got) != `{"a":2}` {
+		t.Fatalf("get %q %v", got, err)
+	}
+	if err := s.PutRestore(idA, "post", []byte(`{"a":3}`)); err == nil {
+		t.Fatal("a record was replaced")
+	}
+	if got, _ := s.GetRestore(idA, "post"); string(got) != `{"a":2}` {
+		t.Fatalf("the record changed: %q", got)
+	}
+	if es, _ := os.ReadDir(filepath.Join(dir, "restore")); len(es) != 1 {
+		t.Fatalf("files %v", es)
+	}
+}

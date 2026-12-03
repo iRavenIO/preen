@@ -17,6 +17,7 @@ import (
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
@@ -37,6 +38,23 @@ type fakeEngine struct {
 
 	snapshot func(ctx context.Context, p root.Person) (root.StartupView, error)
 	change   func(ctx context.Context, p root.Person, req root.StartupChangeRequest) (root.StartupResult, error)
+
+	btm    func(ctx context.Context, p root.Person, dry bool) (root.Result, error)
+	prunes int
+}
+
+func (f *fakeEngine) BTMReset(ctx context.Context, p root.Person, dry bool) (root.Result, error) {
+	f.note("btm_reset", p)
+	if f.btm != nil {
+		return f.btm(ctx, p, dry)
+	}
+	return root.Result{State: root.StateDone, Runs: []records.StartupRun{{Form: "resetbtm", Exit: 0}}}, nil
+}
+
+func (f *fakeEngine) Prune() {
+	f.mu.Lock()
+	f.prunes++
+	f.mu.Unlock()
 }
 
 func (f *fakeEngine) StartupSnapshot(ctx context.Context, p root.Person) (root.StartupView, error) {

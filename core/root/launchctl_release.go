@@ -13,8 +13,9 @@ import (
 	"gitlab.com/koushamad/preen/core/owner"
 )
 
-// This is the one release file that starts a program, and the program is
-// launchctlBinary alone. It goes through package owner: the absolute path is
+// This is the one release file that starts a program, and the programs are
+// launchctlBinary and, for the reset of the background items list alone,
+// sfltoolBinary with the one argument list vetBTMArgs allows. It goes through package owner: the absolute path is
 // vetted (a regular file, owned by root, closed to the group and to others,
 // every folder above it likewise), no shell is used, the environment is the
 // fixed one below, the working folder is /, and a timeout stops the command.
@@ -132,3 +133,38 @@ func runLoaded(ctx context.Context, c caller, label string) (bool, string, error
 	}
 	return false, "", fmt.Errorf("launchctl print ended with status %d: %s", out.Exit, strings.TrimSpace(out.Stderr))
 }
+
+// btmTimeout is how long sfltool resetbtm may run.
+const btmTimeout = 30 * time.Second
+
+// btmStart starts sfltool with an argument list that runBTM accepted. The
+// program is vetted twice: as package owner vets every program, and as the
+// sealed, restricted file of the system (vetSealedBinary). The environment is
+// empty, no shell is used, and the output is capped at owner.LogLimit.
+func btmStart(ctx context.Context, args []string) (runOutput, error) {
+	if err := vetBTMArgs(args); err != nil {
+		return runOutput{}, btmNotStarted(err)
+	}
+	if err := vetSealedBinary(sfltoolBinary); err != nil {
+		return runOutput{}, btmNotStarted(err)
+	}
+	b, err := owner.Resolve(catalogue.Tool{ID: "sfltool", Binaries: []string{sfltoolBinary}})
+	if err != nil {
+		return runOutput{}, btmNotStarted(err)
+	}
+	out, err := owner.Run(ctx, b, args, []string{}, btmTimeout, owner.LogLimit)
+	if err != nil && errors.Is(err, owner.ErrNotStarted) {
+		return runOutput{}, btmNotStarted(err)
+	}
+	// After the start, an error comes with the output: the run may have done
+	// part or all of its work.
+	return runOutput{
+		Exit: out.Exit, Stdout: string(out.Stdout), Stderr: string(out.Stderr),
+		TimedOut: out.TimedOut, Canceled: out.Canceled, Signaled: out.Signaled,
+		Incomplete: out.Incomplete, Cut: out.StdoutCut || out.StderrCut,
+	}, err
+}
+
+// btmVet is the check of a dry run: the program is the sealed one of the
+// system. It only reads.
+func btmVet() error { return vetSealedBinary(sfltoolBinary) }

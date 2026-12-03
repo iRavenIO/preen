@@ -47,6 +47,10 @@ public final class RootRestoreModel {
     /// What the helper says after a restore that worked, in its own words (a startup file says when macOS loads it again).
     public private(set) var notes: [String: String] = [:]
 
+    /// A quiet line under the open question: the owner check did not approve.
+    public private(set) var notice: String?
+    @ObservationIgnored public var ownerCheck: any OwnerCheck = LocalOwnerCheck()
+
     @ObservationIgnored private let client: any EngineService
 
     public init(client: any EngineService) { self.client = client }
@@ -86,17 +90,25 @@ public final class RootRestoreModel {
         }
         // The helper may have gone while the dry run was asked.
         guard helperReady else { return }
-        question = q
+        question = q; notice = nil
     }
 
     /// The person's no, or the close of a question that cannot be answered with a yes.
-    public func cancel() { question = nil }
+    public func cancel() { question = nil; notice = nil }
 
     /// The person's yes: the real restore of the record the question named.
     public func confirm() async {
         guard let q = question, q.canRestore, working == nil else { return }
         guard helperReady else { question = nil; return }
+        // A restore is a root move: the owner's word comes first. On a refusal the question stays open.
         working = q.record
+        notice = nil
+        let line = await ownerCheck.confirm(reason: OwnerText.restoreItem).line
+        if let line {
+            working = nil
+            notice = line
+            return
+        }
         question = nil
         defer { working = nil }
         switch await ask(record: q.record, dry: false) {

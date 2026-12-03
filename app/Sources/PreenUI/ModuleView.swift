@@ -94,6 +94,12 @@ struct ModuleView: View {
                     }
                 }
                 .disabled(overlayPresent)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    // The apps list shows its own line; the other lists show it here.
+                    if let n = model.planNotice, !model.isApplications {
+                        Banner(kind: .note, text: n).padding(.horizontal, Gap.l).padding(.vertical, Gap.xs)
+                    }
+                }
                 switch model.state {
                 case .confirmPlan(let preview): AppPlanView(model: model, preview: preview)
                 case .confirmPermanent(let preview): PermanentSheetView(model: model, preview: preview)

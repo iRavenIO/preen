@@ -181,6 +181,10 @@ func run(ctx context.Context, d deps) error {
 	lctx, stop := context.WithCancel(ctx)
 	served := make(chan error, 1)
 	go func() { served <- l.Serve(lctx) }()
+	// Sessions and plans past their time are dropped every ten minutes too,
+	// not only on a request (design phase 1, section 3.1).
+	defer stop()
+	go h.PruneLoop(lctx.Done())
 	// Whatever ends the program, the listener is stopped and has returned first.
 	finish := func(err error) error {
 		stop()

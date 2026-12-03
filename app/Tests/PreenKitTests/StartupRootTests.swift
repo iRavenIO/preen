@@ -58,6 +58,7 @@ private func rtList(_ rows: [StartupRowBody], snapshot: String = "RS1", reason: 
 private func rtModel(_ e: ScriptedEngine, rows: [StartupRowBody], root: Bool = true, clock: MemoryClock = MemoryClock()) async -> StartupModel {
     e.script("startup", [.event(.startup(rtList(rows)))])
     let m = StartupModel(client: e, now: { clock.date })
+    m.ownerCheck = FakeOwnerCheck(.approved)
     m.rootEnabled = root
     await m.screenAppeared()
     return m

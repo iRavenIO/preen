@@ -39,6 +39,7 @@ private func unModel(_ e: ScriptedEngine, golden: String, root: Bool = true, dev
     let m = ModuleModel(id: "applications", title: "Applications", summary: "s",
                         groups: [HelloModuleGroup(id: "installed-apps", title: "Installed apps")],
                         client: e, now: { unClock.date }, preferences: developer ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+    m.ownerCheck = FakeOwnerCheck(.approved)
     m.supportsQuitToUninstall = true
     m.supportsRootUninstall = root
     await m.scan()

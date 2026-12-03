@@ -1099,7 +1099,35 @@ public final class OverviewModel {
 
     // MARK: Run
 
+    /// Asked before a real run whose plan has items or startup rows the helper acts on.
+    @ObservationIgnored public var ownerCheck: any OwnerCheck = LocalOwnerCheck()
+
+    /// How many of the plan's startup rows the helper acts on, read from the startup list the rows came from.
+    func rootRowCount(_ rows: [PlanStartupRow]) -> Int {
+        let byID = Dictionary((startupList?.rows ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return rows.filter { r in
+            guard let body = byID[r.row] else { return false }
+            if case .root = StartupText.control(body) { return true }
+            return false
+        }.count
+    }
+
     private func execute(_ ready: PendingPlan, generation g: Int) async {
+        let rootRows = ready.dry ? 0 : rootRowCount(ready.rows)
+        if !ready.dry, ready.plan.hasSystemItems || rootRows > 0 {
+            // The check is on screen: a second press of the Yes finds the screen busy.
+            state = .running(done: 0, total: ready.plan.accepted.count + ready.rows.count, current: "", dryRun: false)
+            let count = (ready.plan.administrator?.items ?? ready.plan.accepted.filter { $0.by == administratorBy }.count) + rootRows
+            let line = await ownerCheck.confirm(reason: OwnerText.removalOf(count)).line
+            guard g == generation else { return }
+            if let line {
+                // Nothing is sent: back to the summary the confirmation came from.
+                pending = nil; planShownAt = nil; askOn = []; leftOff = []
+                state = .summary
+                notice = line
+                return
+            }
+        }
         let plan = ready.plan, dry = ready.dry, byID = ready.byID
         let total = plan.accepted.count + ready.rows.count
         let namesByRow = Dictionary(ready.rows.map { ($0.row, $0) }, uniquingKeysWith: { a, _ in a })

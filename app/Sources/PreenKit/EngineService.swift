@@ -45,6 +45,8 @@ public protocol EngineService: Sendable {
     func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall
     /// Puts back an item the root helper moved. Only an engine that lists `root-helper` takes it.
     func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall
+    /// Resets the background items list. Only an engine that offers it takes it; a stand-in that does not refuses.
+    func startupReset(dryRun: Bool) async throws -> EngineCall
 }
 
 extension EngineService {
@@ -59,6 +61,7 @@ extension EngineService {
     public func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall { throw unsupported }
     public func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall { throw unsupported }
     public func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall { throw unsupported }
+    public func startupReset(dryRun: Bool) async throws -> EngineCall { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

@@ -93,9 +93,11 @@ func ovSame(_ a: [String: Any], _ b: [String: Any]?) -> Bool {
 @MainActor
 func ovModel(_ e: ScriptedEngine, rec: OvRecording? = nil, clock: Clock = Clock(), dev: Bool = false,
              prefs: Preferences? = nil) -> OverviewModel {
-    OverviewModel(client: e, modules: rec?.hello?.modules ?? [HelloModule(id: "cleanup", title: "Cleanup"), HelloModule(id: "developer", title: "Developer")],
-                  now: { clock.date },
-                  preferences: prefs ?? (dev ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore())))
+    let m = OverviewModel(client: e, modules: rec?.hello?.modules ?? [HelloModule(id: "cleanup", title: "Cleanup"), HelloModule(id: "developer", title: "Developer")],
+                          now: { clock.date },
+                          preferences: prefs ?? (dev ? kitDevPrefs() : Preferences(store: MemoryPreferenceStore())))
+    m.ownerCheck = FakeOwnerCheck(.approved)
+    return m
 }
 
 /// Scripts the scan, the plan and the run with the events of three recorded requests.

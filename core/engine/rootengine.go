@@ -639,6 +639,47 @@ func (e *RootEngine) Free(ctx context.Context, p root.Person, dryRun bool) (root
 	return root.FreeFor(ctx, e.store, p, root.Options{DryRun: dryRun})
 }
 
+// BTMReset resets macOS's background items list (root.BTMResetFor) for the
+// person, who must be an administrator. It holds the lock of the one root run,
+// so while a run, a Restore, a Finish or a change goes on it is ErrBusy and
+// nothing runs. A dry run runs nothing and says what would run.
+func (e *RootEngine) BTMReset(ctx context.Context, p root.Person, dryRun bool) (root.Result, error) {
+	if err := e.authorize(p); err != nil {
+		return root.Result{}, err
+	}
+	release, err := e.reserve()
+	if err != nil {
+		return root.Result{}, err
+	}
+	defer release()
+	return root.BTMResetFor(ctx, e.store, p, root.Options{DryRun: dryRun})
+}
+
+// Prune drops the scan sessions, plans and records of who owns them that are
+// past their time: a session that ended more than plan.ScanTTL ago (a running
+// one is kept), a plan made more than plan.ScanTTL ago. Neither could be used
+// any more: a plan is made only from a session that ended at most ScanTTL ago,
+// and a plan is taken only within ScanTTL.
+func (e *RootEngine) Prune() {
+	now := e.now()
+	old := func(t time.Time) bool { age := now.Sub(t); return age < 0 || age > plan.ScanTTL }
+	gone := e.sessions.Prune(func(s *scanner.Session) bool {
+		ended := s.EndedAt()
+		return !ended.IsZero() && old(ended)
+	})
+	e.planner.Prune(now)
+	e.mu.Lock()
+	for _, id := range gone {
+		delete(e.owners, id)
+	}
+	for id, rp := range e.plans {
+		if old(rp.made) {
+			delete(e.plans, id)
+		}
+	}
+	e.mu.Unlock()
+}
+
 // StartupSnapshot reads /Library/LaunchDaemons and /Library/LaunchAgents for the
 // person, who must be an administrator, and keeps the reading for them
 // (root.StartupKeeper). It only reads, so it does not wait for a run.

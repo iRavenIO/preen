@@ -14,6 +14,8 @@ type runOutput struct {
 	Canceled   bool
 	Incomplete bool
 	Cut        bool
+	// Signaled says that the program was ended by a signal.
+	Signaled bool
 }
 
 // startFunc is the step that starts launchctl with an argument list. In a

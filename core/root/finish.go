@@ -117,7 +117,22 @@ func (m *Mover) Finish(ctx context.Context, id string, o Options) (Result, error
 	for _, e := range l.pre.Entries {
 		ids[fileKey{e.Dev, e.Ino}] = stamp{e.BSec, e.BNsec}
 	}
-	ho, herr := handOverRecord(efd, person.UID(), person.GID(), ids, restorable)
+	// A Finish that stopped after it stored the post record left the item
+	// handed over already. When that record is of this move, agrees with the
+	// pre record, and the item in the Trash is still exactly as it describes,
+	// it is reused and the item is not handed over again (design phase 1,
+	// section 3.4). Any other post record is not reused.
+	var ho handedOver
+	var herr error
+	reused := false
+	if restorable {
+		if old, ok := m.reusablePost(id, l.name, l.pre.Entries); ok && earlyCheck(efd, old.Entries) == nil {
+			ho, reused = handedOver{left: old.Left, post: old.Entries}, true
+		}
+	}
+	if !reused {
+		ho, herr = handOverRecord(efd, person.UID(), person.GID(), ids, restorable)
+	}
 	stopped := errors.Is(herr, errGiveStopped)
 	if herr != nil && !stopped {
 		r.res.Left = ho.left
@@ -129,11 +144,14 @@ func (m *Mover) Finish(ctx context.Context, id string, o Options) (Result, error
 		restorable = false
 		detail = joinDetail(detail, "the hand-over could not cover every entry, so Restore is not available for it")
 	}
-	if restorable {
+	if restorable && !reused {
 		post := postRecord{Version: recordVersion, ID: id, TrashName: l.name, Left: ho.left, Stopped: stopped, Entries: ho.post}
 		data, jerr := json.Marshal(post)
 		if jerr == nil {
 			jerr = m.store.PutRestore(id, "post", data)
+		}
+		if jerr != nil && errors.Is(jerr, unix.EEXIST) {
+			jerr = errors.New("an entry record from before is there and does not match this move or the item in the Trash")
 		}
 		if jerr != nil {
 			restorable = false
@@ -211,4 +229,44 @@ func (m *Mover) loadFinish(id string, person Person) (*finishLoad, *problem) {
 		return nil, problemf(ReasonNoRecord, "%s is not an item directly in your Trash", l.moved.TrashedTo)
 	}
 	return &l, nil
+}
+
+// reusablePost reads the post record already stored for the move id and says
+// whether it may be reused: it is of this record version and this move, names
+// the item in the Trash, its hand-over did not stop, and its entries are the
+// entries of the pre record, path for path, with the same kind and size.
+func (m *Mover) reusablePost(id, name string, pre []entryRec) (postRecord, bool) {
+	data, err := m.store.GetRestore(id, "post")
+	if err != nil {
+		return postRecord{}, false
+	}
+	var old postRecord
+	if err := json.Unmarshal(data, &old); err != nil {
+		return postRecord{}, false
+	}
+	if old.Version != recordVersion || old.ID != id || old.TrashName != name || old.Stopped || len(old.Entries) != len(pre) {
+		return postRecord{}, false
+	}
+	type shape struct {
+		kind string
+		size int64
+	}
+	want := make(map[string]shape, len(pre))
+	for _, e := range pre {
+		want[e.Path] = shape{e.Kind, e.Size}
+	}
+	if len(want) != len(pre) {
+		return postRecord{}, false
+	}
+	seen := make(map[string]bool, len(old.Entries))
+	for _, e := range old.Entries {
+		if seen[e.Path] {
+			return postRecord{}, false
+		}
+		seen[e.Path] = true
+		if w, ok := want[e.Path]; !ok || w != (shape{e.Kind, e.Size}) {
+			return postRecord{}, false
+		}
+	}
+	return old, true
 }

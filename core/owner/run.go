@@ -22,6 +22,17 @@ const (
 // killGrace is how long a process group gets after SIGTERM before SIGKILL.
 var killGrace = 5 * time.Second
 
+// ErrNotStarted is wrapped by every error of Run that comes before the
+// program started: nothing ran.
+var ErrNotStarted = errors.New("owner: the command was not started")
+
+type notStartedError struct{ err error }
+
+func (e notStartedError) Error() string   { return e.err.Error() }
+func (e notStartedError) Unwrap() []error { return []error{e.err, ErrNotStarted} }
+
+func notStarted(err error) error { return notStartedError{err} }
+
 // Output is what a finished command left behind.
 type Output struct {
 	Exit     int  // exit status; -1 when the process was signalled
@@ -68,25 +79,27 @@ func (c *capture) Write(p []byte) (int, error) {
 // stderr. On timeout or
 // when ctx ends, the whole group gets SIGTERM and, after a grace period,
 // SIGKILL. A command that exits non-zero, is signalled or times out is not an
-// error here: it is described by the Output. An error means it did not run.
+// error here: it is described by the Output. An error that wraps ErrNotStarted
+// means it did not start; any other error came after the start, and the
+// command may have done part or all of its work.
 func Run(ctx context.Context, b Binary, args []string, env []string, timeout time.Duration, stdoutLimit int) (Output, error) {
 	if stdoutLimit != LogLimit && stdoutLimit != ListLimit {
-		return Output{}, errors.New("owner: the output limit must be LogLimit or ListLimit")
+		return Output{}, notStarted(errors.New("owner: the output limit must be LogLimit or ListLimit"))
 	}
 	// The checks of Resolve again, right before the start: the file, its
 	// links and its folders may have changed since.
 	resolved, reason := vet(b.candidate)
 	if reason != "" {
-		return Output{}, fmt.Errorf("owner: the binary no longer passes: %s", reason)
+		return Output{}, notStarted(fmt.Errorf("owner: the binary no longer passes: %s", reason))
 	}
 	if resolved != b.resolved || !filepath.IsAbs(resolved) {
-		return Output{}, errors.New("owner: the binary is not the one that was vetted")
+		return Output{}, notStarted(errors.New("owner: the binary is not the one that was vetted"))
 	}
 	if timeout <= 0 {
-		return Output{}, errors.New("owner: the timeout must be above zero")
+		return Output{}, notStarted(errors.New("owner: the timeout must be above zero"))
 	}
 	if err := ctx.Err(); err != nil {
-		return Output{}, err
+		return Output{}, notStarted(err)
 	}
 	cmd := exec.Command(resolved, args...)
 	cmd.Dir = "/"
@@ -98,7 +111,7 @@ func Run(ctx context.Context, b Binary, args []string, env []string, timeout tim
 	// Bounds the wait for pipes that a surviving grandchild keeps open.
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
-		return Output{}, err
+		return Output{}, notStarted(err)
 	}
 	pgid := cmd.Process.Pid
 	done := make(chan error, 1)

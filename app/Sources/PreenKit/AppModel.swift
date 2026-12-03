@@ -181,12 +181,17 @@ public final class AppModel {
     /// The person's home folder, which the Large Files screen suggests folders in.
     @ObservationIgnored private let home: String
 
+    /// Asked before any request the root helper acts on. Handed to every screen model.
+    @ObservationIgnored private let ownerCheck: any OwnerCheck
+
     public init(client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
                 memoryTicker: any MemoryTicker = SystemTicker(), preferences: Preferences = Preferences(),
-                home: String = NSHomeDirectory()) {
+                home: String = NSHomeDirectory(), ownerCheck: any OwnerCheck = LocalOwnerCheck()) {
         self.client = client; self.now = now; self.memoryTicker = memoryTicker; self.preferences = preferences
         self.home = home
+        self.ownerCheck = ownerCheck
         self.restores = RootRestoreModel(client: client)
+        self.restores.ownerCheck = ownerCheck
     }
 
     public var selectedModule: ModuleModel? { modules.first { $0.id == selectedModuleID } }
@@ -332,7 +337,7 @@ public final class AppModel {
                             groups: $0.groups, client: client, now: now, preferences: preferences,
                             supportsPermanentDelete: h.capabilities.contains("delete-permanently"))
             }
-            for m in modules { m.restores = restores }
+            for m in modules { m.restores = restores; m.ownerCheck = ownerCheck }
             for m in modules { m.logPath = logPath; m.onRestart = { [weak self] in await self?.restartEngine() } }
             let canQuit = h.capabilities.contains(quitToUninstallCapability)
             for m in modules { m.supportsQuitToUninstall = canQuit }
@@ -360,15 +365,19 @@ public final class AppModel {
             }
             memory = h.capabilities.contains("memory")
                 ? MemoryModel(client: client, now: now, ticker: memoryTicker) : nil
+            memory?.restores = restores
+            memory?.ownerCheck = ownerCheck
             startup = h.capabilities.contains("startup") ? StartupModel(client: client, now: now) : nil
             startup?.rootEnabled = h.capabilities.contains(StartupText.rootCapability)
             startup?.restores = restores
+            startup?.ownerCheck = ownerCheck
             memory?.onRestart = { [weak self] in await self?.restartEngine() }
             startup?.onRestart = { [weak self] in await self?.restartEngine() }
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath
                 o.restores = restores
+                o.ownerCheck = ownerCheck
                 o.supportsRootUninstall = rootUninstall
                 o.helperReady = restores.helperReady
                 o.onRestart = { [weak self] in await self?.restartEngine() }

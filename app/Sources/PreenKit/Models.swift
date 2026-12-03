@@ -1302,6 +1302,7 @@ public enum EngineEvent: Sendable, Equatable {
     case error(ErrorEvent)
     case helperState(HelperStateEvent)
     case rootRestoreDone(RootRestoreDoneEvent)
+    case startupResetDone(StartupResetDoneEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1334,6 +1335,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .error(let e): e.requestID
         case .helperState(let e): e.requestID
         case .rootRestoreDone(let e): e.requestID
+        case .startupResetDone(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1341,7 +1343,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// True for the event that ends a request's stream.
     public var isTerminal: Bool {
         switch self {
-        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone: true
+        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone, .startupResetDone: true
         case .quitDecided, .permissions, .permissionsResetDone: true
         case .progress, .item, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1379,6 +1381,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "error": return .error(try decoder.decode(ErrorEvent.self, from: line))
         case "helper_state": return .helperState(try decoder.decode(HelperStateEvent.self, from: line))
         case "root_restore_done": return .rootRestoreDone(try decoder.decode(RootRestoreDoneEvent.self, from: line))
+        case "startup_reset_done": return .startupResetDone(try decoder.decode(StartupResetDoneEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1469,6 +1472,9 @@ public enum EngineRequest: Sendable, Equatable {
     case rootReply(call: String, reply: Data?, error: String?)
     /// Puts one item the helper moved back. `dryRun` is always sent.
     case rootRestore(record: String, dryRun: Bool)
+    /// Reset the background items list of macOS (design phase 1, section 2). It carries no path and no
+    /// command: the engine relays it to the helper. `dryRun` is always sent.
+    case startupReset(dryRun: Bool)
 
     public var type: String {
         switch self {
@@ -1500,6 +1506,7 @@ public enum EngineRequest: Sendable, Equatable {
         case .rootEvent: "root_event"
         case .rootReply: "root_reply"
         case .rootRestore: "root_restore"
+        case .startupReset: "startup_reset"
         }
     }
 
@@ -1578,6 +1585,8 @@ public enum EngineRequest: Sendable, Equatable {
             if ready { o["build"] = build }
         case .rootEvent(let call, let event):
             o["call"] = call; o["event"] = try Self.object(event)
+        case .startupReset(let dry):
+            o["dry_run"] = dry
         case .rootRestore(let record, let dry):
             o["record"] = record; o["dry_run"] = dry
         case .rootReply(let call, let reply, let error):

@@ -96,7 +96,9 @@ func (s *Store) openRestoreFolder(create bool) (int, error) {
 // PutRestore stores one restore file: stage "pre" (written before the move) or
 // "post" (written after the hand-over). It never replaces a file, and it never
 // follows a link: a file that is already there is an error. The file is written
-// in full and synced before the call returns.
+// in full under a temporary name, synced, and then given its name with an
+// exclusive rename, so the name only ever holds a whole record: a crash or a
+// failed write leaves no torn record that would block a later try.
 func (s *Store) PutRestore(id, stage string, data []byte) error {
 	name, err := restoreName(id, stage)
 	if err != nil {
@@ -110,20 +112,43 @@ func (s *Store) PutRestore(id, stage string, data []byte) error {
 		return err
 	}
 	defer unix.Close(dfd)
-	fd, err := unix.Openat(dfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if _, err := fstatatNoFollow(dfd, name); err == nil {
+		return fmt.Errorf("records: %s: %w", name, unix.EEXIST)
+	}
+	tmp := fmt.Sprintf(".%s.tmp-%d-%d", name, os.Getpid(), time.Now().UnixNano())
+	fd, err := unix.Openat(dfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return fmt.Errorf("records: %s: %w", name, err)
 	}
-	f := os.NewFile(uintptr(fd), name)
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("records: %s: %w", name, err)
+	f := os.NewFile(uintptr(fd), tmp)
+	werr := restoreWriteHook(stage)
+	if werr == nil {
+		_, werr = f.Write(data)
 	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return fmt.Errorf("records: %s: %w", name, err)
+	if werr == nil {
+		werr = f.Sync()
 	}
-	return f.Close()
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = unix.RenameatxNp(dfd, tmp, dfd, name, unix.RENAME_EXCL)
+	}
+	if werr != nil {
+		_ = unix.Unlinkat(dfd, tmp, 0)
+		return fmt.Errorf("records: %s: %w", name, werr)
+	}
+	return unix.Fsync(dfd)
+}
+
+// restoreWriteHook runs between the creation and the write of a restore file.
+// Tests set it to stand for a crash or a full disk; otherwise it does nothing.
+var restoreWriteHook = func(string) error { return nil }
+
+func fstatatNoFollow(dfd int, name string) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	err := unix.Fstatat(dfd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	return st, err
 }
 
 // GetRestore reads one restore file. A file that is not there is
@@ -232,4 +257,89 @@ func trimNL(b []byte) []byte {
 		}
 	}
 	return b
+}
+
+// restoreMarkerName is the name of the marker of a Restore of the move id.
+func restoreMarkerName(id string) (string, error) {
+	if !restoreIDRE.MatchString(id) {
+		return "", fmt.Errorf("records: %q is not the id of a move", id)
+	}
+	return id + ".restoring", nil
+}
+
+// PutRestoreMarker writes the marker that a Restore of the move id is about to
+// rename the copy into the old place (design phase 1, section 3.3). It is
+// written, synced and closed before the rename; an existing marker is an
+// error.
+func (s *Store) PutRestoreMarker(id string) error {
+	name, err := restoreMarkerName(id)
+	if err != nil {
+		return err
+	}
+	dfd, err := s.openRestoreFolder(true)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dfd)
+	fd, err := unix.Openat(dfd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("records: %s: %w", name, err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return fmt.Errorf("records: %s: %w", name, err)
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return unix.Fsync(dfd)
+}
+
+// HasRestoreMarker says whether the marker of a Restore of the move id is
+// there. Anything at the name counts, a link included; an error is returned
+// when it cannot be told.
+func (s *Store) HasRestoreMarker(id string) (bool, error) {
+	name, err := restoreMarkerName(id)
+	if err != nil {
+		return false, err
+	}
+	dfd, err := s.openRestoreFolder(false)
+	if errors.Is(err, ErrNoRestoreFile) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(dfd)
+	var st unix.Stat_t
+	switch err := unix.Fstatat(dfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err {
+	case nil:
+		return true, nil
+	case unix.ENOENT:
+		return false, nil
+	default:
+		return false, fmt.Errorf("records: %s: %w", name, err)
+	}
+}
+
+// ClearRestoreMarker removes the marker of a Restore of the move id. A marker
+// that is not there is no error.
+func (s *Store) ClearRestoreMarker(id string) error {
+	name, err := restoreMarkerName(id)
+	if err != nil {
+		return err
+	}
+	dfd, err := s.openRestoreFolder(false)
+	if errors.Is(err, ErrNoRestoreFile) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dfd)
+	if err := unix.Unlinkat(dfd, name, 0); err != nil && err != unix.ENOENT {
+		return fmt.Errorf("records: %s: %w", name, err)
+	}
+	return unix.Fsync(dfd)
 }

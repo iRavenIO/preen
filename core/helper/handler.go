@@ -50,6 +50,16 @@ const (
 	DefaultMaxScanItems = 100000
 	// maxOwned is how many scan sessions and plans the handler remembers.
 	maxOwned = 256
+	// maxOwnedPerUser is how many of them one user id may hold (design phase 1,
+	// section 3.2), so one person cannot fill the table for the others.
+	maxOwnedPerUser = 32
+	// PruneEvery is how often PruneLoop drops what is past its time.
+	PruneEvery = 10 * time.Minute
+	// ownedTTL is how long a session or plan the handler remembers can still be
+	// used: plan.ScanTTL, after which the engine refuses it too.
+	ownedTTL = plan.ScanTTL
+	// tooManyMessage is the answer of a request over the cap of its user id.
+	tooManyMessage = "Too many open scans. Close one and try again."
 )
 
 // Config is what a Handler needs. Engine and PersonFor are required.
@@ -89,6 +99,10 @@ type Handler struct {
 	closing bool
 	owned   map[string]ownedID
 	order   []string
+	// expired remembers the plans that were dropped for their age, so that
+	// execute answers plan-expired for them, as for an expired plan.
+	expired      map[string]uint32
+	expiredOrder []string
 
 	exitOnce sync.Once
 	exit     chan struct{}
@@ -98,6 +112,7 @@ type ownedID struct {
 	uid    uint32
 	digest string // plan: the digest the client was shown
 	plan   bool
+	made   time.Time
 }
 
 // job is the scan or run that holds the helper.
@@ -129,7 +144,7 @@ func New(cfg Config) (*Handler, error) {
 	if cfg.MaxScanItems <= 0 {
 		cfg.MaxScanItems = DefaultMaxScanItems
 	}
-	return &Handler{cfg: cfg, idle: NewIdle(cfg.Clock, cfg.IdleTime), owned: map[string]ownedID{}, exit: make(chan struct{})}, nil
+	return &Handler{cfg: cfg, idle: NewIdle(cfg.Clock, cfg.IdleTime), owned: map[string]ownedID{}, expired: map[string]uint32{}, exit: make(chan struct{})}, nil
 }
 
 // Idle is the idle tracker: the program exits when it says Expired.
@@ -214,6 +229,7 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 	if e != nil {
 		return errOf(id, e)
 	}
+	h.Prune()
 	switch req.Op {
 	case OpScan:
 		return h.scan(c, p, req, send)
@@ -248,6 +264,8 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.startupRows(c, p, req)
 	case OpStartupChange:
 		return h.startupChange(c, p, req)
+	case OpBTMReset:
+		return h.btmReset(c, p, req)
 	case OpRead:
 		// The root engine has no system reads yet (docs/plans/todo.md, Root
 		// helper). The request is decoded and checked like any other, so the
@@ -379,16 +397,134 @@ func (h *Handler) setJob(j *job, f func(*job)) {
 	h.mu.Unlock()
 }
 
-func (h *Handler) own(id string, o ownedID) {
+// now is the handler's clock.
+func (h *Handler) now() time.Time {
+	if h.cfg.Clock != nil {
+		return h.cfg.Clock()
+	}
+	return time.Now()
+}
+
+// past says whether an entry made at t can no longer be used.
+func past(now, t time.Time) bool {
+	age := now.Sub(t)
+	return age < 0 || age > ownedTTL
+}
+
+// Prune drops the sessions and plans past their time, here and in the engine
+// (design phase 1, section 3.1). The session or plan of the job that holds the
+// helper is kept. A dropped plan is remembered as expired.
+func (h *Handler) Prune() {
+	h.mu.Lock()
+	h.pruneLocked(h.now(), func(ownedID) bool { return true })
+	h.mu.Unlock()
+	h.cfg.Engine.Prune()
+}
+
+// pruneLocked drops the entries past their time for which which says true.
+func (h *Handler) pruneLocked(now time.Time, which func(ownedID) bool) {
+	keep := h.order[:0]
+	for _, id := range h.order {
+		o, ok := h.owned[id]
+		if !ok {
+			continue
+		}
+		inUse := h.job != nil && (h.job.session == id || h.job.plan == id)
+		if !inUse && which(o) && past(now, o.made) {
+			delete(h.owned, id)
+			if o.plan {
+				h.markExpired(id, o.uid)
+			}
+			continue
+		}
+		keep = append(keep, id)
+	}
+	h.order = keep
+}
+
+func (h *Handler) markExpired(id string, uid uint32) {
+	if _, ok := h.expired[id]; !ok {
+		h.expiredOrder = append(h.expiredOrder, id)
+	}
+	h.expired[id] = uid
+	for len(h.expiredOrder) > maxOwned {
+		delete(h.expired, h.expiredOrder[0])
+		h.expiredOrder = h.expiredOrder[1:]
+	}
+}
+
+// expiredFor says whether id is a plan of the user id that was dropped for its
+// age.
+func (h *Handler) expiredFor(id string, uid uint32) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	u, ok := h.expired[id]
+	return ok && u == uid
+}
+
+// countLocked is how many entries the user id holds.
+func (h *Handler) countLocked(uid uint32) int {
+	n := 0
+	for _, o := range h.owned {
+		if o.uid == uid {
+			n++
+		}
+	}
+	return n
+}
+
+// room says whether the user id may add one more entry (see roomLocked).
+func (h *Handler) room(uid uint32) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.roomLocked(uid, h.now())
+}
+
+// roomLocked says whether the user id may add one more entry: it is under its
+// own cap and the table is not full. It first drops what is past its time:
+// the user's own entries for the user's cap, everyone's for a full table. It
+// never drops an entry of another user that can still be used.
+func (h *Handler) roomLocked(uid uint32, now time.Time) bool {
+	if h.countLocked(uid) >= maxOwnedPerUser {
+		h.pruneLocked(now, func(o ownedID) bool { return o.uid == uid })
+		if h.countLocked(uid) >= maxOwnedPerUser {
+			return false
+		}
+	}
+	if len(h.owned) >= maxOwned {
+		h.pruneLocked(now, func(ownedID) bool { return true })
+	}
+	return len(h.owned) < maxOwned
+}
+
+// own remembers a session or plan of a user id. It refuses one over the cap of
+// that user id, or over the size of the table, after dropping what is past its
+// time. It never pushes out another entry that can still be used.
+func (h *Handler) own(id string, o ownedID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	o.made = h.now()
 	if _, ok := h.owned[id]; !ok {
+		if !h.roomLocked(o.uid, o.made) {
+			return false
+		}
 		h.order = append(h.order, id)
 	}
 	h.owned[id] = o
-	for len(h.order) > maxOwned {
-		delete(h.owned, h.order[0])
-		h.order = h.order[1:]
+	return true
+}
+
+// PruneLoop runs Prune every PruneEvery until stop is closed.
+func (h *Handler) PruneLoop(stop <-chan struct{}) {
+	t := time.NewTicker(PruneEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			h.Prune()
+		}
 	}
 }
 
@@ -410,6 +546,9 @@ func (h *Handler) forget(id string) {
 
 func (h *Handler) scan(c *Conn, p root.Person, req Request, send func([]byte)) []byte {
 	id := req.ID
+	if !h.room(p.UID()) {
+		return errReply(id, CodeBusy, tooManyMessage)
+	}
 	j, ctx, e := h.begin(c, OpScan, id)
 	if e != nil {
 		return errOf(id, e)
@@ -455,7 +594,9 @@ func (h *Handler) scan(c *Conn, p root.Person, req Request, send func([]byte)) [
 	for _, g := range out.Groups {
 		send(marshal(groupMsg{head: head{ID: id, Type: "group"}, Session: out.Session, Group: g.ID, Items: g.Items, Size: g.Size, State: g.State}))
 	}
-	h.own(out.Session, ownedID{uid: p.UID()})
+	if !h.own(out.Session, ownedID{uid: p.UID()}) {
+		return errReply(id, CodeBusy, tooManyMessage)
+	}
 	notes := []noteMsg{}
 	for _, n := range out.Notes {
 		notes = append(notes, noteMsg{Rule: n.RuleID, Path: n.Path, Reason: n.Reason, Detail: n.Detail, Bytes: n.Bytes})
@@ -468,6 +609,9 @@ func (h *Handler) plan(c *Conn, p root.Person, req Request) []byte {
 	if _, ok := h.ownedBy(req.Session, p.UID(), false); !ok {
 		return errReply(id, CodeUnknownSession, "no such scan for this person")
 	}
+	if !h.room(p.UID()) {
+		return errReply(id, CodeBusy, tooManyMessage)
+	}
 	j, ctx, e := h.begin(c, OpPlan, id)
 	if e != nil {
 		return errOf(id, e)
@@ -478,7 +622,9 @@ func (h *Handler) plan(c *Conn, p root.Person, req Request) []byte {
 		return errOf(id, mapErr(err, CodeUnknownSession))
 	}
 	if rp.Plan != nil {
-		h.own(rp.Plan.ID, ownedID{uid: p.UID(), digest: rp.Digest, plan: true})
+		if !h.own(rp.Plan.ID, ownedID{uid: p.UID(), digest: rp.Digest, plan: true}) {
+			return errReply(id, CodeBusy, tooManyMessage)
+		}
 	}
 	return marshal(planReadyOf(id, rp))
 }
@@ -487,6 +633,9 @@ func (h *Handler) execute(c *Conn, p root.Person, req Request, send func([]byte)
 	id := req.ID
 	o, ok := h.ownedBy(req.Plan, p.UID(), true)
 	if !ok {
+		if h.expiredFor(req.Plan, p.UID()) {
+			return errReply(id, CodePlanExpired, "the plan is past its time: scan again")
+		}
 		return errReply(id, CodeUnknownPlan, "no such plan for this person")
 	}
 	if !req.DryRun && (req.Confirm == "" || req.Confirm != o.digest) {
@@ -580,6 +729,26 @@ func (h *Handler) startupChange(c *Conn, p root.Person, req Request) []byte {
 		return errOf(id, mapErr(err, CodeUnknownSnapshot))
 	}
 	return marshal(startupDoneOf(id, req, r))
+}
+
+// btmReset answers op btm_reset: it resets macOS's background items list with
+// sfltool resetbtm, or says what would run. It takes the one slot of a scan or
+// a run. The request carries dry_run alone; the program and its one argument
+// are fixed in package root. The reply is btm_reset_done, also when the tool
+// failed. The reset does not follow the cancel of the job or the end of the
+// connection: once started it runs to its end, bounded by its own time limit.
+func (h *Handler) btmReset(c *Conn, p root.Person, req Request) []byte {
+	id := req.ID
+	j, ctx, e := h.begin(c, OpBTMReset, id)
+	if e != nil {
+		return errOf(id, e)
+	}
+	defer h.end(j)
+	r, err := h.cfg.Engine.BTMReset(context.WithoutCancel(ctx), p, req.DryRun)
+	if err != nil && r.State == "" {
+		return errOf(id, mapErr(err, CodeFailed))
+	}
+	return marshal(btmResetDoneOf(id, req.DryRun, r))
 }
 
 // free empties the file cache. It takes the one slot like a scan or a run, so

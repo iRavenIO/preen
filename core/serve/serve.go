@@ -293,6 +293,8 @@ func (s *server) handle(line []byte) {
 		s.memoryFree(req)
 	case "startup":
 		s.startupSnapshot(req)
+	case "startup_reset":
+		s.startupReset(req)
 	case "startup_change":
 		s.startupChange(req)
 	case "quit_decision":

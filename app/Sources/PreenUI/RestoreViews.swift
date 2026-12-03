@@ -64,6 +64,9 @@ struct RestoreQuestionView: View {
                 ForEach(question.notes, id: \.self) { n in
                     Text(n).font(Typo.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                if let n = restores.notice {
+                    Text(n).font(Typo.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if !question.steps.isEmpty { steps }
                 HStack(spacing: Gap.s) {
                     Button(question.canRestore ? SystemText.restoreCancel : SystemText.restoreClose, action: cancel)

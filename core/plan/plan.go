@@ -862,3 +862,19 @@ func clonePlan(p *Plan) *Plan {
 	cloneRoot(&c, p)
 	return &c
 }
+
+// Prune drops every stored plan made more than ScanTTL before now, or after
+// now (a clock that went back), and returns how many it dropped. Such a plan
+// could not be taken any more.
+func (p *Planner) Prune(now time.Time) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for id, s := range p.plans {
+		if age := now.Sub(s.plan.Created); age < 0 || age > ScanTTL {
+			delete(p.plans, id)
+			n++
+		}
+	}
+	return n
+}

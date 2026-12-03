@@ -1096,7 +1096,21 @@ public final class ModuleModel {
         await clean()
     }
 
+    /// Asks the Mac's owner before a real run whose plan has a part the helper moves.
+    /// Nothing is sent on a refusal: the screen the clean started from comes back with a quiet line.
+    @ObservationIgnored public var ownerCheck: any OwnerCheck = LocalOwnerCheck()
+
     private func execute(_ ready: PendingPlan, generation g: Int) async {
+        if !ready.dry, let root = ready.plan.administrator {
+            // The check is on screen: a second press of the Yes finds the screen busy.
+            state = .running(done: 0, total: ready.plan.accepted.count, current: "", dryRun: false)
+            let line = await ownerCheck.confirm(reason: OwnerText.removalOf(root.items)).line
+            guard g == generation else { return }
+            if let line {
+                returnToReview(ready, notice: line)
+                return
+            }
+        }
         let plan = ready.plan, dry = ready.dry, byID = ready.byID
         let rejections = ready.rejections, freeBefore = ready.freeBefore
         let total = plan.accepted.count

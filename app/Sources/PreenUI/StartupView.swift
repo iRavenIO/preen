@@ -16,13 +16,14 @@ struct StartupView: View {
         ZStack {
             screen
                 .fromOverviewLine(model.fromOverviewAt.map(OverviewText.fromOverview(at:)), back: backToOverview)
-                .disabled(model.pending != nil || model.batchPending != nil || model.restores?.question != nil)
+                .disabled(model.pending != nil || model.batchPending != nil || model.resetPending || model.restores?.question != nil)
             if let p = model.pending {
                 StartupDialog(model: model, pending: p).id("\(p.row.id) \(p.action.rawValue)")
             }
             if let b = model.batchPending {
                 StartupBatchDialog(model: model, batch: b)
             }
+            if model.resetPending { StartupResetDialog(model: model) }
             // The question of a Restore, for a file the helper moved.
             if let r = model.restores, let q = r.question { RestoreQuestionView(restores: r, question: q) }
         }
@@ -41,6 +42,7 @@ struct StartupView: View {
                 if let s = model.snapshot {
                     StartupControlsBar(model: model)
                     StartupBatchBar(model: model)
+                    StartupResetBar(model: model)
                     StartupList(model: model, showInApps: showInApps)
                     StartupNotesView(notes: s.notes)
                 } else if model.readFailure == nil && model.engineGone == nil {
@@ -104,6 +106,15 @@ struct StartupView: View {
             }
             .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
         }
+        if case .resetting = model.activity {
+            HStack(spacing: Gap.m) {
+                Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
+                Text("Resetting the background items list").font(Typo.statValue).foregroundStyle(Palette.text)
+                Spacer(minLength: 0)
+            }
+            .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+        }
+        if let r = model.resetOutcome { Banner(kind: r.warning ? .warning : .note, text: r.text) }
         if let o = model.outcome { StartupOutcomeCard(model: model, outcome: o) }
     }
 
@@ -655,6 +666,69 @@ struct StartupBatchDialog: View {
                         .accessibilityHint(model.canConfirmBatch ? "" : "Available in a moment")
                         .accessibilityLabel(batch.button)
                         .recordFrame("startup-batch-confirm")
+                }
+                .returnKeyDoes(cancel)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(Int(ModuleModel.armAfter * 1000) + 20))
+            model.refreshArming()
+        }
+    }
+}
+
+// MARK: Reset the background items list
+
+/// A quiet line under the broken items, with the button that opens the confirmation.
+struct StartupResetBar: View {
+    let model: StartupModel
+
+    var body: some View {
+        if model.offersReset {
+            HStack(spacing: Gap.m) {
+                Image(systemName: "info.circle").font(Typo.icon(.l, .regular)).foregroundStyle(Palette.secondary)
+                    .accessibilityHidden(true)
+                Text(StartupResetText.line)
+                    .font(Typo.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Gap.s)
+                Button { model.askReset() } label: { Text(StartupResetText.button) }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .disabled(!model.canAsk)
+                    .accessibilityLabel(StartupResetText.button)
+                    .recordFrame("startup-reset")
+            }
+            .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
+/// The confirmation of the reset. Cancel is the default and the Escape action; the button that resets
+/// works a moment after the dialog shows.
+struct StartupResetDialog: View {
+    let model: StartupModel
+
+    var body: some View {
+        let cancel = { model.cancelReset() }
+        DialogOverlay(width: 560) {
+            VStack(alignment: .leading, spacing: Gap.m) {
+                Text(StartupResetText.title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(StartupResetText.facts, id: \.self) { f in
+                    Text(f).font(Typo.body).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: Gap.s) {
+                    Button(StartupResetText.cancel, action: cancel)
+                        .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
+                        .recordFrame("startup-reset-cancel")
+                    Spacer()
+                    Button { Task { await model.confirmReset() } } label: { Text(StartupResetText.button) }
+                        .buttonStyle(PillButtonStyle())
+                        .disabled(!model.canConfirmReset)
+                        .accessibilityHint(model.canConfirmReset ? "" : "Available in a moment")
+                        .accessibilityLabel(StartupResetText.button)
+                        .recordFrame("startup-reset-confirm")
                 }
                 .returnKeyDoes(cancel)
             }

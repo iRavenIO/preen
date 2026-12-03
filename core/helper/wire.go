@@ -342,6 +342,53 @@ func freeDoneOf(id string, r memory.FreeResult) freeDoneMsg {
 		Before: statsPtr(r.Before), After: statsPtr(r.After)}
 }
 
+// btmResetDoneMsg is the answer of btm_reset. Outcome is done, failed (the
+// tool never started: nothing changed), unknown (the tool started and did not
+// end with status 0, so it may have done part of the work) or would_run (a dry
+// run). Exit is the tool's status: 0 for done, -1 when it did not run or was
+// stopped, never 0 for unknown. Message is the reason in words and the first line of the tool's
+// error output.
+type btmResetDoneMsg struct {
+	head
+	DryRun  bool   `json:"dry_run"`
+	Outcome string `json:"outcome"`
+	Exit    int    `json:"exit_code"`
+	Message string `json:"message"`
+}
+
+// The outcomes of btm_reset.
+const (
+	BTMDone     = "done"
+	BTMFailed   = "failed"
+	BTMUnknown  = "unknown"
+	BTMWouldRun = "would_run"
+)
+
+func btmResetDoneOf(id string, dry bool, r root.Result) btmResetDoneMsg {
+	m := btmResetDoneMsg{head: head{ID: id, Type: "btm_reset_done"}, DryRun: dry, Exit: -1, Message: clip(r.Detail)}
+	if len(r.Runs) > 0 {
+		m.Exit = r.Runs[len(r.Runs)-1].Exit
+	}
+	switch {
+	case r.State == root.StateWould:
+		m.Outcome = BTMWouldRun
+		m.Message = clip(strings.Join(r.Steps, "; "))
+	case r.State == root.StateDone:
+		m.Outcome, m.Exit = BTMDone, 0
+	case r.State == root.StateFailed && r.Reason == root.ReasonOutcomeUnknown:
+		m.Outcome = BTMUnknown
+		if m.Exit == 0 {
+			m.Exit = -1
+		}
+	default:
+		m.Outcome = BTMFailed
+		if m.Message == "" {
+			m.Message = r.Reason
+		}
+	}
+	return m
+}
+
 func marshal(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
