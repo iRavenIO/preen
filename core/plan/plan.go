@@ -562,6 +562,10 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		return p.checkRoot(it, ignored, confirmed)
 	}
 
+	if r, detail := sourceRefusal(it); r != "" {
+		return rej(r, "%s", detail)
+	}
+
 	// A file of an app under /Library is never removed by this program: the
 	// plan refuses it before any other check and names the command that does.
 	if KindGuard(it) == "" && IsSystem(it) {
@@ -645,6 +649,10 @@ func (p *Planner) check(it scanner.Item, c *paths.Checker, ignored []string, con
 		// One preference file is allowed inside a folder the general check
 		// protects as a whole.
 		if r, detail := p.preferenceChecks(it, st); r != "" {
+			return rej(r, "%s", detail)
+		}
+	case IsSource(it):
+		if r, detail := p.sourceChecks(it, st); r != "" {
 			return rej(r, "%s", detail)
 		}
 	case act == ActionCommand:

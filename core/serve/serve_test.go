@@ -855,11 +855,11 @@ func TestHelloListsModulesFromTheCatalogue(t *testing.T) {
 		t.Errorf("module = %v", m)
 	}
 	groups, _ := m["groups"].([]any)
-	if len(groups) != 8 {
+	if len(groups) != 12 {
 		t.Fatalf("groups = %v", m["groups"])
 	}
 	first := groups[0].(map[string]any)
-	last := groups[7].(map[string]any)
+	last := groups[11].(map[string]any)
 	if first["id"] != "user-caches" || first["title"] != "User caches" || last["id"] != "ios-backups" || last["title"] != "iOS device backups" {
 		t.Errorf("groups = %v", groups)
 	}

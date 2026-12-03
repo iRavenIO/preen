@@ -1,6 +1,9 @@
 Browser caches [browser-caches]: nothing found
   rules: browser.arc-cache, browser.brave-cache, browser.chrome-cache, browser.edge-cache, browser.firefox-cache, browser.opera-cache, browser.safari-cache, browser.vivaldi-cache
 
+Broken preference files [broken-preferences]: nothing found
+  rules: cleanup.broken-preferences
+
 Crash and diagnostic reports [crash-reports]: nothing found
   rules: cleanup.crash-reports.crashreporter, cleanup.crash-reports.diagnostic
 
@@ -12,8 +15,17 @@ iOS device backups [ios-backups]: 1 item, 16.4 kB (selected: 0 items, 0 B)
   rules: cleanup.ios-backups
   [ ]    16.4 kB  last used DATE  never-auto  $HOME/Library/Application Support/MobileSync/Backup/ABCD
 
+Language files of apps [language-files]: nothing found
+  rules: cleanup.language-files
+
+Mail attachments [mail-attachments]: nothing found
+  rules: cleanup.mail-attachments
+
 Mail downloads [mail-downloads]: nothing found
   rules: cleanup.mail-downloads
+
+Photos library caches [photos-caches]: nothing found
+  rules: cleanup.photos-caches
 
 Trash [trash]: nothing found
   rules: cleanup.trash
@@ -31,5 +43,6 @@ User logs [user-logs]: 2 items, 4.1 kB (selected: 2 items, 4.1 kB)
 
 Notes
   link         $HOME/Library/Logs/DiagnosticReports  (cleanup.crash-reports.diagnostic)
+  unreadable   $HOME/Library/Preferences/.GlobalPreferences.plist  (cleanup.language-files)
 
 Free space: 100.0 GB, 120.0 GB including purgeable

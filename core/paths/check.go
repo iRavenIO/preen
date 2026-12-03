@@ -196,6 +196,8 @@ type entry struct {
 type Checker struct {
 	plain, resolved string
 	subtree, root   []entry
+	// libOK lifts the Photos library suffix rule, for CheckPhotosCache only.
+	libOK bool
 }
 
 // NewChecker expands and resolves the protected lists. It fails only if
@@ -472,7 +474,7 @@ func (c *Checker) check(path string, follow bool) Verdict {
 	for _, form := range forms {
 		comps := strings.Split(filepath.Clean(form), "/")
 		for i, comp := range comps {
-			if s := protectedSuffix(comp); s != "" {
+			if s := protectedSuffix(comp); s != "" && !(c.libOK && s == ".photoslibrary") {
 				if i == len(comps)-1 {
 					return refuse(ReasonSubtreeEqual, "*"+s)
 				}

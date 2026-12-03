@@ -406,6 +406,9 @@ func (r *run) scanEntry(e catalogue.Entry) error {
 	if e.Found != nil {
 		return nil // searched for together, in scanFound
 	}
+	if e.Source != "" {
+		return r.scanSource(e)
+	}
 	r.kept = nil
 	if e.KeepNewest {
 		r.hold, r.held = true, nil

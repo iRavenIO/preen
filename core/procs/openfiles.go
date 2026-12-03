@@ -104,6 +104,11 @@ type OpenState struct {
 	// Why says, when Unknown is set, what could not be read and which programs
 	// refused to say what they have open.
 	Why string
+	// SystemRefusedBy names the programs of macOS that refused to describe some
+	// of their open files, for a target no file of the list holds. Such
+	// refusals do not make the list incomplete, but a caller that cares about
+	// one of these programs can see them.
+	SystemRefusedBy []string
 }
 
 // OpenFile is one open file of one process of the person.
@@ -168,7 +173,7 @@ func (l OpenList) Match(targets []OpenTarget) []OpenState {
 			out[i] = OpenState{By: by}
 			continue
 		}
-		out[i] = OpenState{Unknown: l.Incomplete}
+		out[i] = OpenState{Unknown: l.Incomplete, SystemRefusedBy: append([]string(nil), l.SystemRefusedBy...)}
 		if l.Incomplete {
 			out[i].Why = l.Why
 		}
@@ -417,8 +422,12 @@ func realOpenList() OpenList {
 		return OpenList{Incomplete: true, Why: err.Error()}
 	}
 	l := collect(pids, openFilesOfPID, exePath)
-	if incomplete && !l.Incomplete {
-		l.Incomplete, l.Why = true, "the owner of some processes could not be read"
+	if incomplete {
+		if l.Incomplete {
+			l.Why += "; the owner of some processes could not be read"
+		} else {
+			l.Incomplete, l.Why = true, "the owner of some processes could not be read"
+		}
 	}
 	return l
 }

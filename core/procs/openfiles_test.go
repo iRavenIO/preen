@@ -36,6 +36,21 @@ func TestOpenMatchByIdentityAndByPath(t *testing.T) {
 	}
 }
 
+func TestOpenMatchCarriesSystemRefusersToFreeTargets(t *testing.T) {
+	l := OpenList{
+		Files:           []OpenFile{fileAt(40, "Preview", "/a/held", 1, 5)},
+		SystemRefused:   2,
+		SystemRefusedBy: []string{"photolibraryd"},
+	}
+	got := l.Match([]OpenTarget{{Paths: []string{"/a/held"}}, {Paths: []string{"/a/free"}}})
+	if got[0].By != "Preview" || got[0].SystemRefusedBy != nil {
+		t.Errorf("held: %+v", got[0])
+	}
+	if got[1].By != "" || got[1].Unknown || !reflect.DeepEqual(got[1].SystemRefusedBy, []string{"photolibraryd"}) {
+		t.Errorf("free: %+v", got[1])
+	}
+}
+
 // A folder path does not match a file open inside it for the system, so a
 // package is matched by the paths of the open files.
 func TestOpenMatchPackageByFilesInside(t *testing.T) {
@@ -57,7 +72,7 @@ func TestOpenMatchPackageByFilesInside(t *testing.T) {
 		{"no path, no identity", OpenTarget{Tree: true}, OpenState{}},
 	}
 	for _, tc := range tests {
-		if got := l.Match([]OpenTarget{tc.t})[0]; got != tc.want {
+		if got := l.Match([]OpenTarget{tc.t})[0]; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
@@ -87,7 +102,7 @@ func TestOpenIncompleteListAnswersUnknownForWhatItDidNotFind(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
-	if got := (OpenList{}).Match([]OpenTarget{{Paths: []string{"/g"}}}); got[0] != (OpenState{}) {
+	if got := (OpenList{}).Match([]OpenTarget{{Paths: []string{"/g"}}}); !reflect.DeepEqual(got[0], OpenState{}) {
 		t.Errorf("a complete look that finds nothing: %+v", got)
 	}
 	if got := (OpenList{}).Match(nil); len(got) != 0 {
@@ -106,7 +121,7 @@ func TestOpenByUsesOnePass(t *testing.T) {
 		return OpenList{Files: []OpenFile{fileAt(1, "A", "/x", 1, 1)}}
 	}
 	got := OpenBy([]OpenTarget{{Paths: []string{"/x"}}, {Paths: []string{"/y"}}, {Paths: []string{"/z"}}})
-	if passes != 1 || got[0].By != "A" || got[1] != (OpenState{}) || got[2] != (OpenState{}) {
+	if passes != 1 || got[0].By != "A" || !reflect.DeepEqual(got[1], OpenState{}) || !reflect.DeepEqual(got[2], OpenState{}) {
 		t.Errorf("passes %d, got %+v", passes, got)
 	}
 	openList = func() OpenList { return OpenList{Incomplete: true, Why: "no process list"} }

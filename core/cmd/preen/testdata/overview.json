@@ -544,6 +544,11 @@
       "detail": "owner: no usable binary for tool \"ollama\" (/Applications/Ollama.app/Contents/Resources/ollama: not found; /opt/homebrew/bin/ollama: not found; /usr/local/bin/ollama: not found)"
     },
     {
+      "rule": "cleanup.language-files",
+      "path": "$HOME/Library/Preferences/.GlobalPreferences.plist",
+      "reason": "unreadable"
+    },
+    {
       "rule": "developer.simulators.available",
       "path": "/usr/bin/xcrun",
       "reason": "tool-missing",
