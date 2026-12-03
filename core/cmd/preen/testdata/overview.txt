@@ -46,6 +46,7 @@ Startup: 4 broken startup items
 Notes
   no folders to search yet: preen roots add <folder>  (project-build-folders)
   ollama was not found, so nothing of it is listed  (ai.ollama.models)
+  unreadable   $HOME/Library/Preferences/.GlobalPreferences.plist  (cleanup.language-files)
   xcrun was not found, so nothing of it is listed  (developer.simulators.available)
   xcrun was not found, so nothing of it is listed  (developer.simulators.runtimes)
   xcrun was not found, so nothing of it is listed  (developer.simulators.unavailable)

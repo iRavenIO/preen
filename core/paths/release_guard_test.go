@@ -399,6 +399,7 @@ func exported(f *ast.File) []string {
 // allowedExports is the whole exported API of a release build. A new
 // exported name fails the test until someone adds it here on purpose.
 var allowedExports = []string{
+	"LanguageCode", "CheckMailAttachment", "CheckPhotosCache", "CheckLanguageFolder", "ReasonMailShape", "ReasonPhotosShape", "ReasonLanguageShape", "ReasonNotYours",
 	"Check", "CheckBundle", "CheckLaunchAgent", "CheckPreference", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
 	"Contains", "Equal", "Expand", "Home", "Inside", "NewChecker", "None",
 	"Protected", "ProtectedName", "Reason", "ReasonBundleLink", "ReasonBundleShape",

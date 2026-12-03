@@ -148,6 +148,11 @@ type Entry struct {
 	// and remove: trash, and never in the files or applications module. It
 	// only allows the choice; the plan decides again.
 	CanDeletePermanently bool
+
+	// Source, when set, names the code that finds the items of this entry (see
+	// source.go). Such an entry has no Paths: it claims no path, and the
+	// scanner reads it.
+	Source string
 }
 
 // FoundRef says which folders an entry looks for in the search folders, and
@@ -309,7 +314,8 @@ type rawEntry struct {
 	Marker     string `yaml:"marker"`
 	Preselect  *bool  `yaml:"preselect"`
 
-	CanDeletePermanently bool `yaml:"can_delete_permanently"`
+	CanDeletePermanently bool   `yaml:"can_delete_permanently"`
+	Source               string `yaml:"source"`
 
 	OutsideRoot string `yaml:"outside_root"`
 
@@ -378,6 +384,9 @@ func Load(fsys fs.FS, opts Options) (*Catalogue, error) {
 		}
 	}
 	if err := checkDesc(mods, entries, len(apps.locations) > 0, len(fileKinds.byEnding) > 0); err != nil {
+		return nil, err
+	}
+	if err := checkSources(entries); err != nil {
 		return nil, err
 	}
 	if err := resolveOverlaps(entries); err != nil {
@@ -450,7 +459,7 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 	if strings.TrimSpace(r.Title) == "" {
 		return Entry{}, field("title is empty")
 	}
-	if len(r.Paths) == 0 && r.List == nil && r.FoundInRoots == nil {
+	if len(r.Paths) == 0 && r.List == nil && r.FoundInRoots == nil && r.Source == "" {
 		return Entry{}, field("paths is empty")
 	}
 	e := Entry{
@@ -532,6 +541,11 @@ func buildEntry(file string, r rawEntry, opts Options, bc buildCtx) (Entry, erro
 	}
 	if err := buildFound(file, r, &e); err != nil {
 		return Entry{}, err
+	}
+	if r.Source != "" {
+		if err := checkSource(file, r, &e); err != nil {
+			return Entry{}, err
+		}
 	}
 
 	if r.Preselect != nil {

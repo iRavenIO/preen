@@ -365,7 +365,7 @@ func TestScanPrintsEveryGroupWithIDs(t *testing.T) {
 	if err := json.Unmarshal([]byte(j.stdout), &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Groups) != 8 {
+	if len(v.Groups) != 12 {
 		t.Fatalf("groups = %+v", v.Groups)
 	}
 	for _, g := range v.Groups {

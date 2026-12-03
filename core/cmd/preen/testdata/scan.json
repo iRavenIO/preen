@@ -186,6 +186,18 @@
       "state": "empty"
     },
     {
+      "id": "broken-preferences",
+      "title": "Broken preference files",
+      "rules": [
+        "cleanup.broken-preferences"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
       "id": "crash-reports",
       "title": "Crash and diagnostic reports",
       "rules": [
@@ -223,10 +235,46 @@
       "state": "ok"
     },
     {
+      "id": "language-files",
+      "title": "Language files of apps",
+      "rules": [
+        "cleanup.language-files"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "mail-attachments",
+      "title": "Mail attachments",
+      "rules": [
+        "cleanup.mail-attachments"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
       "id": "mail-downloads",
       "title": "Mail downloads",
       "rules": [
         "cleanup.mail-downloads"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
+    },
+    {
+      "id": "photos-caches",
+      "title": "Photos library caches",
+      "rules": [
+        "cleanup.photos-caches"
       ],
       "items": 0,
       "size": 0,
@@ -276,6 +324,11 @@
       "rule": "cleanup.crash-reports.diagnostic",
       "path": "$HOME/Library/Logs/DiagnosticReports",
       "reason": "link"
+    },
+    {
+      "rule": "cleanup.language-files",
+      "path": "$HOME/Library/Preferences/.GlobalPreferences.plist",
+      "reason": "unreadable"
     }
   ],
   "free_space": {

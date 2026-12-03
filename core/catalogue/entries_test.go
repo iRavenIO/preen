@@ -26,6 +26,11 @@ const (
 )
 
 var fixtures = map[string]fixture{
+	// Source entries claim no path: their items are found by code.
+	"cleanup.mail-attachments":   {},
+	"cleanup.language-files":     {},
+	"cleanup.broken-preferences": {},
+	"cleanup.photos-caches":      {},
 	"cleanup.user-caches": {
 		yes: []string{"Library/Caches/Google", "Library/Caches/com.apple.dt.Xcode", "Library/Caches/Homebrew", "Library/Caches/Mozilla"},
 		no: map[string]string{

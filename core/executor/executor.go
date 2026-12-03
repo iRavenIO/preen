@@ -747,9 +747,12 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 	// of package paths, and its parent is resolved by itself. Every other item
 	// keeps the home test.
 	bundle, pref := plan.IsBundle(it), plan.IsPreference(it)
+	// An item of a cleanup source is judged by the path function of its own
+	// group, as a bundle is, and its parent is resolved by itself.
+	src := plan.IsSource(it)
 	var resolved string
-	if bundle {
-		if filepath.Clean(it.Path) != it.Path || !paths.CheckBundle(it.Path).Allowed {
+	if bundle || src {
+		if filepath.Clean(it.Path) != it.Path || bundle && !paths.CheckBundle(it.Path).Allowed || src && !plan.SourceVerdict(it).Allowed {
 			return r.skip(it, ReasonProtected)
 		}
 		rp, err := filepath.EvalSymlinks(filepath.Dir(it.Path))
@@ -788,8 +791,9 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		return r.skip(it, ReasonProtected)
 	}
 	switch {
-	case bundle:
-		// CheckBundle above allowed the path, which includes its parent.
+	case bundle, src:
+		// CheckBundle, or the path function of the source, allowed the path
+		// above, which includes its parent.
 	case pref:
 		// The one file allowed inside a protected folder: the path is checked by
 		// the preference check, and the parent must be exactly the resolved
@@ -917,8 +921,18 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 
 	// The last look at what is about to move, after the slow questions: a bundle
 	// or a preference file must still pass the check of its own kind.
-	if bundle && !paths.CheckBundle(it.Path).Allowed || pref && !paths.CheckPreference(it.Path).Allowed {
+	if bundle && !paths.CheckBundle(it.Path).Allowed || pref && !paths.CheckPreference(it.Path).Allowed ||
+		src && !plan.SourceVerdict(it).Allowed {
 		return r.skip(it, ReasonProtected)
+	}
+	// What made a source item fit is looked at again: the account type, the
+	// preference file, the signature of the app. They may have changed since the plan.
+	if src && !sourceFactsHold(it, r.home, resolved) {
+		return r.skip(it, ReasonChanged)
+	}
+	// A Photos daemon that holds a file of the item open refuses it.
+	if src && it.RuleID == plan.RulePhotosCaches && scanner.PhotosBusy(resolved) {
+		return r.skip(it, ReasonOwnerRunning)
 	}
 
 	// What a bundle is, looked at again through handles: its id, owner, folder,
@@ -1508,4 +1522,20 @@ func verifyTrashed(res *Result, to string, it scanner.Item) {
 		!time.Unix(int64(st.Btim.Sec), int64(st.Btim.Nsec)).Equal(it.Identity.Birth):
 		res.State, res.Reason, res.Bytes = Failed, ReasonChangedDuringTrash, 0
 	}
+}
+
+// sourceFactsHold looks again at the fact that made an item of a cleanup source
+// fit, as the plan did: the account is an IMAP or Exchange account, the
+// preference file is still broken, the app is still unsigned.
+func sourceFactsHold(it scanner.Item, resolvedHome, resolvedPath string) bool {
+	switch it.RuleID {
+	case plan.RuleMailAttachments:
+		return scanner.MailAccountOnServer(resolvedHome, resolvedPath)
+	case plan.RuleBrokenPrefs:
+		broken, known := scanner.PlistBroken(resolvedPath)
+		return broken && known
+	case plan.RuleLanguageFiles:
+		return scanner.AppKeepsItsSignature(filepath.Dir(filepath.Dir(filepath.Dir(resolvedPath)))) == ""
+	}
+	return true
 }

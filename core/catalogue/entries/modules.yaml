@@ -54,6 +54,18 @@ groups:
   - id: mail-downloads
     title: Mail downloads
     module: cleanup
+  - id: mail-attachments
+    title: Mail attachments
+    module: cleanup
+  - id: language-files
+    title: Language files of apps
+    module: cleanup
+  - id: broken-preferences
+    title: Broken preference files
+    module: cleanup
+  - id: photos-caches
+    title: Photos library caches
+    module: cleanup
   - id: ios-backups
     title: iOS device backups
     module: cleanup

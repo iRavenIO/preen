@@ -42,6 +42,7 @@ Startup: 4 broken startup items
 
 Notes
   ollama was not found, so nothing of it is listed  (ai.ollama.models)
+  unreadable   $HOME/Library/Preferences/.GlobalPreferences.plist  (cleanup.language-files)
 
 Free space: 100.0 GB, 120.0 GB including purgeable
 
