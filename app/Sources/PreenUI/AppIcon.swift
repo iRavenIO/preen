@@ -46,7 +46,7 @@ struct AppIcon: View {
         ZStack {
             if let image {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
+                    .shadow(color: Palette.dialogShadow.opacity(0.5), radius: 2, y: 1)
             } else if let fallback {
                 CategoryTile(fallback, size: size)
             } else {
@@ -75,7 +75,7 @@ struct AppIconPlaceholder: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
         ZStack {
-            shape.fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)],
+            shape.fill(LinearGradient(colors: [Palette.chipHover, Palette.row],
                                       startPoint: .top, endPoint: .bottom))
             shape.strokeBorder(Palette.hairline, lineWidth: 1)
             if let letter = name.trimmingCharacters(in: .whitespaces).first {

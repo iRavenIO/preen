@@ -644,8 +644,17 @@ The icon (owner's decision, 2026-12-02). Every iRaven product uses the raven of 
 mirrored, beak to the left. It replaces the brush sweep in the Dock icon (`app/Tools/make-icon.swift`), the
 mark in the window and the menu bar item (`app/Sources/PreenUI/PreenMark.swift`). The source drawing is
 `app/Tools/brand/raven.svg`; `app/Tools/brand/raven-path.py` turns it into the outline both files use. The
-line runs from violet at the head to cyan at the feet on a deep navy tile, as on the site. It is drawn by
-stroking its centre line with round ends; a filled outline of the line leaves gaps.
+line is painted with Aviary's colour field: a cyan disc under a blurred violet blob, the same shapes, turn
+and blur as `raven.svg`, mirrored with the bird. It is drawn by stroking its centre line with round ends; a
+filled outline of the line leaves gaps.
+
+The look (owner's decision, 2026-12-03). Preen takes Aviary's look, as every iRaven product does.
+- The raven has no tile in the window, the menu bar and the installer. Only the app icon keeps a tile,
+  Aviary's dark one (`1C2130` to `090C12`).
+- The window has a light and a dark mode in Aviary's colours (`app/Sources/PreenUI/Theme.swift`). It follows
+  the system; Settings offers Automatic, Light and Dark.
+- The installer shows the raven in the corner of its pages; the disk image window has Aviary's dark ground.
+  `make-icon.swift --raven` draws the raven alone for both.
 
 ## Appendix: feature list for later parts
 

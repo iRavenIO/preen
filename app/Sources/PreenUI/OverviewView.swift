@@ -115,7 +115,7 @@ struct OverviewStartView: View {
                 .frame(width: 270, height: 270).scaleEffect(moves && breathe ? 1.04 : 1)
             Button { Task { await model.scan() } } label: {
                 Text(OverviewText.scanButton).font(Typo.scan)
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.onAccent)
                     .frame(width: Metrics.scanButton, height: Metrics.scanButton)
             }
             .buttonStyle(ScanButtonStyle())
@@ -267,7 +267,7 @@ struct OverviewScanningView: View {
                 .recordFrame("overview-stop")
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 }
 

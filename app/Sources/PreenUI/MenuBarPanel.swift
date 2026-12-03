@@ -40,7 +40,6 @@ public struct MenuBarPanel: View {
         .padding(Gap.m)
         .frame(width: Self.width)
         .background { Backdrop() }
-        .preferredColorScheme(.dark)
         .onAppear { model.panelAppeared() }
         .onDisappear { model.panelDisappeared() }
     }

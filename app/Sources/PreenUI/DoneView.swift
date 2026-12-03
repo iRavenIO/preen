@@ -93,7 +93,7 @@ struct DoneView: View {
                 }
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
-            .background(Color.black.opacity(0.12))
+            .background(Palette.well)
         }
         .overlay {
             if let r = ctx.restores, let q = r.question { RestoreQuestionView(restores: r, question: q) }

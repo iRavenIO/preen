@@ -18,7 +18,7 @@ struct CopyCommandView: View {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.28)))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.sunken))
             Button(copied ? StartupText.copied : StartupText.copy) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(command, forType: .string)

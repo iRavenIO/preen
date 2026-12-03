@@ -91,7 +91,8 @@ ditto "$app" "$stage/Preen.app"
 ln -s /Applications "$stage/Applications"
 # The image is built read-write first, so Finder can set its window. Then it is
 # converted to the compressed read-only image.
-run "installer art" swift "$here/make-installer-art.swift" "$tmp/art"
+run "raven" swift "$here/make-icon.swift" --raven "$tmp/raven.png" 1024
+run "installer art" swift "$here/make-installer-art.swift" "$tmp/art" "$tmp/raven.png"
 volname="Preen $version"
 volpath="/Volumes/$volname"
 [ ! -e "$volpath" ] || fail "$volpath is already mounted: eject it first"

@@ -185,7 +185,7 @@ struct AppsReviewView: View {
                 .recordFrame("apps-back")
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 
     private var footer: some View {
@@ -212,7 +212,7 @@ struct AppsReviewView: View {
             }
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 
     private var actionLabel: String { model.appActionLabel }
@@ -312,7 +312,7 @@ struct AppRowView: View {
                         if reset { Image(systemName: "checkmark").font(Typo.icon(.xs, .bold)) }
                         Text("Reset")
                     }
-                    .font(Typo.buttonSmall).foregroundStyle(Palette.text)
+                    .font(Typo.buttonSmall).foregroundStyle(reset ? Palette.onAccent : Palette.text)
                     .padding(.horizontal, Gap.sm).padding(.vertical, Gap.tight)
                     .background(Capsule().fill(reset ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chip)))
                     .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))

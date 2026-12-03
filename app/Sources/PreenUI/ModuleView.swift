@@ -159,7 +159,7 @@ struct StartView: View {
             if compact { SearchFoldersPanel(model: model) }
             Button { Task { await model.scan() } } label: {
                 Text("Scan").font(Typo.scan)
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.onAccent)
                     .frame(width: Metrics.scanButton, height: Metrics.scanButton)
             }
             .buttonStyle(ScanButtonStyle())
@@ -201,7 +201,7 @@ private struct ScanButtonBody: View {
             .overlay(Circle().fill(Color.white).opacity(hover && !pressed ? 0.12 : 0))
             .overlay(Circle().strokeBorder(Palette.edge, lineWidth: 2))
             .overlay(Circle().strokeBorder(Palette.focus, lineWidth: 3).padding(-5).opacity(focused ? 1 : 0))
-            .shadow(color: Palette.pink.opacity(hover ? 0.6 : 0.42), radius: hover ? 32 : 22, y: 6)
+            .shadow(color: Palette.accentShadow.opacity(hover ? 1 : 0.75), radius: hover ? 32 : 22, y: 6)
             .contentShape(Circle())
             .scaleEffect(reduceMotion ? 1 : (pressed ? 0.96 : (hover ? 1.04 : 1)))
             .opacity(enabled ? 1 : 0.5)

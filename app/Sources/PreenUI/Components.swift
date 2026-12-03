@@ -4,16 +4,16 @@ import PreenKit
 
 // MARK: Ground and cards
 
-/// The window's background: a dark violet ground with one soft glow at the top
+/// The window's background: the ground with one soft glow at the top
 /// left and a faint one at the bottom right. The accent colour is kept for the
 /// main action and for what is selected.
 struct Backdrop: View {
     var body: some View {
         ZStack {
             Palette.base
-            RadialGradient(colors: [Palette.purple.opacity(0.26), .clear], center: .topLeading,
+            RadialGradient(colors: [Palette.glow, .clear], center: .topLeading,
                            startRadius: 0, endRadius: 640)
-            RadialGradient(colors: [Palette.pink.opacity(0.10), .clear], center: .bottomTrailing,
+            RadialGradient(colors: [Palette.glowFaint, .clear], center: .bottomTrailing,
                            startRadius: 0, endRadius: 520)
         }
         .ignoresSafeArea()
@@ -38,7 +38,7 @@ struct DialogCard: ViewModifier {
             .frame(width: width)
             .background(RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous).fill(Palette.surfaceDialog))
             .overlay(RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.5), radius: 30, y: 14)
+            .shadow(color: Palette.dialogShadow, radius: 30, y: 14)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
     }
@@ -81,7 +81,7 @@ struct DialogOverlay<Content: View>: View {
                         .frame(width: width, height: max(200, g.size.height - 2 * Gap.xl))
                         .background(RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous).fill(Palette.surfaceDialog))
                         .overlay(RoundedRectangle(cornerRadius: Radius.dialog, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.5), radius: 30, y: 14)
+                        .shadow(color: Palette.dialogShadow, radius: 30, y: 14)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -270,6 +270,7 @@ struct StyledButton: View {
         switch kind {
         case .destructive: Palette.bad
         case .warning: Color.black.opacity(0.85)
+        case .primary: Palette.onAccent
         default: Palette.text
         }
     }
@@ -311,7 +312,7 @@ struct StyledButton: View {
             }
             .overlay(Capsule().strokeBorder(stroke, lineWidth: 1))
             .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).padding(-3).opacity((focused || forced) && enabled ? 1 : 0))
-            .shadow(color: kind == .primary && enabled ? Palette.pink.opacity(hover ? 0.38 : 0.22) : .clear,
+            .shadow(color: kind == .primary && enabled ? Palette.purple.opacity(hover ? 0.38 : 0.22) : .clear,
                     radius: hover ? 14 : 9, y: 3)
             .contentShape(Capsule())
             .scaleEffect(pressed && !reduceMotion ? Motion.pressScale : 1)
@@ -413,8 +414,8 @@ private struct ChipChoiceBody: View {
             .font(Typo.buttonSmall)
             .foregroundStyle(chosen ? Palette.text : Palette.secondary)
             .padding(.horizontal, Gap.m).padding(.vertical, Gap.tight)
-            .background(Capsule().fill(chosen ? Color.white.opacity(0.2) : (hover ? Palette.chip : Color.clear)))
-            .overlay(Capsule().strokeBorder(chosen ? Color.white.opacity(0.18) : Color.clear, lineWidth: 1))
+            .background(Capsule().fill(chosen ? Palette.chipChosen : (hover ? Palette.chip : Color.clear)))
+            .overlay(Capsule().strokeBorder(chosen ? Palette.chipChosenStroke : Color.clear, lineWidth: 1))
             .overlay(Capsule().strokeBorder(Palette.focus, lineWidth: 2).opacity(ring ? 1 : 0))
             .contentShape(Capsule())
             .scaleEffect(pressed && !reduceMotion ? Motion.pressScale : 1)
@@ -431,7 +432,7 @@ struct SegmentedGroup<Content: View>: View {
     var body: some View {
         HStack(spacing: Gap.xxs) { content }
             .padding(3)
-            .background(Capsule().fill(Color.black.opacity(0.24)))
+            .background(Capsule().fill(Palette.sunken))
             .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
     }
 }
@@ -448,7 +449,7 @@ struct TickBox: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(state == .off ? AnyShapeStyle(Color.white.opacity(hover && enabled ? 0.12 : 0.04))
+            Circle().fill(state == .off ? AnyShapeStyle(hover && enabled ? Palette.chipHover : Palette.row)
                                         : AnyShapeStyle(Palette.accent))
             Circle().strokeBorder(state == .off ? Palette.secondary : Color.white.opacity(0.4),
                                   lineWidth: state == .off ? 1.5 : 1)
@@ -462,7 +463,7 @@ struct TickBox: View {
             }
         }
         .frame(width: 22, height: 22)
-        .foregroundStyle(Palette.text)
+        .foregroundStyle(Palette.onAccent)
         .opacity(enabled ? 1 : 0.35)
         .animation(reduceMotion ? nil : Motion.tick, value: state)
         // The drawing is 22 points; the target is 28 and all of it takes the
@@ -485,7 +486,7 @@ struct ToggleCapsule: View {
     var body: some View {
         ZStack(alignment: on ? .trailing : .leading) {
             Capsule().fill(on ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Palette.chipHover))
-            Circle().fill(Palette.text).padding(2).shadow(color: Color.black.opacity(0.25), radius: 1.5, y: 1)
+            Circle().fill(Palette.onAccent).padding(2).shadow(color: Color.black.opacity(0.25), radius: 1.5, y: 1)
         }
         .frame(width: 38, height: 22)
         .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
@@ -736,7 +737,7 @@ struct ModuleArt: View {
 
     private func small(_ symbol: String, _ side: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: side * 0.3, style: .continuous)
-            .fill(LinearGradient(colors: [Color.white.opacity(0.2), Color.white.opacity(0.07)],
+            .fill(LinearGradient(colors: [Palette.chipHover, Palette.row],
                                  startPoint: .top, endPoint: .bottom))
             .overlay(RoundedRectangle(cornerRadius: side * 0.3, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
             .overlay(Image(systemName: symbol).font(Typo.art(side * 0.42)).foregroundStyle(Palette.lilac))
@@ -748,19 +749,19 @@ struct ModuleArt: View {
         let v = ModuleSymbol.variant(moduleID)
         let flip: CGFloat = v % 2 == 0 ? 1 : -1
         ZStack {
-            Circle().fill(RadialGradient(colors: [Palette.pink.opacity(0.4), .clear], center: .center,
+            Circle().fill(RadialGradient(colors: [Palette.glow, .clear], center: .center,
                                          startRadius: 4, endRadius: 120))
             small(s.left, 58).rotationEffect(.degrees(-9 * Double(flip))).offset(x: -84 * flip, y: 38)
             small(s.right, 50).rotationEffect(.degrees(8 * Double(flip))).offset(x: 88 * flip, y: -34)
             RoundedRectangle(cornerRadius: 34, style: .continuous).fill(Palette.accent)
                 .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.5))
-                .overlay(Image(systemName: mainSymbol ?? s.main).font(Typo.art(56)).foregroundStyle(Palette.text)
+                .overlay(Image(systemName: mainSymbol ?? s.main).font(Typo.art(56)).foregroundStyle(Palette.onAccent)
                     .shadow(color: Color.black.opacity(0.25), radius: 3, y: 2))
                 .frame(width: 124, height: 124)
                 .rotationEffect(.degrees(Double((v % 3) - 1) * 3))
-                .shadow(color: Palette.pink.opacity(0.4), radius: 26, y: 12)
-            Sparkle().fill(Palette.text).frame(width: 26, height: 26).offset(x: 70 * flip, y: -66)
-            Sparkle().fill(Palette.text.opacity(0.7)).frame(width: 14, height: 14).offset(x: -68 * flip, y: -48)
+                .shadow(color: Palette.accentShadow, radius: 26, y: 12)
+            Sparkle().fill(Palette.lilac).frame(width: 26, height: 26).offset(x: 70 * flip, y: -66)
+            Sparkle().fill(Palette.lilac.opacity(0.7)).frame(width: 14, height: 14).offset(x: -68 * flip, y: -48)
         }
         .frame(width: 260, height: 200)
         .accessibilityHidden(true)
@@ -807,9 +808,9 @@ struct ScanPulse: View {
             }
             RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Palette.accent)
                 .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.5))
-                .overlay(Image(systemName: symbol).font(Typo.art(44)).foregroundStyle(Palette.text))
+                .overlay(Image(systemName: symbol).font(Typo.art(44)).foregroundStyle(Palette.onAccent))
                 .frame(width: 100, height: 100)
-                .shadow(color: Palette.pink.opacity(0.4), radius: 22, y: 8)
+                .shadow(color: Palette.accentShadow, radius: 22, y: 8)
         }
         .frame(width: 250, height: 250)
         .onAppear { if moves { on = true } }
@@ -862,7 +863,7 @@ struct LogLines: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Gap.m)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Color.black.opacity(0.3)))
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.sunken))
     }
 }
 
@@ -910,7 +911,7 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, Gap.sm).padding(.vertical, Gap.tight)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Color.black.opacity(0.24)))
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.sunken))
         .overlay(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
             .strokeBorder(focused ? Palette.focus : Palette.hairline, lineWidth: focused ? 2 : 1))
         .contentShape(Rectangle())

@@ -112,7 +112,7 @@ struct MemoryFigures: View {
          Part(label: "System", bytes: stats.wired, colour: Tint.pink),
          Part(label: "Compressed", bytes: stats.compressed, colour: Tint.orange),
          Part(label: "Cached files", bytes: stats.cached, colour: Tint.cyan),
-         Part(label: "Free", bytes: stats.free, colour: Color.white.opacity(0.12))]
+         Part(label: "Free", bytes: stats.free, colour: Palette.chipHover)]
     }
 
     var body: some View {

@@ -26,7 +26,7 @@ struct OverviewFromLine: View {
             }
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.s)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
         .accessibilityElement(children: .contain)
     }

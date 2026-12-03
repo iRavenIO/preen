@@ -371,7 +371,7 @@ struct ActionBar: View {
             }
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 
     private var label: String { MainAction.label(model) }
