@@ -1,0 +1,11 @@
+################################################################
+# MalwareBazaar recent additions (test fixture)
+# first_seen_utc, sha256_hash, md5_hash, sha1_hash, reporter, file_name, file_type_guess, mime_type, signature, clamav, vtpercent, imphash, ssdeep, tlsh
+################################################################
+"2026-11-30 10:00:00", "AAAAAAAAAAAAAAAA1111111111111111111111111111111111111111aaaaaaaa", "m", "s", "r", "evil.bin", "macho", "application/x-mach-binary", "AMOS", "n/a", "50", "n/a", "n/a", "n/a"
+"2026-11-30 10:01:00", "bbbbbbbbbbbbbbbb2222222222222222222222222222222222222222bbbbbbbb", "m", "s", "r", "evil.dmg", "DMG", "application/x-apple-diskimage", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a"
+"2026-11-30 10:02:00", "cccccccccccccccc3333333333333333333333333333333333333333cccccccc", "m", "s", "r", "x", "exe", "application/x-dosexec", "Emotet", "n/a", "n/a", "n/a", "n/a", "n/a"
+"2026-11-30 10:03:00", "dddddddddddddddd4444444444444444444444444444444444444444dddddddd", "m", "s", "r", "x", "elf", "application/x-mach-binary", "Atomic", "n/a", "n/a", "n/a", "n/a", "n/a"
+"2026-11-30 10:04:00", "AAAAAAAAAAAAAAAA1111111111111111111111111111111111111111aaaaaaaa", "m", "s", "r", "dup", "macho", "application/x-mach-binary", "AMOS", "n/a", "n/a", "n/a", "n/a", "n/a"
+"2026-11-30 10:05:00", "tooshort", "m", "s", "r", "x", "pkg", "application/octet-stream", "X", "n/a", "n/a", "n/a", "n/a", "n/a"
+"2026-11-30 10:06:00", "eeeeeeeeeeeeeeee5555555555555555555555555555555555555555eeeeeeee", "m", "s", "r", "x", "app", "application/zip", "None", "n/a", "n/a", "n/a", "n/a", "n/a"

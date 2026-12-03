@@ -1,0 +1,296 @@
+// Command preen-data builds and checks Preen's signed data files. The signing
+// seed is read from standard input only.
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"gitlab.com/koushamad/preen/core/datafile"
+)
+
+type tool struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	// pub is the key a build must match and verify uses.
+	pub ed25519.PublicKey
+	now func() time.Time
+}
+
+func main() {
+	t := &tool{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, pub: datafile.TrustedKey(), now: time.Now}
+	os.Exit(t.run(os.Args[1:]))
+}
+
+func (t *tool) run(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(t.stderr, "usage: preen-data build|verify ...")
+		return 2
+	}
+	var err error
+	switch args[0] {
+	case "build":
+		err = t.build(args[1:])
+	case "verify":
+		err = t.verify(args[1:])
+	default:
+		fmt.Fprintf(t.stderr, "preen-data: unknown command %q\n", args[0])
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintf(t.stderr, "preen-data: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func readSeed(r io.Reader) (ed25519.PrivateKey, error) {
+	b, err := io.ReadAll(io.LimitReader(r, 1024))
+	if err != nil {
+		return nil, err
+	}
+	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, errors.New("the seed on stdin must be 32 bytes in base64")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+func (t *tool) build(args []string) error {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	fs.SetOutput(t.stderr)
+	kind := fs.String("kind", "", "kind of data (malware)")
+	version := fs.Int64("version", 0, "version number, above zero")
+	minPreen := fs.String("min-preen", "", "oldest Preen that may read the file, X.Y.Z")
+	rules := fs.String("rules", "", "Preen's rule file (JSON array)")
+	bazaar := fs.String("bazaar", "", "MalwareBazaar CSV export")
+	out := fs.String("out", "", "file to write")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected argument " + fs.Arg(0))
+	}
+	if *kind != datafile.MalwareKind {
+		return errors.New("--kind must be malware")
+	}
+	if *version <= 0 || *minPreen == "" || *rules == "" || *out == "" {
+		return errors.New("--version, --min-preen, --rules and --out are required")
+	}
+	key, err := readSeed(t.stdin)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(key.Public().(ed25519.PublicKey), t.pub) {
+		return errors.New("the seed does not belong to Preen's built-in public key")
+	}
+	raw, err := os.ReadFile(*rules)
+	if err != nil {
+		return err
+	}
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return fmt.Errorf("%s: %w", *rules, err)
+	}
+	var entries []datafile.MalwareEntry
+	for i, r := range list {
+		e, err := datafile.ValidateMalware(r)
+		if err != nil {
+			return fmt.Errorf("%s entry %d: %w", *rules, i+1, err)
+		}
+		entries = append(entries, e)
+	}
+	if *bazaar != "" {
+		f, err := os.Open(*bazaar)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		more, skipped, err := parseBazaar(f)
+		if err != nil {
+			return fmt.Errorf("%s: %w", *bazaar, err)
+		}
+		fmt.Fprintf(t.stderr, "MalwareBazaar: %d entries, %d rows skipped\n", len(more), skipped)
+		entries = append(entries, more...)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	raws := make([]json.RawMessage, len(entries))
+	for i, e := range entries {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		raws[i] = b
+	}
+	// The same check a reader makes, including unique ids.
+	if _, err := datafile.DecodeMalware(raws); err != nil {
+		return err
+	}
+	h := datafile.Header{Kind: *kind, Version: *version, Created: t.now().UTC().Truncate(time.Second), MinPreen: *minPreen, Count: len(raws)}
+	file, err := datafile.Encode(h, raws, key)
+	if err != nil {
+		return err
+	}
+	if _, _, err := datafile.Decode(file, *kind, t.pub, "dev"); err != nil {
+		return fmt.Errorf("the new file does not verify: %w", err)
+	}
+	if err := writeFile(*out, file); err != nil {
+		return err
+	}
+	fmt.Fprintf(t.stdout, "Wrote %s: %s version %d, %d entries.\n", *out, *kind, *version, len(raws))
+	return nil
+}
+
+// writeFile writes through a new temporary file in the target folder, then
+// syncs and renames it. A link at a fixed temporary name is never followed.
+func writeFile(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	done := false
+	defer func() {
+		if !done {
+			f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(b); err != nil {
+		return err
+	}
+	if err := f.Chmod(0o644); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	done = true
+	return nil
+}
+
+var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// parseBazaar reads a MalwareBazaar CSV export and keeps the macOS rows.
+func parseBazaar(r io.Reader) (entries []datafile.MalwareEntry, skipped int, err error) {
+	cr := csv.NewReader(r)
+	cr.Comment = '#'
+	cr.FieldsPerRecord = -1
+	cr.TrimLeadingSpace = true
+	cr.LazyQuotes = true
+	seen := map[string]bool{}
+	for {
+		rec, err := cr.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(rec) < 9 {
+			skipped++
+			continue
+		}
+		typ := strings.ToLower(strings.TrimSpace(rec[6]))
+		mime := strings.ToLower(strings.TrimSpace(rec[7]))
+		switch typ {
+		case "macho", "dmg", "pkg", "app", "osx":
+		default:
+			if mime != "application/x-mach-binary" {
+				continue
+			}
+		}
+		hash := strings.ToLower(strings.TrimSpace(rec[1]))
+		if !sha256RE.MatchString(hash) {
+			skipped++
+			continue
+		}
+		id := "mb-" + hash[:16]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		entries = append(entries, datafile.MalwareEntry{
+			ID: id, Family: family(rec[8]), Severity: "malware",
+			Desc: "Known malware sample (MalwareBazaar).", Hash: hash,
+		})
+	}
+	return entries, skipped, nil
+}
+
+func family(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if r := []rune(s); len(r) > 100 {
+		s = string(r[:100])
+	}
+	switch strings.ToLower(s) {
+	case "", "n/a", "none", "null":
+		return "Unknown"
+	}
+	return s
+}
+
+func (t *tool) verify(args []string) error {
+	var file string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		file, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(t.stderr)
+	kind := fs.String("kind", "", "kind of data")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if file == "" && fs.NArg() == 1 {
+		file = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return errors.New("unexpected argument " + fs.Arg(0))
+	}
+	if file == "" || *kind == "" {
+		return errors.New("usage: preen-data verify FILE --kind K")
+	}
+	raw, err := datafile.ReadSource(file)
+	if err != nil {
+		return err
+	}
+	h, entries, err := datafile.Decode(raw, *kind, t.pub, "dev")
+	if err != nil {
+		return err
+	}
+	if *kind == datafile.MalwareKind {
+		if _, err := datafile.DecodeMalware(entries); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(t.stdout, "kind: %s\nversion: %d\ncreated: %s\ncount: %d\n", h.Kind, h.Version, h.Created.Format(time.RFC3339), h.Count)
+	return nil
+}
