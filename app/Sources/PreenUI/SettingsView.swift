@@ -7,6 +7,15 @@ public enum SettingsText {
     public static let developerModeDetail = "Shows the Dry run switch. A dry run makes every check and removes nothing."
     public static let menuBar = "Show Preen in the menu bar"
     public static let menuBarDetail = "Keeps Preen in the menu bar when its window is closed. Turn it off and closing the window quits Preen."
+    public static let appearance = "Appearance"
+    public static let appearanceDetail = "Light or dark. Automatic follows the Mac's own setting."
+    public static func appearanceName(_ choice: Preferences.Appearance) -> String {
+        switch choice {
+        case .system: "Automatic"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
     public static let about = "About"
     /// "Engine 0.1.0": the version of the program that does the work.
     public static func engineLine(_ version: String) -> String { "Version \(version)" }
@@ -39,6 +48,15 @@ public struct SettingsView: View {
 
     private var panes: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
+            Picker(SettingsText.appearance, selection: $preferences.appearance) {
+                ForEach(Preferences.Appearance.allCases, id: \.self) { Text(SettingsText.appearanceName($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: preferences.appearance) { _, choice in AppAppearance.apply(choice) }
+            Text(SettingsText.appearanceDetail)
+                .font(Typo.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, Gap.xs)
             Toggle(SettingsText.menuBar, isOn: $preferences.showInMenuBar)
                 .accessibilityLabel(SettingsText.menuBar)
             Text(SettingsText.menuBarDetail)

@@ -160,7 +160,7 @@ struct FilesListView: View {
                 .recordFrame("files-clean")
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 }
 

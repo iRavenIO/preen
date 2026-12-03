@@ -96,6 +96,19 @@ public final class Preferences {
         didSet { if loginLaunchOffered != oldValue { store.set(loginLaunchOffered, forKey: Self.loginLaunchOfferedKey) } }
     }
 
+    /// The one key under which the window's appearance is kept.
+    public static let appearanceKey = "appearance"
+
+    /// The window's appearance: follow the system, or always light or dark.
+    public enum Appearance: String, CaseIterable, Sendable {
+        case system, light, dark
+    }
+
+    /// Light or dark. Follows the system until the person picks one in Settings.
+    public var appearance: Appearance {
+        didSet { if appearance != oldValue { store.set(appearance == .system ? nil : appearance.rawValue, forKey: Self.appearanceKey) } }
+    }
+
     @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
 
     /// Calls `change` at once, on the main actor, whenever developer mode changes.
@@ -118,6 +131,7 @@ public final class Preferences {
         showInMenuBar = !store.bool(forKey: Self.menuBarHiddenKey)
         setupDone = store.bool(forKey: Self.setupDoneKey)
         loginLaunchOffered = store.bool(forKey: Self.loginLaunchOfferedKey)
+        appearance = store.string(forKey: Self.appearanceKey).flatMap(Appearance.init(rawValue:)) ?? .system
     }
 
     /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.

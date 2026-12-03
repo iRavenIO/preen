@@ -1,8 +1,8 @@
 // Draws the pictures for the installer window and the disk image window.
-// Usage: swift make-installer-art.swift <out folder>
+// Usage: swift make-installer-art.swift <out folder> <raven.png>
 // Writes installer-background.png, installer-background-dark.png (620 by 418 points at 2x),
 // dmg-background.png (660 by 400 points) and dmg-background@2x.png.
-// The mark is the one make-icon.swift draws (copied here, so the icon's output is unchanged).
+// The raven comes from make-icon.swift --raven, so it is drawn in one place only.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -14,37 +14,22 @@ func makeContext(_ w: Int, _ h: Int) -> CGContext {
               space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
 }
 
-// Draws Preen's mark in rect, faded by alpha.
+// The raven, as make-icon.swift --raven draws it: the bird alone, no tile.
+var raven: CGImage!
+
+// Draws the raven in rect, faded by alpha.
 func drawMark(_ ctx: CGContext, _ rect: CGRect, alpha: CGFloat) {
-    let path = CGPath(roundedRect: rect, cornerWidth: rect.width * 0.225,
-                      cornerHeight: rect.width * 0.225, transform: nil)
     ctx.saveGState()
     ctx.setAlpha(alpha)
-    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-    ctx.addPath(path)
-    ctx.clip()
-    let grad = CGGradient(colorsSpace: space, colors: [
-        CGColor(red: 0.36, green: 0.16, blue: 0.78, alpha: 1),
-        CGColor(red: 0.93, green: 0.30, blue: 0.62, alpha: 1),
-    ] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(grad, start: CGPoint(x: rect.minX, y: rect.maxY),
-                           end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
-    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.95))
-    ctx.setLineCap(.round)
-    let cx = rect.midX, cy = rect.midY, u = rect.width
-    ctx.setLineWidth(u * 0.075)
-    ctx.addArc(center: CGPoint(x: cx, y: cy - u * 0.04), radius: u * 0.27,
-               startAngle: .pi * 1.08, endAngle: .pi * 1.92, clockwise: false)
-    ctx.strokePath()
-    for (i, h) in [0.20, 0.30, 0.40].enumerated() {
-        let x = cx - u * 0.12 + CGFloat(i) * u * 0.12
-        ctx.setLineWidth(u * 0.06)
-        ctx.move(to: CGPoint(x: x, y: cy - u * 0.02))
-        ctx.addLine(to: CGPoint(x: x + u * 0.03, y: cy - u * 0.02 + u * CGFloat(h)))
-        ctx.strokePath()
-    }
-    ctx.endTransparencyLayer()
+    ctx.interpolationQuality = .high
+    ctx.draw(raven, in: rect)
     ctx.restoreGState()
+}
+
+/// A colour given as sRGB hex.
+func srgb(_ v: UInt32) -> CGColor {
+    CGColor(colorSpace: space, components: [
+        CGFloat((v >> 16) & 0xFF) / 255, CGFloat((v >> 8) & 0xFF) / 255, CGFloat(v & 0xFF) / 255, 1])!
 }
 
 // A 2x picture is saved at 144 dpi so that it measures half its pixels in points.
@@ -54,25 +39,24 @@ func save(_ ctx: CGContext, _ url: URL, twoX: Bool = false) throws {
     try rep.representation(using: .png, properties: [:])!.write(to: url)
 }
 
-// Installer window: the mark, soft, at the lower left, on a transparent ground.
+// Installer window: the raven, soft, at the lower left, on a transparent ground.
 func installer(dark: Bool) -> CGContext {
     let scale: CGFloat = 2
     let ctx = makeContext(Int(620 * scale), Int(418 * scale))
     let size: CGFloat = 230 * scale
-    let margin: CGFloat = -30 * scale  // lets the mark bleed off the corner
-    drawMark(ctx, CGRect(x: margin, y: margin, width: size, height: size), alpha: dark ? 0.22 : 0.14)
+    let margin: CGFloat = 14 * scale  // the whole bird, close to the corner
+    drawMark(ctx, CGRect(x: margin, y: margin, width: size, height: size), alpha: dark ? 0.40 : 0.32)
     return ctx
 }
 
-// Disk image window: dark brand gradient, words, and an arrow between the two icon places.
+// Disk image window: Aviary's dark ground, words, and an arrow between the two icon places.
 func dmg(scale: CGFloat) -> CGContext {
     let w = 660 * scale, h = 400 * scale
     let ctx = makeContext(Int(w), Int(h))
-    let grad = CGGradient(colorsSpace: space, colors: [
-        CGColor(red: 0.12, green: 0.07, blue: 0.26, alpha: 1),
-        CGColor(red: 0.30, green: 0.10, blue: 0.38, alpha: 1),
-    ] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: h), end: CGPoint(x: w, y: 0), options: [])
+    // The dark of Aviary's icon tile and window: a little lighter at the top.
+    let grad = CGGradient(colorsSpace: space, colors: [srgb(0x1D202E), srgb(0x0E1017)] as CFArray,
+                          locations: [0, 1])!
+    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: h), end: CGPoint(x: 0, y: 0), options: [])
 
     // Finder coordinates run from the top; the context runs from the bottom.
     func y(_ top: CGFloat) -> CGFloat { (400 - top) * scale }
@@ -123,10 +107,14 @@ func dmg(scale: CGFloat) -> CGContext {
     return ctx
 }
 
-guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: make-installer-art.swift <out folder>\n".utf8))
+guard CommandLine.arguments.count == 3,
+      let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: CommandLine.arguments[2]) as CFURL, nil),
+      let bird = CGImageSourceCreateImageAtIndex(src, 0, nil)
+else {
+    FileHandle.standardError.write(Data("usage: make-installer-art.swift <out folder> <raven.png>\n".utf8))
     exit(2)
 }
+raven = bird
 let out = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 try save(installer(dark: false), out.appendingPathComponent("installer-background.png"), twoX: true)

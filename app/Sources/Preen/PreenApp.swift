@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Shared.wire()
+        AppAppearance.apply(Shared.model.preferences.appearance)
         // Opening at login is on by default: turned on once, the first time Preen runs from Applications.
         // The state is read first, so the launch that turns it on never counts as a login launch.
         let login = Shared.login

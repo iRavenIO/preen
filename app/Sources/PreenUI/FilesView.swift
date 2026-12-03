@@ -110,7 +110,7 @@ struct FilesStartView: View {
                 }
                 settings
                 Button { Task { await model.scan() } } label: {
-                    Text("Scan").font(Typo.scan).foregroundStyle(Palette.text)
+                    Text("Scan").font(Typo.scan).foregroundStyle(Palette.onAccent)
                         .frame(width: Metrics.scanButton, height: Metrics.scanButton)
                 }
                 .buttonStyle(ScanButtonStyle())

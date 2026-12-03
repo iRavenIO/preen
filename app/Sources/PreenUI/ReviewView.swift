@@ -83,7 +83,7 @@ struct ReviewView: View {
             }
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 
     private func groupList(_ rows: [GroupRow]) -> some View {
@@ -95,7 +95,7 @@ struct ReviewView: View {
             .padding(Gap.m)
         }
         .frame(width: Metrics.groupList)
-        .background(Color.black.opacity(0.1))
+        .background(Palette.well)
     }
 
     private func header(_ current: GroupRow?) -> some View {

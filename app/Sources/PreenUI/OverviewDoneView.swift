@@ -43,7 +43,7 @@ struct OverviewDoneView: View {
                     .recordFrame("overview-back-to-summary")
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
-            .background(Color.black.opacity(0.12))
+            .background(Palette.well)
         }
         .overlay {
             if let r = model.restores, let q = r.question { RestoreQuestionView(restores: r, question: q) }

@@ -201,7 +201,7 @@ struct CountField: View {
         }
         .padding(.horizontal, Gap.sm).padding(.vertical, Gap.tight)
         .frame(maxWidth: 220)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Color.black.opacity(0.24)))
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.sunken))
         .overlay(RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
             .strokeBorder(focused ? Palette.focus : Palette.hairline, lineWidth: focused ? 2 : 1))
         .contentShape(Rectangle())

@@ -1,57 +1,86 @@
 import SwiftUI
+import AppKit
 import PreenKit
 
 /// Colours, spacing, type, radii, elevation and motion for every screen.
 /// Nothing else in this target holds a colour, a point size or a duration.
-/// Dark only for now: every colour is a token here, so a light set can be
-/// added later without touching a view.
+/// Every colour of the window has a light and a dark value (Aviary's set);
+/// the system's appearance, or the person's choice in Settings, picks one.
 enum Palette {
-    // The icon's colours (app/Tools/make-icon.swift).
-    static let purple = Color(red: 0.36, green: 0.16, blue: 0.78)
-    static let pink = Color(red: 0.93, green: 0.30, blue: 0.62)
-    // The raven of the icon: its tile and the two ends of its line.
-    static let ravenTile = Color(red: 0.071, green: 0.075, blue: 0.192)
-    static let ravenViolet = Color(red: 0.796, green: 0.369, blue: 0.933)
-    static let ravenCyan = Color(red: 0.294, green: 0.882, blue: 0.925)
-    /// The line of the raven: violet at the head, cyan at the feet.
-    static var raven: LinearGradient {
-        LinearGradient(colors: [ravenViolet, ravenCyan], startPoint: UnitPoint(x: 0.62, y: 0.12),
-                       endPoint: UnitPoint(x: 0.42, y: 0.88))
+    /// A colour with one value for a light appearance and one for a dark one.
+    static func dynamic(_ light: NSColor, _ dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
     }
+    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color { dynamic(hex(light), hex(dark)) }
+    static func hex(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                blue: CGFloat(value & 0xFF) / 255, alpha: alpha)
+    }
+    /// Black on a light ground, white on a dark one, each at its own strength.
+    static func ink(light: CGFloat, dark: CGFloat) -> Color {
+        dynamic(NSColor.black.withAlphaComponent(light), NSColor.white.withAlphaComponent(dark))
+    }
+
+    // The accent (Aviary's violet), its chart shade and its quiet fill.
+    static let purple = dynamic(0x5B2FC2, 0x6335C4)
+    static let pink = dynamic(0x6B3FD4, 0x8E5BEB)
+    static let accentMuted = dynamic(0xE7E1FA, 0x3E2E74)
+    /// The raven's violet, for its glow. The line itself takes its colour from
+    /// `BrandRaven`.
+    static let ravenViolet = Color(nsColor: hex(0xCB5EEE))
     /// The ground of the window.
-    static let base = Color(red: 0.067, green: 0.051, blue: 0.102)
+    static let base = dynamic(0xFFFFFF, 0x14151F)
     /// A dialog's own surface, and the sidebar when no material can draw.
-    static let surfaceDialog = Color(red: 0.11, green: 0.09, blue: 0.157)
-    static let sidebarFallback = Color(red: 0.09, green: 0.065, blue: 0.16)
-    /// A light violet for icons and marks on the dark ground, and for links.
-    static let lilac = Color(red: 0.74, green: 0.62, blue: 1.0)
+    static let surfaceDialog = dynamic(0xFFFFFF, 0x161D30)
+    static let sidebarFallback = dynamic(0xF4F3F8, 0x151720)
+    /// The violet for icons and marks, and for links.
+    static let lilac = dynamic(0x5B2FC2, 0xBD9EFF)
 
     // Surfaces: card and row (level 1), hover and raised (level 2).
-    static let tile = Color.white.opacity(0.055)
-    static let tileStroke = Color.white.opacity(0.13)
-    static let hairline = Color.white.opacity(0.08)
-    static let stroke = Color.white.opacity(0.09)
-    static let row = Color.white.opacity(0.05)
-    static let rowHover = Color.white.opacity(0.09)
-    static let rowHoverStroke = Color.white.opacity(0.14)
-    static let chip = Color.white.opacity(0.11)
-    static let chipHover = Color.white.opacity(0.18)
+    static let tile = dynamic(hex(0xF5F4FA), hex(0x1D202E, 0.85))
+    static let tileStroke = dynamic(0xE2E1EA, 0x2C2F40)
+    static let hairline = dynamic(0xE2E1EA, 0x262837)
+    static let stroke = dynamic(0xE2E1EA, 0x262837)
+    static let row = ink(light: 0.03, dark: 0.05)
+    static let rowHover = ink(light: 0.06, dark: 0.09)
+    static let rowHoverStroke = ink(light: 0.09, dark: 0.14)
+    static let chip = ink(light: 0.06, dark: 0.11)
+    static let chipHover = ink(light: 0.10, dark: 0.18)
+    /// A sunken well inside a card, behind a list.
+    static let well = dynamic(NSColor.black.withAlphaComponent(0.035), NSColor.black.withAlphaComponent(0.12))
+    /// A deeper inset: a code line, a field, a count label.
+    static let sunken = dynamic(NSColor.black.withAlphaComponent(0.05), NSColor.black.withAlphaComponent(0.26))
+    /// The soft glow of the window's ground, and the glow under an accent shape.
+    static let glow = dynamic(hex(0x5B2FC2, 0.07), hex(0x6335C4, 0.30))
+    static let glowFaint = dynamic(hex(0x58E4EF, 0.06), hex(0x8E5BEB, 0.10))
+    static let accentShadow = dynamic(hex(0x5B2FC2, 0.22), hex(0x8E5BEB, 0.40))
+    /// The shadow of a dialog.
+    static let dialogShadow = dynamic(NSColor.black.withAlphaComponent(0.16), NSColor.black.withAlphaComponent(0.5))
+    /// Text and marks on the accent: white in both appearances.
+    static let onAccent = Color.white
+    /// The chosen part of a segmented choice.
+    static let chipChosen = dynamic(hex(0xFFFFFF), hex(0xFFFFFF, 0.2))
+    static let chipChosenStroke = ink(light: 0.08, dark: 0.18)
+    /// Laid over the sidebar's material so it reads as Aviary's sidebar.
+    static let sidebarTint = dynamic(hex(0xF4F3F8, 0.55), NSColor.black.withAlphaComponent(0.28))
     /// The quiet fill of a chosen row of the sidebar, and its hover.
-    static let selection = Color.white.opacity(0.10)
-    static let selectionStroke = Color.white.opacity(0.08)
-    static let sidebarHover = Color.white.opacity(0.05)
-    static let scrim = Color.black.opacity(0.55)
-    static let focus = Color(red: 0.62, green: 0.78, blue: 1.0)
+    static let selection = dynamic(hex(0xE7E1FA), hex(0xFFFFFF, 0.10))
+    static let selectionStroke = ink(light: 0.0, dark: 0.08)
+    static let sidebarHover = ink(light: 0.04, dark: 0.05)
+    static let scrim = dynamic(NSColor.black.withAlphaComponent(0.30), NSColor.black.withAlphaComponent(0.55))
+    static let focus = dynamic(0x2F6FD0, 0x9EC7FF)
 
-    static let text = Color.white.opacity(0.96)
-    static let secondary = Color.white.opacity(0.70)
-    static let tertiary = Color.white.opacity(0.52)
+    static let text = dynamic(0x1B1C24, 0xF0F2F3)
+    static let secondary = dynamic(0x5E6270, 0xA8AEB4)
+    static let tertiary = dynamic(0x686A73, 0x8A8E99)
 
     // Status colours: they only mean status. Categories use `Tint`.
-    static let good = Color(red: 0.45, green: 0.88, blue: 0.62)
-    static let warn = Color(red: 1.0, green: 0.78, blue: 0.36)
-    static let bad = Color(red: 1.0, green: 0.46, blue: 0.52)
-    static let info = Color(red: 0.50, green: 0.70, blue: 1.0)
+    static let good = dynamic(0x2E8B4E, 0x72E09E)
+    static let warn = dynamic(0x9A6A00, 0xFFC75C)
+    static let bad = dynamic(0xC2352A, 0xF4675A)
+    static let info = dynamic(0x2F6FD0, 0x80B3FF)
 
     /// The accent: the main action and what is selected, nothing else.
     static var accent: LinearGradient {
@@ -60,7 +89,21 @@ enum Palette {
 
     /// The soft light along the top edge of a card.
     static var edge: LinearGradient {
-        LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [ink(light: 0.06, dark: 0.12), ink(light: 0.02, dark: 0.03)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+}
+
+/// Puts the person's appearance choice on the whole app: every window, panel
+/// and the menu bar panel. `system` lets macOS decide.
+@MainActor
+public enum AppAppearance {
+    public static func apply(_ choice: Preferences.Appearance) {
+        switch choice {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 }
 

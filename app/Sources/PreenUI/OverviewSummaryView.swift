@@ -95,7 +95,7 @@ struct OverviewFooter: View {
                 .recordFrame("overview-main")
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
-        .background(Color.black.opacity(0.12))
+        .background(Palette.well)
     }
 
     private var freeText: String {
@@ -354,7 +354,7 @@ struct OverviewCommand: View {
                 .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.28)))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.sunken))
                 .recordFrame("overview-command")
             Button(copied ? StartupText.copied : StartupText.copy) {
                 NSPasteboard.general.clearContents()

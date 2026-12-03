@@ -43,7 +43,6 @@ public struct RootView: View {
             }
         }
         .frame(minWidth: Metrics.minWidth, minHeight: Metrics.minHeight)
-        .preferredColorScheme(.dark)
         .environment(\.staticRender, plainSidebar)
         .task { if autoStart { await app.start() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -101,7 +100,7 @@ struct Sidebar: View {
         .background {
             ZStack {
                 if plain { Palette.sidebarFallback } else { Rectangle().fill(.ultraThinMaterial) }
-                Color.black.opacity(plain ? 0 : 0.28)
+                if !plain { Palette.sidebarTint }
             }
         }
         .overlay(alignment: .trailing) { Rectangle().fill(Palette.hairline).frame(width: 1) }
@@ -119,9 +118,9 @@ struct Sidebar: View {
     }
 }
 
-/// The app's mark: the Dock icon. A rounded square with the icon's gradient and
-/// its white glyph. It breathes while the app starts, and stands still otherwise,
-/// with Reduce Motion, and in pictures.
+/// The app's mark: the raven of the Dock icon, mirrored, without its tile. Its
+/// line runs from violet to cyan. It breathes while the app starts, and stands
+/// still otherwise, with Reduce Motion, and in pictures.
 struct BrandMark: View {
     var side: CGFloat
     var breathes: Bool
@@ -131,7 +130,6 @@ struct BrandMark: View {
 
     var body: some View {
         let moves = breathes && !staticRender && !reduceMotion
-        let corner = side * 0.225
         ZStack {
             if breathes {
                 Circle().fill(RadialGradient(colors: [Palette.ravenViolet.opacity(0.35), .clear], center: .center,
@@ -139,10 +137,9 @@ struct BrandMark: View {
                     .frame(width: side * 3, height: side * 3)
                     .opacity(moves ? (big ? 1 : 0.6) : 0.8)
             }
-            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Palette.ravenTile)
-                .overlay(RavenMark(glyph: PreenGlyph(weight: side < 48 ? 1.6 : 1.25), style: Palette.raven))
+            BrandRaven(glyph: PreenGlyph(fitted: true, weight: side < 48 ? 1.2 : 1.0))
                 .frame(width: side, height: side)
-                .shadow(color: Palette.ravenViolet.opacity(0.35), radius: side * 0.22, y: side * 0.07)
+                .shadow(color: Palette.ravenViolet.opacity(0.25), radius: side * 0.18, y: side * 0.04)
                 .scaleEffect(moves && big ? 1.04 : 1)
         }
         .animation(moves ? Motion.breatheFast : nil, value: big)

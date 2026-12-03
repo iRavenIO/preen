@@ -30,7 +30,6 @@ struct SetupGuidePanelView: View {
         .frame(minHeight: SetupGuidePanelController.size.height, alignment: .top)
         .background(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).fill(Palette.surfaceDialog))
         .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1))
-        .preferredColorScheme(.dark)
     }
 }
 

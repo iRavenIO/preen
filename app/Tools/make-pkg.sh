@@ -90,7 +90,8 @@ run "pkgbuild" pkgbuild --root "$stage" --component-plist "$tmp/component.plist"
 	--scripts "$src/scripts" --ownership recommended "$tmp/pkgs/Preen.pkg"
 cp "$src/welcome.html" "$src/conclusion.html" "$tmp/resources/"
 # The pictures for the Installer window are drawn now, not kept in the repository.
-run "installer art" swift "$here/make-installer-art.swift" "$tmp/art"
+run "raven" swift "$here/make-icon.swift" --raven "$tmp/raven.png" 1024
+run "installer art" swift "$here/make-installer-art.swift" "$tmp/art" "$tmp/raven.png"
 cp "$tmp/art/installer-background.png" "$tmp/art/installer-background-dark.png" "$tmp/resources/"
 
 pkg=build/Preen-$version.pkg
