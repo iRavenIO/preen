@@ -79,3 +79,13 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - The 30 second loop keeps running while the panel is open (the panel also feeds its readings).
 - The Appearance picker draws as a placeholder in the rendered Settings screen.
 - Not run: the real notification path (permission, posting, a click on an alert). Hand test.
+
+## 7f: scheduled scans
+- An open Settings window probably counts as an open window and puts the size check off. `PreenApp.swift`.
+- Only the Cleanup size check has a runner; Protection and the agent check get theirs with their windows.
+- Not run: a schedule that comes due in the live app. Hand test.
+
+## 2c-2a: the Protection scan and the keep list on the protocol
+- A remove whose read of the list fails says "could not be written". `core/serve/protect.go`.
+- Decide what `protect_scan` does in the root helper (whose home, which keep list) with 2d.
+- The serve tests use a fake scan; the real scan runs only in the tests of `core/protect/scan`.
