@@ -45,6 +45,15 @@ public final class NetworkModel {
         self.preferences = preferences
     }
 
+    /// True when the map data is installed and the map is drawn.
+    public var mapShown: Bool { map?.available == true }
+
+    /// The one quiet line under the header: the notes that apply, joined. Nil when none applies.
+    public var notesLine: String? {
+        NetworkText.notesLine(mapShown: mapShown, geoData: geoData, notes: notes, truncated: truncated,
+                              refreshFailed: refreshFailed)
+    }
+
     /// True while the screen's loop runs.
     public var isRunning: Bool { loop != nil }
 
@@ -147,16 +156,16 @@ public final class NetworkModel {
     /// The rows by app: the bundle id is the key, else the app's name. Sorted by name, case-insensitive.
     static func group(_ rows: [NetRow]) -> [NetGroup] {
         var order: [String] = []
-        var byKey: [String: NetGroup] = [:]
+        var byKey: [String: [NetRow]] = [:]
         for r in rows {
             let key = (r.bundleID?.isEmpty == false ? r.bundleID : nil) ?? r.app
-            if byKey[key] == nil {
-                order.append(key)
-                byKey[key] = NetGroup(key: key, name: r.app, bundleID: r.bundleID?.isEmpty == false ? r.bundleID : nil, rows: [])
-            }
-            byKey[key]?.rows.append(r)
+            if byKey[key] == nil { order.append(key) }
+            byKey[key, default: []].append(r)
         }
-        return order.compactMap { byKey[$0] }.sorted {
+        return order.compactMap { key -> NetGroup? in
+            guard let rs = byKey[key], let first = rs.first else { return nil }
+            return NetGroup(key: key, name: first.app, bundleID: first.bundleID?.isEmpty == false ? first.bundleID : nil, rows: rs)
+        }.sorted {
             let c = $0.name.localizedCaseInsensitiveCompare($1.name)
             return c == .orderedSame ? $0.key < $1.key : c == .orderedAscending
         }

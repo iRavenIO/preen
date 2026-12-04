@@ -505,3 +505,104 @@ private func text(_ r: EngineRequest) throws -> String { String(decoding: try r.
         #expect(ProtectText.resultLine(done: 0, refused: 0, failed: 0) == "Nothing was changed.")
     }
 }
+
+// MARK: Progress, at most five times a second
+
+/// A clock that moves on by `step` seconds each time it is read.
+private final class StepClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var t = Date(timeIntervalSince1970: 1_800_000_000)
+    private let step: TimeInterval
+    init(step: TimeInterval) { self.step = step }
+    func next() -> Date { lock.withLock { t = t.addingTimeInterval(step); return t } }
+}
+
+/// What the model set `progress` to, in order.
+@MainActor
+private final class ProgressLog {
+    var sets = 0
+    var shown: [Int] = []
+    func listen(_ m: ProtectionModel) { m.onProgressSet = { [self] p in sets += 1; if let p { shown.append(p.files) } } }
+}
+
+private func progress(_ n: Int) -> Step {
+    .event(.protectProgress(ProtectProgressEvent(requestID: "x", place: "/Users/t/Library/Caches/\(n)", files: n)))
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct ProtectionProgressTests {
+    @Test func tenThousandEventsAreShownAtMostFiveTimesASecond() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", (1...10_000).map(progress) + [scanDone()])
+        let (app, _) = await setupWithApp(e)
+        // One millisecond between events: the 10,000 events span ten seconds of the fake clock. The ticker is
+        // never moved on, so only the clock of the events decides what is shown.
+        let clock = StepClock(step: 0.001)
+        let m = ProtectionModel(app: app, client: e, now: { clock.next() }, ticker: MemoryClock())
+        protectKeep.append(m)
+        let log = ProgressLog()
+        log.listen(m)
+        await m.scan()
+        #expect(m.phase == .results && m.progress == nil)
+        // At most five a second over ten seconds, and the last event before the end.
+        #expect(log.shown.count <= 52, "shown \(log.shown.count) times")
+        #expect(log.shown.count >= 40, "shown \(log.shown.count) times")
+        #expect(log.shown.first == 1 && log.shown.last == 10_000)
+        // Every set is a shown event, plus the one that clears the progress at the end.
+        #expect(log.sets == log.shown.count + 1)
+    }
+
+    @Test func theNewestWaitingEventIsShownWhenTheIntervalIsOver() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [progress(1), progress(2), progress(3), .hold])
+        e.onCancel = [cancelledError()]
+        let (app, _) = await setupWithApp(e)
+        let clock = MemoryClock()
+        let m = ProtectionModel(app: app, client: e, now: { clock.date }, ticker: clock)
+        protectKeep.append(m)
+        let t = Task { await m.scan() }
+        await waitUntil("the first event and the wait") { m.progress?.files == 1 && clock.sleepers == 1 }
+        clock.advance(0.2)
+        await waitUntil("the newest event") { m.progress?.files == 3 }
+        await m.stop()
+        await t.value
+        #expect(m.phase == .idle && m.progress == nil && !m.isStopping)
+    }
+
+    @Test func aFinishedScanKeepsItsTimeAndVerdict() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [scanDone([])])
+        let (app, _) = await setupWithApp(e)
+        let clock = MemoryClock()
+        let m = ProtectionModel(app: app, client: e, now: { clock.date }, ticker: clock)
+        protectKeep.append(m)
+        await m.scan()
+        #expect(m.scannedAt == clock.date && m.lastVerdict == "No threats found.")
+        m.scanSpent()
+        #expect(m.phase == .idle && m.scannedAt == clock.date && m.lastVerdict == "No threats found.")
+    }
+
+    @Test func scanningWords() {
+        #expect(ProtectText.filesChecked(92_500) == "92,500 files checked")
+        #expect(ProtectText.filesChecked(1) == "1 file checked")
+        let big = ProtectText.filesFigure(92_500)
+        #expect(big.digits == "92,500" && big.unit == "files checked")
+        let one = ProtectText.filesFigure(1)
+        #expect(one.digits == "1" && one.unit == "file checked")
+        #expect(ProtectText.checkingPlace("/Users/t/Library/Application Support/Cache", home: "/Users/t")
+            == "Checking ~/Library/Application Support/Cache")
+        #expect(ProtectText.checkingPlace("/Users/t2/x", home: "/Users/t") == "Checking /Users/t2/x")
+        #expect(ProtectText.checkingPlace("Apps", home: "/Users/t") == "Checking Apps")
+        #expect(ProtectText.scanningTitle == "Checking your Mac")
+        #expect(ProtectText.scanChangesNothing == "Nothing is changed by a scan.")
+        #expect(ProtectText.startLine == "Preen looks for malware, adware and suspicious programs.")
+    }
+
+    @Test func timeWords() throws {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .current
+        let d = try #require(c.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 22, minute: 29)))
+        #expect(ProtectText.scannedAt(d) == "Scanned at 22:29.")
+        #expect(ProtectText.lastScan("No threats found.", at: d) == "Last scan at 22:29: No threats found.")
+    }
+}
