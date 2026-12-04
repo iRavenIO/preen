@@ -13,6 +13,9 @@ public final class ProtectionModel {
     }
 
     public private(set) var phase: Phase = .idle
+    /// True while the scan that runs was asked for by the schedule, not by the person. Such a scan only
+    /// looks, so it does not hold the sidebar or the other screens back.
+    public private(set) var inBackground = false
     public private(set) var progress: ProtectProgressEvent?
     public private(set) var result: ProtectScanDoneEvent?
     /// The finding ids the person picked to act on.
@@ -137,6 +140,8 @@ public final class ProtectionModel {
         case .results where windowOpen: return false
         default: break
         }
+        inBackground = true
+        defer { inBackground = false }
         await scan()
         // A cancelled scan puts the earlier list back: that is not this scan's answer.
         return scanFinished && phase == .results

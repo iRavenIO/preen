@@ -369,6 +369,33 @@ private func text(_ r: EngineRequest) throws -> String { String(decoding: try r.
         #expect(m.phase == .failed("expired") && told.keys.isEmpty)
     }
 
+    @Test func scheduledScanLeavesTheSidebarFree() async {
+        // The schedule's scan only looks: the person can still change screens while it runs.
+        let e = ScriptedEngine()
+        e.scriptEach("protect_scan", [[.hold], [.hold]])
+        e.onCancel = [cancelledError()]
+        let (app, _) = await setupWithApp(e)
+        guard let m = app.protection else { Issue.record("no Protection model"); return }
+        let t = Task { await m.scheduledScan(windowOpen: true) }
+        await waitUntil("the scheduled scan") { m.phase == .scanning }
+        #expect(m.inBackground && !app.anyBusy && app.canSwitchScreen)
+        e.push(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps")))
+        await waitUntil("the scheduled progress") { m.progress != nil }
+        await m.stop()
+        #expect(await t.value == false)
+        #expect(!m.inBackground)
+
+        // A scan the person started holds the sidebar, as before.
+        let own = Task { await m.scan() }
+        await waitUntil("the person's scan") { m.phase == .scanning }
+        #expect(!m.inBackground && app.anyBusy && !app.canSwitchScreen)
+        e.onCancel = [cancelledError()]
+        e.push(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps")))
+        await waitUntil("the person's progress") { m.progress != nil }
+        await m.stop()
+        await own.value
+    }
+
     @Test func scheduledScanIsPutOffWhileBusy() async {
         // No Protection: put off, nothing asked.
         let e0 = ScriptedEngine()
