@@ -97,3 +97,20 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   in the design.
 - An item's `note` can name a launch agent file in the home.
 - Not run: the real home, a cancel during a run. Seven acting tests run only with `-tags preentest`.
+
+## 2c-2c: Protection in the window
+- The keep list cannot be seen or edited in the window (`loadKeepList`, `removeKeep` have no screen yet).
+- A scan that finds items but could not read every place does not say so (the engine's verdict is "found").
+- The permanent-delete button has no arming delay; the other confirmations have one. `ProtectionView.swift`.
+- `ProtectionModel.deletePermanently` is a public var; give it a guarded setter. Cancelling the confirmation
+  keeps the choice on until the next scan or run.
+- An unknown `choice` value fails the decode of the plan. A stream that ends with no answer says "Preen's
+  helper stopped".
+- `ProtectionModel` holds `AppModel` strongly. While a plan is made, a blocked sidebar shows the "question is
+  waiting" line.
+- Not run: the screen in the live window, a real scan of the real home. Hand test.
+
+## Gate
+- Flaky: `TestRealSanity` in `core/vitals` failed once under `-race` on a loaded Mac (the second reading had no
+  CPU percent) and passed in the three other modes of the same gate. `core/vitals/real_test.go:35`.
+- The gate script goes on after a failed Go stage and ends with exit 0. Read its output for "FAIL".

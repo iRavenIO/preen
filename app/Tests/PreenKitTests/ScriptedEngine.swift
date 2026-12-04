@@ -264,6 +264,18 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func startupReset(dryRun: Bool) async throws -> EngineCall {
         try open(.startupReset(dryRun: dryRun))
     }
+    // Protection: recorded like the others. The list and the remove share the script of "protect_ignore".
+    func protectScan() async throws -> EngineCall { try open(.protectScan) }
+    func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall {
+        try open(.protectPlan(scan: scan, picks: picks, keeps: keeps, deletePermanently: deletePermanently))
+    }
+    func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall {
+        try open(.protectExecute(plan: plan, dryRun: dryRun, confirmedCount: confirmedCount))
+    }
+    func protectKeepList() async throws -> EngineCall { try open(.protectIgnoreList) }
+    func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall {
+        try open(.protectIgnoreRemove(entry: entry))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }

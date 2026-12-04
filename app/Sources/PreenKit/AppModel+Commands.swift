@@ -12,6 +12,7 @@ extension AppModel {
         if hasOverview { ids.append(Self.overviewID) }
         if hasMemory { ids.append(Self.memoryID) }
         if hasStartup { ids.append(Self.startupID) }
+        if hasProtection { ids.append(Self.protectionID) }
         if hasFiles { ids.append(Self.filesID) }
         return ModuleNames.layout(available: ids).flatMap(\.ids)
     }
@@ -41,6 +42,11 @@ extension AppModel {
             }
         }
         if startup?.isRemovingBroken == true { running = true }
+        switch protection?.phase {
+        case .running: running = true
+        case .scanning: scanning = true
+        default: break
+        }
         if let f = files {
             switch f.state {
             case .running: running = true
@@ -68,7 +74,7 @@ extension AppModel {
 
     /// The module the sidebar shows, when it is a module of the engine.
     private var shownModule: ModuleModel? {
-        (memorySelected || startupSelected || overviewSelected) ? nil : selectedModule
+        (memorySelected || startupSelected || protectionSelected || overviewSelected) ? nil : selectedModule
     }
 
     /// True when Scan Again can act on the screen that is shown.
@@ -127,6 +133,7 @@ extension AppModel {
             }
         }
         if startupSelected, let su = startup { return su.isRemovingBroken }
+        if protectionSelected, let p = protection { return p.phase == .scanning }
         if filesSelected, let f = files {
             switch f.state {
             case .scanning, .running: return !f.isStopping
@@ -147,6 +154,7 @@ extension AppModel {
         guard canStop else { return }
         if overviewSelected, let o = overview { await o.cancel() }
         else if startupSelected, let su = startup { su.stopBatch() }
+        else if protectionSelected, let p = protection { await p.stop() }
         else if filesSelected, let f = files { await f.cancel() }
         else if let m = shownModule { await m.cancel() }
     }

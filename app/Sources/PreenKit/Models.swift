@@ -1499,6 +1499,13 @@ public enum EngineEvent: Sendable, Equatable {
     case helperState(HelperStateEvent)
     case rootRestoreDone(RootRestoreDoneEvent)
     case startupResetDone(StartupResetDoneEvent)
+    /// The Protection events. Progress and results are not terminal.
+    case protectProgress(ProtectProgressEvent)
+    case protectScanDone(ProtectScanDoneEvent)
+    case protectPlanDone(ProtectPlanDoneEvent)
+    case protectResult(ProtectResultEvent)
+    case protectExecuteDone(ProtectExecuteDoneEvent)
+    case protectIgnoreDone(ProtectIgnoreDoneEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1534,6 +1541,12 @@ public enum EngineEvent: Sendable, Equatable {
         case .helperState(let e): e.requestID
         case .rootRestoreDone(let e): e.requestID
         case .startupResetDone(let e): e.requestID
+        case .protectProgress(let e): e.requestID
+        case .protectScanDone(let e): e.requestID
+        case .protectPlanDone(let e): e.requestID
+        case .protectResult(let e): e.requestID
+        case .protectExecuteDone(let e): e.requestID
+        case .protectIgnoreDone(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1543,6 +1556,8 @@ public enum EngineEvent: Sendable, Equatable {
         switch self {
         case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .vitals, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone, .startupResetDone: true
         case .quitDecided, .permissions, .permissionsResetDone: true
+        case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
+        case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
     }
@@ -1582,6 +1597,12 @@ public enum EngineEvent: Sendable, Equatable {
         case "helper_state": return .helperState(try decoder.decode(HelperStateEvent.self, from: line))
         case "root_restore_done": return .rootRestoreDone(try decoder.decode(RootRestoreDoneEvent.self, from: line))
         case "startup_reset_done": return .startupResetDone(try decoder.decode(StartupResetDoneEvent.self, from: line))
+        case "protect_progress": return .protectProgress(try decoder.decode(ProtectProgressEvent.self, from: line))
+        case "protect_scan_done": return .protectScanDone(try decoder.decode(ProtectScanDoneEvent.self, from: line))
+        case "protect_plan_done": return .protectPlanDone(try decoder.decode(ProtectPlanDoneEvent.self, from: line))
+        case "protect_result": return .protectResult(try decoder.decode(ProtectResultEvent.self, from: line))
+        case "protect_execute_done": return .protectExecuteDone(try decoder.decode(ProtectExecuteDoneEvent.self, from: line))
+        case "protect_ignore_done": return .protectIgnoreDone(try decoder.decode(ProtectIgnoreDoneEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1679,6 +1700,17 @@ public enum EngineRequest: Sendable, Equatable {
     /// Reset the background items list of macOS (design phase 1, section 2). It carries no path and no
     /// command: the engine relays it to the helper. `dryRun` is always sent.
     case startupReset(dryRun: Bool)
+    /// A Protection scan. Never a change. Only for an engine that lists `protect`.
+    case protectScan
+    /// A Protection plan of one scan: the findings the person ticked and the ones they keep. Ids only, never a path.
+    case protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool)
+    /// Runs a Protection plan. `dryRun` is always sent. `confirmedCount` is the plan's own delete count, sent only
+    /// when the plan deletes for good.
+    case protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?)
+    /// Lists the keep list.
+    case protectIgnoreList
+    /// Takes one entry off the keep list.
+    case protectIgnoreRemove(entry: ProtectKeepEntry)
 
     public var type: String {
         switch self {
@@ -1712,6 +1744,10 @@ public enum EngineRequest: Sendable, Equatable {
         case .rootReply: "root_reply"
         case .rootRestore: "root_restore"
         case .startupReset: "startup_reset"
+        case .protectScan: "protect_scan"
+        case .protectPlan: "protect_plan"
+        case .protectExecute: "protect_execute"
+        case .protectIgnoreList, .protectIgnoreRemove: "protect_ignore"
         }
     }
 
@@ -1802,6 +1838,21 @@ public enum EngineRequest: Sendable, Equatable {
             o["call"] = call
             if let reply { o["reply"] = try Self.object(reply) }
             if let error { o["error"] = error }
+        case .protectScan: break
+        case .protectPlan(let scan, let picks, let keeps, let delete):
+            o["scan"] = scan; o["picks"] = picks; o["keeps"] = keeps; o["delete_permanently"] = delete
+        case .protectExecute(let plan, let dry, let count):
+            o["plan"] = plan; o["dry_run"] = dry
+            if let count { o["confirmed_count"] = count }
+        case .protectIgnoreList:
+            o["op"] = "list"
+        case .protectIgnoreRemove(let entry):
+            o["op"] = "remove"
+            var e: [String: String] = [:]
+            if !entry.sha256.isEmpty { e["sha256"] = entry.sha256 }
+            if !entry.path.isEmpty { e["path"] = entry.path }
+            if !entry.key.isEmpty { e["key"] = entry.key }
+            o["entry"] = e
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

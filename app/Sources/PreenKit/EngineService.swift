@@ -49,6 +49,12 @@ public protocol EngineService: Sendable {
     func startupReset(dryRun: Bool) async throws -> EngineCall
     /// The menu bar panel's figures. Only an engine that lists `vitals` takes it; a stand-in that does not refuses.
     func vitals(trash: Bool) async throws -> EngineCall
+    /// The Protection requests. Only an engine that lists `protect` takes them; a stand-in that does not refuses.
+    func protectScan() async throws -> EngineCall
+    func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall
+    func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall
+    func protectKeepList() async throws -> EngineCall
+    func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall
 }
 
 extension EngineService {
@@ -65,6 +71,11 @@ extension EngineService {
     public func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall { throw unsupported }
     public func startupReset(dryRun: Bool) async throws -> EngineCall { throw unsupported }
     public func vitals(trash: Bool) async throws -> EngineCall { throw unsupported }
+    public func protectScan() async throws -> EngineCall { throw unsupported }
+    public func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall { throw unsupported }
+    public func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall { throw unsupported }
+    public func protectKeepList() async throws -> EngineCall { throw unsupported }
+    public func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

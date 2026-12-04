@@ -1,0 +1,135 @@
+import Foundation
+
+/// Every word of the Protection screen.
+public enum ProtectText {
+    public static let title = "Protection"
+    public static let scan = "Scan"
+    public static let scanAgain = "Scan again"
+    public static let stop = "Stop"
+    public static let idle = "Preen looks for malware, adware and suspicious programs. Nothing is changed by a scan."
+    public static let stale = "The list is out of date. Scan again."
+
+    // MARK: Progress
+
+    public static func checking(_ place: String) -> String { "Checking \(DisplayText.safe(place))" }
+
+    public static func filesChecked(_ n: Int) -> String { n == 1 ? "1 file checked" : "\(n) files checked" }
+
+    // MARK: Verdict
+
+    public static let clean = "No threats found."
+    public static let incomplete = "The scan could not read everything."
+
+    public static func found(_ n: Int) -> String { n == 1 ? "1 threat found." : "\(n) threats found." }
+
+    public static func unread(_ n: Int) -> String {
+        n == 1 ? "1 place could not be read." : "\(n) places could not be read."
+    }
+
+    /// The line under the title after a scan. An incomplete scan also says how many places it could not read.
+    public static func verdict(_ r: ProtectScanDoneEvent) -> String {
+        switch r.verdict {
+        case "clean": return clean
+        case "found": return found(r.findings.count)
+        case "incomplete": return incomplete + " " + unread(r.notRead.count + r.incomplete.count)
+        default: return r.findings.isEmpty ? clean : found(r.findings.count)
+        }
+    }
+
+    // MARK: Rows
+
+    public static func groupTitle(_ g: ProtectGroup) -> String {
+        switch g {
+        case .malware: "Malware"
+        case .adware: "Adware and unwanted apps"
+        case .suspicious: "Suspicious"
+        case .unknown: "Other"
+        }
+    }
+
+    /// The detail line of one finding: family, size, running, what starts it.
+    public static func detail(_ f: ProtectFinding) -> String {
+        var parts: [String] = []
+        if let family = f.family, !family.isEmpty { parts.append(DisplayText.safe(family)) }
+        if !f.noFile { parts.append(SizeText.format(f.size)) }
+        if f.running { parts.append("running") }
+        if let by = f.startedBy, !by.isEmpty { parts.append("started by \(DisplayText.safe(by))") }
+        return parts.joined(separator: " · ")
+    }
+
+    public static func choice(_ c: ProtectChoice) -> String {
+        switch c {
+        case .quarantine: "Quarantine"
+        case .deletePermanently: "Delete permanently"
+        case .keep: "Keep"
+        }
+    }
+
+    // MARK: Acting
+
+    /// The action button: one choice names it; picks and keeps together say "Apply to".
+    public static func action(picked: Int, kept: Int, deletePermanently: Bool) -> String {
+        if picked > 0 && kept > 0 { return "Apply to \(picked + kept)" }
+        if kept > 0 { return "Keep \(kept)" }
+        return deletePermanently ? "Delete \(picked) permanently" : "Quarantine \(picked)"
+    }
+
+    public static let doNotKeep = "Do not keep"
+    public static let cancel = "Cancel"
+    public static let planning = "Getting the list ready"
+    public static let running = "Acting on the picked items"
+    public static let keptTitle = "Kept: Preen will not raise these again"
+    public static let notDoneTitle = "Not done"
+
+    public static func keepTitle(_ n: Int) -> String {
+        n == 1 ? "Keep 1 item?" : "Keep \(n) items?"
+    }
+
+    public static func quarantineTitle(_ n: Int) -> String {
+        n == 1 ? "Quarantine 1 item?" : "Quarantine \(n) items?"
+    }
+
+    public static let quarantineBody =
+        "Preen stops the program, turns off what starts it and moves it to its quarantine. You can restore it later."
+
+    public static func deleteTitle(_ n: Int) -> String {
+        n == 1 ? "Delete 1 item permanently?" : "Delete \(n) items permanently?"
+    }
+
+    public static func deleteBody(_ n: Int, size: Int64) -> String {
+        let items = n == 1 ? "1 item" : "\(n) items"
+        return "\(items), \(SizeText.format(size)). This cannot be undone. The Trash keeps no copy."
+    }
+
+    /// Why the engine will not or could not act on a finding.
+    public static func reason(_ code: String) -> String {
+        switch code {
+        case "needs-helper": "Needs the Preen helper"
+        case "protected": "In a protected place"
+        case "no-file": "Remove it in the app that holds it"
+        case "apple": "Part of macOS"
+        case "browser-open": "Quit the browser to remove it"
+        case "changed": "Changed since the scan. Scan again"
+        case "stop-failed": "The program could not be stopped"
+        case "turn-off-failed": "Its startup item could not be turned off"
+        case "move-failed": "Could not be moved"
+        case "delete-failed": "Could not be deleted"
+        case "root": "Needs an administrator"
+        case "other-volume": "On another disk"
+        default: "Could not be done"
+        }
+    }
+
+    /// The line after a run. Parts that are zero are left out.
+    public static func resultLine(done: Int, refused: Int, failed: Int) -> String {
+        var parts: [String] = []
+        if done > 0 { parts.append("\(done) done") }
+        if refused > 0 { parts.append("\(refused) not done") }
+        if failed > 0 { parts.append("\(failed) failed") }
+        return parts.isEmpty ? "Nothing was changed." : parts.joined(separator: ", ") + "."
+    }
+
+    public static func resultLine(_ s: ProtectExecuteDoneEvent) -> String {
+        resultLine(done: s.done, refused: s.refused, failed: s.failed)
+    }
+}

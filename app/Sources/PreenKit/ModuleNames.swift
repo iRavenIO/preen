@@ -17,6 +17,7 @@ public enum ModuleNames {
         Section(title: nil, ids: ["overview"]),
         Section(title: "Space", ids: ["cleanup", "applications", "files"]),
         Section(title: "Speed", ids: ["memory", "startup"]),
+        Section(title: "Protection", ids: ["protection"]),
         Section(title: "For Developers", ids: ["developer", "virtual-machines", "ai-models"]),
     ]
 
@@ -31,6 +32,7 @@ public enum ModuleNames {
         "files": "Large Files",
         "memory": "Memory",
         "startup": "Startup",
+        "protection": "Protection",
         "developer": "Code and Builds",
         "virtual-machines": "Virtual Machines",
         "ai-models": "AI Models",
