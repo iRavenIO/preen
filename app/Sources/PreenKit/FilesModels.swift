@@ -38,12 +38,16 @@ public struct FilesFields: Sendable, Equatable {
     public var folder = false
     /// The other groups whose list shows this same item (`large-old`).
     public var alsoIn: [String] = []
+    /// The duplicates group of this copy: the same opaque id on every copy with the same content. Empty when none.
+    public var dupGroup = ""
+    /// True on the one copy of its group the engine suggests keeping.
+    public var dupKeep = false
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case kind, package, added, modified, synced, locked, recent, elsewhere, frees, source, folder
-        case alsoIn = "also_in"
+        case alsoIn = "also_in", dupGroup = "dup_group", dupKeep = "dup_keep"
         case lastOpenedSource = "last_opened_source", sharesBlocks = "shares_blocks", hardLinks = "hard_links"
         case recentDays = "recent_days", openBy = "open_by", openUnknown = "open_unknown"
         case elsewhereInside = "elsewhere_inside", freesUnknown = "frees_unknown"
@@ -73,6 +77,8 @@ extension FilesFields: Decodable {
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
         folder = try c.decodeIfPresent(Bool.self, forKey: .folder) ?? false
         alsoIn = try c.decodeIfPresent([String].self, forKey: .alsoIn) ?? []
+        dupGroup = try c.decodeIfPresent(String.self, forKey: .dupGroup) ?? ""
+        dupKeep = try c.decodeIfPresent(Bool.self, forKey: .dupKeep) ?? false
     }
 }
 

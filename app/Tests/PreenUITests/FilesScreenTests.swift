@@ -64,6 +64,28 @@ struct FilesScreenTests {
         try await snapshot("files-05-downloads", window(app), tall: true)
     }
 
+    @Test func filesDuplicatesStart() async throws {
+        let (_, app, m, _) = await scanned(Recorded.filesMix())
+        m.list = .duplicates
+        #expect(!m.duplicatesScanned)
+        try await snapshot("files-06-duplicates-start", window(app))
+    }
+
+    @Test func filesDuplicatesGroups() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.filesScan(Recorded.duplicatesMix(), notes: Recorded.duplicatesNotes))
+        let (app, m) = await filesWindow(e)
+        m.chooseFolder("\(Recorded.home)/Movies")
+        await m.scan()
+        await m.scanDuplicates()
+        #expect(m.list == .duplicates && m.duplicatesScanned)
+        #expect(m.duplicateGroups.map(\.id) == ["g-film", "g-zip"] && m.duplicateGroups[1].shared)
+        m.openDuplicateGroup = "g-film"
+        m.selectOthers(in: m.duplicateGroups[0])
+        #expect(m.selected == ["m2", "m3"])
+        try await snapshot("files-06b-duplicates-groups", window(app), tall: true)
+    }
+
     @Test func theOldFilterSortedByLastOpened() async throws {
         let (_, app, m, _) = await scanned(Recorded.filesMix())
         m.filter = .old; m.sort = .lastOpened

@@ -64,6 +64,30 @@ extension Recorded {
         ]
     }
 
+    /// Duplicates: three copies of a film (one stays), two copies of an archive that already share their space, and
+    /// a single copy that is no group.
+    static func duplicatesMix() -> [ItemBody] {
+        func dup(_ id: String, _ name: String, group: String, keep: Bool = false, mb: Int64, dir: String, frees: Int64? = nil) -> ItemBody {
+            var it = fileItem(id, name, mb: mb, days: 200, kind: "video", dir: dir, source: "modified") {
+                $0.dupGroup = group; $0.dupKeep = keep; $0.alsoIn = ["large-old"]
+                if let frees { $0.frees = frees; $0.sharesBlocks = "all" }
+            }
+            it.group = "duplicates"; it.rule = "files.duplicates"
+            return it
+        }
+        return [
+            dup("m1", "Wedding.mov", group: "g-film", keep: true, mb: 1_400, dir: "Movies"),
+            dup("m2", "Wedding.mov", group: "g-film", mb: 1_400, dir: "Desktop"),
+            dup("m3", "Wedding copy.mov", group: "g-film", mb: 1_400, dir: "Downloads"),
+            dup("z1", "Backup.zip", group: "g-zip", keep: true, mb: 300, dir: "Documents", frees: 0),
+            dup("z2", "Backup.zip", group: "g-zip", mb: 300, dir: "Documents/Old", frees: 0),
+        ]
+    }
+
+    static let duplicatesNotes: [NoteBody] = [
+        NoteBody(rule: "files.duplicates", path: "\(home)/Movies", reason: "unreadable", detail: "2 files could not be read"),
+    ]
+
     static let downloadsNotes: [NoteBody] = [
         NoteBody(rule: "files.downloads", path: "Downloads", reason: "hidden", detail: "2 hidden entries skipped"),
         NoteBody(rule: "files.downloads", path: "Downloads", reason: "unreadable", detail: "1 entry could not be read"),

@@ -251,8 +251,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         try open(.permissionsReset(snapshot: snapshot, app: app, services: services, dryRun: dryRun))
     }
     // Large Files: recorded as the requests they are. They keep the scripts of "scan" and "plan".
-    func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall {
-        try open(.scanFiles(folder: folder, minSize: minSize, recentDays: recentDays))
+    func scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool) async throws -> EngineCall {
+        try open(.scanFiles(folder: folder, minSize: minSize, recentDays: recentDays, duplicates: duplicates))
     }
     func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall {
         try open(.planFiles(session: session, items: items, confirmed: confirmed, confirmedCount: confirmedCount))

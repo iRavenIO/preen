@@ -83,14 +83,20 @@ public struct ProgressEvent: Codable, Sendable, Equatable {
     public var step: String
     public var stepItems: Int?
     public var stepBytes: Int64?
+    /// While the Files scan compares contents (stage "duplicates"): the bytes read so far and about how many are
+    /// left. Nil in every other progress event.
+    public var readBytes: Int64?
+    public var readLeft: Int64?
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", items, bytes, stage, step, stepItems = "step_items", stepBytes = "step_bytes"
+        case readBytes = "read_bytes", readLeft = "read_left"
     }
     public init(requestID: String, items: Int, bytes: Int64, stage: String = "", step: String = "",
-                stepItems: Int? = nil, stepBytes: Int64? = nil) {
+                stepItems: Int? = nil, stepBytes: Int64? = nil, readBytes: Int64? = nil, readLeft: Int64? = nil) {
         self.requestID = requestID; self.items = items; self.bytes = bytes; self.stage = stage
         self.step = step; self.stepItems = stepItems; self.stepBytes = stepBytes
+        self.readBytes = readBytes; self.readLeft = readLeft
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -101,6 +107,8 @@ public struct ProgressEvent: Codable, Sendable, Equatable {
         step = try c.value(.step, "")
         stepItems = try c.decodeIfPresent(Int.self, forKey: .stepItems)
         stepBytes = try c.decodeIfPresent(Int64.self, forKey: .stepBytes)
+        readBytes = try c.decodeIfPresent(Int64.self, forKey: .readBytes)
+        readLeft = try c.decodeIfPresent(Int64.self, forKey: .readLeft)
     }
 }
 
@@ -1459,8 +1467,9 @@ public enum EngineRequest: Sendable, Equatable {
     /// Reset the named permissions of one app of a reading. `dryRun` is always sent.
     case permissionsReset(snapshot: String, app: String, services: [String], dryRun: Bool)
     /// A scan of the Files module: the folder the person picked, the least size in
-    /// bytes and the window of the recent rule in days. Never a removal.
-    case scanFiles(folder: String?, minSize: Int64, recentDays: Int)
+    /// bytes and the window of the recent rule in days. `duplicates` asks the engine to compare contents too.
+    /// Never a removal.
+    case scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool)
     /// A plan of Files items. It names no removal, so it is a Trash plan.
     /// `confirmedCount` is the number the person typed, sent only when asked for.
     case planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?)
@@ -1574,8 +1583,9 @@ public enum EngineRequest: Sendable, Equatable {
         case .permissions: break
         case .permissionsReset(let snapshot, let app, let services, let dry):
             o["snapshot"] = snapshot; o["app"] = app; o["services"] = services; o["dry_run"] = dry
-        case .scanFiles(let folder, let minSize, let days):
+        case .scanFiles(let folder, let minSize, let days, let duplicates):
             o["modules"] = [filesModuleID]; o["min_size"] = minSize; o["recent_days"] = days
+            if duplicates { o["duplicates"] = true }
             if let folder { o["folder"] = folder }
         case .planFiles(let session, let items, let confirmed, let count):
             o["session"] = session; o["items"] = items; o["confirmed"] = confirmed

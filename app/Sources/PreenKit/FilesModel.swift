@@ -112,6 +112,15 @@ public final class FilesModel {
     public private(set) var scanLooksStalled = false
     /// A remark over the list: a plan that could not be used, a count that was refused.
     public private(set) var listNotice: String?
+    /// True after a scan that asked for duplicates finished: the Duplicates list shows what it found.
+    public internal(set) var duplicatesScanned = false
+    /// The copy the person chose to keep, per duplicates group. A group not named here keeps the engine's suggestion.
+    var keptByGroup: [String: String] = [:]
+    /// While the engine compares contents: the bytes read so far and about how many are left. Nil outside that stage.
+    public internal(set) var dupRead: Int64?
+    public internal(set) var dupLeft: Int64?
+    /// The one duplicates group the list shows open, or none. Closed at first.
+    public var openDuplicateGroup: String?
 
     // The confirmation.
     public private(set) var typedCount = ""
@@ -221,6 +230,7 @@ public final class FilesModel {
         runOutcomes = []; listNotice = nil; typedCount = ""; confirmShownAt = nil; planningFor = nil; query = ""
         notice = nil; doneNote = ""; lastEventAt = nil; scanLooksStalled = false; cache = nil
         planItems = []; planRejected = []
+        duplicatesScanned = false; keptByGroup = [:]; dupRead = nil; dupLeft = nil; openDuplicateGroup = nil
     }
 
     // MARK: Scan
@@ -241,8 +251,12 @@ public final class FilesModel {
         if scanLooksStalled { scanLooksStalled = false }
     }
 
-    public func scan() async {
-        guard state == .start, let folder else { return }
+    public func scan() async { await scan(duplicates: false) }
+
+    /// The scan of the folder. With `duplicates` the engine compares contents too; that scan starts from the list
+    /// and its results replace the list's.
+    func scan(duplicates: Bool) async {
+        guard state == (duplicates ? .list : .start), let folder else { return }
         generation += 1
         let g = generation
         resetResults()
@@ -258,7 +272,8 @@ public final class FilesModel {
             lastShown = ContinuousClock.now
         }
         do {
-            let call = try await client.scanFiles(folder: folder, minSize: sizeFloor.rawValue, recentDays: Self.recentDays)
+            let call = try await client.scanFiles(folder: folder, minSize: sizeFloor.rawValue, recentDays: Self.recentDays,
+                                                  duplicates: duplicates)
             guard g == generation else { return }
             currentCallID = call.id
             if cancelRequested { try? await client.cancel(call.id) }
@@ -268,6 +283,9 @@ public final class FilesModel {
                 noteEvent()
                 switch ev {
                 case .progress(let p):
+                    if p.stage == filesDuplicatesGroup, let read = p.readBytes {
+                        dupRead = read; dupLeft = p.readLeft
+                    }
                     state = .scanning(items: max(p.items, found.count), bytes: max(p.bytes, bytes))
                 case .item(let e):
                     guard e.item.module == filesModuleID || e.item.module.isEmpty else { continue }
@@ -279,6 +297,7 @@ public final class FilesModel {
                         generation += 1; resetResults(); state = .start
                     } else {
                         finishScan(d, items: found)
+                        if duplicates { list = .duplicates; duplicatesScanned = true }
                     }
                 case .error(let e):
                     await failScan(code: e.code, message: e.message, generation: g)
@@ -298,6 +317,7 @@ public final class FilesModel {
         notes = d.notes
         free = d.free
         scanFinishedAt = now()
+        dupRead = nil; dupLeft = nil
         items = found
         // Nothing is ticked at the start, whatever an item says.
         selected = []
@@ -365,6 +385,7 @@ public final class FilesModel {
     /// Ticks or unticks one item. There is no way to tick the whole list.
     public func toggle(_ item: ItemBody) {
         guard state == .list, canSelect(item), itemsByID[item.id] != nil else { return }
+        if !selected.contains(item.id), leavesNoCopy(item) { return }
         if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
         listNotice = nil
     }
@@ -411,7 +432,11 @@ public final class FilesModel {
 
     /// The ids of the rows the open list shows.
     var visibleIDs: [String] {
-        list == .downloads ? downloadSources.flatMap { $0.items.map(\.id) } : rows.map(\.id)
+        switch list {
+        case .downloads: downloadSources.flatMap { $0.items.map(\.id) }
+        case .duplicates: shownDuplicateGroups.flatMap { $0.copies.map(\.id) }
+        case .largeOld: rows.map(\.id)
+        }
     }
 
     /// How many items each filter shows, so the chips can say so.
@@ -480,7 +505,7 @@ public final class FilesModel {
 
     /// The notes of the scan as lines, for the "Not Looked At" section.
     public var noteLines: [FilesText.NoteLine] {
-        notes.filter { $0.rule != filesDownloadsRule }.enumerated().map { FilesText.noteLine($1, index: $0) }
+        notes.filter { $0.rule != filesDownloadsRule && $0.rule != filesDuplicatesRule }.enumerated().map { FilesText.noteLine($1, index: $0) }
     }
 
     /// Opens the screen of the module that offers an item. Nothing is removed by it.

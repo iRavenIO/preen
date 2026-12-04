@@ -31,3 +31,12 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   64-bit counters. `core/vitals`.
 - The Trash `no-access` case is tested with fakes only.
 - Not wired: request `vitals` (optional `trash` flag), capability `vitals` in `hello`, one reader per session.
+
+## 12b: duplicates in the Files window
+- The Duplicates list has no Reveal in Finder (the other Files lists have none either).
+- `ProgressEvent.stage` is a plain string, not an enum.
+- Notes of rule `files.duplicates` show one generic line, not a text per reason.
+- A single copy that carries a `dup_group` (its group has fewer than 2 copies in the list) cannot be ticked.
+- The click test checks the footer line, not the button's own label.
+- Flaky, not from this step: `WaitingStateTests.stopTwiceSendsOneCancelAndSaysStopping` failed once in a full
+  run (`m.isStopping`, InteractionModelTests.swift:289) and passed 3 of 3 reruns. A timing wait to make firm.
