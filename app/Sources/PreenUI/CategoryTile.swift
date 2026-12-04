@@ -21,6 +21,7 @@ enum CategorySymbol {
     static let memoryKey = "memory"
     static let startupKey = "startup"
     static let protectionKey = "protection"
+    static let networkKey = "network"
 
     static let modules: [String: CategoryStyle] = [
         "overview": CategoryStyle(symbol: "gauge.with.dots.needle.67percent", tint: Tint.violet, gradient: true),
@@ -30,6 +31,7 @@ enum CategorySymbol {
         memoryKey: CategoryStyle(symbol: "memorychip.fill", tint: Tint.teal),
         startupKey: CategoryStyle(symbol: "power", tint: Tint.indigo),
         protectionKey: CategoryStyle(symbol: "shield", tint: Tint.indigo),
+        networkKey: CategoryStyle(symbol: "network", tint: Tint.blue),
         "developer": CategoryStyle(symbol: "hammer.fill", tint: Tint.orange),
         "virtual-machines": CategoryStyle(symbol: "square.stack.3d.up.fill", tint: Tint.blue),
         "ai-models": CategoryStyle(symbol: "brain.head.profile", tint: Tint.purple),

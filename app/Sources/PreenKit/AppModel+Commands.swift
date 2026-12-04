@@ -13,6 +13,7 @@ extension AppModel {
         if hasMemory { ids.append(Self.memoryID) }
         if hasStartup { ids.append(Self.startupID) }
         if hasProtection { ids.append(Self.protectionID) }
+        if hasNetwork { ids.append(Self.networkID) }
         if hasFiles { ids.append(Self.filesID) }
         return ModuleNames.layout(available: ids).flatMap(\.ids)
     }
@@ -74,7 +75,7 @@ extension AppModel {
 
     /// The module the sidebar shows, when it is a module of the engine.
     private var shownModule: ModuleModel? {
-        (memorySelected || startupSelected || protectionSelected || overviewSelected) ? nil : selectedModule
+        (memorySelected || startupSelected || protectionSelected || networkSelected || overviewSelected) ? nil : selectedModule
     }
 
     /// True when Scan Again can act on the screen that is shown.

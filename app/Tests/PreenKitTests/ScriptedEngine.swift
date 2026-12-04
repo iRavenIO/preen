@@ -280,6 +280,9 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall {
         try open(.protectIgnoreRemove(entry: entry))
     }
+    // Network: recorded like the others, one script each ("net_snapshot", "net_map").
+    func netSnapshot() async throws -> EngineCall { try open(.netSnapshot) }
+    func netMap() async throws -> EngineCall { try open(.netMap) }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }
