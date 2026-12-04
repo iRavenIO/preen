@@ -14,7 +14,8 @@ public protocol AlertPoster: Sendable {
 /// Looks at the Mac every 30 seconds while an alert is on, runs the alert rules
 /// on each reading, and posts what they say. Only Low disk and Memory pressure
 /// are read here. The panel hands in its own readings with `feed`, so the
-/// engine is not asked twice. Nothing here removes, frees or quits anything.
+/// engine is not asked twice. A Protection scan hands in what it found with
+/// `feedThreats`. Nothing here removes, frees or quits anything.
 @MainActor
 @Observable
 public final class AlertWatcher {
@@ -44,6 +45,11 @@ public final class AlertWatcher {
     @ObservationIgnored private let ticker: any MemoryTicker
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// The keys of the harmful items the last Protection scan found. Nil until a scan told.
+    @ObservationIgnored private var threatKeys: Set<String>?
+
+    /// The conditions a vitals reading speaks about.
+    private static let vitalsKinds: Set<AlertKind> = [.lowDisk, .memoryPressure]
 
     public init(app: AppModel, client: any EngineService, poster: any AlertPoster, store: PreferenceStore,
                 ticker: any MemoryTicker = SystemTicker(), now: @escaping @Sendable () -> Date = Date.init) {
@@ -95,11 +101,28 @@ public final class AlertWatcher {
 
     /// Runs the rules on a reading someone else took, such as the panel's.
     public func feed(_ v: VitalsEvent) async {
-        let input = AlertInput(now: now(), freeBytes: v.disk.map { UInt64(max(0, $0.free)) }, pressure: v.pressure)
+        // The kept threat keys go along, so the threat condition holds across a reading. They are not new, so
+        // they post nothing again.
+        let input = AlertInput(now: now(), freeBytes: v.disk.map { UInt64(max(0, $0.free)) }, pressure: v.pressure,
+                               threatKeys: threatKeys)
+        await evaluate(input, keep: [])
+    }
+
+    /// Runs the rules on the harmful items a Protection scan found, or on none after a clean run. The disk and
+    /// memory conditions stay as the last reading left them.
+    public func feedThreats(_ keys: Set<String>) async {
+        threatKeys = keys
+        await evaluate(AlertInput(now: now(), threatKeys: keys), keep: conditionsOn.intersection(Self.vitalsKinds))
+    }
+
+    /// Evaluates one input: the state saved when it changed, the conditions set (with `keep` added, for the
+    /// conditions the input did not speak about), the alerts posted.
+    private func evaluate(_ input: AlertInput, keep: Set<AlertKind>) async {
         let before = state
         let outcome = state.evaluate(input, settings: settings)
         if state != before { saveState() }
-        if conditionsOn != outcome.conditionsOn { conditionsOn = outcome.conditionsOn }
+        let on = outcome.conditionsOn.union(keep)
+        if conditionsOn != on { conditionsOn = on }
         for alert in outcome.post { await poster.post(alert) }
     }
 
@@ -117,10 +140,13 @@ public final class AlertWatcher {
 
     // MARK: Settings and state
 
-    /// With both alerts off the watcher reads nothing, so it cannot vouch for a condition: the panel's
-    /// next reading sets them again.
+    /// With both alerts off the watcher reads nothing, so it cannot vouch for the disk or memory condition: the
+    /// panel's next reading sets them again. The threat condition comes from the last scan and stays.
     private func settingsChanged() {
-        if !settings.lowDisk && !settings.memoryPressure, !conditionsOn.isEmpty { conditionsOn = [] }
+        if !settings.lowDisk && !settings.memoryPressure {
+            let on = conditionsOn.subtracting(Self.vitalsKinds)
+            if conditionsOn != on { conditionsOn = on }
+        }
     }
 
     private static func loadState(from store: PreferenceStore) -> AlertState {

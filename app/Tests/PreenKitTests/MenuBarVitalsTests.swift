@@ -280,4 +280,24 @@ private func lines(_ v: VitalsEvent) async -> MenuBarModel {
         await watcher.feed(calm)
         #expect(menu.alertLines.isEmpty)
     }
+
+    @Test func alertLinesPutThreatsFirst() async {
+        var low = vitalsEvent()
+        low.disk = VitalsEvent.Disk(total: 500_000_000_000, free: 4_000_000_000, freePurgeable: 0)
+        low.pressure = "critical"
+        let e = ScriptedEngine()
+        let (app, menu) = await vitalsSetup(e, vitals: [vitalsStep(low)])
+        let watcher = AlertWatcher(app: app, client: e, poster: FakeAlertPoster(), store: MemoryPreferenceStore(),
+                                   ticker: MemoryClock())
+        vitalsKeep.append(watcher)
+        menu.alerts = watcher
+        await watcher.feed(low)
+        await watcher.feed(low)
+        await watcher.feedThreats(["k1"])
+        #expect(menu.alertLines == ["Preen found harmful items.", "Your startup disk is low on space.",
+                                    "Memory is under pressure."])
+        // A clean run takes the threat line away and leaves the others.
+        await watcher.feedThreats([])
+        #expect(menu.alertLines == ["Your startup disk is low on space.", "Memory is under pressure."])
+    }
 }

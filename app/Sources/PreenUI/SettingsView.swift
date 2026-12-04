@@ -17,6 +17,7 @@ public enum SettingsText {
         }
     }
     public static let alerts = "Alerts"
+    public static let threatFound = "Harmful items found"
     public static let lowDisk = "Low disk space"
     public static let alertBelow = "Alert below"
     public static func gigabytes(_ n: Int) -> String { "\(n) GB" }
@@ -27,7 +28,7 @@ public enum SettingsText {
     public static func scheduleName(_ kind: ScheduleKind) -> String {
         switch kind {
         case .cleanupSize: "Cleanup size check"
-        case .protectionQuick: "Protection quick scan"
+        case .protectionQuick: "Protection scan"
         case .agentCheck: "Agent check"
         }
     }
@@ -64,16 +65,18 @@ public struct SettingsView: View {
     let login: LoginLaunchModel?
     let alerts: AlertWatcher?
     let scans: ScanScheduler?
+    let protectionOn: Bool
     @Environment(\.openWindow) private var openWindow
 
     /// `app` is only read, for the engine version. `helper` adds the section of the
     /// administrator helper; without it the section is not shown. `login` adds the
     /// switch for opening at login. `alerts` adds the switches of the alerts. `scans` adds the
-    /// schedules of the scans that have a runner.
+    /// schedules of the scans that have a runner. `protectionOn` adds the switch of the threat alert.
     public init(preferences: Preferences, app: AppModel? = nil, helper: HelperModel? = nil,
-                login: LoginLaunchModel? = nil, alerts: AlertWatcher? = nil, scans: ScanScheduler? = nil) {
+                login: LoginLaunchModel? = nil, alerts: AlertWatcher? = nil, scans: ScanScheduler? = nil,
+                protectionOn: Bool = false) {
         self.preferences = preferences; self.app = app; self.helper = helper; self.login = login
-        self.alerts = alerts; self.scans = scans
+        self.alerts = alerts; self.scans = scans; self.protectionOn = protectionOn
     }
 
     /// The panes as they are, or, on a screen too short for them, the same panes scrolling.
@@ -103,7 +106,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, Gap.xs)
             if let alerts {
-                AlertSettingsView(alerts: alerts)
+                AlertSettingsView(alerts: alerts, protectionOn: protectionOn)
                 Divider().padding(.vertical, Gap.xs)
             }
             if let scans {
@@ -150,13 +153,19 @@ public struct SettingsView: View {
     }
 }
 
-/// The switches of the alerts the menu bar item can post: Low disk with its threshold, and memory pressure.
+/// The switches of the alerts the menu bar item can post: harmful items found (only with Protection), Low disk
+/// with its threshold, and memory pressure.
 struct AlertSettingsView: View {
     @Bindable var alerts: AlertWatcher
+    var protectionOn = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
             Text(SettingsText.alerts).font(Typo.captionStrong).foregroundStyle(.secondary)
+            if protectionOn {
+                Toggle(SettingsText.threatFound, isOn: $alerts.settings.threatFound)
+                    .accessibilityLabel(SettingsText.threatFound)
+            }
             Toggle(SettingsText.lowDisk, isOn: $alerts.settings.lowDisk)
                 .accessibilityLabel(SettingsText.lowDisk)
             if alerts.settings.lowDisk {

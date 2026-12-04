@@ -211,6 +211,78 @@ private func runTurns(_ w: AlertWatcher, _ clock: MemoryClock, turns: Int) async
         #expect(w.notificationsAllowed == true && poster.asks == 1)
     }
 
+    @Test func newThreatPostsOnce() async {
+        let (w, poster) = await watcherSetup(ScriptedEngine())
+        await w.feedThreats(["k1", "k2"])
+        #expect(poster.posted.map(\.kind) == [.threatFound])
+        #expect(poster.posted.first?.target == .protection)
+        #expect(poster.posted.first?.body == "Preen found 2 harmful items. Open Preen to choose what to do.")
+        #expect(w.conditionsOn == [.threatFound])
+        // A new key on top of the seen ones posts once more, for the new one only.
+        await w.feedThreats(["k1", "k2", "k3"])
+        #expect(poster.posted.count == 2)
+        #expect(poster.posted.last?.body == "Preen found 1 harmful item. Open Preen to choose what to do.")
+    }
+
+    @Test func sameThreatDoesNotPostAgain() async {
+        let store = MemoryPreferenceStore()
+        let (w, poster) = await watcherSetup(ScriptedEngine(), store: store)
+        await w.feedThreats(["k1"])
+        await w.feedThreats(["k1"])
+        #expect(poster.posted.count == 1)
+        // A clean run clears the condition; the same item found again later stays quiet.
+        await w.feedThreats([])
+        #expect(w.conditionsOn.isEmpty)
+        await w.feedThreats(["k1"])
+        #expect(poster.posted.count == 1 && w.conditionsOn == [.threatFound])
+        // The seen keys are saved: a new watcher on the same store stays quiet too.
+        let (w2, p2) = await watcherSetup(ScriptedEngine(), store: store)
+        await w2.feedThreats(["k1"])
+        #expect(p2.posted.isEmpty)
+    }
+
+    @Test func threatSwitchOffNeverPosts() async {
+        let (w, poster) = await watcherSetup(ScriptedEngine())
+        w.settings.threatFound = false
+        await w.feedThreats(["k1"])
+        #expect(poster.posted.isEmpty)
+        // The condition holds whether or not its alert is on.
+        #expect(w.conditionsOn == [.threatFound])
+        // Turned on again, the item already seen is not posted.
+        w.settings.threatFound = true
+        await w.feedThreats(["k1"])
+        #expect(poster.posted.isEmpty)
+    }
+
+    @Test func threatConditionSurvivesAVitalsReading() async {
+        let (w, poster) = await watcherSetup(ScriptedEngine())
+        await w.feedThreats(["k1"])
+        await w.feed(reading(freeGB: 2))
+        #expect(w.conditionsOn == [.threatFound, .lowDisk])
+        #expect(poster.posted.map(\.kind) == [.threatFound, .lowDisk])
+        // A reading with room to spare drops the disk, never the threat.
+        await w.feed(reading(freeGB: 100))
+        #expect(w.conditionsOn == [.threatFound])
+        // Both vitals alerts off: the disk and memory go, the threat stays.
+        await w.feed(reading(freeGB: 2))
+        w.settings.lowDisk = false
+        w.settings.memoryPressure = false
+        #expect(w.conditionsOn == [.threatFound])
+        // The disk came back above the threshold in between, so the second crossing posted; the threat did not.
+        #expect(poster.posted.map(\.kind) == [.threatFound, .lowDisk, .lowDisk])
+    }
+
+    @Test func diskConditionSurvivesAThreatFeed() async {
+        let (w, poster) = await watcherSetup(ScriptedEngine())
+        await w.feed(reading(freeGB: 2))
+        #expect(w.conditionsOn == [.lowDisk])
+        await w.feedThreats(["k1"])
+        #expect(w.conditionsOn == [.lowDisk, .threatFound])
+        await w.feedThreats([])
+        #expect(w.conditionsOn == [.lowDisk])
+        #expect(poster.posted.map(\.kind) == [.lowDisk, .threatFound])
+    }
+
     @Test func vitalsDecodesPressure() throws {
         func decode(_ s: String) throws -> VitalsEvent? {
             if case .vitals(let v) = try EngineEvent.decode(line: Data(s.utf8)) { return v }

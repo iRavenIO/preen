@@ -67,7 +67,27 @@ enum Shared {
         scans.setRunner(.cleanupSize) {
             await Shared.menu.scheduledSizeCheck(windowOpen: AppDelegate.countWindows() > 0)
         }
+        wireProtection()
         alertPoster.onOpen = { target in Shared.openAlert(target) }
+    }
+
+    /// The Protection model is made after each engine hello, after `onEngineReady`, and made again after a
+    /// restart, so it is not there when `wire` runs. This watches `model.protection` and joins each new one:
+    /// its threats go to the alerts, and the scheduled Protection scan gets its runner once Protection exists.
+    /// The scheduled scan only looks: it never plans and never acts.
+    static func wireProtection() {
+        if let protection = model.protection {
+            protection.onThreats = { keys in Task { await Shared.alerts.feedThreats(keys) } }
+            if !scans.hasRunner(.protectionQuick) {
+                scans.setRunner(.protectionQuick) {
+                    guard let protection = Shared.model.protection else { return false }
+                    return await protection.scheduledScan(windowOpen: AppDelegate.countWindows() > 0)
+                }
+            }
+        }
+        withObservationTracking { _ = model.protection } onChange: {
+            Task { @MainActor in wireProtection() }
+        }
     }
 
     /// Opens the window on the screen an alert names: Cleanup as the panel's Disk row does, Memory as its
@@ -242,7 +262,8 @@ struct PreenApp: App {
         // The standard Settings window, opened with Command-comma.
         Settings {
             SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper,
-                         login: Shared.login, alerts: Shared.alerts, scans: Shared.scans)
+                         login: Shared.login, alerts: Shared.alerts, scans: Shared.scans,
+                         protectionOn: Shared.model.hasProtect)
         }
     }
 }

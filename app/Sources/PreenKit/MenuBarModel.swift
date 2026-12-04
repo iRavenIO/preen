@@ -237,10 +237,11 @@ public final class MenuBarModel {
 
     // MARK: Alerts
 
-    /// The quiet lines under the header while an alert's condition holds: disk first, then memory.
+    /// The quiet lines under the header while an alert's condition holds: threats first, then disk, then memory.
     public var alertLines: [String] {
         guard let on = alerts?.conditionsOn else { return [] }
         var lines: [String] = []
+        if on.contains(.threatFound) { lines.append(MenuBarText.alertThreatFound) }
         if on.contains(.lowDisk) { lines.append(MenuBarText.alertLowDisk) }
         if on.contains(.memoryPressure) { lines.append(MenuBarText.alertMemoryPressure) }
         return lines

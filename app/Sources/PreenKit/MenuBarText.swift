@@ -56,6 +56,7 @@ public enum MenuBarText {
 
     // MARK: Alerts
 
+    public static let alertThreatFound = "Preen found harmful items."
     public static let alertLowDisk = "Your startup disk is low on space."
     public static let alertMemoryPressure = "Memory is under pressure."
 

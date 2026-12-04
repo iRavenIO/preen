@@ -27,10 +27,15 @@ public final class ProtectionModel {
     public private(set) var keepList: [ProtectKeepEntry] = []
     /// A quiet line when the keep list could not be read or changed.
     public private(set) var keepFailure: String?
+    /// Told the keys of the harmful items after each finished scan, and an empty set after a clean run.
+    /// The app hands them to the alerts. A cancelled or failed scan tells nothing.
+    @ObservationIgnored public var onThreats: (@MainActor (Set<String>) -> Void)?
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private var scanCallID: String?
+    /// True when the last scan ended with the engine's answer (not cancelled, not failed).
+    @ObservationIgnored private var scanFinished = false
 
     public init(app: AppModel, client: any EngineService) {
         self.app = app; self.client = client
@@ -49,6 +54,7 @@ public final class ProtectionModel {
         progress = nil; result = nil; ticked = []; kept = []; plan = nil
         results = []; summary = nil; deletePermanently = false
         phase = .scanning
+        scanFinished = false
         do {
             let call = try await client.protectScan()
             scanCallID = call.id
@@ -62,6 +68,8 @@ public final class ProtectionModel {
                     ticked = Set(d.findings.filter { $0.group == .malware || $0.group == .adware }.map(\.id))
                     progress = nil
                     phase = .results
+                    scanFinished = true
+                    onThreats?(Self.threatKeys(d.findings))
                     return
                 case .error(let e):
                     progress = nil
@@ -84,6 +92,31 @@ public final class ProtectionModel {
             progress = nil
             phase = .failed(Self.describe(error))
         }
+    }
+
+    /// The keys of the harmful findings (Malware and Adware, never Suspicious): the finding's key when it has
+    /// one, else its hash, else its path.
+    static func threatKeys(_ findings: [ProtectFinding]) -> Set<String> {
+        Set(findings.filter { $0.group == .malware || $0.group == .adware }.map { f in
+            if let k = f.key, !k.isEmpty { return k }
+            if let h = f.sha256, !h.isEmpty { return h }
+            return f.path
+        })
+    }
+
+    /// A scan the schedule asks for. It only looks: it never plans and never acts. False when it was put off
+    /// (no Protection, something busy, a plan or run open, or the list showing in an open window) or did not
+    /// finish, so the next check tries again.
+    public func scheduledScan(windowOpen: Bool) async -> Bool {
+        guard app.hasProtect, !app.anyBusy else { return false }
+        switch phase {
+        case .scanning, .planning, .confirming, .running: return false
+        case .results where windowOpen: return false
+        default: break
+        }
+        await scan()
+        // A cancelled scan puts the earlier list back: that is not this scan's answer.
+        return scanFinished && phase == .results
     }
 
     /// Asks the engine to stop the running scan. The scan ends with its `cancelled` answer.
@@ -177,6 +210,7 @@ public final class ProtectionModel {
                     // The engine's scan is gone after a run.
                     result = nil; ticked = []; kept = []; plan = nil
                     phase = .done
+                    if d.refused == 0 && d.failed == 0 { onThreats?([]) }
                     return
                 case .error(let e):
                     plan = nil
