@@ -170,3 +170,9 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - An allow port rule cancels only the same block port rule; a narrower allow port inside a blocked range does nothing under pf.
 - When a table is cut at 200,000 entries, the window is not yet told which rules lost addresses.
 - The helper must fill `Inputs.Keep` (DNS servers, gateway) when it calls `Generate` (step 4c).
+
+## 4b: pf engine
+- The pf commands and the `Token :` line are from the manual, not run; hand test H-P4-1 proves them.
+- After a restart of the Mac the anchor is empty until the helper next runs.
+- `PF` has no lock: the helper must run `Apply` and `Clear` one at a time (step 4c).
+- The helper must apply the rules again at each start, so that pf is on after a restart (step 4c).

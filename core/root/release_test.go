@@ -32,6 +32,7 @@ const (
 	buildFile     = "build.go"
 	aclFile       = "acl.go"
 	runnerFile    = "runner.go"
+	pfctlFile     = "pfctl_release.go"
 )
 
 // launchctlWords are the verbs of launchctl that the root engine uses and the
@@ -400,8 +401,8 @@ func problems(name string, src []byte) []string {
 			if !tagged {
 				out = append(out, "imports "+p)
 			}
-		case p == "gitlab.com/koushamad/preen/core/owner" && name != launchctlFile && !tagged:
-			out = append(out, "imports owner outside "+launchctlFile)
+		case p == "gitlab.com/koushamad/preen/core/owner" && name != launchctlFile && name != pfctlFile && !tagged:
+			out = append(out, "imports owner outside "+launchctlFile+" and "+pfctlFile)
 		case p == "gitlab.com/koushamad/preen/core/procs" && name != seamFile && !tagged:
 			out = append(out, "imports procs outside "+seamFile)
 		}
@@ -1142,9 +1143,51 @@ func TestTheCheckStandsBeforeTheStart(t *testing.T) {
 		if name == launchctlFile || strings.HasPrefix(string(s), "//go:build preentest\n") {
 			continue
 		}
-		if strings.Contains(string(s), "startLaunchctl") || strings.Contains(string(s), "launchctlRun(") || strings.Contains(string(s), "owner.Run") {
+		if strings.Contains(string(s), "startLaunchctl") || strings.Contains(string(s), "launchctlRun(") ||
+			(name != pfctlFile && strings.Contains(string(s), "owner.Run")) {
 			t.Errorf("%s starts or names the program step", name)
 		}
+	}
+}
+
+// pfctl is started in one release file, by one call of owner.Run after the
+// argument check and the check of the sealed program, and pfctlStart is
+// called only from Pfctl.Run, after vetPfctlArgs.
+// Mutation caught: a check dropped or moved after the start; a second caller
+// of pfctlStart; owner.Run called twice.
+func TestPfctlCheckStandsBeforeTheStart(t *testing.T) {
+	src := sources(t)
+	rel := string(src[pfctlFile])
+	i := strings.Index(rel, "func pfctlStart(")
+	if i < 0 {
+		t.Fatal("pfctlStart is missing")
+	}
+	body := rel[i:]
+	v, s, r := strings.Index(body, "vetPfctlArgs(args)"), strings.Index(body, "vetSealedBinary(pfctlBinary)"), strings.Index(body, "owner.Run(")
+	if v < 0 || s < 0 || r < 0 || v > r || s > r {
+		t.Errorf("%s: the checks do not stand before owner.Run", pfctlFile)
+	}
+	if strings.Count(rel, "owner.Run(") != 1 || !strings.Contains(rel, "[]string{}, pfctlTimeout, owner.LogLimit)") {
+		t.Errorf("%s: not one owner.Run with an empty environment, the timeout and the log limit", pfctlFile)
+	}
+	run := string(src["pfctl.go"])
+	j := strings.Index(run, "func (Pfctl) Run(")
+	if j < 0 {
+		t.Fatal("Pfctl.Run is missing")
+	}
+	run = run[j:]
+	if v, st := strings.Index(run, "vetPfctlArgs(args)"), strings.Index(run, "pfctlStart("); v < 0 || st < 0 || v > st {
+		t.Error("Pfctl.Run does not check with vetPfctlArgs before it starts pfctl")
+	}
+	n := 0
+	for name, s := range src {
+		if strings.HasPrefix(string(s), "//go:build preentest\n") || name == pfctlFile {
+			continue
+		}
+		n += strings.Count(string(s), "pfctlStart(")
+	}
+	if n != 1 {
+		t.Errorf("pfctlStart is called %d times outside its definition, want 1", n)
 	}
 }
 
@@ -1201,8 +1244,10 @@ func TestGuardLimitsWhatRootUsesOfStartup(t *testing.T) {
 			t.Errorf("%s is not seen", name)
 		}
 	}
-	if p := problems(launchctlFile, []byte(`package p; import "gitlab.com/koushamad/preen/core/owner"; var _ = owner.Run`)); len(p) != 0 {
-		t.Errorf("the runner file is refused: %v", p)
+	for _, f := range []string{launchctlFile, pfctlFile} {
+		if p := problems(f, []byte(`package p; import "gitlab.com/koushamad/preen/core/owner"; var _ = owner.Run`)); len(p) != 0 {
+			t.Errorf("the runner file %s is refused: %v", f, p)
+		}
 	}
 	// What the root files really use is on the list.
 	for name, s := range sources(t) {
