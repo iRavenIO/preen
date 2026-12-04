@@ -154,4 +154,32 @@ func TestXProtectMeta(t *testing.T) {
 	if got := set.MatchFile(Facts{BundleID: "com.bad.safari"}); len(got) != 0 {
 		t.Errorf("MatchFile without team: %+v", got)
 	}
+	if !set.NeedsSignature() || !Merge(nil, set).NeedsSignature() {
+		t.Error("a name rule that needs a Team ID must ask for signatures, also after Merge")
+	}
+}
+
+func TestNeedsSignature(t *testing.T) {
+	var none *Set
+	if none.NeedsSignature() || Merge().NeedsSignature() {
+		t.Error("an empty set needs no signature")
+	}
+	hash := strings.Repeat("ab", 32)
+	for _, c := range []struct {
+		e    PreenEntry
+		want bool
+	}{
+		{PreenEntry{ID: "h", Family: "F", Severity: "malware", Desc: "d", Hash: hash}, false},
+		{PreenEntry{ID: "n", Family: "F", Severity: "malware", Desc: "d", Name: "com.bad.x"}, false},
+		{PreenEntry{ID: "t", Family: "F", Severity: "malware", Desc: "d", Team: "TEAMID1234"}, true},
+		{PreenEntry{ID: "c", Family: "F", Severity: "malware", Desc: "d", CDHash: strings.Repeat("0f", 20)}, true},
+	} {
+		s, err := FromPreen([]PreenEntry{c.e})
+		if err != nil {
+			t.Fatal(c.e.ID, err)
+		}
+		if got := s.NeedsSignature(); got != c.want {
+			t.Errorf("%s: NeedsSignature %v, want %v", c.e.ID, got, c.want)
+		}
+	}
 }
