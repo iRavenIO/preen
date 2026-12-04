@@ -136,3 +136,48 @@ A block made from a DNS answer (a `domain` or `host` block rule, a built-in list
 the local network, nor an address the helper names as kept: the Mac's DNS servers and its gateway. Whoever
 runs a blocked name chooses its answers, so an answer may not point the block at the router or the resolver.
 An allow rule may name a local address, because it only opens.
+
+## 10. Built in step 4b: the pf engine
+
+`PF` in `core/firewall` loads the rule set; `Pfctl` in `core/root` runs `/sbin/pfctl` for it as root.
+
+- **Files, not standard input.** `owner.Run` gives a program no standard input, so `pfctl ... -f -` (section 3)
+  cannot be used. The helper writes `preen_block_out.table`, `preen_block_in.table` and `anchor.conf` itself
+  in `/Library/Application Support/Preen/firewall`, a folder only root can write, and hands `pfctl` their names.
+  The folder must be a real folder, not a link, owned by root and closed to writes by the group and others; it
+  is made (0700) only when its parent passes the same check. Each file is a new 0600 temporary file, opened so
+  that it never follows a link, flushed to disk and renamed into place, so a link at a file name is replaced,
+  never followed.
+- **Checked again before writing.** Every table entry must be an address or range, with an optional `!`. The
+  anchor may hold only printable ASCII and newlines, no line starting with `pass`, and at most 4,096 lines. A
+  bad entry or line refuses the whole apply, and nothing is run.
+- **The five commands.** These are the only argument lists. Both packages build them from constants and from a
+  file name `PF` made, and `core/root` refuses any other list before `pfctl` starts:
+  1. `-a com.apple/250.Preen -t preen_block_out -T replace -f <folder>/preen_block_out.table` (and `_in`)
+  2. `-a com.apple/250.Preen -f <folder>/anchor.conf`
+  3. `-E`
+  4. `-a com.apple/250.Preen -F all`
+  5. `-X <token>`, where the token is 1 to 20 decimal digits
+- **Apply** loads both tables, then the anchor. If Preen holds no token, it then turns `pf` on with `-E`.
+  **Clear** (also an apply with the firewall off) flushes the anchor, releases the token, and removes the
+  three files.
+- **The token file.** `pfctl -E` prints `Token : <digits>`, on standard error. The helper saves the digits to
+  `<folder>/token` in the same way as the other files, and does not turn `pf` on again while a token is held.
+  The file is removed only when `-X` exits 0. A token file that is not 1 to 20 digits, or is a link, is
+  refused and reported, and is never passed to `pfctl`.
+- **What a failure leaves.** The first failure stops the step and is returned in plain words, with the first
+  line of `pfctl`'s error text (at most 200 bytes, control characters removed). A failed table load stops
+  before the anchor; a table already replaced keeps its new entries. A failed anchor load leaves the anchor `pf` had, because `pf` loads a rule set whole or not
+  at all; the error says "the earlier rules still apply". If `pf` was turned on but gave no token, the anchor
+  stays loaded and the error says so. A failed release keeps the token file, so the next clear tries again.
+- **The runner.** `Pfctl.Run` checks the list, then in a release build checks the list again, checks
+  `/sbin/pfctl` as a sealed system file (as `sfltool` in phase 1), and runs it through `owner.Run` with an
+  empty environment, a 10 second limit and output capped at 64 KiB. A timeout, a stop or a signal is an error.
+  A test build never runs `pfctl`: a test sets a stand-in, and without one the run is refused.
+- **The token and a restart.** `pf` forgets every enable reference when the Mac restarts. The token file
+  therefore holds the token and the second the Mac started (`kern.boottime`). A token from an earlier start
+  counts as not held: Preen turns `pf` on again at the next apply and never gives the old token to `-X`.
+- **No lost reference.** The token is read from `-E` even when that run ended in an error. If the token
+  cannot be written to its file, Preen gives it back with `-X` at once and reports the error.
+- **The runner's folder.** The runner in `core/root` takes a rule file only from
+  `/Library/Application Support/Preen/firewall`. A table entry with a `%` zone, a space or a tab is refused.
