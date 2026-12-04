@@ -135,7 +135,16 @@ type request struct {
 	// absent), the least size on disk of a large file in bytes (50 MB when
 	// absent) and the window of the recent rule in days (7 when absent). They are
 	// refused for a scan that does not cover the module.
-	Folder     string `json:"folder"`
+	Folder string `json:"folder"`
+	// Duplicates asks a scan of the files module to look for files of equal
+	// content too. It reads file contents and is never part of an overview.
+	Duplicates bool `json:"duplicates"`
+	// DupGroup and Keep select the other copies of one group of equal files
+	// in a plan request: DupGroup is the group id of an item's dup_group, Keep
+	// the copy that stays, by item id or exact path. Both are needed. The engine
+	// still refuses a plan that leaves no copy (last-copy).
+	DupGroup   string `json:"dup_group"`
+	Keep       string `json:"keep"`
 	MinSize    int64  `json:"min_size"`
 	RecentDays int    `json:"recent_days"`
 	// ConfirmedCount is the number of Files items the person typed or was shown
@@ -215,6 +224,11 @@ type progressEvent struct {
 	Step      string `json:"step,omitempty"`
 	StepItems *int   `json:"step_items,omitempty"`
 	StepBytes *int64 `json:"step_bytes,omitempty"`
+	// ReadBytes and ReadLeft are sent while the duplicate scan hashes: the bytes
+	// read so far and an upper bound of the bytes still to read. They are left
+	// out of every other progress event.
+	ReadBytes *int64 `json:"read_bytes,omitempty"`
+	ReadLeft  *int64 `json:"read_left,omitempty"`
 }
 
 type itemBody struct {
@@ -329,6 +343,11 @@ type itemBody struct {
 	Source string   `json:"source,omitempty"`
 	Folder bool     `json:"folder,omitempty"`
 	AlsoIn []string `json:"also_in,omitempty"`
+	// DupGroup is the opaque id of the group of equal files this item is a copy
+	// of (it changes with every scan), DupKeep says it is the copy suggested to
+	// stay. Both are left out of an item that is in no group.
+	DupGroup string `json:"dup_group,omitempty"`
+	DupKeep  bool   `json:"dup_keep,omitempty"`
 }
 
 type itemEvent struct {

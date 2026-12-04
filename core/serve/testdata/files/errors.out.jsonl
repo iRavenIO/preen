@@ -7,7 +7,7 @@
 {"code":"bad-request","message":"scanner: files option: the least size is from 10 MB to 100 GB","request_id":"7","type":"error"}
 {"code":"bad-request","message":"scanner: files option: the recent window is from 1 to 90 days","request_id":"8","type":"error"}
 {"code":"bad-request","message":"scanner: files option: the recent window is from 1 to 90 days","request_id":"9","type":"error"}
-{"code":"bad-request","message":"folder, min_size and recent_days are options of a scan of the files module","request_id":"10","type":"error"}
-{"code":"bad-request","message":"folder, min_size and recent_days are options of a scan of the files module","request_id":"11","type":"error"}
-{"code":"bad-request","message":"folder, min_size and recent_days are options of a scan of the files module","request_id":"12","type":"error"}
+{"code":"bad-request","message":"folder, min_size, recent_days and duplicates are options of a scan of the files module","request_id":"10","type":"error"}
+{"code":"bad-request","message":"folder, min_size, recent_days and duplicates are options of a scan of the files module","request_id":"11","type":"error"}
+{"code":"bad-request","message":"folder, min_size, recent_days and duplicates are options of a scan of the files module","request_id":"12","type":"error"}
 {"code":"bad-request","message":"scanner: files option: search folder refused: \"relative/path\" is not an absolute path","request_id":"13","type":"error"}

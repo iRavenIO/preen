@@ -25,18 +25,23 @@ type filesFlags struct {
 	in         string
 	minSize    string
 	recentDays int
+	// duplicates asks for the duplicate scan; withDups says a command needs it
+	// without the flag (clean --dup-group).
+	duplicates bool
+	withDups   bool
 }
 
 func (f *filesFlags) add(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.in, "in", "", "files: the folder to look in, inside your home folder (default: the home folder)")
 	cmd.Flags().StringVar(&f.minSize, "min-size", "", "files: the least size of a large file, 10MB to 100GB (default 50MB)")
 	cmd.Flags().IntVar(&f.recentDays, "recent-days", 0, "files: a file changed within this many days, 1 to 90, is refused (default 7)")
+	cmd.Flags().BoolVar(&f.duplicates, "duplicates", false, "files: also look for files with the same content (reads file contents, so it is slower); the folder is set with --in")
 }
 
 // set says whether any of the flags was given.
 func (f *filesFlags) set(cmd *cobra.Command) bool {
 	fl := cmd.Flags()
-	return fl.Changed("in") || fl.Changed("min-size") || fl.Changed("recent-days")
+	return fl.Changed("in") || fl.Changed("min-size") || fl.Changed("recent-days") || fl.Changed("duplicates") || f.withDups
 }
 
 // options turns the flags into the options of a scan. The folder is made
@@ -44,6 +49,7 @@ func (f *filesFlags) set(cmd *cobra.Command) bool {
 func (f *filesFlags) options(cmd *cobra.Command) (scanner.FilesOptions, error) {
 	var o scanner.FilesOptions
 	fl := cmd.Flags()
+	o.Duplicates = f.duplicates || f.withDups
 	if fl.Changed("in") {
 		if strings.TrimSpace(f.in) == "" {
 			return o, usageErr("--in needs a folder")
@@ -113,7 +119,7 @@ func (a *app) scanModulesWith(ctx context.Context, e *engine.Engine, modules []s
 			hasFiles = hasFiles || m == scanner.FilesModule
 		}
 		if !hasFiles {
-			return nil, usageErr("--in, --min-size and --recent-days are options of the files module; name it: preen %s files", cmd.Name())
+			return nil, usageErr("--in, --min-size, --recent-days and --duplicates are options of the files module; name it: preen %s files", cmd.Name())
 		}
 		o, err := ff.options(cmd)
 		if err != nil {
@@ -209,12 +215,20 @@ func filesBlocked(it scanner.Item) bool {
 // filesNoteText words the notes of the files module. It returns false for any
 // other note.
 func filesNoteText(n scanner.RuleNote) (string, bool) {
-	if n.RuleID != scanner.RuleLargeOld {
+	if n.RuleID != scanner.RuleLargeOld && n.RuleID != scanner.RuleDuplicates {
 		return "", false
 	}
 	d := visible(n.Detail)
 	where := visible(n.Path)
 	switch n.Reason {
+	case scanner.ReasonDupHardLinks, scanner.ReasonDupReadErrors, scanner.ReasonDupChanged, scanner.ReasonDupClones:
+		return fmt.Sprintf("%s: duplicates: %s", where, d), true
+	case scanner.ReasonDupReadCap:
+		return fmt.Sprintf("%s: duplicates: %s (%s read)", where, d, formatSize(n.Bytes)), true
+	case scanner.ReasonDupGroupDropped:
+		return fmt.Sprintf("%s: duplicates: %s", where, d), true
+	case scanner.ReasonDupNotRun:
+		return fmt.Sprintf("%s: %s", where, d), true
 	case scanner.ReasonHidden:
 		return fmt.Sprintf("%s: %s", where, d), true
 	case scanner.ReasonCloudFiles:

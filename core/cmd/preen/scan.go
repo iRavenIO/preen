@@ -100,6 +100,11 @@ type jsonItem struct {
 	Source string   `json:"source,omitempty"`
 	Folder bool     `json:"folder,omitempty"`
 	AlsoIn []string `json:"also_in,omitempty"`
+	// DupGroup and DupKeep are the duplicate scan's: the group of equal files
+	// the item is a copy of (it changes with every scan) and whether it is the
+	// copy suggested to stay.
+	DupGroup string `json:"dup_group,omitempty"`
+	DupKeep  bool   `json:"dup_keep,omitempty"`
 }
 
 type jsonGroup struct {
@@ -162,6 +167,7 @@ func toJSONItem(it scanner.Item) jsonItem {
 		j.Recent, j.OpenBy, j.OpenUnknown, j.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
 		j.ElsewhereInside, j.Locked = it.ElsewhereInside, it.Locked
 		j.Source, j.Folder = it.Source, it.Folder
+		j.DupGroup, j.DupKeep = it.DupGroup, it.DupKeep
 		if len(it.AlsoIn) > 0 {
 			j.AlsoIn = append([]string{}, it.AlsoIn...)
 		}
@@ -385,7 +391,12 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 	for _, it := range items {
 		byGroup[it.Group] = append(byGroup[it.Group], it)
 	}
+	dups := dupGroupsOf(items)
 	for _, g := range groups {
+		if g.ID == scanner.GroupDuplicates && len(dups) > 0 {
+			// The groups of equal files are printed after the other groups.
+			continue
+		}
 		head := fmt.Sprintf("%s [%s]: ", a.groupTitle(g.ID), g.ID)
 		more := ""
 		if g.Cannot > 0 {
@@ -471,6 +482,9 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 			fmt.Fprintln(a.stdout, line)
 		}
 		fmt.Fprintln(a.stdout)
+	}
+	if len(dups) > 0 {
+		a.printDupGroups(dups)
 	}
 	a.printSystemCommands(items)
 }

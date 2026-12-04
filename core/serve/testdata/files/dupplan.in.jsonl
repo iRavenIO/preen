@@ -1,0 +1,9 @@
+# A plan with the selector dup_group and keep: the other copies of the group.
+# Naming every copy leaves none, and the plan refuses them (last-copy).
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"min_size":10000000,"duplicates":true}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[3]"]}
+{"type":"plan","request_id":"4","session":"$SESSION","dup_group":"$GROUP[0]","keep":"$ITEM[0]"}
+{"type":"execute","request_id":"5","plan":"$PLAN","dry_run":true}
+{"type":"plan","request_id":"6","session":"$SESSION","dup_group":"$GROUP[0]","keep":"$HOME/Documents/a-copy.bin"}
+{"type":"execute","request_id":"7","plan":"$PLAN","dry_run":false}

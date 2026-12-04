@@ -176,3 +176,52 @@ func TestGoldenFilesDownloads(t *testing.T) {
 		}
 	}
 }
+
+// dupFiles makes the files of the duplicate streams: three copies of one file
+// (one in Downloads), a file of the same size and other content, and a file
+// that is unique.
+func dupFiles(t *testing.T, home string) {
+	t.Helper()
+	filesSetup(t, 100*24*time.Hour)
+	goldenFile(t, filepath.Join(home, "Documents", "a-copy.bin"))
+	goldenFile(t, filepath.Join(home, "Movies", "b-copy.bin"))
+	goldenFile(t, filepath.Join(home, "Pictures", "c-copy.bin"))
+	other := filepath.Join(home, "Music", "other.bin")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, bytes.Repeat([]byte{7}, goldenBig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	if err := os.Chtimes(other, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A scan with duplicates: each copy carries dup_group, and the suggested copy
+// dup_keep. The group id changes with every scan, so it is written $GROUP[0].
+func TestGoldenFilesDuplicatesScan(t *testing.T) {
+	runGolden(t, "files/dupscan", func(home string) { dupFiles(t, home) })
+}
+
+// A plan with the selector: the other copies of the group, the copy named stays.
+// A plan that names every copy is refused (last-copy) and nothing leaves the
+// folders. The real run moves the two other copies to the Trash.
+func TestGoldenFilesDuplicatesPlan(t *testing.T) {
+	home := runGolden(t, "files/dupplan", func(home string) { dupFiles(t, home) })
+	if !exists(filepath.Join(home, "Documents", "a-copy.bin")) {
+		t.Error("the copy that stays was moved")
+	}
+	for _, p := range []string{filepath.Join("Movies", "b-copy.bin"), filepath.Join("Pictures", "c-copy.bin")} {
+		if exists(filepath.Join(home, p)) {
+			t.Errorf("%s was not moved to the Trash", p)
+		}
+	}
+}
+
+// The selector is checked: a group without keep, a keep without a group, an
+// unknown group, a keep that is not in the group, and an unknown session.
+func TestGoldenFilesDuplicatesErrors(t *testing.T) {
+	runGolden(t, "files/duperrors", func(home string) { dupFiles(t, home) })
+}
