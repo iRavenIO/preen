@@ -228,7 +228,7 @@ struct BrandRaven: View {
 @MainActor
 public enum MenuBarGlyph {
     /// The height of the item in points.
-    static let height: CGFloat = 22
+    static let height: CGFloat = 18
     /// Thicker than in the icon, so the line holds at this size.
     static let weight: CGFloat = 2.0
 
