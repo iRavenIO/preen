@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/preen/core/dupes"
 )
 
 // The Files module (design part 7). Its items come from the file walk of
@@ -19,6 +21,10 @@ const (
 	// entries of ~/Downloads (design part 7 section 6).
 	GroupDownloads = "downloads"
 	RuleDownloads  = "files.downloads"
+	// GroupDuplicates and RuleDuplicates are the group and the rule of the copies
+	// of files with equal content (design part 7 section 7).
+	GroupDuplicates = "duplicates"
+	RuleDuplicates  = "files.duplicates"
 )
 
 // Sources of the last-opened date of a Files item.
@@ -117,6 +123,12 @@ type FilesFields struct {
 	// item, which is one item with one id: a Downloads entry at least as large
 	// as the least size of the scan is also in large-old.
 	AlsoIn []string
+	// DupGroup is the opaque id of the group of equal files this item is a copy
+	// of, and DupKeep marks the one copy of each group that is suggested to stay
+	// (design part 7 section 7.2). Both are empty and false for an item that is
+	// in no group. The id changes with every scan.
+	DupGroup string
+	DupKeep  bool
 }
 
 // LockedWhy says why an item cannot be moved to the Trash by this user from what
@@ -164,6 +176,13 @@ type FilesOptions struct {
 	MinSize int64
 	// RecentDays is the window of the recent rule, in days.
 	RecentDays int
+	// Duplicates asks for the duplicate scan, which reads file contents (design
+	// part 7 section 7). It is off by default and the Overview never sets it.
+	Duplicates bool
+	// DupProgress, when set, is called after every block the duplicate scan reads,
+	// with the bytes read and an upper bound of the bytes left. A seam: the
+	// protocol wires it in a later step.
+	DupProgress func(dupes.Progress)
 }
 
 // defaultMinSize is the least size when a scan names none. A variable so that a

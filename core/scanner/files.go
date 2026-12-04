@@ -13,10 +13,15 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/dupes"
 	"gitlab.com/koushamad/preen/core/fsx"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/pkgdir"
 )
+
+// afterDownloads is a seam for tests: called between the read of ~/Downloads and
+// the walk, where a file can be replaced.
+var afterDownloads func()
 
 // ErrFilesOption is wrapped by the error of an option of the Files scan that is
 // out of range or names a folder the scan refuses.
@@ -96,6 +101,16 @@ type filesWalk struct {
 	claims       map[string]string
 
 	dl *dlState // the top level of ~/Downloads, read apart from the walk
+
+	// The duplicate scan (filesdupes.go). rel is the picked folder below the home,
+	// rootDir its handle, open for the whole scan. fold is the folder being walked,
+	// for the candidates found in it.
+	rel       []string
+	rootDir   *fsx.Dir
+	fold      dupes.Folder
+	dupCands  []dupes.Candidate
+	dupCapHit bool
+	dups      []dupGroup
 }
 
 // scanFiles offers the large files of the picked folder (design part 7
@@ -127,6 +142,9 @@ func (r *run) scanFiles() error {
 	if err := w.collectDownloads(ok && coversDownloads(rel)); err != nil {
 		return err
 	}
+	if afterDownloads != nil {
+		afterDownloads()
+	}
 	if !ok {
 		return w.offerDownloadsOnly()
 	}
@@ -142,6 +160,7 @@ func (r *run) scanFiles() error {
 	}
 	defer dir.Close()
 	w.dev = dev
+	w.rel, w.rootDir = rel, dir
 
 	synced := ""
 	if len(rel) > 0 {
@@ -151,6 +170,10 @@ func (r *run) scanFiles() error {
 		}
 	}
 	if err := w.walk(dir, rel, 0, synced); err != nil {
+		return err
+	}
+	// The picked folder's handle is still open: the hasher opens files below it.
+	if err := w.findDuplicates(); err != nil {
 		return err
 	}
 	w.finish()
@@ -277,6 +300,9 @@ func (w *filesWalk) walk(dir *fsx.Dir, rel []string, depth int, synced string) e
 		dpath = ""
 	}
 	files := 0
+	savedFold := w.fold
+	w.fold = nil
+	defer func() { w.fold = savedFold }()
 	for _, d := range list {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -420,6 +446,7 @@ func (w *filesWalk) file(dir *fsx.Dir, d fsx.Detail, crel []string, synced strin
 		w.unreadable[w.r.relPath(crel[:len(crel)-1])]++
 		return nil
 	}
+	w.dupCandidate(d, crel, synced)
 	if d.Alloc < w.opts.MinSize {
 		return nil
 	}
@@ -749,7 +776,7 @@ func (w *filesWalk) offerDownloadsOnly() error {
 // then the large files, largest first.
 func (w *filesWalk) offerAll() {
 	r := w.r
-	all := w.settleDownloads()
+	all := w.settleDuplicates(w.settleDownloads())
 	w.lookOpen(all)
 	w.markElsewhere(all)
 	for _, it := range all {

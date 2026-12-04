@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
+	"gitlab.com/koushamad/preen/core/fsx"
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -317,6 +321,130 @@ func dropInsideSelected(pl *Plan) {
 					Detail: "it lies inside another item of the request, which takes it along"})
 				continue
 			}
+		}
+		kept = append(kept, a)
+	}
+	pl.Accepted = kept
+}
+
+// ReasonLastCopy refuses an item that is a copy in a group of equal files when
+// the plan would leave no copy of that group in place (design part 7 section
+// 7.3). Every accepted copy of the group is refused, not only one.
+const ReasonLastCopy Reason = "last-copy"
+
+// MaxStays is the most copies of a group that one accepted item carries as the
+// copies that stay. The kept copy comes first. A group with more copies than
+// this is still checked whole when the plan is made; the executor looks at these.
+// The cap can only make the executor refuse more (fewer copies to find), never
+// allow more.
+const MaxStays = 32
+
+// StayCopy is a copy of a group of equal files that the plan leaves in place, as
+// the scan saw it when the group was made: its item id and path, its identity
+// (device, inode, type, creation time), its logical size and its modification
+// time. The executor asks again, through a handle, and counts the copy only when
+// all of it still holds.
+type StayCopy struct {
+	ItemID string
+	Path   string
+	Ident  fsx.Identity
+	Size   int64
+	Mtime  time.Time
+}
+
+// stayOf is the StayCopy of a Files item.
+func stayOf(it scanner.Item) StayCopy {
+	return StayCopy{ItemID: it.ID, Path: it.Path, Ident: it.Identity, Size: it.NominalSize, Mtime: it.Modified}
+}
+
+// PathTakenBy says whether path equals, or lies inside, one of the taken paths:
+// something that another item of the plan removes. Paths are compared by whole
+// components without case, in both forms of the home folder.
+func PathTakenBy(path string, taken []string, h Homes) bool {
+	forms := func(p string) []string {
+		out := []string{p}
+		if h.Plain != "" && h.Resolved != "" && h.Plain != h.Resolved {
+			switch {
+			case strings.HasPrefix(p, h.Plain+"/"):
+				out = append(out, h.Resolved+p[len(h.Plain):])
+			case strings.HasPrefix(p, h.Resolved+"/"):
+				out = append(out, h.Plain+p[len(h.Resolved):])
+			}
+		}
+		return out
+	}
+	for _, t := range taken {
+		for _, a := range forms(path) {
+			for _, b := range forms(t) {
+				if r := paths.Relate(a, b); r == paths.Equal || r == paths.Inside {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// dropLastCopies looks at every group of equal files that has an accepted copy.
+// A member counts as a copy that stays only when nothing in the plan removes it:
+// it is not accepted, and its path is not the path of an accepted item of any
+// module or inside one (a Downloads folder that goes takes its files along; a
+// cleanup item may be the same path), and no item of the module that also
+// offers it is accepted. When no member stays, all the accepted copies of the
+// group are refused as last-copy. Otherwise each accepted copy carries the
+// members that stay, kept copy first. The members come from the session, never
+// from the request.
+func dropLastCopies(pl *Plan, members func() []scanner.Item, h Homes) {
+	accepted := map[string]bool{}
+	groups := map[string]bool{}
+	var taken []string
+	mods := map[string]bool{}
+	for _, a := range pl.Accepted {
+		taken = append(taken, a.Item.Path)
+		mods[a.Item.Module] = true
+		if IsFilesItem(a.Item) && a.Item.DupGroup != "" {
+			accepted[a.Item.ID] = true
+			groups[a.Item.DupGroup] = true
+		}
+	}
+	if len(groups) == 0 {
+		return
+	}
+	stays := map[string][]StayCopy{}
+	keep := map[string]bool{}
+	for _, it := range members() {
+		if !IsFilesItem(it) || !groups[it.DupGroup] || accepted[it.ID] {
+			continue
+		}
+		if it.Elsewhere != "" && mods[it.Elsewhere] || PathTakenBy(it.Path, taken, h) {
+			continue
+		}
+		stays[it.DupGroup] = append(stays[it.DupGroup], stayOf(it))
+		keep[it.ID] = it.DupKeep
+	}
+	for g, list := range stays {
+		sort.SliceStable(list, func(i, j int) bool {
+			ki, kj := keep[list[i].ItemID], keep[list[j].ItemID]
+			if ki != kj {
+				return ki
+			}
+			return list[i].Path < list[j].Path
+		})
+		if len(list) > MaxStays {
+			list = list[:MaxStays]
+		}
+		stays[g] = list
+	}
+	kept := pl.Accepted[:0:0]
+	for _, a := range pl.Accepted {
+		if IsFilesItem(a.Item) && a.Item.DupGroup != "" {
+			list := stays[a.Item.DupGroup]
+			if len(list) == 0 {
+				pl.Rejected = append(pl.Rejected, Rejected{ItemID: a.Item.ID, Path: a.Item.Path, Reason: ReasonLastCopy,
+					Detail: "the plan would leave no copy of this file in place"})
+				continue
+			}
+			a.Stays = list
 		}
 		kept = append(kept, a)
 	}

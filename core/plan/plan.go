@@ -122,6 +122,12 @@ type Accepted struct {
 	// When it says Restore is available, the run moves the item only if that
 	// still holds.
 	Restore *RestoreFacts
+	// Stays are, for an item that is a copy in a group of equal files, the copies
+	// of its group that the plan leaves in place, with what the scan saw of each
+	// when it was hashed. The executor looks at one of them again right before it
+	// moves the item. It is set by the plan from the session, never by a client,
+	// and is empty for every other item.
+	Stays []StayCopy
 }
 
 // RestoreFacts says, before the person's yes, whether Restore will be
@@ -539,6 +545,15 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 		pl.refuseStayingApps(selected)
 	}
 	dropInsideSelected(pl)
+	// The members of a group of equal files come from the session. A source that
+	// cannot list them leaves no copy that is known to stay.
+	homes, _ := st.homeForms() // on an error the plain paths are compared
+	dropLastCopies(pl, func() []scanner.Item {
+		if l, ok := sess.(interface{ Items() []scanner.Item }); ok {
+			return l.Items()
+		}
+		return nil
+	}, homes)
 	pl.filesPlan(req)
 	if p.d.RootEngine {
 		if err := rootCaps(pl); err != nil {
@@ -852,6 +867,7 @@ func clonePlan(p *Plan) *Plan {
 			a.Restore = &r
 		}
 		a.Item.AppKeys = append([]string(nil), a.Item.AppKeys...)
+		a.Stays = append([]StayCopy(nil), a.Stays...)
 		if a.Item.Command != nil {
 			a.Item.Command = append([]string{}, a.Item.Command...)
 		}

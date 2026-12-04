@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -32,6 +34,10 @@ const (
 	ReasonOfferedElsewhere = "offered-elsewhere"
 	// ReasonLocked ends an item with the locked flag or another owner.
 	ReasonLocked = "locked"
+	// ReasonNoCopyLeft ends a copy in a group of equal files when none of the
+	// copies that were to stay can be shown to be still there as hashed (design
+	// part 7 section 7.3).
+	ReasonNoCopyLeft = "no-copy-left"
 )
 
 // openRefresh is how long one look at the open files serves the items of a run.
@@ -192,4 +198,62 @@ func (r *run) openState(ctx context.Context, it scanner.Item) scanner.OpenState 
 		}
 	}
 	return f.states[it.ID]
+}
+
+// hasStayingCopy says whether at least one of the copies that the plan leaves in
+// place is still there as it was when the group was made: reached by handle
+// through its parent with no link followed, a regular file with the same device,
+// inode and creation time, the same size and the same modification time. It is
+// asked right before a copy of the group moves. It never reads a file's content,
+// and a copy that is a link, another file under the old name, or a file that was
+// resized or touched does not count. A copy that is the item itself does not
+// count either.
+func (r *run) hasStayingCopy(it scanner.Item, stays []plan.StayCopy) bool {
+	var taken []string
+	if r.pl != nil {
+		for _, a := range r.pl.Accepted {
+			taken = append(taken, a.Item.Path)
+		}
+	}
+	h := plan.Homes{Plain: r.plain, Resolved: r.home}
+	for _, s := range stays {
+		if s.ItemID == it.ID || s.Path == it.Path {
+			continue
+		}
+		// A copy that another item of this plan removes, or that lies inside one,
+		// is not a copy that stays: the plan is not taken at its word.
+		if plan.PathTakenBy(s.Path, taken, h) {
+			continue
+		}
+		if r.stayHolds(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// stayHolds is the look at one copy that stays.
+func (r *run) stayHolds(s plan.StayCopy) bool {
+	if !strings.HasPrefix(s.Path, r.plain+"/") || filepath.Clean(s.Path) != s.Path || s.Ident.Type != unix.S_IFREG {
+		return false
+	}
+	resolved := filepath.Join(r.home, strings.TrimPrefix(s.Path, r.plain+"/"))
+	parent, name := filepath.Split(resolved)
+	parent = filepath.Clean(parent)
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	dir, err := fsx.OpenRoot(parent)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	if got, err := dir.Path(); err != nil || got != parent {
+		return false
+	}
+	id, st, err := lstatFiles(dir, name)
+	if err != nil || id.Type != unix.S_IFREG || !sameIdentity(id, s.Ident) {
+		return false
+	}
+	return st.Size == s.Size && time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec)).Equal(s.Mtime)
 }
