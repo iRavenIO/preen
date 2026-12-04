@@ -184,3 +184,25 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A failed `Clear` is forgotten when the helper restarts: the firewall is off in the file, so the start runs
   nothing, and only `active` in the reply shows that pf still holds Preen's reference.
 - The `error` of `fw_state` can name the fixed firewall folder; the window should show its own words.
+
+## 4c-2
+- Under pf a name is learned only while the helper runs (the window is open); the network filter closes this.
+- `/etc/resolv.conf` holds only the main resolver; a VPN's own DNS server is not kept.
+- A failure to read or write the learned addresses during a change is not reported anywhere; only the start
+  and the refresh log it.
+- A failed apply is tried again at each refresh (every 15 seconds) while the rules need names.
+- When `/etc/resolv.conf` cannot be read for a moment, the kept list is empty for that refresh; keep the last
+  good list instead.
+
+## W1
+- The engine still marks rows "local" by its own rule; the window now decides it from the address. Make the
+  engine use the same rule (private, loopback, link-local) or drop the field.
+- The engine does not send how many rows it keeps when it cuts the list, so the window says "Some
+  connections are not shown." without a number.
+- A scan the person starts still locks the sidebar (`AppModel.anyBusy`). Decide if Protection should let the
+  person move to another page while it scans.
+- `ModuleSymbol` and `ModuleArt` have no Protection case; the start page draws its own shield tile.
+- Hand test H-W1-1 (built, not run): open Protection, Scan, watch the count rise and the folder change with no
+  pause of the window, then Stop. Open Network and check that no gap follows the first row.
+- The Network cards show the app's letter, not its icon: the engine sends no app path, and the source check
+  allows no NSWorkspace lookup by app ID. Send the app's path in the net snapshot.

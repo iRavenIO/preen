@@ -85,4 +85,6 @@ mark the feature "built, not run", and go on with the next step. Kousha runs the
 - Keep a ledger in the scratchpad: one line per subagent. Leave no test runs or builds running.
 - Report after each step: what was built, by which model, what was run and the result, what was not tested,
   what was sent back. After each part, add screenshots.
+- Reports to Kousha are in Persian (owner's decision, 2026-12-04). Give one report when each phase ends.
+  Code, comments, commits and documents stay in English.
 - When context runs low, write a handover file in the scratchpad and give its full path.

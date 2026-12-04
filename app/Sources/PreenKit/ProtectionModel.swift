@@ -52,14 +52,80 @@ public final class ProtectionModel {
     /// The finding ids of the last finished scan, in the order of the list. Kept after a run, when the list is gone.
     @ObservationIgnored private var order: [String] = []
 
+    /// True after Stop was pressed, until the scan has ended.
+    public private(set) var isStopping = false
+    /// When the last finished scan ended, and its verdict line. Kept when the list is gone, for the start page.
+    public private(set) var scannedAt: Date?
+    public private(set) var lastVerdict: String?
+
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private var scanCallID: String?
     /// True when the last scan ended with the engine's answer (not cancelled, not failed).
     @ObservationIgnored private var scanFinished = false
 
-    public init(app: AppModel, client: any EngineService) {
-        self.app = app; self.client = client
+    // MARK: Progress, at most five times a second
+    /// The shortest time between two shown progress events. The engine may send one for every few files; showing
+    /// each made the window redraw thousands of times a second and stop answering.
+    static let progressInterval: TimeInterval = 0.2
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let ticker: any MemoryTicker
+    @ObservationIgnored private var lastShownAt: Date?
+    /// The newest event that came too soon. It is shown when the interval is over, or when the stream ends.
+    @ObservationIgnored private var pendingProgress: ProtectProgressEvent?
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    /// Told each value `progress` is set to. For tests.
+    @ObservationIgnored var onProgressSet: ((ProtectProgressEvent?) -> Void)?
+
+    public init(app: AppModel, client: any EngineService, now: @escaping @Sendable () -> Date = { Date() },
+                ticker: any MemoryTicker = SystemTicker()) {
+        self.app = app; self.client = client; self.now = now; self.ticker = ticker
+    }
+
+    private func setProgress(_ p: ProtectProgressEvent?) {
+        progress = p
+        onProgressSet?(p)
+    }
+
+    /// Takes one progress event: shown at once when the last one was shown at least `progressInterval` ago,
+    /// else kept as the newest and shown when the interval is over.
+    private func offer(_ p: ProtectProgressEvent) {
+        let t = now()
+        if let last = lastShownAt {
+            let gap = t.timeIntervalSince(last)
+            if gap >= 0 && gap < Self.progressInterval {
+                pendingProgress = p
+                scheduleFlush(after: Self.progressInterval - gap)
+                return
+            }
+        }
+        show(p, at: t)
+    }
+
+    private func show(_ p: ProtectProgressEvent, at t: Date) {
+        pendingProgress = nil
+        lastShownAt = t
+        setProgress(p)
+    }
+
+    private func scheduleFlush(after seconds: TimeInterval) {
+        guard flushTask == nil else { return }
+        let ticker = self.ticker
+        let ms = max(1, Int((seconds * 1000).rounded(.up)))
+        flushTask = Task { [weak self] in
+            do { try await ticker.sleep(.milliseconds(ms)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.flushTask = nil
+            if let p = self.pendingProgress { self.show(p, at: self.now()) }
+        }
+    }
+
+    /// The stream ended: the newest event that waited is shown, then the progress is cleared.
+    private func finishProgress() {
+        flushTask?.cancel(); flushTask = nil
+        if let p = pendingProgress { setProgress(p) }
+        pendingProgress = nil; lastShownAt = nil
+        if progress != nil { setProgress(nil) }
     }
 
     // MARK: Scan
@@ -72,12 +138,14 @@ public final class ProtectionModel {
         default: return
         }
         let before = (result: result, ticked: ticked, kept: kept)
-        progress = nil; result = nil; ticked = []; kept = []; plan = nil
+        finishProgress(); result = nil; ticked = []; kept = []; plan = nil
         results = []; summary = nil; deletePermanently = false
         let helperBefore = (ids: helperIDs, order: order, notes: rootNotes, results: rootResults, summary: rootSummary)
         helperIDs = []; rootPlan = nil; rootNotes = []; rootResults = []; rootSummary = nil
         phase = .scanning
         scanFinished = false
+        isStopping = false
+        defer { isStopping = false }
         do {
             let call = try await client.protectScan()
             scanCallID = call.id
@@ -85,18 +153,19 @@ public final class ProtectionModel {
             for try await ev in call.events {
                 switch ev {
                 case .protectProgress(let p):
-                    progress = p
+                    offer(p)
                 case .protectScanDone(let d):
                     result = d
+                    scannedAt = now(); lastVerdict = ProtectText.verdict(d)
                     order = d.findings.map(\.id)
                     ticked = Set(d.findings.filter { $0.group == .malware || $0.group == .adware }.map(\.id))
-                    progress = nil
+                    finishProgress()
                     phase = .results
                     scanFinished = true
                     onThreats?(Self.threatKeys(d.findings))
                     return
                 case .error(let e):
-                    progress = nil
+                    finishProgress()
                     if e.code == "cancelled" {
                         if let r = before.result {
                             result = r; ticked = before.ticked; kept = before.kept; phase = .results
@@ -112,10 +181,10 @@ public final class ProtectionModel {
                 default: break
                 }
             }
-            progress = nil
+            finishProgress()
             phase = .failed(EngineText.stopped)
         } catch {
-            progress = nil
+            finishProgress()
             phase = .failed(Self.describe(error))
         }
     }
@@ -149,7 +218,8 @@ public final class ProtectionModel {
 
     /// Asks the engine to stop the running scan. The scan ends with its `cancelled` answer.
     public func stop() async {
-        guard phase == .scanning, let id = scanCallID else { return }
+        guard phase == .scanning, !isStopping, let id = scanCallID else { return }
+        isStopping = true
         try? await client.cancel(id)
     }
 
@@ -306,9 +376,9 @@ public final class ProtectionModel {
             for try await ev in call.events {
                 switch ev {
                 case .protectProgress(let p):
-                    progress = p
+                    offer(p)
                 case .protectRootPlanDone(let p):
-                    progress = nil
+                    finishProgress()
                     if !p.plan.isEmpty && !p.runs.isEmpty {
                         rootPlan = p
                         phase = .confirming
@@ -318,7 +388,7 @@ public final class ProtectionModel {
                     }
                     return
                 case .error(let e):
-                    progress = nil
+                    finishProgress()
                     switch e.code {
                     case "unknown-session": phase = .failed(ProtectText.stale)
                     case "cancelled": phase = from
@@ -328,10 +398,10 @@ public final class ProtectionModel {
                 default: break
                 }
             }
-            progress = nil
+            finishProgress()
             phase = .failed(EngineText.stopped)
         } catch {
-            progress = nil
+            finishProgress()
             phase = .failed(Self.describe(error))
         }
     }

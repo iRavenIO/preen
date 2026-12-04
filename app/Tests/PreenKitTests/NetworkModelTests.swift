@@ -289,3 +289,86 @@ private func count(_ e: ScriptedEngine, _ r: EngineRequest) -> Int { e.requests.
         m.stop()
     }
 }
+
+// MARK: One line per app, host, port and direction
+
+private func hostRow(_ host: String?, ip: String = "1.2.3.4", pid: Int = 1, port: Int = 443,
+                     direction: String = "outgoing", country: String? = nil) -> NetRow {
+    NetRow(app: "Safari", bundleID: "com.apple.Safari", pid: pid, host: host, ip: ip, country: country,
+           port: port, service: port == 443 ? "HTTPS" : nil, proto: "TCP", direction: direction)
+}
+
+@MainActor
+@Suite struct NetworkLineTests {
+    @Test func fiveEqualConnectionsAreOneLineTimesFive() {
+        let rows = Array(repeating: hostRow("example.com"), count: 5)
+        let lines = NetLine.merge(rows)
+        #expect(lines.count == 1)
+        #expect(lines[0].count == 5 && NetworkText.times(lines[0].count) == "×5")
+        #expect(NetworkText.addresses(lines[0]) == "1.2.3.4")
+        #expect(NetworkText.times(1) == nil)
+    }
+
+    @Test func twoHostsStayTwoLines() {
+        let lines = NetLine.merge([hostRow("a.example.com"), hostRow("b.example.com"), hostRow("a.example.com")])
+        #expect(lines.map(\.host) == ["a.example.com", "b.example.com"])
+        #expect(lines.map(\.count) == [2, 1])
+        #expect(Set(lines.map(\.id)).count == 2)
+    }
+
+    @Test func twoAddressesOfOneHostSayTwoAddresses() {
+        let lines = NetLine.merge([hostRow("example.com", ip: "1.2.3.4"), hostRow("example.com", ip: "5.6.7.8"),
+                                   hostRow("example.com", ip: "1.2.3.4")])
+        #expect(lines.count == 1 && lines[0].count == 3)
+        #expect(NetworkText.addresses(lines[0]) == "2 addresses")
+    }
+
+    @Test func portDirectionAndNamelessHostsSplitLines() {
+        let lines = NetLine.merge([hostRow(nil, ip: "1.2.3.4"), hostRow(nil, ip: "5.6.7.8"),
+                                   hostRow("x.com", port: 80), hostRow("x.com", direction: "incoming")])
+        #expect(lines.count == 4)
+        #expect(NetworkText.host(lines[0]) == "no name")
+    }
+
+    @Test func groupsCarryTheirLinesAndConnectionCount() {
+        let rows = Array(repeating: hostRow("example.com"), count: 16) + [hostRow("other.com")]
+        let groups = NetworkModel.group(rows)
+        #expect(groups.count == 1)
+        #expect(groups[0].rows.count == 17 && groups[0].lines.count == 2)
+        #expect(Set(groups[0].lines.map(\.id)).count == groups[0].lines.count)
+    }
+
+    @Test func localOnlyForPrivateLoopbackAndLinkLocal() {
+        #expect(NetworkText.place(NetLine.merge([hostRow(nil, ip: "8.8.8.8")])[0]) == "")
+        #expect(NetworkText.place(NetLine.merge([hostRow(nil, ip: "192.168.1.5")])[0]) == "local")
+        #expect(NetworkText.place(NetLine.merge([hostRow(nil, ip: "127.0.0.1")])[0]) == "local")
+        #expect(NetworkText.place(NetLine.merge([hostRow("h", ip: "10.0.0.1"), hostRow("h", ip: "8.8.8.8")])[0]) == "")
+        #expect(NetworkText.place(NetLine.merge([hostRow(nil, ip: "8.8.8.8", country: "DE")])[0]) == "🇩🇪 DE")
+    }
+
+    @Test func localAddresses() {
+        for ip in ["10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.1", "127.0.0.1", "169.254.3.4", "0.0.0.0",
+                   "::1", "::", "fe80::1", "[fe80::1%en0]", "fd12:3456::1", "::ffff:192.168.1.1", "ff02::1"] {
+            #expect(NetAddress.isLocal(ip), "\(ip)")
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "172.15.0.1", "1.1.1.1", "2001:4860::8888", "::ffff:8.8.8.8", "ff0e::1",
+                   "", "not an address", "300.1.1.1"] {
+            #expect(!NetAddress.isLocal(ip), "\(ip)")
+        }
+    }
+
+    @Test func oneQuietNotesLine() {
+        let helper = "Install the helper to see every app and the names of the hosts."
+        let dbip = "IP geolocation by DB-IP (db-ip.com), CC BY 4.0."
+        #expect(NetworkText.notesLine(mapShown: false, geoData: false, notes: [NetworkText.engineNoGeo, helper],
+                                      truncated: true, refreshFailed: false)
+            == "No map or country data is installed. \(helper) Some connections are not shown.")
+        #expect(NetworkText.notesLine(mapShown: false, geoData: true, notes: [dbip], truncated: false,
+                                      refreshFailed: true)
+            == "The map is not installed. \(dbip) The list could not be refreshed.")
+        #expect(NetworkText.notesLine(mapShown: true, geoData: true, notes: [dbip, dbip], truncated: false,
+                                      refreshFailed: false) == dbip)
+        #expect(NetworkText.notesLine(mapShown: true, geoData: true, notes: [" "], truncated: false,
+                                      refreshFailed: false) == nil)
+    }
+}

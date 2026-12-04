@@ -1,8 +1,9 @@
 import SwiftUI
 import PreenKit
 
-/// The Protection screen: scan, the findings by group, pick, confirm, the result.
-/// It holds no decisions: the model asks the engine, and the engine's plan says what will be done.
+/// The Protection screen: the start page, the scanning page, the findings in cards with the action in the bottom
+/// bar, the confirmation, the result. It holds no decisions: the model asks the engine, and the engine's plan
+/// says what will be done.
 struct ProtectionView: View {
     let model: ProtectionModel
     /// Set by the window when the Overview exists.
@@ -20,13 +21,38 @@ struct ProtectionView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var screen: some View {
-        Scroller {
-            VStack(alignment: .leading, spacing: Gap.l) {
-                header
-                content
+    @ViewBuilder private var screen: some View {
+        switch model.phase {
+        case .idle: ProtectionStartView(model: model)
+        case .scanning: ProtectionScanningView(model: model)
+        default: page
+        }
+    }
+
+    /// True while the list of the last scan is shown. The helper's plan started after a run, when the list is
+    /// gone: the run's result stays in view.
+    private var showsList: Bool {
+        switch model.phase {
+        case .results, .planning, .confirming, .running:
+            return model.result != nil && !((model.helperBusy || model.rootPlan != nil) && model.rootFrom == .done)
+        default:
+            return false
+        }
+    }
+
+    private var page: some View {
+        VStack(spacing: 0) {
+            Scroller {
+                VStack(alignment: .leading, spacing: Gap.l) {
+                    header
+                    content
+                }
+                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
-            .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
+            if showsList && !model.groups.isEmpty {
+                Divider().overlay(Palette.hairline)
+                ProtectionActionBar(model: model)
+            }
         }
     }
 
@@ -36,6 +62,7 @@ struct ProtectionView: View {
                 Text(ProtectText.title).font(Typo.title).foregroundStyle(Palette.text)
                 if let line = verdictLine {
                     Text(line).font(Typo.lead).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("protection-verdict")
                 }
                 if let quiet = secondLine {
@@ -51,11 +78,12 @@ struct ProtectionView: View {
         }
     }
 
-    /// The line under the title after a scan.
+    /// The line under the title after a scan: the verdict and the time of the scan.
     private var verdictLine: String? {
-        guard model.phase == .results || model.phase == .planning || model.phase == .running || model.phase == .confirming,
-              let r = model.result else { return nil }
-        return r.verdict == "incomplete" ? ProtectText.incomplete : ProtectText.verdict(r)
+        guard showsList, let r = model.result else { return nil }
+        let verdict = r.verdict == "incomplete" ? ProtectText.incomplete : ProtectText.verdict(r)
+        guard let at = model.scannedAt else { return verdict }
+        return verdict + " " + ProtectText.scannedAt(at)
     }
 
     /// For an incomplete scan, how many places could not be read, said quietly.
@@ -72,44 +100,134 @@ struct ProtectionView: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch model.phase {
-        case .idle:
-            VStack(alignment: .leading, spacing: Gap.m) {
-                Text(ProtectText.idle).font(Typo.body).foregroundStyle(Palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { Task { await model.scan() } } label: { Text(ProtectText.scan) }
-                    .buttonStyle(PillButtonStyle())
-                    .recordFrame("protection-scan")
-            }
-        case .scanning:
-            HStack(spacing: Gap.m) {
-                Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: Gap.xxs) {
-                    if let place = model.progress?.place, !place.isEmpty {
-                        Text(ProtectText.checking(place)).font(Typo.statValue).foregroundStyle(Palette.text).lineLimit(1)
-                    }
-                    Text(ProtectText.filesChecked(model.progress?.files ?? 0)).font(Typo.caption)
-                        .foregroundStyle(Palette.secondary).monospacedDigit()
-                }
-                Spacer(minLength: 0)
-                Button(ProtectText.stop) { Task { await model.stop() } }
-                    .buttonStyle(PillButtonStyle(prominent: false))
-                    .recordFrame("protection-stop")
-            }
-            .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
-        case .results, .planning, .confirming, .running:
-            // The helper's plan started after a run, when the list is gone: the run's result stays in view.
-            if model.result == nil || ((model.helperBusy || model.rootPlan != nil) && model.rootFrom == .done) {
-                ProtectionDone(model: model)
-            } else {
-                ProtectionFindings(model: model)
-            }
-        case .done:
-            ProtectionDone(model: model)
-        case .failed(let message):
+        if showsList {
+            ProtectionFindings(model: model)
+        } else if case .failed(let message) = model.phase {
             Banner(kind: .note, text: message)
+        } else {
+            ProtectionDone(model: model)
         }
         if let f = model.keepFailure { Banner(kind: .note, text: f) }
+    }
+}
+
+// MARK: The start page
+
+/// As a module's start page: the picture, the title, one sentence, the round Scan button, and the last scan.
+struct ProtectionStartView: View {
+    let model: ProtectionModel
+
+    var body: some View {
+        VStack(spacing: Gap.l) {
+            Spacer(minLength: 0)
+            ProtectionArt()
+            VStack(spacing: Gap.s) {
+                Text(ProtectText.title).font(Typo.display).foregroundStyle(Palette.text)
+                Text(ProtectText.startLine).font(Typo.lead).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 460)
+            }
+            Button { Task { await model.scan() } } label: {
+                Text(ProtectText.scan).font(Typo.scan)
+                    .foregroundStyle(Palette.onAccent)
+                    .frame(width: Metrics.scanButton, height: Metrics.scanButton)
+            }
+            .buttonStyle(ScanButtonStyle())
+            .keyboardShortcut(.defaultAction)
+            .accessibilityLabel(ProtectText.scan)
+            .recordFrame("protection-scan")
+            if let at = model.scannedAt, let verdict = model.lastVerdict {
+                Text(ProtectText.lastScan(verdict, at: at)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .accessibilityIdentifier("protection-last-scan")
+            }
+            if let f = model.keepFailure { Banner(kind: .note, text: f).frame(maxWidth: 480) }
+            Spacer(minLength: 0)
+        }
+        .padding(Gap.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
+    }
+}
+
+/// The picture of the start page: the shield on the accent tile, in the style of a module's picture.
+struct ProtectionArt: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(colors: [Palette.glow, .clear], center: .center, startRadius: 4, endRadius: 120))
+            RoundedRectangle(cornerRadius: 34, style: .continuous).fill(Palette.accent)
+                .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.5))
+                .overlay(Image(systemName: "shield.fill").font(Typo.art(56)).foregroundStyle(Palette.onAccent)
+                    .shadow(color: Color.black.opacity(0.25), radius: 3, y: 2))
+                .frame(width: 124, height: 124)
+                .shadow(color: Palette.accentShadow, radius: 26, y: 12)
+        }
+        .frame(width: 260, height: 200)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: The scanning page
+
+/// As the Overview's scanning page: the pulse, the title, the count as the large figure, the folder being checked
+/// on one quiet line, and Stop in the bottom bar.
+struct ProtectionScanningView: View {
+    let model: ProtectionModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Scroller {
+                header
+                    .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+            }
+            Divider().overlay(Palette.hairline)
+            bar
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: Gap.l) {
+            ScanPulse(symbol: "shield.fill")
+                .scaleEffect(0.52).frame(width: 130, height: 130)
+            VStack(alignment: .leading, spacing: Gap.xs) {
+                Text(ProtectText.scanningTitle).font(Typo.title).foregroundStyle(Palette.text)
+                if let p = model.progress {
+                    let f = ProtectText.filesFigure(p.files)
+                    HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+                        Text(f.digits).font(Typo.hero).foregroundStyle(Palette.text).monospacedDigit()
+                        Text(f.unit).font(Typo.heroUnit).foregroundStyle(Palette.secondary)
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(ProtectText.filesChecked(p.files))
+                    .accessibilityIdentifier("protection-files")
+                } else {
+                    LookingFigure()
+                }
+                // One line that never sets the width of the page: cut in the middle, a space while there is none.
+                Text(placeLine).font(Typo.path).foregroundStyle(Palette.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("protection-place")
+            }
+            .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
+        }
+    }
+
+    private var placeLine: String {
+        guard let place = model.progress?.place, !place.isEmpty else { return " " }
+        return ProtectText.checkingPlace(place)
+    }
+
+    private var bar: some View {
+        HStack(spacing: Gap.m) {
+            Text(ProtectText.scanChangesNothing).font(Typo.body).foregroundStyle(Palette.secondary)
+            Spacer()
+            StopButton(title: ProtectText.stop, stopping: model.isStopping) { Task { await model.stop() } }
+                .recordFrame("protection-stop")
+        }
+        .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
+        .background(Palette.well)
     }
 }
 
@@ -124,29 +242,57 @@ enum ProtectionNames {
     }
 }
 
+/// The findings, one card per group, then what needs the helper.
 struct ProtectionFindings: View {
     let model: ProtectionModel
 
     private var busy: Bool { model.phase == .planning || model.phase == .running }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Gap.l) {
-            let groups = model.groups
-            ForEach(groups, id: \.0) { group, findings in
-                VStack(alignment: .leading, spacing: Gap.s) {
-                    SectionTitle(title: ProtectText.groupTitle(group), count: findings.count).padding(.horizontal, Gap.xs)
-                    RowStack {
-                        ForEach(findings) { ProtectionRow(model: model, finding: $0) }
-                    }
-                }
+        VStack(alignment: .leading, spacing: Gap.m) {
+            ForEach(model.groups, id: \.0) { group, findings in
+                ProtectionGroupCard(model: model, group: group, findings: findings)
             }
             .disabled(busy)
-            if !groups.isEmpty { footer }
             ProtectionHelperSection(model: model)
         }
     }
+}
 
-    @ViewBuilder private var footer: some View {
+/// One group as a card. Only a harmful group (malware, adware) carries the warning mark.
+struct ProtectionGroupCard: View {
+    let model: ProtectionModel
+    let group: ProtectGroup
+    let findings: [ProtectFinding]
+
+    private var harmful: Bool { group == .malware || group == .adware }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.sm) {
+            HStack(spacing: Gap.s) {
+                if harmful {
+                    Image(systemName: "exclamationmark.triangle.fill").font(Typo.icon(.m))
+                        .foregroundStyle(Palette.warn).accessibilityHidden(true)
+                }
+                SectionTitle(title: ProtectText.groupTitle(group), count: findings.count)
+            }
+            VStack(alignment: .leading, spacing: Gap.xs) {
+                ForEach(findings) { ProtectionRow(model: model, finding: $0) }
+            }
+        }
+        .padding(Gap.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tile()
+    }
+}
+
+/// The bottom bar of the list: Quarantine or Delete permanently, and the one action button.
+struct ProtectionActionBar: View {
+    let model: ProtectionModel
+
+    private var busy: Bool { model.phase == .planning || model.phase == .running }
+
+    var body: some View {
         HStack(spacing: Gap.m) {
             SegmentedGroup {
                 ChipChoice(title: ProtectText.choice(.quarantine), chosen: !model.deletePermanently) { model.deletePermanently = false }
@@ -171,7 +317,8 @@ struct ProtectionFindings: View {
                     .recordFrame("protection-act")
             }
         }
-        .padding(.top, Gap.s)
+        .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
+        .background(Palette.well)
     }
 }
 
@@ -212,9 +359,10 @@ struct ProtectionRow: View {
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+        .rowCard(interactive: false)
     }
 }
+
 
 // MARK: The confirmation
 

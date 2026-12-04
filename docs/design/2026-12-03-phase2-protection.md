@@ -370,3 +370,25 @@ sealed refused; a changed identity refused; turn-off failure moves nothing; the 
 changes nothing. Protocol: strict fields per op, a path field is refused `bad-request`.
 Hand test H-P2-2 (built, not run): with the helper approved, a harmless test file owned by root in
 `/Library/Application Support` whose hash the test data names is found, moved to the Trash and restored.
+
+## 11. Built: the page in the app's style, 2026-12-04
+
+**Why the window hung.** The model set `progress` on every progress event of the engine. A scan sends
+thousands, so the window drew the page thousands of times and stopped answering.
+
+**Throttle.** The model shows a progress event at most five times a second (`progressInterval`, 0.2 s). An
+event that comes sooner waits; a newer one replaces it; the waiting event is shown when the 0.2 s are over.
+When the scan ends, the last waiting event is shown first, then the progress is cleared. The clock and the
+timer are given to the model, so a test feeds 10,000 events and counts the changes.
+
+**Start page.** In the style of a module's start page: the shield on the accent tile, the title, one
+sentence, the round Scan button, and the last scan's time and verdict when there was one.
+
+**Scanning page.** In the style of the Overview's scanning page: the pulse with the shield, "Checking your
+Mac", the count of files as the large figure with grouped digits (92,500), one quiet line with the folder
+(home as `~`, cut in the middle, one line, never wider than the page), and a bar at the bottom with "Nothing
+is changed by a scan." and Stop.
+
+**Result page.** The findings are row cards in one card per group. Only malware and adware carry the warning
+mark. When nothing is found, the page is one calm line with the verdict and the scan time, and Scan again.
+The picked items and the action button are in the bar at the bottom. Every word is in `ProtectText`.

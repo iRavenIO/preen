@@ -9,11 +9,51 @@ public enum ProtectText {
     public static let idle = "Preen looks for malware, adware and suspicious programs. Nothing is changed by a scan."
     public static let stale = "The list is out of date. Scan again."
 
+    /// The one sentence of the start page.
+    public static let startLine = "Preen looks for malware, adware and suspicious programs."
+    /// The quiet line of the scanning page's bottom bar.
+    public static let scanChangesNothing = "Nothing is changed by a scan."
+
+    /// "Last scan at 22:29: No threats found.", under the start page's button.
+    public static func lastScan(_ verdict: String, at date: Date) -> String {
+        "Last scan at \(clock(date)): \(verdict)"
+    }
+
+    /// "Scanned at 22:29.", after the verdict on the result page.
+    public static func scannedAt(_ date: Date) -> String { "Scanned at \(clock(date))." }
+
+    /// The time of day, 24 hours, as the Overview writes it.
+    static func clock(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+
     // MARK: Progress
+
+    public static let scanningTitle = "Checking your Mac"
 
     public static func checking(_ place: String) -> String { "Checking \(DisplayText.safe(place))" }
 
-    public static func filesChecked(_ n: Int) -> String { n == 1 ? "1 file checked" : "\(n) files checked" }
+    /// The folder being checked, with the home folder written as `~`: "Checking ~/Library/Caches".
+    public static func checkingPlace(_ place: String, home: String = NSHomeDirectory()) -> String {
+        "Checking " + FilesText.homePath(place, home: home)
+    }
+
+    /// A count with its digits grouped, the same on every Mac: 92,500.
+    public static func grouped(_ n: Int) -> String {
+        n.formatted(.number.grouping(.automatic).locale(Locale(identifier: "en_US")))
+    }
+
+    public static func filesChecked(_ n: Int) -> String {
+        n == 1 ? "1 file checked" : "\(grouped(n)) files checked"
+    }
+
+    /// The large figure of the scanning page, split as the size figures are: ("92,500", "files checked").
+    public static func filesFigure(_ n: Int) -> (digits: String, unit: String) {
+        (grouped(n), n == 1 ? "file checked" : "files checked")
+    }
 
     // MARK: Verdict
 

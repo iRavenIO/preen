@@ -233,3 +233,22 @@ names, makes the engine refuse the whole reply and show the person's own connect
 
 Hand test H-P3-1 (built, not run): with the helper installed, open the Network screen with "Show host names"
 on, then open three sites in a browser. Their names appear within a few seconds.
+
+## 11. Built: the page in the app's style, 2026-12-04
+
+**Why there was a hole after the first row.** A row's id was pid, protocol, direction, address and port.
+Equal connections had the same id, so the lazy list could not place them and left a gap.
+
+**One line per app, host, port and direction.** Equal connections are merged into one line (`NetLine`).
+A merged line shows "×5". The address line shows the one address, or "N addresses". Each line has its own
+id, so the gap cannot come back. The app's header still counts every connection.
+
+**"local".** The window decides it from the address: "local" only for a private, loopback or link-local
+address (and only when every address of the line is one). A public address without a country shows nothing.
+
+**Header.** The title, one sentence, then one quiet line that joins the notes: the map and country data
+line (said as one when both are missing), the engine's notes (the DB-IP credit stays), "Some connections are
+not shown." and the refresh line. No warning look.
+
+**Cards.** One card per app with its letter icon (the engine sends no app path yet). The place, port and kind columns have fixed widths, so they line
+up in every card. The page scrolls up and down only.
