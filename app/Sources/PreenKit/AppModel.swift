@@ -200,6 +200,9 @@ public final class AppModel {
     /// it offers memory.
     public var hasMemory: Bool { memory != nil }
 
+    /// True when the engine offers the menu bar panel's figures (`vitals`).
+    public var hasVitals: Bool { capabilities.contains(vitalsCapability) }
+
     /// True when the sidebar shows the Startup entry: only when the engine
     /// says it offers startup.
     public var hasStartup: Bool { startup != nil }

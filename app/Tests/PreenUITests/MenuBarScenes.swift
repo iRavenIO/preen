@@ -19,8 +19,13 @@ final class MenuActionLog {
 /// `scanned` runs the whole Overview scan first; `age` then moves the clock on by that many seconds.
 @MainActor
 func menuBarScene(_ e: ScreenEngine, pressure: String = "normal", scanned: Bool = false, age: TimeInterval = 0,
-                  clock: TestClock = TestClock(), start: Bool = true, reading: Bool = true) async throws -> (AppModel, MenuBarModel) {
+                  clock: TestClock = TestClock(), start: Bool = true, reading: Bool = true,
+                  vitals: VitalsEvent? = nil) async throws -> (AppModel, MenuBarModel) {
     e.helloResult = Recorded.overviewHello
+    if let vitals {
+        e.helloResult.capabilities.append(vitalsCapability)
+        e.script("vitals", [.event(.vitals(vitals))])
+    }
     e.script("memory", [Recorded.memEvent(pressure: pressure)])
     if scanned { e.script("overview_scan", Recorded.ovScanSteps()) }
     let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
@@ -31,6 +36,7 @@ func menuBarScene(_ e: ScreenEngine, pressure: String = "normal", scanned: Bool 
     if reading && start {
         menu.panelAppeared()
         try await waitUntil("the reading") { menu.memory != nil }
+        if vitals != nil { try await waitUntil("the vitals") { menu.vitals != nil } }
     }
     return (app, menu)
 }

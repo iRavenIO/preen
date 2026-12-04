@@ -79,6 +79,17 @@ public struct MenuBarPanel: View {
     @ViewBuilder private var figures: some View {
         if model.hasMemory { memoryCard }
         diskCard
+        if let c = model.cpu {
+            vitalCard(MenuBarText.cpuTitle, symbol: "cpu", tint: Tint.indigo, headline: c.headline, detail: c.detail, id: "menu:cpu-row")
+        }
+        if let b = model.battery {
+            vitalCard(MenuBarText.batteryTitle, symbol: "battery.75percent", tint: Tint.teal, headline: b.headline,
+                      detail: b.detail, fraction: b.fraction, id: "menu:battery-row")
+        }
+        if let n = model.network {
+            vitalCard(MenuBarText.networkTitle, symbol: "network", tint: Tint.cyan, headline: n.headline, id: "menu:network-row")
+        }
+        if let t = model.trash { trashCard(t) }
         if let scan = model.scan { scanCard(scan) }
     }
 
@@ -191,6 +202,47 @@ public struct MenuBarPanel: View {
         }
         .buttonStyle(PressableStyle())
         .recordFrame("menu:disk-row")
+    }
+
+    /// A row that only shows a figure: the same look as the Disk row, with no chevron and no warning colour.
+    private func vitalCard(_ title: String, symbol: String, tint: Color, headline: String, detail: String? = nil,
+                           fraction: Double? = nil, id: String) -> some View {
+        HStack(alignment: .top, spacing: Gap.cozy) {
+            CategoryTile(CategoryStyle(symbol: symbol, tint: tint), size: TileSide.row)
+            VStack(alignment: .leading, spacing: Gap.xxs) {
+                Text(title).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                Text(headline).font(Typo.statValue).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let fraction { ProgressBar(fraction: fraction).padding(.vertical, Gap.xxs) }
+                if let detail {
+                    Text(detail).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Gap.sm).frame(maxWidth: .infinity, alignment: .leading).tile()
+        .accessibilityElement(children: .combine)
+        .recordFrame(id)
+    }
+
+    private func trashCard(_ t: MenuTrashLine) -> some View {
+        HStack(alignment: .top, spacing: Gap.cozy) {
+            CategoryTile(CategoryStyle(symbol: "trash.fill", tint: Tint.slate), size: TileSide.row)
+            VStack(alignment: .leading, spacing: Gap.xxs) {
+                Text(MenuBarText.trashTitle).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                Text(t.headline).font(Typo.statValue).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if t.canReview {
+                Button(MenuBarText.review) { go(.trash) }
+                    .buttonStyle(ChipButtonStyle())
+                    .recordFrame("menu:trash-review")
+            }
+        }
+        .padding(Gap.sm).frame(maxWidth: .infinity, alignment: .leading).tile()
+        .recordFrame("menu:trash-row")
     }
 
     private func scanCard(_ s: MenuScanLine) -> some View {

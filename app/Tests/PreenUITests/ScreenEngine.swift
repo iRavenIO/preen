@@ -89,6 +89,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func roots(_ op: RootsOp, module: String, path: String?) async throws -> EngineCall { open("roots") }
     func status() async throws -> EngineCall { open("status") }
     func memory() async throws -> EngineCall { open("memory") }
+    func vitals(trash: Bool) async throws -> EngineCall { open("vitals") }
     func quit(snapshot: String, row: String, force: Bool) async throws -> EngineCall { open("quit") }
     func free() async throws -> EngineCall { open("free") }
     func startup() async throws -> EngineCall { open("startup") }

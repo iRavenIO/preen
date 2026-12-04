@@ -319,6 +319,12 @@ public actor EngineClient {
         return try open(.startupReset(dryRun: dryRun))
     }
 
+    /// The menu bar panel's figures. Only an engine that lists `vitals` takes it.
+    public func vitals(trash: Bool) async throws -> EngineCall {
+        try require(vitalsCapability)
+        return try open(.vitals(trash: trash))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

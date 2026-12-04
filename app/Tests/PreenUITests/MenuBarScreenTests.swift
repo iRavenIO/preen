@@ -99,6 +99,19 @@ struct MenuBarScreenTests {
         e.finishHeld(); await t.value
     }
 
+    @Test func menuPanelVitals() async throws {
+        let v = VitalsEvent(requestID: "x", cpu: VitalsEvent.CPU(percent: 12.4, uptimeSeconds: 2 * 86_400 + 3 * 3_600),
+                            battery: VitalsEvent.Battery(present: true, percent: 80, onBattery: true, minutesLeft: 190, condition: "Normal"),
+                            trash: VitalsEvent.Trash(bytes: 1_200_000_000, state: "ok"),
+                            network: VitalsEvent.Network(inBps: 1_200_000, outBps: 300_000))
+        let (_, menu) = try await menuBarScene(ScreenEngine(), scanned: true, age: 240, vitals: v)
+        #expect(menu.cpu?.headline == "12%")
+        #expect(menu.battery?.headline == "80%, on battery" && menu.battery?.detail == "3 h 10 min left")
+        #expect(menu.network?.headline == "1.20 MB/s down, 300 KB/s up")
+        #expect(menu.trash == MenuTrashLine(headline: "1.20 GB", canReview: true))
+        try await menuSnapshot("menu-03-vitals", menuBarView(menu, MenuActionLog()))
+    }
+
     @Test func theSettingInTheSettingsWindow() async throws {
         let (app, _) = try await menuBarScene(ScreenEngine(), start: false)
         // The Settings window follows the system's look; it is drawn in the light one here.
