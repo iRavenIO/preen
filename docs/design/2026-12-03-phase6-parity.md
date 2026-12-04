@@ -20,14 +20,25 @@ Parsing a property list uses the Go reader from phase 2 (`core/protect/rules` ha
 plist reader is added in `core/plistx` for this step, with fuzz tests). Every new catalogue entry has a
 test with a fake home, as the other entries.
 
+## 6a-2. The rest of the Files module (Part 7)
+
+Duplicates, the Downloads review and the folder sizes that Space Lens draws are designed in
+`docs/design/2026-11-15-part7-files.md` and planned in `docs/plans/2026-11-15-part7-files.md`, steps 9 to 14
+and 16. They were not built yet, so they come first in this phase, in that plan's order (9a, 9b, 10, 11, 12a,
+12b, 13, 14, 16) and with its rules. Step 15 (removing from the folder sizes) stays out: Space Lens adds no
+engine rule (6c). Each step is one commit.
+
 ## 6b. Similar photos
 
-In the Files module, a new scan "Similar photos" next to Duplicates, run only when asked. The window
-computes an image feature print for each picture in the chosen folder (Vision,
-`VNGenerateImageFeaturePrintRequest`, on the Mac), groups pictures whose distance is below a fixed
-threshold, and suggests keeping the largest and newest in each group. Nothing is preselected. Removal goes
-through the engine's existing Files plan (the paths are re-checked there as for duplicates). Photos
-libraries are not entered (as for duplicates). The prints are kept in memory only.
+In the Files module, a new scan "Similar photos" next to Duplicates, run only when asked. The engine lists
+the pictures of the chosen folder as items of a new group `similar-photos` (scan option `images`; the walk,
+the places never entered and the reading rules of the Files design; kind `image` from the name's ending;
+Photos libraries are not entered). The window computes an image feature print for each listed picture
+(Vision, `VNGenerateImageFeaturePrintRequest`, on the Mac), groups pictures whose distance is below a fixed
+threshold, and suggests keeping the largest in each group (on a tie, the newest). Nothing is preselected,
+and the window does not let every picture of a group be ticked. Removal goes through the engine's Files
+plan by item id from that scan, so the engine never takes a path from the window. The prints are kept in
+memory only.
 
 ## 6c. Space Lens
 
