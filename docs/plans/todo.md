@@ -25,3 +25,9 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A dataless folder is not opened (listing it would download it); it is a partial leaf. Say so in design 8.1.
 - The node cap cuts a whole level at once, so it can leave room unused.
 - Not exercised: a real second device, a real dataless file.
+
+## 7a: vitals for the menu bar
+- Network counters are 32-bit and wrap at 4 GB; a wrap counts as 0 for that interval. `NET_RT_IFLIST2` gives
+  64-bit counters. `core/vitals`.
+- The Trash `no-access` case is tested with fakes only.
+- Not wired: request `vitals` (optional `trash` flag), capability `vitals` in `hello`, one reader per session.
