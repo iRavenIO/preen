@@ -121,6 +121,17 @@ public final class FilesModel {
     public internal(set) var dupLeft: Int64?
     /// The one duplicates group the list shows open, or none. Closed at first.
     public var openDuplicateGroup: String?
+    /// The Folder sizes tree of the last scan that asked for it, in the order the engine sent it.
+    public internal(set) var sizeNodes: [SizeNode] = []
+    /// True after a scan that asked for folder sizes finished: the Folder sizes list shows the tree.
+    public internal(set) var sizesScanned = false
+    /// While the engine measures folders: the items and bytes counted so far. Nil outside that stage.
+    public internal(set) var sizeCount: Int?
+    public internal(set) var sizeBytes: Int64?
+    /// The node ids from the root to the folder the Folder sizes list shows, and the trails Back and Forward return to.
+    var sizeTrail: [Int] = []
+    var sizeBack: [[Int]] = []
+    var sizeForward: [[Int]] = []
 
     // The confirmation.
     public private(set) var typedCount = ""
@@ -231,6 +242,7 @@ public final class FilesModel {
         notice = nil; doneNote = ""; lastEventAt = nil; scanLooksStalled = false; cache = nil
         planItems = []; planRejected = []
         duplicatesScanned = false; keptByGroup = [:]; dupRead = nil; dupLeft = nil; openDuplicateGroup = nil
+        sizeNodes = []; sizesScanned = false; sizeCount = nil; sizeBytes = nil; sizeTrail = []; sizeBack = []; sizeForward = []
     }
 
     // MARK: Scan
@@ -253,10 +265,10 @@ public final class FilesModel {
 
     public func scan() async { await scan(duplicates: false) }
 
-    /// The scan of the folder. With `duplicates` the engine compares contents too; that scan starts from the list
-    /// and its results replace the list's.
-    func scan(duplicates: Bool) async {
-        guard state == (duplicates ? .list : .start), let folder else { return }
+    /// The scan of the folder. With `duplicates` the engine compares contents too; with `sizes` it measures every
+    /// folder below. Those scans start from the list and their results replace the list's.
+    func scan(duplicates: Bool, sizes: Bool = false) async {
+        guard state == (duplicates || sizes ? .list : .start), let folder else { return }
         generation += 1
         let g = generation
         resetResults()
@@ -264,6 +276,7 @@ public final class FilesModel {
         state = .scanning(items: 0, bytes: 0)
         noteEvent()
         var found: [ItemBody] = []
+        var nodes: [SizeNode] = []
         var bytes: Int64 = 0
         var lastShown = ContinuousClock.now
         func show() {
@@ -273,7 +286,7 @@ public final class FilesModel {
         }
         do {
             let call = try await client.scanFiles(folder: folder, minSize: sizeFloor.rawValue, recentDays: Self.recentDays,
-                                                  duplicates: duplicates)
+                                                  duplicates: duplicates, sizes: sizes)
             guard g == generation else { return }
             currentCallID = call.id
             if cancelRequested { try? await client.cancel(call.id) }
@@ -286,11 +299,18 @@ public final class FilesModel {
                     if p.stage == filesDuplicatesGroup, let read = p.readBytes {
                         dupRead = read; dupLeft = p.readLeft
                     }
+                    if p.stage == filesSizesStage {
+                        sizeCount = p.items; sizeBytes = p.bytes
+                    } else if sizeCount != nil {
+                        sizeCount = nil; sizeBytes = nil
+                    }
                     state = .scanning(items: max(p.items, found.count), bytes: max(p.bytes, bytes))
                 case .item(let e):
                     guard e.item.module == filesModuleID || e.item.module.isEmpty else { continue }
                     found.append(e.item); bytes += e.item.sizeOnDisk
                     if ContinuousClock.now - lastShown >= .milliseconds(100) { show() }
+                case .node(let n):
+                    nodes.append(n.node)
                 case .scanDone(let d):
                     finished = true
                     if d.state == "cancelled" || cancelRequested {
@@ -298,6 +318,7 @@ public final class FilesModel {
                     } else {
                         finishScan(d, items: found)
                         if duplicates { list = .duplicates; duplicatesScanned = true }
+                        if sizes { finishSizes(nodes) }
                     }
                 case .error(let e):
                     await failScan(code: e.code, message: e.message, generation: g)
@@ -317,7 +338,7 @@ public final class FilesModel {
         notes = d.notes
         free = d.free
         scanFinishedAt = now()
-        dupRead = nil; dupLeft = nil
+        dupRead = nil; dupLeft = nil; sizeCount = nil; sizeBytes = nil
         items = found
         // Nothing is ticked at the start, whatever an item says.
         selected = []
@@ -435,6 +456,7 @@ public final class FilesModel {
         switch list {
         case .downloads: downloadSources.flatMap { $0.items.map(\.id) }
         case .duplicates: shownDuplicateGroups.flatMap { $0.copies.map(\.id) }
+        case .sizes: []
         case .largeOld: rows.map(\.id)
         }
     }
@@ -505,7 +527,7 @@ public final class FilesModel {
 
     /// The notes of the scan as lines, for the "Not Looked At" section.
     public var noteLines: [FilesText.NoteLine] {
-        notes.filter { $0.rule != filesDownloadsRule && $0.rule != filesDuplicatesRule }.enumerated().map { FilesText.noteLine($1, index: $0) }
+        notes.filter { $0.rule != filesDownloadsRule && $0.rule != filesDuplicatesRule && $0.rule != filesSizesRule }.enumerated().map { FilesText.noteLine($1, index: $0) }
     }
 
     /// Opens the screen of the module that offers an item. Nothing is removed by it.

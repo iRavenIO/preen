@@ -84,6 +84,29 @@ extension Recorded {
         ]
     }
 
+    /// Folder sizes of the home: Library (partly unreadable), Movies (some of it in iCloud only), Xcode, a file and
+    /// the line for the small items. Library and Movies hold listed folders.
+    static func sizesTree() -> [SizeNode] {
+        let gb: Int64 = 1_000_000_000
+        return [
+            SizeNode(id: 1, name: "Home", kind: "folder", onDisk: 118 * gb, logical: 120 * gb, entries: 412_000, partial: true),
+            SizeNode(id: 2, parent: 1, name: "Library", kind: "folder", onDisk: 61 * gb, logical: 62 * gb, entries: 380_000, partial: true),
+            SizeNode(id: 3, parent: 1, name: "Movies", kind: "folder", onDisk: 40 * gb, logical: 52 * gb, cloud: 12 * gb, entries: 214),
+            SizeNode(id: 4, parent: 1, name: "Xcode.app", kind: "package", onDisk: 12 * gb, logical: 12 * gb, entries: 31_000),
+            SizeNode(id: 5, parent: 1, name: "Windows.iso", kind: "file", onDisk: 3 * gb, logical: 3 * gb, entries: 1),
+            SizeNode(id: 6, parent: 1, name: "", kind: "smaller", onDisk: 2 * gb, logical: 2 * gb, entries: 38),
+            SizeNode(id: 7, parent: 2, name: "Containers", kind: "folder", onDisk: 40 * gb, logical: 40 * gb, entries: 200_000),
+            SizeNode(id: 8, parent: 2, name: "Caches", kind: "folder", onDisk: 21 * gb, logical: 22 * gb, entries: 180_000, partial: true),
+            SizeNode(id: 9, parent: 3, name: "Wedding.mov", kind: "file", onDisk: 25 * gb, logical: 25 * gb, entries: 1),
+            SizeNode(id: 10, parent: 3, name: "Trips", kind: "folder", onDisk: 15 * gb, logical: 27 * gb, cloud: 12 * gb, entries: 213),
+        ]
+    }
+
+    /// A Files scan that also sends the Folder sizes tree.
+    static func sizesScan(_ nodes: [SizeNode] = sizesTree(), notes: [NoteBody] = []) -> [ScreenEngine.Step] {
+        nodes.map { ScreenEngine.Step.event(.node(NodeEvent(requestID: "x", node: $0))) } + filesScan([], notes: notes)
+    }
+
     static let duplicatesNotes: [NoteBody] = [
         NoteBody(rule: "files.duplicates", path: "\(home)/Movies", reason: "unreadable", detail: "2 files could not be read"),
     ]

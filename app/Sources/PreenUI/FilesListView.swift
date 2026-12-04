@@ -31,6 +31,8 @@ struct FilesListView: View {
                     downloadsBody
                 } else if model.list == .duplicates {
                     FilesDuplicatesBody(model: model)
+                } else if model.list == .sizes {
+                    FilesSizesBody(model: model)
                 } else {
                     VStack(alignment: .leading, spacing: Gap.xs) {
                         if rows.isEmpty {
@@ -69,15 +71,19 @@ struct FilesListView: View {
                             .font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                SizeFigure(bytes: listItems(model.list).reduce(0) { $0 + $1.sizeOnDisk }, style: .row).padding(.leading, Gap.xs)
+                SizeFigure(bytes: model.list == .sizes ? (model.sizeCrumbs.first?.onDisk ?? 0)
+                           : listItems(model.list).reduce(0) { $0 + $1.sizeOnDisk }, style: .row).padding(.leading, Gap.xs)
                 Spacer(minLength: Gap.m)
-                SearchField(prompt: FilesText.searchPrompt, text: Bindable(model).query, focus: $searchFocused)
-                    .frame(maxWidth: 260)
-                    .recordFrame("files-search")
+                // Search does not apply to the Folder sizes list.
+                if model.list != .sizes {
+                    SearchField(prompt: FilesText.searchPrompt, text: Bindable(model).query, focus: $searchFocused)
+                        .frame(maxWidth: 260)
+                        .recordFrame("files-search")
+                }
             }
             SegmentedGroup {
                 ForEach(FilesList.allCases) { l in
-                    ChipChoice(title: l == .duplicates && !model.duplicatesScanned ? FilesText.listTitle(l)
+                    ChipChoice(title: l == .sizes || (l == .duplicates && !model.duplicatesScanned) ? FilesText.listTitle(l)
                                : "\(FilesText.listTitle(l)) \(listItems(l).count)",
                                chosen: model.list == l) { model.list = l }
                         .recordFrame("files-list:\(l.rawValue)")
@@ -119,7 +125,7 @@ struct FilesListView: View {
                 }
             }
             let q = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            Text(q.isEmpty ? (model.list == .largeOld ? FilesText.filterCaption(model.filter, age: model.age) : FilesText.listCaption(model.list))
+            Text(q.isEmpty || model.list == .sizes ? (model.list == .largeOld ? FilesText.filterCaption(model.filter, age: model.age) : FilesText.listCaption(model.list))
                  : FilesText.searchCaption(q))
                 .font(Typo.caption).foregroundStyle(Palette.tertiary).lineLimit(1)
         }
@@ -133,6 +139,7 @@ struct FilesListView: View {
         case .largeOld: model.largeOldItems
         case .downloads: model.downloadItems
         case .duplicates: model.duplicateItems
+        case .sizes: []
         }
     }
 
@@ -212,9 +219,13 @@ struct FilesListView: View {
 
     private var footer: some View {
         let sel = model.selection
+        // The Folder sizes list removes nothing: its footer has only Back.
+        let sizes = model.list == .sizes
         return HStack(spacing: Gap.m) {
-            Text(sel.line).font(Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.85)
+            if !sizes {
+                Text(sel.line).font(Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.85)
+            }
             Spacer()
             Button { model.startOver() } label: {
                 HStack(spacing: Gap.tight) {
@@ -225,11 +236,13 @@ struct FilesListView: View {
             .buttonStyle(PillButtonStyle(prominent: false))
             .keyboardShortcut(searchFocused ? nil : KeyboardShortcut.cancelAction)
             .recordFrame("files-back")
-            Button { Task { await model.clean() } } label: { Text(FilesText.moveToTrash) }
-                .buttonStyle(PillButtonStyle())
-                .disabled(sel.count == 0)
-                .accessibilityLabel(FilesText.moveToTrash)
-                .recordFrame("files-clean")
+            if !sizes {
+                Button { Task { await model.clean() } } label: { Text(FilesText.moveToTrash) }
+                    .buttonStyle(PillButtonStyle())
+                    .disabled(sel.count == 0)
+                    .accessibilityLabel(FilesText.moveToTrash)
+                    .recordFrame("files-clean")
+            }
         }
         .padding(.horizontal, Gap.l).padding(.vertical, Gap.m)
         .background(Palette.well)

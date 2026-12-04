@@ -256,6 +256,11 @@ struct FilesScanningView: View {
                     .monospacedDigit().lineLimit(1)
                     .recordFrame("files-dup-reading")
             }
+            if let count = model.sizeCount {
+                Text(FilesText.measuringLine(items: count, bytes: model.sizeBytes ?? 0)).font(Typo.body).foregroundStyle(Palette.secondary)
+                    .monospacedDigit().lineLimit(1)
+                    .recordFrame("files-size-measuring")
+            }
             if model.scanLooksStalled {
                 VStack(spacing: Gap.s) {
                     Banner(kind: .note, text: OverviewText.stalled)

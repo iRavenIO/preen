@@ -46,3 +46,11 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - `preen sizes` runs while the Files module is not marked ready.
 - Hand test: `preen sizes` on the real home (macOS may ask for access to protected folders).
 - The window's volume bar (used, free, purgeable) of design 8.1 is not built; it can read the vitals request.
+
+## 14: folder sizes in the Files window
+- The header shows the root's size on disk; the design names no figure there.
+- `SizeNode` needs name, kind, both sizes and entries; a node without one fails the decode.
+- The search field is hidden on this list.
+- A sizes scan is a new session, so the duplicates results go, and the other way round.
+- No Reveal in Finder on a row, and no removal from this list (step 15 waits for the owner).
+- In the rendered tree screen the content sits low, with a white strip under the footer. Check in the real window.

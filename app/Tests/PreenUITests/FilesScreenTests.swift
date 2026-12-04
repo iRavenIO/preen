@@ -86,6 +86,26 @@ struct FilesScreenTests {
         try await snapshot("files-06b-duplicates-groups", window(app), tall: true)
     }
 
+    @Test func filesSizesStart() async throws {
+        let (_, app, m, _) = await scanned(Recorded.filesMix())
+        m.list = .sizes
+        #expect(!m.sizesScanned)
+        try await snapshot("files-07-sizes-start", window(app))
+    }
+
+    @Test func filesSizesTree() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.sizesScan())
+        let (app, m) = await filesWindow(e)
+        m.chooseFolder(Recorded.home)
+        await m.scan()
+        await m.scanSizes()
+        #expect(m.list == .sizes && m.sizesScanned)
+        #expect(m.shownSizeFolder?.name == "Home")
+        #expect(m.shownSizeChildren.map(\.id) == [2, 3, 4, 5, 6])
+        try await snapshot("files-07b-sizes-tree", window(app), tall: true)
+    }
+
     @Test func theOldFilterSortedByLastOpened() async throws {
         let (_, app, m, _) = await scanned(Recorded.filesMix())
         m.filter = .old; m.sort = .lastOpened
