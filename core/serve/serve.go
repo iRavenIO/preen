@@ -24,6 +24,7 @@ import (
 	"gitlab.com/koushamad/preen/core/access"
 	"gitlab.com/koushamad/preen/core/catalogue"
 	"gitlab.com/koushamad/preen/core/disk"
+	"gitlab.com/koushamad/preen/core/dupes"
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/memory"
@@ -450,7 +451,7 @@ func (s *server) scan(req request) {
 		_, can := s.eng.(optionsEngine)
 		switch {
 		case req.Overview || !containsString(req.Modules, scanner.FilesModule):
-			s.sendError(req.RequestID, codeBadRequest, "folder, min_size and recent_days are options of a scan of the files module")
+			s.sendError(req.RequestID, codeBadRequest, "folder, min_size, recent_days and duplicates are options of a scan of the files module")
 			return
 		case !can:
 			s.sendError(req.RequestID, codeBadRequest, "this engine takes no scan options")
@@ -485,6 +486,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 		items    int
 		bytesSum int64
 		lastProg time.Time
+		lastDup  time.Time
 	)
 	// tick counts one item of either engine and sends the progress event when
 	// it is due.
@@ -531,8 +533,27 @@ func (s *server) doScan(ctx context.Context, req request) {
 		s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b, Stage: st})
 	}
 	if oe, ok := s.eng.(optionsEngine); ok && req.hasFilesOptions() {
-		sess, err = oe.ScanWith(ctx, req.Modules, scanner.ScanOptions{Files: scanner.FilesOptions{
-			Folder: req.Folder, MinSize: req.MinSize, RecentDays: req.RecentDays}}, emit, stage)
+		fo := scanner.FilesOptions{Folder: req.Folder, MinSize: req.MinSize, RecentDays: req.RecentDays,
+			Duplicates: req.Duplicates}
+		if req.Duplicates {
+			// While the hasher reads, the progress says how much it has read and
+			// how much it may still read.
+			fo.DupProgress = func(p dupes.Progress) {
+				mu.Lock()
+				n, b := items, bytesSum
+				due := lastDup.IsZero() || s.now().Sub(lastDup) >= progressEvery
+				if due {
+					lastDup = s.now()
+				}
+				mu.Unlock()
+				if due {
+					read, left := p.Read, p.Left
+					s.send(progressEvent{Type: "progress", RequestID: id, Items: n, Bytes: b, Stage: "duplicates",
+						ReadBytes: &read, ReadLeft: &left})
+				}
+			}
+		}
+		sess, err = oe.ScanWith(ctx, req.Modules, scanner.ScanOptions{Files: fo}, emit, stage)
 	} else if se, ok := s.eng.(stagedEngine); ok {
 		sess, err = se.ScanStaged(ctx, req.Modules, emit, stage)
 	} else {
@@ -644,6 +665,7 @@ func (s *server) filesFields(b *itemBody, it scanner.Item) {
 	b.Recent, b.OpenBy, b.OpenUnknown, b.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
 	b.Locked, b.ElsewhereInside = it.Locked, it.ElsewhereInside
 	b.Source, b.Folder = it.Source, it.Folder
+	b.DupGroup, b.DupKeep = it.DupGroup, it.DupKeep
 	if len(it.AlsoIn) > 0 {
 		b.AlsoIn = append([]string{}, it.AlsoIn...)
 	}
@@ -668,7 +690,7 @@ func (s *server) filesFields(b *itemBody, it scanner.Item) {
 
 // hasFilesOptions says whether the request carries an option of the files scan.
 func (r request) hasFilesOptions() bool {
-	return r.Folder != "" || r.MinSize != 0 || r.RecentDays != 0
+	return r.Folder != "" || r.MinSize != 0 || r.RecentDays != 0 || r.Duplicates
 }
 
 func containsString(list []string, v string) bool {
@@ -695,6 +717,10 @@ func (s *server) plan(req request) {
 		s.sendError(req.RequestID, codeBadRequest, "quit_apps and settings_apps are not part of an overview plan")
 		return
 	}
+	if (req.DupGroup != "" || req.Keep != "") && (req.Scope != "" || req.Startup != nil) {
+		s.sendError(req.RequestID, codeBadRequest, "dup_group and keep are not part of an overview plan")
+		return
+	}
 	if len(req.QuitApps) > 0 {
 		if _, ok := s.eng.(uninstallEngine); !ok {
 			s.sendError(req.RequestID, codeBadRequest, "this engine cannot quit apps")
@@ -718,6 +744,13 @@ func (s *server) plan(req request) {
 			}()
 		}
 		return
+	}
+	if req.DupGroup != "" || req.Keep != "" {
+		ids, ok := s.dupSelection(req)
+		if !ok {
+			return
+		}
+		req.Items = ids
 	}
 	// Items of the root helper are planned there; the rest is the person's own.
 	if rs, root, own, apps, refusedRows := s.splitPlan(req); len(root) > 0 || len(refusedRows) > 0 {
@@ -1032,4 +1065,58 @@ func (s *server) roots(req request) {
 		list = []string{}
 	}
 	s.send(rootsEvent{Type: "roots", RequestID: id, Module: req.Module, Paths: list})
+}
+
+// sessionEngine is an Engine that can give back a session of its own. *engine.Engine
+// is one.
+type sessionEngine interface {
+	Session(id string) (*scanner.Session, bool)
+}
+
+// dupSelection adds to the items of a plan request the other copies of the group
+// that dup_group names: every copy but the one keep names. Both are needed, and
+// the group must belong to the session of the request. It sends the error and
+// returns false when the request cannot be understood; the plan itself still
+// refuses a selection that leaves no copy (last-copy).
+func (s *server) dupSelection(req request) ([]string, bool) {
+	id := req.RequestID
+	switch {
+	case req.DupGroup == "":
+		s.sendError(id, codeBadRequest, "keep goes with dup_group: it names the copy of that group that stays")
+		return nil, false
+	case req.Keep == "":
+		s.sendError(id, codeBadRequest, "dup_group needs keep: name the copy that stays")
+		return nil, false
+	}
+	se, ok := s.eng.(sessionEngine)
+	if !ok {
+		s.sendError(id, codeBadRequest, "this engine cannot select the copies of a group")
+		return nil, false
+	}
+	sess, found := se.Session(req.Session)
+	if !found {
+		s.sendError(id, codeUnknownSession, "no such scan session")
+		return nil, false
+	}
+	res := plan.SelectResult(sess, plan.Selection{None: true, DupGroup: req.DupGroup, Keep: req.Keep})
+	for _, u := range res.Unmatched {
+		switch u.Kind {
+		case "dup-group":
+			s.sendError(id, codeBadRequest, "dup_group names no group of equal files in this scan")
+		default:
+			s.sendError(id, codeBadRequest, "keep is not a copy in that group")
+		}
+		return nil, false
+	}
+	out := append([]string{}, req.Items...)
+	have := map[string]bool{}
+	for _, x := range out {
+		have[x] = true
+	}
+	for _, x := range res.IDs {
+		if !have[x] {
+			out = append(out, x)
+		}
+	}
+	return out, true
 }

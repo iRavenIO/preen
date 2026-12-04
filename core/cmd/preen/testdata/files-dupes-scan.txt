@@ -1,0 +1,19 @@
+Large and old files [large-old]: 1 item, 10.0 MB (selected: 0 items, 0 B)
+  rules: files.large-old
+  [-]    10.0 MB  last used DATE  never-auto  $HOME/Parallels/Win.pvm  vm; package, one item; last used by modified date; offered in virtual-machines
+  [ ]    10.0 MB  last used DATE  review  $HOME/Stuff/Thing.app  app; package, one item; last used by modified date
+
+Downloads [downloads]: nothing found
+  rules: files.downloads
+
+Duplicate groups: 1 group, 3 copies; removing the other copies would free 20.0 MB
+  group GROUP: 3 copies of one file; removing the other copies would free 20.0 MB
+       10.0 MB  modified DATE  $HOME/Movies/film.mov  (suggested to keep)  video; also in large-old; last used by modified date
+       10.0 MB  modified DATE  $HOME/Documents/copy.mov  video; also in large-old; last used by modified date
+       10.0 MB  modified DATE  $HOME/Movies/clip.mov  video; also in large-old; last used by modified date
+
+Notes
+  $HOME: 1 build folder offered by Developer, not here; size not measured; see Developer  (files.large-old)
+  $HOME: 1 hidden entry skipped  (files.large-old)
+
+Free space: 100.0 GB, 120.0 GB including purgeable

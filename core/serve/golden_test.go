@@ -79,13 +79,14 @@ var lastEvent = map[string]string{
 }
 
 type golden struct {
-	t     *testing.T
-	c     *client
-	home  string
-	sess  string
-	plan  string
-	snap  string
-	items []string // ids in path order
+	t      *testing.T
+	c      *client
+	home   string
+	sess   string
+	plan   string
+	snap   string
+	items  []string // ids in path order
+	groups []string // ids of duplicate groups, by the path of their first item
 	// looseSizes hides the nominal size of an item, for streams whose items are
 	// files that hold the path of the fake home.
 	looseSizes bool
@@ -108,6 +109,14 @@ func (g *golden) subst(line string) string {
 		}
 		g.t.Fatalf("%s: no app key has been seen under that name", m)
 		return m
+	})
+	line = regexp.MustCompile(`\$GROUP\[(\d+)\]`).ReplaceAllStringFunc(line, func(m string) string {
+		var n int
+		fmt.Sscanf(m, "$GROUP[%d]", &n)
+		if n >= len(g.groups) {
+			g.t.Fatalf("%s: the scan has only %d duplicate groups", m, len(g.groups))
+		}
+		return g.groups[n]
 	})
 	return regexp.MustCompile(`\$ITEM\[(\d+)\]`).ReplaceAllStringFunc(line, func(m string) string {
 		var n int
@@ -218,10 +227,14 @@ func (g *golden) appKey(key string) string {
 func (g *golden) learn(evs []event) {
 	type it struct{ path, id string }
 	var items []it
+	dupOf := map[string]string{}
 	for _, e := range evs {
 		switch e.str("type") {
 		case "item":
 			b := e["item"].(map[string]any)
+			if gid, ok := b["dup_group"].(string); ok {
+				dupOf[b["id"].(string)] = gid
+			}
 			items = append(items, it{b["path"].(string), b["id"].(string)})
 		case "scan_done":
 			g.sess = e.str("session")
@@ -254,6 +267,15 @@ func (g *golden) learn(evs []event) {
 		return
 	}
 	sort.Slice(items, func(i, j int) bool { return g.path(items[i].path) < g.path(items[j].path) })
+	// The ids of duplicate groups change with every scan: $GROUP[n] numbers them
+	// by the path of their first item.
+	g.groups = nil
+	for _, x := range items {
+		if gid := dupOf[x.id]; gid != "" && g.rev[gid] == "" {
+			g.rev[gid] = fmt.Sprintf("$GROUP[%d]", len(g.groups))
+			g.groups = append(g.groups, gid)
+		}
+	}
 	g.items = nil
 	for i, x := range items {
 		g.items = append(g.items, x.id)

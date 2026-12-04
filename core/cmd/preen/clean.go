@@ -205,6 +205,7 @@ func newCleanCmd(a *app) *cobra.Command {
 		items, groups, rules     []string
 		appNames, resetNames     []string
 		sources                  []string
+		dupGroup, keepCopy       string
 		exItems, exGroups        []string
 		exRules                  []string
 		modules                  []string
@@ -239,6 +240,11 @@ func newCleanCmd(a *app) *cobra.Command {
 			"A never-auto item is also confirmed one at a time, which needs --apply and a\n" +
 			"terminal; no flag confirms it. The Trash group is part of a clean and is ticked; it is emptied for good, with its count\n" +
 			"and size said first. Take it out with --except-group trash.\n\n" +
+			"--dup-group <group> --keep <copy> (files) takes every copy of a group of equal files but the\n" +
+			"one that stays. It looks for equal files first, which reads file contents; the folder is set\n" +
+			"with --in. The group is the id preen scan files --duplicates printed, or the path of any copy of\n" +
+			"it, because the ids change with every scan; --keep is the path of the copy that stays (or its\n" +
+			"item id). The last copy of a group is never removed.\n\n" +
 			"--delete-permanently deletes, instead of moving to the Trash, only what Preen may delete directly:\n" +
 			"some caches that tools fetch again (Xcode module and documentation caches, Maven, pnpm,\n" +
 			"CocoaPods, Playwright), old installers, and an app, its exact-matched data and its\n" +
@@ -253,6 +259,21 @@ func newCleanCmd(a *app) *cobra.Command {
 			"about at the terminal: ask again, Force Quit (typed, never --yes) or skip; without a\n" +
 			"terminal it is skipped. A dry run says what would be quit, stopped and reset.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("dup-group") && strings.TrimSpace(dupGroup) == "" {
+				return usageErr("--dup-group needs a group id or the path of a copy")
+			}
+			if cmd.Flags().Changed("keep") && strings.TrimSpace(keepCopy) == "" {
+				return usageErr("--keep needs the path of the copy that stays")
+			}
+			if dupGroup != "" && keepCopy == "" {
+				return usageErr("--dup-group %q needs --keep: name the copy that stays (its path, as scan prints it)", dupGroup)
+			}
+			if keepCopy != "" && dupGroup == "" {
+				return usageErr("--keep goes with --dup-group: it names the copy of that group that stays")
+			}
+			if dupGroup != "" {
+				ff.withDups = true
+			}
 			if all && none {
 				return usageErr("--all and --none cannot be used together")
 			}
@@ -294,7 +315,15 @@ func newCleanCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if dupGroup != "" {
+				id, err := dupGroupID(sess, dupGroup)
+				if err != nil {
+					return err
+				}
+				dupGroup = id
+			}
 			res := plan.SelectResult(sess, plan.Selection{
+				DupGroup: dupGroup, Keep: keepCopy,
 				None: none, All: all, Groups: groups, Rules: rules, Named: items,
 				ExceptGroups: exGroups, ExceptRules: exRules, ExceptNamed: exItems,
 				Apps: appNames, Resets: resetNames, Sources: sources,
@@ -337,6 +366,9 @@ func newCleanCmd(a *app) *cobra.Command {
 			out := jsonClean{Session: sess.ID(), DryRun: !apply, Removal: string(removal),
 				Results: []jsonResult{}, Rejections: []jsonRejection{}, NoAccess: []string{}}
 			out.LeftOut, out.LeftOutBytes = leftOut(sess, ids)
+			if dupGroup != "" && len(ids) > 0 {
+				out.Notes = append(out.Notes, dupStays(sess, dupGroup, keepCopy))
+			}
 			for _, n := range res.ProtectedApps {
 				out.Notes = append(out.Notes, fmt.Sprintf("%s is a protected kind of app, so nothing of it is selected. Name its bundle and parts one by one with --item; each is confirmed on its own with --apply in a terminal.", visible(n)))
 			}
@@ -574,6 +606,8 @@ func newCleanCmd(a *app) *cobra.Command {
 	f.StringArrayVar(&appNames, "app", nil, "an installed app, by name, bundle id or bundle path: its bundle and default parts (repeatable)")
 	f.StringArrayVar(&resetNames, "reset", nil, "an installed app, by name, bundle id or bundle path: its default data parts, without the bundle (repeatable)")
 	f.StringArrayVar(&sources, "source", nil, "files: also take the Downloads entries that this app downloaded, AirDrop or Other (repeatable)")
+	f.StringVar(&dupGroup, "dup-group", "", "files: take every copy of this group of equal files but the one named by --keep; looks for equal files first (group id from scan --duplicates, or the path of any copy)")
+	f.StringVar(&keepCopy, "keep", "", "files: with --dup-group, the copy that stays, by exact path or item id")
 	f.StringArrayVar(&items, "item", nil, "also take this item, by id or exact path (repeatable)")
 	f.StringArrayVar(&exGroups, "except-group", nil, "leave out every item of this group (repeatable)")
 	f.StringArrayVar(&exRules, "except-rule", nil, "leave out every item of this rule (repeatable)")
@@ -594,6 +628,10 @@ func unmatchedText(u plan.Unmatched) string {
 		return fmt.Sprintf("--%s %q names no installed app (preen scan applications prints them; a bundle path must be written as scan prints it)", u.Kind, u.Name)
 	case "source":
 		return fmt.Sprintf("%s %q names no source of the Downloads entries that were scanned (preen scan files prints each entry's source)", flag, u.Name)
+	case "dup-group":
+		return fmt.Sprintf("--dup-group %q names no group of equal files that was found (preen scan files --duplicates prints them; the ids change with every scan, so a path of one of its copies works too)", u.Name)
+	case "keep":
+		return fmt.Sprintf("--keep %q is not a copy in that group; name the copy that stays by its exact path as scan prints it", u.Name)
 	case "item":
 		return fmt.Sprintf("%s %q names no scanned item (use an item path exactly as scan prints it)", flag, u.Name)
 	default:
