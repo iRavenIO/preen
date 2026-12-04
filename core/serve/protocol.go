@@ -218,7 +218,8 @@ type helloEvent struct {
 	// Capabilities lists what the engine offers besides the catalogue's
 	// modules. "memory" means the requests memory, quit and free, and
 	// "startup" the requests startup and startup_change, "vitals" the request
-	// vitals, "protect" the requests protect_scan and protect_ignore.
+	// vitals, "protect" the requests protect_scan and protect_ignore,
+	// "protect-root" the requests protect_root_plan and protect_root_execute.
 	Capabilities []string `json:"capabilities"`
 }
 

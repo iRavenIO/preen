@@ -347,6 +347,12 @@ the helper", shown when the helper is approved. It runs root's scan, plans those
 (names, count, size, "moved to the Trash", what will be stopped) and runs the plan. Without the helper the
 line says "Preen's helper is needed to remove these."
 
+**The person's engine relays (step 2d-2).** The window talks only to the person's engine. `protect_root_plan`
+(`picks`: finding ids) runs the helper's scan, plans the picks that scan found, and answers the plan id and
+the items; a pick that was not found again is refused `changed`. `protect_root_execute` (`plan`, `dry_run`)
+runs it. The engine keeps the digest and sends it to the helper itself; the window never sees it. A plan is
+gone after any run, a dry run too. The hello names the capability `protect-root`.
+
 **Tests.** Root mode on a fake tree with fake process and launchctl seams: outside-home target moved; a
 person's own target refused `not-root`; delete refused `root`; an unknown id refused; Apple-signed and
 sealed refused; a changed identity refused; turn-off failure moves nothing; the plan runs once; a dry run

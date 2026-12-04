@@ -273,6 +273,10 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         try open(.protectExecute(plan: plan, dryRun: dryRun, confirmedCount: confirmedCount))
     }
     func protectKeepList() async throws -> EngineCall { try open(.protectIgnoreList) }
+    func protectRootPlan(picks: [String]) async throws -> EngineCall { try open(.protectRootPlan(picks: picks)) }
+    func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall {
+        try open(.protectRootExecute(plan: plan, dryRun: dryRun))
+    }
     func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall {
         try open(.protectIgnoreRemove(entry: entry))
     }

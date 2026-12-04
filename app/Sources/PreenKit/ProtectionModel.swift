@@ -31,6 +31,24 @@ public final class ProtectionModel {
     /// The app hands them to the alerts. A cancelled or failed scan tells nothing.
     @ObservationIgnored public var onThreats: (@MainActor (Set<String>) -> Void)?
 
+    // MARK: Removal with the helper
+    /// True when Preen's helper is installed and answers. Set by the window's model.
+    public internal(set) var helperReady = false
+    /// The findings whose last plan item or last run result said they need the helper, in the order of the list.
+    public private(set) var helperIDs: [String] = []
+    /// The helper's plan the person is asked to confirm. When set, the confirmation is the helper's, not the person's.
+    public private(set) var rootPlan: ProtectRootPlanDoneEvent?
+    /// The helper's plan items shown as lines when nothing of the plan can run.
+    public private(set) var rootNotes: [ProtectRootPlanItem] = []
+    public private(set) var rootResults: [ProtectRootResultEvent] = []
+    public private(set) var rootSummary: ProtectRootExecuteDoneEvent?
+    /// True while the helper's plan is made or run.
+    public private(set) var helperBusy = false
+    /// The phase the helper's plan started from (`.results` or `.done`), to go back to.
+    public private(set) var rootFrom: Phase = .results
+    /// The finding ids of the last finished scan, in the order of the list. Kept after a run, when the list is gone.
+    @ObservationIgnored private var order: [String] = []
+
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private var scanCallID: String?
@@ -53,6 +71,8 @@ public final class ProtectionModel {
         let before = (result: result, ticked: ticked, kept: kept)
         progress = nil; result = nil; ticked = []; kept = []; plan = nil
         results = []; summary = nil; deletePermanently = false
+        let helperBefore = (ids: helperIDs, order: order, notes: rootNotes, results: rootResults, summary: rootSummary)
+        helperIDs = []; rootPlan = nil; rootNotes = []; rootResults = []; rootSummary = nil
         phase = .scanning
         scanFinished = false
         do {
@@ -65,6 +85,7 @@ public final class ProtectionModel {
                     progress = p
                 case .protectScanDone(let d):
                     result = d
+                    order = d.findings.map(\.id)
                     ticked = Set(d.findings.filter { $0.group == .malware || $0.group == .adware }.map(\.id))
                     progress = nil
                     phase = .results
@@ -76,6 +97,8 @@ public final class ProtectionModel {
                     if e.code == "cancelled" {
                         if let r = before.result {
                             result = r; ticked = before.ticked; kept = before.kept; phase = .results
+                            helperIDs = helperBefore.ids; order = helperBefore.order; rootNotes = helperBefore.notes
+                            rootResults = helperBefore.results; rootSummary = helperBefore.summary
                         } else {
                             phase = .idle
                         }
@@ -167,6 +190,7 @@ public final class ProtectionModel {
                 switch ev {
                 case .protectPlanDone(let p):
                     plan = p
+                    for item in p.items { noteHelper(item.findingID, needs: item.refused == Self.needsHelper) }
                     phase = .confirming
                     return
                 case .error(let e):
@@ -188,13 +212,14 @@ public final class ProtectionModel {
     /// The confirmation was closed: back to the list, no plan.
     public func cancelPlan() {
         guard phase == .confirming else { return }
-        plan = nil
-        phase = .results
+        let wasRoot = rootPlan != nil
+        plan = nil; rootPlan = nil
+        phase = wasRoot ? rootFrom : .results
     }
 
     /// Runs the plan the person confirmed. A real run: the count is sent only when the plan deletes for good.
     public func confirm() async {
-        guard phase == .confirming, let p = plan else { return }
+        guard phase == .confirming, rootPlan == nil, let p = plan else { return }
         phase = .running
         results = []; summary = nil
         defer { deletePermanently = false }
@@ -205,6 +230,7 @@ public final class ProtectionModel {
                 switch ev {
                 case .protectResult(let r):
                     results.append(r)
+                    noteHelper(r.findingID, needs: r.reason == Self.needsHelper)
                 case .protectExecuteDone(let d):
                     summary = d
                     // The engine's scan is gone after a run.
@@ -223,6 +249,107 @@ public final class ProtectionModel {
             phase = .failed(EngineText.stopped)
         } catch {
             plan = nil
+            phase = .failed(Self.describe(error))
+        }
+    }
+
+    // MARK: Removal with the helper
+
+    static let needsHelper = "needs-helper"
+
+    /// Adds or takes off one finding from `helperIDs`, keeping the order of the list.
+    private func noteHelper(_ id: String, needs: Bool) {
+        var set = Set(helperIDs)
+        if needs { set.insert(id) } else { set.remove(id) }
+        var out = order.filter { set.contains($0) }
+        for x in helperIDs + [id] where set.contains(x) && !out.contains(x) { out.append(x) }
+        helperIDs = out
+    }
+
+    /// The window offers "Remove with the helper" only when the helper is ready, the engine takes the request,
+    /// and some finding needs it.
+    /// True when the helper is ready and the engine takes the helper's requests.
+    public var offersHelperRemoval: Bool { helperReady && app.capabilities.contains(protectRootCapability) }
+
+    public var canRemoveWithHelper: Bool {
+        guard !helperIDs.isEmpty, offersHelperRemoval else { return false }
+        return phase == .results || phase == .done
+    }
+
+    /// Asks the engine for the helper's plan of the findings that need it. Nothing changes until `confirmWithHelper()`.
+    public func planWithHelper() async {
+        guard canRemoveWithHelper else { return }
+        let from = phase
+        rootFrom = from
+        rootPlan = nil; rootNotes = []
+        helperBusy = true
+        phase = .planning
+        defer { helperBusy = false }
+        do {
+            let call = try await client.protectRootPlan(picks: helperIDs)
+            for try await ev in call.events {
+                switch ev {
+                case .protectProgress(let p):
+                    progress = p
+                case .protectRootPlanDone(let p):
+                    progress = nil
+                    if !p.plan.isEmpty && !p.runs.isEmpty {
+                        rootPlan = p
+                        phase = .confirming
+                    } else {
+                        rootNotes = p.items
+                        phase = from
+                    }
+                    return
+                case .error(let e):
+                    progress = nil
+                    switch e.code {
+                    case "unknown-session": phase = .failed(ProtectText.stale)
+                    case "cancelled": phase = from
+                    default: phase = .failed(Self.message(e))
+                    }
+                    return
+                default: break
+                }
+            }
+            progress = nil
+            phase = .failed(EngineText.stopped)
+        } catch {
+            progress = nil
+            phase = .failed(Self.describe(error))
+        }
+    }
+
+    /// Runs the helper's plan the person confirmed. A real run, like `confirm()`.
+    public func confirmWithHelper() async {
+        guard phase == .confirming, let p = rootPlan else { return }
+        helperBusy = true
+        phase = .running
+        defer { helperBusy = false }
+        rootResults = []; rootSummary = nil
+        do {
+            let call = try await client.protectRootExecute(plan: p.plan, dryRun: false)
+            for try await ev in call.events {
+                switch ev {
+                case .protectRootResult(let r):
+                    rootResults.append(r)
+                    if r.state == "done" { noteHelper(r.findingID, needs: false) }
+                case .protectRootExecuteDone(let d):
+                    rootSummary = d
+                    rootPlan = nil
+                    phase = .done
+                    return
+                case .error(let e):
+                    rootPlan = nil
+                    phase = .failed(Self.message(e))
+                    return
+                default: break
+                }
+            }
+            rootPlan = nil
+            phase = .failed(EngineText.stopped)
+        } catch {
+            rootPlan = nil
             phase = .failed(Self.describe(error))
         }
     }

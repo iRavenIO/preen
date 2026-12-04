@@ -132,4 +132,67 @@ public enum ProtectText {
     public static func resultLine(_ s: ProtectExecuteDoneEvent) -> String {
         resultLine(done: s.done, refused: s.refused, failed: s.failed)
     }
+
+    // MARK: Removal with the helper
+
+    public static let removeWithHelper = "Remove with the helper"
+    public static let helperNeeded = "Preen's helper is needed to remove these."
+    public static let remove = "Remove"
+    public static let helperRunning = "Removing with the helper"
+    public static let helperTrashBody = "They are moved to the Trash. You can put them back from Preen's list of moves."
+
+    public static func helperItems(_ n: Int) -> String {
+        n == 1 ? "1 item needs Preen's helper." : "\(n) items need Preen's helper."
+    }
+
+    public static func helperTitle(_ n: Int) -> String {
+        n == 1 ? "Remove 1 item with the helper?" : "Remove \(n) items with the helper?"
+    }
+
+    /// The last part of a path, safe to show.
+    static func lastPart(_ path: String) -> String { DisplayText.safe((path as NSString).lastPathComponent) }
+
+    /// The names of the items, at most five, then "and N more".
+    public static func helperNames(_ items: [ProtectRootPlanItem]) -> String {
+        let names = items.map { lastPart($0.target.isEmpty ? $0.path : $0.target) }
+        guard names.count > 5 else { return names.joined(separator: ", ") }
+        return names.prefix(5).joined(separator: ", ") + " and \(names.count - 5) more"
+    }
+
+    public static func helperSize(_ items: [ProtectRootPlanItem]) -> String {
+        "Total size: " + SizeText.format(items.reduce(Int64(0)) { $0 + max(0, $1.size) })
+    }
+
+    /// The programs the helper stops, de-duplicated in plan order. Nil when it stops none.
+    public static func helperStops(_ items: [ProtectRootPlanItem]) -> String? {
+        var seen = Set<String>(); var names: [String] = []
+        for p in items.flatMap(\.stops) {
+            let n = lastPart(p)
+            if !n.isEmpty, seen.insert(n).inserted { names.append(n) }
+        }
+        return names.isEmpty ? nil : "These programs will be stopped: " + names.joined(separator: ", ")
+    }
+
+    /// How many background items the helper switches off. Nil when none.
+    public static func helperTurnOff(_ items: [ProtectRootPlanItem]) -> String? {
+        let n = items.filter { $0.turnOff != nil }.count
+        if n == 0 { return nil }
+        return n == 1 ? "1 background item will be switched off." : "\(n) background items will be switched off."
+    }
+
+    /// Every line of the helper's confirmation, in order: title, names, size, Trash, stops, switched off.
+    /// Only the items that run are counted.
+    public static func helperConfirmation(_ plan: ProtectRootPlanDoneEvent) -> [String] {
+        let runs = plan.runs
+        var lines = [helperTitle(runs.count), helperNames(runs), helperSize(runs), helperTrashBody]
+        if let s = helperStops(runs) { lines.append(s) }
+        if let t = helperTurnOff(runs) { lines.append(t) }
+        return lines
+    }
+
+    /// The line of a root plan item or result: the engine's line, else the reason.
+    public static func helperLine(line: String, code: String?) -> String {
+        if !line.isEmpty { return DisplayText.safe(line) }
+        return reason(code ?? "")
+    }
 }

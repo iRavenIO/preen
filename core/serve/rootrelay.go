@@ -281,6 +281,10 @@ var replyTypes = map[string][]string{
 	opCancel:   {"ok"},
 	opStartup:  {"startup_rows"},
 	opChange:   {"startup_done"},
+
+	opProtectScan:    {"protect_scan_done"},
+	opProtectPlan:    {"protect_plan"},
+	opProtectExecute: {"protect_execute_done"},
 }
 
 func (c *rcall) replyOK(typ string) bool {

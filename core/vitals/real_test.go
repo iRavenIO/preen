@@ -26,10 +26,17 @@ func TestRealSanity(t *testing.T) {
 	if got.Trash == nil || got.Trash.State == "" {
 		t.Fatalf("trash: %+v", got.Trash)
 	}
-	time.Sleep(200 * time.Millisecond)
-	got, err = r.Read(ctx, Options{Home: home})
-	if err != nil {
-		t.Fatal(err)
+	// A percentage needs two good readings of the CPU; on a loaded Mac one can
+	// fail, so the second reading gets a few tries.
+	for try := 0; try < 5; try++ {
+		time.Sleep(200 * time.Millisecond)
+		got, err = r.Read(ctx, Options{Home: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CPU.Percent != nil {
+			break
+		}
 	}
 	if got.CPU.Percent == nil || *got.CPU.Percent < 0 || *got.CPU.Percent > 100 || got.Network.InBPS == nil {
 		t.Fatalf("second reading: %+v", got)

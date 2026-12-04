@@ -1506,6 +1506,10 @@ public enum EngineEvent: Sendable, Equatable {
     case protectResult(ProtectResultEvent)
     case protectExecuteDone(ProtectExecuteDoneEvent)
     case protectIgnoreDone(ProtectIgnoreDoneEvent)
+    /// Removal with the helper. Results are not terminal.
+    case protectRootPlanDone(ProtectRootPlanDoneEvent)
+    case protectRootResult(ProtectRootResultEvent)
+    case protectRootExecuteDone(ProtectRootExecuteDoneEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1547,6 +1551,9 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectResult(let e): e.requestID
         case .protectExecuteDone(let e): e.requestID
         case .protectIgnoreDone(let e): e.requestID
+        case .protectRootPlanDone(let e): e.requestID
+        case .protectRootResult(let e): e.requestID
+        case .protectRootExecuteDone(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1557,6 +1564,8 @@ public enum EngineEvent: Sendable, Equatable {
         case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .vitals, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone, .startupResetDone: true
         case .quitDecided, .permissions, .permissionsResetDone: true
         case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
+        case .protectRootPlanDone, .protectRootExecuteDone: true
+        case .protectRootResult: false
         case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1603,6 +1612,10 @@ public enum EngineEvent: Sendable, Equatable {
         case "protect_result": return .protectResult(try decoder.decode(ProtectResultEvent.self, from: line))
         case "protect_execute_done": return .protectExecuteDone(try decoder.decode(ProtectExecuteDoneEvent.self, from: line))
         case "protect_ignore_done": return .protectIgnoreDone(try decoder.decode(ProtectIgnoreDoneEvent.self, from: line))
+        case "protect_root_plan_done": return .protectRootPlanDone(try decoder.decode(ProtectRootPlanDoneEvent.self, from: line))
+        case "protect_root_result": return .protectRootResult(try decoder.decode(ProtectRootResultEvent.self, from: line))
+        case "protect_root_execute_done":
+            return .protectRootExecuteDone(try decoder.decode(ProtectRootExecuteDoneEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1707,6 +1720,10 @@ public enum EngineRequest: Sendable, Equatable {
     /// Runs a Protection plan. `dryRun` is always sent. `confirmedCount` is the plan's own delete count, sent only
     /// when the plan deletes for good.
     case protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?)
+    /// A plan for the helper of the findings that need it. Finding ids only, never a path.
+    case protectRootPlan(picks: [String])
+    /// Runs a root plan through the helper. `dryRun` is always sent.
+    case protectRootExecute(plan: String, dryRun: Bool)
     /// Lists the keep list.
     case protectIgnoreList
     /// Takes one entry off the keep list.
@@ -1747,6 +1764,8 @@ public enum EngineRequest: Sendable, Equatable {
         case .protectScan: "protect_scan"
         case .protectPlan: "protect_plan"
         case .protectExecute: "protect_execute"
+        case .protectRootPlan: "protect_root_plan"
+        case .protectRootExecute: "protect_root_execute"
         case .protectIgnoreList, .protectIgnoreRemove: "protect_ignore"
         }
     }
@@ -1844,6 +1863,10 @@ public enum EngineRequest: Sendable, Equatable {
         case .protectExecute(let plan, let dry, let count):
             o["plan"] = plan; o["dry_run"] = dry
             if let count { o["confirmed_count"] = count }
+        case .protectRootPlan(let picks):
+            o["picks"] = picks
+        case .protectRootExecute(let plan, let dry):
+            o["plan"] = plan; o["dry_run"] = dry
         case .protectIgnoreList:
             o["op"] = "list"
         case .protectIgnoreRemove(let entry):

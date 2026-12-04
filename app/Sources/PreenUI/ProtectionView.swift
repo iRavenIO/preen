@@ -11,7 +11,9 @@ struct ProtectionView: View {
     var body: some View {
         ZStack {
             screen.disabled(model.phase == .confirming)
-            if model.phase == .confirming, let plan = model.plan {
+            if model.phase == .confirming, let root = model.rootPlan {
+                ProtectionHelperConfirmDialog(model: model, plan: root)
+            } else if model.phase == .confirming, let plan = model.plan {
                 ProtectionConfirmDialog(model: model, plan: plan)
             }
         }
@@ -96,7 +98,12 @@ struct ProtectionView: View {
             }
             .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
         case .results, .planning, .confirming, .running:
-            ProtectionFindings(model: model)
+            // The helper's plan started after a run, when the list is gone: the run's result stays in view.
+            if model.result == nil || ((model.helperBusy || model.rootPlan != nil) && model.rootFrom == .done) {
+                ProtectionDone(model: model)
+            } else {
+                ProtectionFindings(model: model)
+            }
         case .done:
             ProtectionDone(model: model)
         case .failed(let message):
@@ -135,6 +142,7 @@ struct ProtectionFindings: View {
             }
             .disabled(busy)
             if !groups.isEmpty { footer }
+            ProtectionHelperSection(model: model)
         }
     }
 
@@ -147,13 +155,13 @@ struct ProtectionFindings: View {
             .fixedSize(horizontal: true, vertical: false)
             .disabled(busy)
             Spacer(minLength: Gap.s)
-            if busy {
+            if busy && !model.helperBusy {
                 HStack(spacing: Gap.s) {
                     Spinner().scaleEffect(0.4).frame(width: 20, height: 20)
                     Text(model.phase == .running ? ProtectText.running : ProtectText.planning)
                         .font(Typo.body).foregroundStyle(Palette.secondary)
                 }
-            } else {
+            } else if !busy {
                 let label = ProtectText.action(picked: model.ticked.count, kept: model.kept.count,
                                                deletePermanently: model.deletePermanently)
                 Button { Task { await model.makePlan() } } label: { Text(label) }
@@ -328,33 +336,165 @@ struct ProtectionConfirmDialog: View {
 struct ProtectionDone: View {
     let model: ProtectionModel
 
+    /// The helper's results of findings that have no row of the person's run: they get a row of their own.
+    private var rootOnly: [ProtectRootResultEvent] {
+        let mine = Set(model.results.map(\.findingID))
+        return model.rootResults.filter { !mine.contains($0.findingID) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.m) {
             if let s = model.summary {
                 Text(ProtectText.resultLine(s)).font(Typo.lead).foregroundStyle(Palette.text)
                     .accessibilityIdentifier("protection-result")
             }
-            if !model.results.isEmpty {
+            if let s = model.rootSummary {
+                Text(ProtectText.resultLine(done: s.done, refused: s.refused, failed: s.failed))
+                    .font(model.summary == nil ? Typo.lead : Typo.body).foregroundStyle(Palette.text)
+                    .accessibilityIdentifier("protection-helper-result")
+            }
+            if !model.results.isEmpty || !rootOnly.isEmpty {
                 RowStack {
                     ForEach(Array(model.results.enumerated()), id: \.offset) { _, r in
-                        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(ProtectionNames.name(path: r.path, family: nil, fallback: r.findingID))
-                                    .font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
-                                if !r.line.isEmpty {
-                                    Text(DisplayText.safe(r.line)).font(Typo.caption).foregroundStyle(Palette.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                        row(name: ProtectionNames.name(path: r.path, family: nil, fallback: r.findingID), line: r.line,
+                            state: r.state, reason: r.reason,
+                            root: model.rootResults.last { $0.findingID == r.findingID })
+                    }
+                    ForEach(Array(rootOnly.enumerated()), id: \.offset) { _, r in
+                        row(name: ProtectionNames.name(path: r.path, family: nil, fallback: r.findingID),
+                            line: ProtectText.helperLine(line: r.line, code: r.reason), state: r.state, reason: r.reason,
+                            root: nil)
+                    }
+                }
+            }
+            ProtectionHelperSection(model: model)
+        }
+    }
+
+    private func row(name: String, line: String, state: String, reason: String?, root: ProtectRootResultEvent?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
+                if !line.isEmpty {
+                    Text(DisplayText.safe(line)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let root {
+                    Text(ProtectText.helperLine(line: root.line, code: root.reason)).font(Typo.caption)
+                        .foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Gap.s)
+            if root == nil, state == "refused" || state == "failed" {
+                Text(ProtectText.reason(reason ?? "")).font(Typo.small).foregroundStyle(Palette.secondary)
+            }
+        }
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+    }
+}
+
+// MARK: Removal with the helper
+
+/// Under the list: the findings that need Preen's helper, said quietly, and the one button that removes them.
+struct ProtectionHelperSection: View {
+    let model: ProtectionModel
+
+    var body: some View {
+        if model.helperBusy {
+            HStack(spacing: Gap.s) {
+                Spinner().scaleEffect(0.4).frame(width: 20, height: 20)
+                Text(model.phase == .running ? ProtectText.helperRunning : ProtectText.planning)
+                    .font(Typo.body).foregroundStyle(Palette.secondary)
+            }
+        } else if !model.helperIDs.isEmpty || !model.rootNotes.isEmpty {
+            VStack(alignment: .leading, spacing: Gap.s) {
+                if !model.helperIDs.isEmpty {
+                    if model.offersHelperRemoval {
+                        HStack(spacing: Gap.m) {
+                            Text(ProtectText.helperItems(model.helperIDs.count)).font(Typo.body)
+                                .foregroundStyle(Palette.secondary)
+                                .accessibilityIdentifier("protection-helper-line")
+                            Spacer(minLength: Gap.s)
+                            Button { Task { await model.planWithHelper() } } label: { Text(ProtectText.removeWithHelper) }
+                                .buttonStyle(PillButtonStyle(prominent: false))
+                                .disabled(!model.canRemoveWithHelper)
+                                .recordFrame("protection-helper-remove")
+                        }
+                    } else {
+                        Text(ProtectText.helperNeeded).font(Typo.body).foregroundStyle(Palette.secondary)
+                            .accessibilityIdentifier("protection-helper-line")
+                    }
+                }
+                ForEach(Array(model.rootNotes.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ProtectionNames.name(path: item.target.isEmpty ? item.path : item.target, family: nil,
+                                                  fallback: item.findingID))
+                            .font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
+                        Text(ProtectText.helperLine(line: item.line, code: item.refused)).font(Typo.caption)
+                            .foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.top, Gap.s)
+        }
+    }
+}
+
+/// The confirmation of the helper's plan. Calm: every fact it must state, in plain words, no warning look.
+struct ProtectionHelperConfirmDialog: View {
+    let model: ProtectionModel
+    let plan: ProtectRootPlanDoneEvent
+
+    var body: some View {
+        let runs = plan.runs
+        let refused = plan.refusedItems
+        DialogOverlay(width: 600) {
+            VStack(alignment: .leading, spacing: Gap.m) {
+                Text(ProtectText.helperTitle(runs.count)).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    Text(ProtectText.helperNames(runs)).font(Typo.bodyMedium).foregroundStyle(Palette.text)
+                    Text(ProtectText.helperSize(runs)).font(Typo.body).foregroundStyle(Palette.secondary)
+                    Text(ProtectText.helperTrashBody).font(Typo.body).foregroundStyle(Palette.secondary)
+                    if let stops = ProtectText.helperStops(runs) {
+                        Text(stops).font(Typo.body).foregroundStyle(Palette.secondary)
+                    }
+                    if let off = ProtectText.helperTurnOff(runs) {
+                        Text(off).font(Typo.body).foregroundStyle(Palette.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                if !refused.isEmpty {
+                    Scroller {
+                        VStack(alignment: .leading, spacing: Gap.xs) {
+                            Text(ProtectText.notDoneTitle).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                            ForEach(Array(refused.enumerated()), id: \.offset) { _, item in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(ProtectionNames.name(path: item.target.isEmpty ? item.path : item.target,
+                                                              family: nil, fallback: item.findingID))
+                                        .font(Typo.bodyMedium).foregroundStyle(Palette.text).lineLimit(1)
+                                    Text(ProtectText.helperLine(line: item.line, code: item.refused)).font(Typo.caption)
+                                        .foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            Spacer(minLength: Gap.s)
-                            if r.state == "refused" || r.state == "failed" {
-                                Text(ProtectText.reason(r.reason ?? "")).font(Typo.small).foregroundStyle(Palette.secondary)
-                            }
                         }
-                        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Gap.sm).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
                     }
+                    .frame(maxHeight: 200)
+                }
+                HStack(spacing: Gap.s) {
+                    // Cancel is the cancel key. There is no default key: Return answers nothing here.
+                    Button(ProtectText.cancel) { model.cancelPlan() }
+                        .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
+                        .recordFrame("protection-helper-cancel")
+                    Spacer()
+                    Button { Task { await model.confirmWithHelper() } } label: { Text(ProtectText.remove) }
+                        .buttonStyle(PillButtonStyle())
+                        .recordFrame("protection-helper-confirm")
                 }
             }
         }

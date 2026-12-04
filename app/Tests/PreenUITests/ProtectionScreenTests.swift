@@ -45,10 +45,10 @@ enum ProtectionScenes {
          .event(.protectExecuteDone(ProtectExecuteDoneEvent(requestID: "x", dryRun: false, done: 1, refused: 1, bytes: 2_400_000)))]
     }
 
-    static func app(_ e: ScreenEngine) async -> (AppModel, ProtectionModel) {
+    static func app(_ e: ScreenEngine, caps: [String] = ["memory", "startup", "protect"]) async -> (AppModel, ProtectionModel) {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: [
             HelloModule(id: "cleanup", title: "Cleanup", summary: "Clear out caches, logs and leftovers that are safe to remove.")
-        ], capabilities: ["memory", "startup", "protect"])
+        ], capabilities: caps)
         let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.protectionID
@@ -77,6 +77,28 @@ enum ProtectionScenes {
         e.script("protect_execute", runSteps())
         let (a, m) = await protectionConfirm(delete: false, e)
         await m.confirm()
+        return (a, m)
+    }
+
+    /// The run left one finding for the helper; the helper is ready and the person is asked to confirm its plan.
+    static func protectionHelperConfirm(_ e: ScreenEngine = ScreenEngine()) async -> (AppModel, ProtectionModel) {
+        e.script("protect_scan", [scanDone()])
+        e.script("protect_plan", [plan(delete: false)])
+        e.script("protect_execute", runSteps())
+        e.script("protect_root_plan", [.event(.protectRootPlanDone(ProtectRootPlanDoneEvent(
+            requestID: "x", plan: "rp1", expiresIn: 600,
+            items: [ProtectRootPlanItem(findingID: "f2", path: stealer.path, target: "/Applications/Free Converter.app",
+                                        size: stealer.size, bundle: true,
+                                        stops: ["/Applications/Free Converter.app/Contents/MacOS/Free Converter"],
+                                        turnOff: "/Library/LaunchDaemons/com.freeconverter.helper.plist",
+                                        line: "Stop it, switch off its background item and move it to the Trash")])))])
+        let (a, m) = await app(e, caps: ["memory", "startup", "protect", "protect-root"])
+        m.helperReady = true
+        await m.scan()
+        m.setKeep("f4", true)
+        await m.makePlan()
+        await m.confirm()
+        await m.planWithHelper()
         return (a, m)
     }
 
@@ -118,6 +140,12 @@ struct ProtectionScreenTests {
         let (app, m) = await ProtectionScenes.protectionDone()
         #expect(m.phase == .done && m.results.count == 2 && m.summary?.refused == 1)
         try await snapshot("protection-05-done", window(app))
+    }
+
+    @Test func protectionHelperConfirm() async throws {
+        let (app, m) = await ProtectionScenes.protectionHelperConfirm()
+        #expect(m.phase == .confirming && m.rootPlan?.plan == "rp1" && m.helperIDs == ["f2"])
+        try await snapshot("protection-07-helper-confirm", window(app))
     }
 
     @Test func protectionClean() async throws {

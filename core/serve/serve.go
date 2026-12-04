@@ -131,6 +131,8 @@ type server struct {
 
 	// The Protection scan and the keep list (protect.go).
 	protectState
+	// The Protection requests that go to the root helper (protectroot.go).
+	protectRootState
 }
 
 func newServer(eng Engine, version string, out, errw io.Writer) *server {
@@ -339,6 +341,10 @@ func (s *server) handle(line []byte) {
 		s.rootMoves(req)
 	case "root_restore":
 		s.rootRestore(req)
+	case "protect_root_plan":
+		s.protectRootPlan(req)
+	case "protect_root_execute":
+		s.protectRootExecute(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -364,7 +370,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect"}
+	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect", "protect-root"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
 	}

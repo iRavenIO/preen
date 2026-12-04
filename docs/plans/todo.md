@@ -124,7 +124,15 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - `rootProtectOps.TurnOff` makes the Startup confirm itself from snapshot and row ids. `core/engine/rootprotect.go`.
 - Hand test H-P2-2: built, not run.
 
+## 2d-2: the window removes root findings with the helper
+- The Protection screen has no developer Dry run switch; `confirm()` and `confirmWithHelper()` always run for real.
+- The helper button shows only after a plan or run named a finding `needs-helper`, not straight after a scan.
+- The kept findings are not filtered out of the helper's scan; only picked ids are planned, so nothing kept is moved.
+- The person's `protect_scan` and `protect_execute` do not refuse while a root Protection call runs. `core/serve/protect.go`.
+- Root's scan cannot be stopped from the window; `stop()` works only for the person's scan. `ProtectionModel.swift`.
+- An expired root plan shows the engine's own error line, not `ProtectText.stale`; `expires_in` is not used.
+- A helper run started from the results ends on the done screen; the other findings show again after a new scan.
+- Not run: the button in the live window with a real helper (hand test H-P2-2).
+
 ## Gate
-- Flaky: `TestRealSanity` in `core/vitals` failed once under `-race` on a loaded Mac (the second reading had no
-  CPU percent) and passed in the three other modes of the same gate. `core/vitals/real_test.go:35`.
 - The gate script goes on after a failed Go stage and ends with exit 0. Read its output for "FAIL".
