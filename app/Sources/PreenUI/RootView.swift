@@ -62,8 +62,10 @@ struct Sidebar: View {
         case AppModel.memoryID where app.hasMemory: app.memorySelected
         case AppModel.startupID where app.hasStartup: app.startupSelected
         case AppModel.protectionID where app.hasProtection: app.protectionSelected
+        case AppModel.networkID where app.hasNetwork: app.networkSelected
         case AppModel.filesID where app.hasFiles: app.filesSelected
         default: id == app.selectedModuleID && !app.memorySelected && !app.startupSelected && !app.protectionSelected
+            && !app.networkSelected
         }
     }
 
@@ -256,6 +258,8 @@ struct ModuleHost: View {
                         showInApps: app.modules.contains { $0.id == "applications" } ? { app.selectedModuleID = "applications" } : nil)
         } else if app.protectionSelected, let protection = app.protection {
             ProtectionView(model: protection, backToOverview: app.hasOverview ? { app.backToOverview() } : nil)
+        } else if app.networkSelected, let network = app.network {
+            NetworkView(model: network)
         } else if app.filesSelected, let files = app.files {
             FilesView(model: files)
         } else if let m = app.selectedModule {

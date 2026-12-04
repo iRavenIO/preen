@@ -1510,6 +1510,9 @@ public enum EngineEvent: Sendable, Equatable {
     case protectRootPlanDone(ProtectRootPlanDoneEvent)
     case protectRootResult(ProtectRootResultEvent)
     case protectRootExecuteDone(ProtectRootExecuteDoneEvent)
+    /// The Network screen's answers.
+    case netSnapshot(NetSnapshotEvent)
+    case netMap(NetMapEvent)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1554,6 +1557,8 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectRootPlanDone(let e): e.requestID
         case .protectRootResult(let e): e.requestID
         case .protectRootExecuteDone(let e): e.requestID
+        case .netSnapshot(let e): e.requestID
+        case .netMap(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1566,6 +1571,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
         case .protectRootPlanDone, .protectRootExecuteDone: true
         case .protectRootResult: false
+        case .netSnapshot, .netMap: true
         case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1616,6 +1622,8 @@ public enum EngineEvent: Sendable, Equatable {
         case "protect_root_result": return .protectRootResult(try decoder.decode(ProtectRootResultEvent.self, from: line))
         case "protect_root_execute_done":
             return .protectRootExecuteDone(try decoder.decode(ProtectRootExecuteDoneEvent.self, from: line))
+        case "net_snapshot": return .netSnapshot(try decoder.decode(NetSnapshotEvent.self, from: line))
+        case "net_map": return .netMap(try decoder.decode(NetMapEvent.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1728,6 +1736,10 @@ public enum EngineRequest: Sendable, Equatable {
     case protectIgnoreList
     /// Takes one entry off the keep list.
     case protectIgnoreRemove(entry: ProtectKeepEntry)
+    /// One list of the open connections. Reads only. Only for an engine that lists `network`.
+    case netSnapshot
+    /// The world map and the country table, asked once. Reads only.
+    case netMap
 
     public var type: String {
         switch self {
@@ -1767,6 +1779,8 @@ public enum EngineRequest: Sendable, Equatable {
         case .protectRootPlan: "protect_root_plan"
         case .protectRootExecute: "protect_root_execute"
         case .protectIgnoreList, .protectIgnoreRemove: "protect_ignore"
+        case .netSnapshot: "net_snapshot"
+        case .netMap: "net_map"
         }
     }
 
@@ -1857,7 +1871,7 @@ public enum EngineRequest: Sendable, Equatable {
             o["call"] = call
             if let reply { o["reply"] = try Self.object(reply) }
             if let error { o["error"] = error }
-        case .protectScan: break
+        case .protectScan, .netSnapshot, .netMap: break
         case .protectPlan(let scan, let picks, let keeps, let delete):
             o["scan"] = scan; o["picks"] = picks; o["keeps"] = keeps; o["delete_permanently"] = delete
         case .protectExecute(let plan, let dry, let count):

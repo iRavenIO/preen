@@ -366,6 +366,19 @@ public actor EngineClient {
         return try open(.protectIgnoreRemove(entry: entry))
     }
 
+    // MARK: Network
+
+    /// The Network requests go out only when the engine's hello listed `network`. Both read only.
+    public func netSnapshot() async throws -> EngineCall {
+        try require(networkCapability)
+        return try open(.netSnapshot)
+    }
+
+    public func netMap() async throws -> EngineCall {
+        try require(networkCapability)
+        return try open(.netMap)
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

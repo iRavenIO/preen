@@ -40,6 +40,10 @@ public final class AppModel {
     public private(set) var protection: ProtectionModel?
     /// The sidebar choice that stands for the Protection screen.
     public static let protectionID = "protection"
+    /// The Network screen's model; nil when the engine does not offer `network`.
+    public private(set) var network: NetworkModel?
+    /// The sidebar choice that stands for the Network screen.
+    public static let networkID = "network"
     /// The Large Files screen's model; nil unless the engine's hello lists the module `files`.
     public private(set) var files: FilesModel?
     /// The sidebar choice that stands for Large Files.
@@ -223,6 +227,16 @@ public final class AppModel {
     /// True while the Protection screen is the one chosen.
     public var protectionSelected: Bool { selectedModuleID == Self.protectionID && protection != nil }
 
+    /// True when the sidebar shows the Network entry: only when the engine offers `network`.
+    public var hasNetwork: Bool { network != nil }
+
+    /// True while the Network screen is the one chosen.
+    public var networkSelected: Bool { selectedModuleID == Self.networkID && network != nil }
+
+    /// Opens the Network screen, when the engine offers it and switching is allowed.
+    @discardableResult
+    public func selectNetwork() -> Bool { chooseScreen(Self.networkID) }
+
     /// True while the Protection screen scans, makes its plan or runs it.
     var protectionBusy: Bool {
         switch protection?.phase {
@@ -401,6 +415,7 @@ public final class AppModel {
             startup?.onRestart = { [weak self] in await self?.restartEngine() }
             protection = h.capabilities.contains(protectCapability) ? ProtectionModel(app: self, client: client) : nil
             protection?.helperReady = restores.helperReady
+            network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }
@@ -456,6 +471,7 @@ public final class AppModel {
         await client.restart()
         modules = []; memory = nil; startup = nil; overview = nil; permissions = nil; files = nil
         protection = nil
+        network?.stop(); network = nil
         capabilities = []; engineVersion = ""
         access = .unknown; accessLocations = []
         overviewNotice = nil
@@ -504,6 +520,7 @@ public final class AppModel {
         for m in modules { await m.engineDidExit(e) }
         memory?.engineDidExit(e)
         startup?.engineDidExit(e)
+        network?.stop()
         permissions?.engineDidExit()
         await overview?.engineDidExit(e)
         await files?.engineDidExit(e)

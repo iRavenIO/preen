@@ -57,6 +57,9 @@ public protocol EngineService: Sendable {
     func protectRootPlan(picks: [String]) async throws -> EngineCall
     func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall
     func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall
+    /// The Network screen's requests. Only an engine that lists `network` takes them; a stand-in that does not refuses.
+    func netSnapshot() async throws -> EngineCall
+    func netMap() async throws -> EngineCall
 }
 
 extension EngineService {
@@ -80,6 +83,8 @@ extension EngineService {
     public func protectRootPlan(picks: [String]) async throws -> EngineCall { throw unsupported }
     public func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall { throw unsupported }
     public func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { throw unsupported }
+    public func netSnapshot() async throws -> EngineCall { throw unsupported }
+    public func netMap() async throws -> EngineCall { throw unsupported }
 }
 
 extension EngineClient: EngineService {}
