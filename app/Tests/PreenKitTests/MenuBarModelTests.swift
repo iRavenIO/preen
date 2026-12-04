@@ -345,6 +345,46 @@ private func menuOpen(_ menu: MenuBarModel, _ e: ScriptedEngine, reads: Int = 1)
         await t.value
     }
 
+    // MARK: The scheduled size check
+
+    @Test func sizeCheckPutOffWhileWindowOpen() async {
+        let e = ScriptedEngine()
+        e.script("scan", [.hold])
+        let (_, menu) = await menuSetup(e)
+        let base = e.requests.count
+        #expect(await menu.scheduledSizeCheck(windowOpen: true) == false)
+        #expect(e.requests.count == base)
+    }
+
+    @Test func sizeCheckPutOffWhileBusy() async {
+        let e = ScriptedEngine()
+        e.script("scan", [.hold])
+        let (app, menu) = await menuSetup(e)
+        let t = Task { await app.overview?.scan() }
+        await waitUntil("the scan to run") { if case .scanning = app.overview?.state { true } else { false } }
+        let base = e.requests.count
+        #expect(await menu.scheduledSizeCheck(windowOpen: false) == false)
+        #expect(e.requests.count == base)
+        e.finishHeld()
+        await t.value
+    }
+
+    @Test func sizeCheckScansTheOverview() async throws {
+        let e = ScriptedEngine()
+        let rec = try ovRecording("scan")
+        e.script("scan", rec.steps("2"))
+        let (app, menu) = await menuSetup(e)
+        menu.choose(.memory)
+        let before = app.selectedModuleID
+        let base = e.requests.count
+        #expect(await menu.scheduledSizeCheck(windowOpen: false) == true)
+        let sent = Array(e.requests.dropFirst(base))
+        #expect(sent == [.overviewScan(skip: [])])
+        #expect(!sent.map(\.type).contains("plan"))
+        #expect(app.overview?.state == .summary)
+        #expect(app.selectedModuleID == before)
+    }
+
     // MARK: What the panel can send
 
     @Test func theOnlyRequestsThePanelCanSendAreReadingsFreeUpAndTheScan() async throws {

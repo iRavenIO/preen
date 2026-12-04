@@ -351,6 +351,15 @@ public final class MenuBarModel {
         await o.scan()
     }
 
+    /// The scheduled Cleanup size check: the Overview's scan, without showing it. It measures only, makes
+    /// no plan and opens no window; the panel's "Last scan" row shows the result. False (put off) while a
+    /// main window is open, the engine is not ready, there is no Overview, or something else is busy.
+    public func scheduledSizeCheck(windowOpen: Bool) async -> Bool {
+        guard !windowOpen, engine == .ready, let o = app.overview, !app.anyBusy else { return false }
+        await o.scan()
+        return true
+    }
+
     // MARK: Reading while the panel is open
 
     /// The panel opened: read now, then every two seconds.

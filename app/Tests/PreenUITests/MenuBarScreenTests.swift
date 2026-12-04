@@ -142,6 +142,20 @@ struct MenuBarScreenTests {
         try await menuSnapshot("settings-02-alerts", view, width: 420, scheme: .light)
     }
 
+    @Test func settingsScans() async throws {
+        let (app, _) = try await menuBarScene(ScreenEngine(), start: false)
+        let store = MemoryPreferenceStore()
+        var x = ScanSchedules()
+        x.cleanupSize = ScheduleSetting(.weekly, hour: 12, minute: 0, weekday: 2)
+        x.save(to: store)
+        ScanSchedules.saveLastRuns([.cleanupSize: Date(timeIntervalSince1970: 1_796_385_600)], to: store)
+        let scans = ScanScheduler(store: store, ticker: StillTicker())
+        scans.setRunner(.cleanupSize) { true }
+        #expect(scans.hasRunner(.cleanupSize) && !scans.hasRunner(.protectionQuick) && !scans.hasRunner(.agentCheck))
+        let view = SettingsView(preferences: app.preferences, app: app, scans: scans).background(Color(white: 0.93))
+        try await menuSnapshot("settings-03-scans", view, width: 420, scheme: .light)
+    }
+
     @Test func theSettingInTheSettingsWindow() async throws {
         let (app, _) = try await menuBarScene(ScreenEngine(), start: false)
         // The Settings window follows the system's look; it is drawn in the light one here.
