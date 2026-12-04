@@ -1,0 +1,416 @@
+package firewall
+
+import (
+	"net/netip"
+	"sort"
+	"strings"
+
+	"gitlab.com/koushamad/preen/core/geo"
+)
+
+// MaxTableEntries is the most entries one pf table gets.
+const MaxTableEntries = 200000
+
+// Table names.
+const (
+	TableOut = "preen_block_out"
+	TableIn  = "preen_block_in"
+)
+
+// Status reasons shown in the window.
+const (
+	reasonOff         = "The firewall is off."
+	reasonNeedsFilter = "Needs the network filter. Turn it on in Settings."
+	reasonNoAddress   = "No address seen yet."
+	reasonBlocksSeen  = "Blocks the addresses seen so far."
+	reasonAllowsSeen  = "Allows the addresses seen so far."
+	reasonNoRanges    = "No ranges known for this country."
+	reasonCancelled   = "An allow rule cancels it."
+	reasonCancels     = "Cancels the matching block rule."
+	reasonInvalid     = "The rule is not valid."
+)
+
+const anchorHead = "# Preen firewall. Written by Preen; do not edit.\n" +
+	"table <" + TableOut + "> persist\n" +
+	"table <" + TableIn + "> persist\n" +
+	"block drop out quick on ! lo0 from any to <" + TableOut + ">\n" +
+	"block drop in quick on ! lo0 from <" + TableIn + "> to any\n"
+
+// Inputs are what Generate needs besides the rule file.
+type Inputs struct {
+	// Country gives the ranges of a country; nil gives none.
+	Country func(code string) []netip.Prefix
+	// Resolved gives the addresses the helper learned for a name, with its
+	// subdomains when asked; nil gives none.
+	Resolved func(name string, subdomains bool) []netip.Addr
+	// Lists maps a built-in list id to its domains; may be nil.
+	Lists map[string][]string
+	// Keep holds addresses a name may never block: the DNS servers and the
+	// gateway of this Mac. A DNS answer is the word of whoever runs the
+	// blocked name, so it may not point a block at them.
+	Keep []netip.Addr
+}
+
+// Output is the pf rule set made from a rule file.
+type Output struct {
+	Anchor string
+	Tables map[string][]string
+	Status []RuleStatus
+	Cut    bool
+}
+
+// RuleStatus says whether pf carries out a rule, and why not.
+type RuleStatus struct {
+	ID       string
+	Enforced bool
+	Reason   string
+}
+
+// portLine is one pf block rule for a port.
+type portLine struct {
+	dir Direction // Out or In
+	p   port
+}
+
+// tableSet collects the entries of one table.
+type tableSet struct {
+	block map[netip.Prefix]bool
+	allow map[netip.Prefix]bool
+}
+
+func dirs(d Direction) []Direction {
+	switch d {
+	case Out:
+		return []Direction{Out}
+	case In:
+		return []Direction{In}
+	}
+	return []Direction{Out, In}
+}
+
+// Generate makes the pf anchor text and table contents from a rule file. It
+// is pure: the same input gives the same bytes. Only checked values reach the
+// output; no note, app name or other free text does.
+func Generate(s State, in Inputs) Output {
+	out := Output{Status: make([]RuleStatus, 0, len(s.Rules))}
+	if !s.Enabled {
+		out.Tables = map[string][]string{}
+		for _, r := range s.Rules {
+			out.Status = append(out.Status, RuleStatus{ID: r.ID, Reason: reasonOff})
+		}
+		return out
+	}
+	tables := map[Direction]*tableSet{
+		Out: {block: map[netip.Prefix]bool{}, allow: map[netip.Prefix]bool{}},
+		In:  {block: map[netip.Prefix]bool{}, allow: map[netip.Prefix]bool{}},
+	}
+	add := func(a Action, d Direction, ps []netip.Prefix) {
+		for _, dd := range dirs(d) {
+			t := tables[dd]
+			for _, p := range ps {
+				if a == Allow {
+					t.allow[p] = true
+				} else {
+					t.block[p] = true
+				}
+			}
+		}
+	}
+
+	rules := make([]Rule, len(s.Rules))
+	valid := make([]bool, len(s.Rules))
+	for i, r := range s.Rules {
+		n, err := r.Normalized()
+		rules[i], valid[i] = n, err == nil
+		if err != nil {
+			rules[i] = Rule{ID: r.ID}
+		}
+	}
+
+	// Port lines: blocks first, then the allows that cancel them.
+	blockLines := map[portLine][]int{} // line -> rules that make it
+	for i, r := range rules {
+		if !valid[i] || r.App != nil || r.Kind != KindPort || r.Action != Block {
+			continue
+		}
+		p, _ := parsePort(r.Value)
+		for _, d := range dirs(r.Direction) {
+			l := portLine{d, p}
+			blockLines[l] = append(blockLines[l], i)
+		}
+	}
+	cancelled := map[portLine]bool{}
+	cancels := map[int]bool{}
+	for i, r := range rules {
+		if !valid[i] || r.App != nil || r.Kind != KindPort || r.Action != Allow {
+			continue
+		}
+		p, _ := parsePort(r.Value)
+		for _, d := range dirs(r.Direction) {
+			l := portLine{d, p}
+			if len(blockLines[l]) > 0 {
+				cancelled[l] = true
+				cancels[i] = true
+			}
+		}
+	}
+
+	for i, r := range rules {
+		st := RuleStatus{ID: r.ID}
+		switch {
+		case !valid[i]:
+			st.Reason = reasonInvalid
+		case r.App != nil:
+			st.Reason = reasonNeedsFilter
+		case r.Kind == KindIP:
+			a := netip.MustParseAddr(r.Value)
+			add(r.Action, r.Direction, []netip.Prefix{netip.PrefixFrom(a, a.BitLen())})
+			st.Enforced = true
+		case r.Kind == KindRange:
+			add(r.Action, r.Direction, []netip.Prefix{netip.MustParsePrefix(r.Value)})
+			st.Enforced = true
+		case r.Kind == KindCountry:
+			var ps []netip.Prefix
+			if in.Country != nil {
+				for _, p := range in.Country(r.Value) {
+					ps = append(ps, withoutLocal(p)...)
+				}
+			}
+			if len(ps) == 0 {
+				st.Reason = reasonNoRanges
+				break
+			}
+			add(r.Action, r.Direction, ps)
+			st.Enforced = true
+		case r.Kind == KindDomain || r.Kind == KindHost:
+			ps := resolved(in, r.Value, r.Kind == KindDomain, r.Action == Block)
+			if len(ps) == 0 {
+				st.Reason = reasonNoAddress
+				break
+			}
+			add(r.Action, r.Direction, ps)
+			st.Enforced = true
+			st.Reason = reasonBlocksSeen
+			if r.Action == Allow {
+				st.Reason = reasonAllowsSeen
+			}
+		case r.Kind == KindPort && r.Action == Block:
+			p, _ := parsePort(r.Value)
+			for _, d := range dirs(r.Direction) {
+				if !cancelled[portLine{d, p}] {
+					st.Enforced = true
+				}
+			}
+			if !st.Enforced {
+				st.Reason = reasonCancelled
+			}
+		case r.Kind == KindPort && r.Action == Allow:
+			st.Enforced = cancels[i]
+			st.Reason = reasonCancels
+			if !st.Enforced {
+				st.Reason = reasonNeedsFilter
+			}
+		default:
+			st.Reason = reasonNeedsFilter
+		}
+		out.Status = append(out.Status, st)
+	}
+
+	// Built-in lists that are on: each domain blocks its addresses going out.
+	ids := make([]string, 0, len(s.Lists))
+	for id, on := range s.Lists {
+		if on && knownLists[id] {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		for _, d := range in.Lists[id] {
+			h, ok := canonicalHost(d)
+			if !ok {
+				continue
+			}
+			add(Block, Out, resolved(in, h, true, true))
+		}
+	}
+
+	out.Tables = map[string][]string{}
+	for _, d := range []Direction{Out, In} {
+		name := TableOut
+		if d == In {
+			name = TableIn
+		}
+		entries, cut := tables[d].entries()
+		out.Tables[name] = entries
+		out.Cut = out.Cut || cut
+	}
+
+	var lines []portLine
+	for l := range blockLines {
+		if !cancelled[l] {
+			lines = append(lines, l)
+		}
+	}
+	sort.Slice(lines, func(i, j int) bool {
+		a, b := lines[i], lines[j]
+		if a.dir != b.dir {
+			return a.dir == Out
+		}
+		if a.p.proto != b.p.proto {
+			return a.p.proto < b.p.proto
+		}
+		if a.p.low != b.p.low {
+			return a.p.low < b.p.low
+		}
+		return a.p.high < b.p.high
+	})
+	var sb strings.Builder
+	sb.WriteString(anchorHead)
+	for _, l := range lines {
+		sb.WriteString("block drop " + string(l.dir) + " quick on ! lo0 proto " + l.p.proto +
+			" from any to any port " + l.p.pf() + "\n")
+	}
+	out.Anchor = sb.String()
+	return out
+}
+
+// resolved gives the addresses learned for a name as host prefixes, leaving
+// out loopback and unspecified addresses always, and every address geo.Local
+// calls local and every address of in.Keep when block is set: a block made
+// from a DNS answer never reaches the local network, a DNS server or the
+// gateway.
+func resolved(in Inputs, name string, subdomains, block bool) []netip.Prefix {
+	if in.Resolved == nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, a := range in.Resolved(name, subdomains) {
+		if !a.IsValid() {
+			continue
+		}
+		a = a.Unmap().WithZone("")
+		if a.IsLoopback() || a.IsUnspecified() || (block && (geo.Local(a) || kept(in.Keep, a))) {
+			continue
+		}
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return out
+}
+
+// localNets cover every address geo.Local calls local.
+var localNets = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:2::/48"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+// withoutLocal gives the parts of a prefix that hold no local address.
+func withoutLocal(p netip.Prefix) []netip.Prefix {
+	if !p.IsValid() {
+		return nil
+	}
+	p = p.Masked()
+	if p.Addr().Is4In6() || p.Addr().Zone() != "" {
+		return nil
+	}
+	for _, l := range localNets {
+		if !l.Overlaps(p) {
+			continue
+		}
+		if l.Bits() <= p.Bits() {
+			return nil
+		}
+		lo, hi := halves(p)
+		return append(withoutLocal(lo), withoutLocal(hi)...)
+	}
+	return []netip.Prefix{p}
+}
+
+// halves splits a prefix into its two halves.
+func halves(p netip.Prefix) (netip.Prefix, netip.Prefix) {
+	b := p.Addr().AsSlice()
+	n := p.Bits()
+	lo, _ := netip.AddrFromSlice(b)
+	b[n/8] |= 1 << (7 - n%8)
+	hi, _ := netip.AddrFromSlice(b)
+	return netip.PrefixFrom(lo, n+1), netip.PrefixFrom(hi, n+1)
+}
+
+// entries gives the sorted table entries: allowed prefixes negated, blocked
+// prefixes that are not also allowed plain. At MaxTableEntries it stops,
+// keeping the negated entries first, and says it cut.
+func (t *tableSet) entries() ([]string, bool) {
+	type entry struct {
+		p   netip.Prefix
+		neg bool
+	}
+	var es []entry
+	for p := range t.allow {
+		es = append(es, entry{p, true})
+	}
+	for p := range t.block {
+		if !t.allow[p] {
+			es = append(es, entry{p, false})
+		}
+	}
+	less := func(a, b entry) bool {
+		if c := a.p.Addr().Compare(b.p.Addr()); c != 0 {
+			return c < 0
+		}
+		return a.p.Bits() < b.p.Bits()
+	}
+	sort.Slice(es, func(i, j int) bool {
+		if es[i].neg != es[j].neg {
+			return es[i].neg
+		}
+		return less(es[i], es[j])
+	})
+	cut := false
+	if len(es) > MaxTableEntries {
+		es, cut = es[:MaxTableEntries], true
+	}
+	sort.Slice(es, func(i, j int) bool { return less(es[i], es[j]) })
+	out := make([]string, 0, len(es))
+	for _, e := range es {
+		s := e.p.String()
+		if e.p.Bits() == e.p.Addr().BitLen() {
+			s = e.p.Addr().String()
+		}
+		if e.neg {
+			s = "!" + s
+		}
+		out = append(out, s)
+	}
+	return out, cut
+}
+
+// kept says whether a is one of the addresses a name may never block.
+func kept(keep []netip.Addr, a netip.Addr) bool {
+	for _, k := range keep {
+		if k.IsValid() && k.Unmap().WithZone("") == a {
+			return true
+		}
+	}
+	return false
+}

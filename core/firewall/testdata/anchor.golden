@@ -1,0 +1,8 @@
+# Preen firewall. Written by Preen; do not edit.
+table <preen_block_out> persist
+table <preen_block_in> persist
+block drop out quick on ! lo0 from any to <preen_block_out>
+block drop in quick on ! lo0 from <preen_block_in> to any
+block drop out quick on ! lo0 proto tcp from any to any port 25
+block drop in quick on ! lo0 proto tcp from any to any port 6667
+block drop in quick on ! lo0 proto udp from any to any port 1900:1910
