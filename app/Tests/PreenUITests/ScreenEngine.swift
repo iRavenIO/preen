@@ -152,7 +152,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     private var filesPlans: [FilesPlanAsk] = []
     var filesScanRequests: [FilesScanAsk] { lock.withLock { filesScans } }
     var filesPlanRequests: [FilesPlanAsk] { lock.withLock { filesPlans } }
-    func scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool) async throws -> EngineCall {
+    func scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool, sizes: Bool) async throws -> EngineCall {
         lock.withLock { filesScans.append(FilesScanAsk(folder: folder, minSize: minSize, recentDays: recentDays)) }
         return open("scan")
     }

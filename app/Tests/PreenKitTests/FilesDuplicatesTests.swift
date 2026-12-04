@@ -74,10 +74,10 @@ struct FilesDuplicatesTests {
     }
 
     @Test func scanRequestHasDuplicatesOnlyWhenAsked() throws {
-        let on = try JSONSerialization.jsonObject(with: EngineRequest.scanFiles(folder: "/f", minSize: 1, recentDays: 7, duplicates: true)
+        let on = try JSONSerialization.jsonObject(with: EngineRequest.scanFiles(folder: "/f", minSize: 1, recentDays: 7, duplicates: true, sizes: false)
             .encoded(id: "t")) as? [String: Any]
         #expect(on?["duplicates"] as? Bool == true)
-        let off = try JSONSerialization.jsonObject(with: EngineRequest.scanFiles(folder: "/f", minSize: 1, recentDays: 7, duplicates: false)
+        let off = try JSONSerialization.jsonObject(with: EngineRequest.scanFiles(folder: "/f", minSize: 1, recentDays: 7, duplicates: false, sizes: false)
             .encoded(id: "t")) as? [String: Any]
         #expect(off?["duplicates"] == nil)
         #expect(off?["min_size"] as? Int == 1 && off?["recent_days"] as? Int == 7)
@@ -181,11 +181,11 @@ struct FilesDuplicatesTests {
         #expect(m.items.count == 7 && m.selected.isEmpty)
         #expect(m.duplicateNoteLines.count == 1 && m.noteLines.isEmpty)
         #expect(e.requests.count == 2)
-        guard case .scanFiles(let folder, let min, let days, let dup) = try #require(e.requests.last) else {
+        guard case .scanFiles(let folder, let min, let days, let dup, _) = try #require(e.requests.last) else {
             Issue.record("not a files scan"); return
         }
         #expect(folder == "/Users/t/Documents" && min == FilesText.SizeFloor.mb100.rawValue && days == FilesModel.recentDays && dup)
-        guard case .scanFiles(_, _, _, let firstDup) = try #require(e.requests.first) else { return }
+        guard case .scanFiles(_, _, _, let firstDup, _) = try #require(e.requests.first) else { return }
         #expect(!firstDup)
     }
 

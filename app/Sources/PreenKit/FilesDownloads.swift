@@ -5,7 +5,7 @@ import Foundation
 // what may be ticked; this file only arranges and words it.
 
 /// The lists of the Files screen after a scan.
-public enum FilesList: String, CaseIterable, Identifiable, Sendable { case largeOld, downloads, duplicates; public var id: String { rawValue } }
+public enum FilesList: String, CaseIterable, Identifiable, Sendable { case largeOld, downloads, duplicates, sizes; public var id: String { rawValue } }
 
 /// How the rows inside one source are ordered.
 public enum DownloadsSort: String, CaseIterable, Identifiable, Sendable { case added, size, name; public var id: String { rawValue } }
@@ -18,6 +18,9 @@ public let filesDownloadsRule = "files.downloads"
 /// The id of the Duplicates group, and the rule whose notes are shown over the Duplicates list.
 public let filesDuplicatesGroup = "duplicates"
 public let filesDuplicatesRule = "files.duplicates"
+/// The rule whose notes are shown over the Folder sizes list, and the progress stage of the walk that measures it.
+public let filesSizesRule = "files.sizes"
+public let filesSizesStage = "sizes"
 
 /// The rows of one source (the app the files came from) in the Downloads list.
 public struct DownloadSource: Equatable, Sendable, Identifiable {

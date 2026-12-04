@@ -113,6 +113,24 @@ struct FilesClickTests {
         #expect(m.selection.line == "2 items selected, \(SizeText.format(2_800_000_000)) on disk")
     }
 
+    @Test func clickingAFolderOpensItAndBackReturns() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.sizesScan())
+        let m = await model(e)
+        m.chooseFolder(Recorded.home)
+        await m.scan()
+        await m.scanSizes()
+        let w = try await host(FilesView(model: m)); defer { w.close() }
+        #expect(m.list == .sizes && m.shownSizeFolder?.name == "Home")
+        try await clickFrame(w, "files-size-row:3")
+        #expect(m.shownSizeFolder?.name == "Movies")
+        #expect(m.sizeCrumbs.map(\.name) == ["Home", "Movies"], "the breadcrumb reads Home > Movies")
+        #expect(m.shownSizeChildren.map(\.name) == ["Wedding.mov", "Trips"])
+        try await clickFrame(w, "files-size-back")
+        #expect(m.shownSizeFolder?.name == "Home" && m.sizeCrumbs.map(\.name) == ["Home"])
+        #expect(m.canSizeGoForward)
+    }
+
     // MARK: The start screen
 
     @Test func aQuickFolderIsChosenByAClickAndStillNeedsTheScanButton() async throws {

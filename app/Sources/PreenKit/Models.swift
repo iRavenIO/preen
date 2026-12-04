@@ -282,6 +282,53 @@ public struct ItemEvent: Codable, Sendable, Equatable {
     public init(requestID: String, item: ItemBody) { self.requestID = requestID; self.item = item }
 }
 
+/// One folder, package or file of the Folder sizes tree of a Files scan. Parents come before their children, and
+/// the children of one parent come largest first. The root has id 1 and no parent.
+public struct SizeNode: Codable, Identifiable, Equatable, Sendable {
+    public var id: Int
+    /// The id of the folder this node is in; 0 for the root.
+    public var parent: Int
+    public var name: String
+    /// "folder", "package", "file" or "smaller" (the line that stands for the small items of a folder).
+    public var kind: String
+    public var onDisk: Int64
+    public var logical: Int64
+    /// Bytes that are in iCloud only, not on this Mac.
+    public var cloud: Int64
+    /// How many items the node stands for.
+    public var entries: Int64
+    /// True when part of the node could not be measured: its size is at least the one shown.
+    public var partial: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, parent, name, kind, onDisk = "size_on_disk", logical = "size", cloud, entries, partial
+    }
+    public init(id: Int, parent: Int = 0, name: String, kind: String, onDisk: Int64, logical: Int64,
+                cloud: Int64 = 0, entries: Int64, partial: Bool = false) {
+        self.id = id; self.parent = parent; self.name = name; self.kind = kind; self.onDisk = onDisk
+        self.logical = logical; self.cloud = cloud; self.entries = entries; self.partial = partial
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        parent = try c.value(.parent, 0)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(String.self, forKey: .kind)
+        onDisk = try c.decode(Int64.self, forKey: .onDisk)
+        logical = try c.decode(Int64.self, forKey: .logical)
+        cloud = try c.value(.cloud, 0)
+        entries = try c.decode(Int64.self, forKey: .entries)
+        partial = try c.value(.partial, false)
+    }
+}
+
+/// A `node` event: one node of the Folder sizes tree.
+public struct NodeEvent: Sendable, Equatable {
+    public var requestID: String
+    public var node: SizeNode
+    public init(requestID: String, node: SizeNode) { self.requestID = requestID; self.node = node }
+}
+
 public struct NoteBody: Codable, Sendable, Equatable {
     public var rule: String
     public var path: String
@@ -1281,6 +1328,8 @@ public enum EngineEvent: Sendable, Equatable {
     case hello(HelloEvent)
     case progress(ProgressEvent)
     case item(ItemEvent)
+    /// One node of the Folder sizes tree of a Files scan (not terminal).
+    case node(NodeEvent)
     case scanDone(ScanDoneEvent)
     case planReady(PlanReadyEvent)
     case result(ResultEvent)
@@ -1319,6 +1368,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .hello(let e): e.requestID
         case .progress(let e): e.requestID
         case .item(let e): e.requestID
+        case .node(let e): e.requestID
         case .scanDone(let e): e.requestID
         case .planReady(let e): e.requestID
         case .result(let e): e.requestID
@@ -1353,7 +1403,7 @@ public enum EngineEvent: Sendable, Equatable {
         switch self {
         case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone, .startupResetDone: true
         case .quitDecided, .permissions, .permissionsResetDone: true
-        case .progress, .item, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
+        case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
     }
 
@@ -1365,6 +1415,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "hello": return .hello(try decoder.decode(HelloEvent.self, from: line))
         case "progress": return .progress(try decoder.decode(ProgressEvent.self, from: line))
         case "item": return .item(try decoder.decode(ItemEvent.self, from: line))
+        case "node": return .node(NodeEvent(requestID: env.request_id ?? "", node: try decoder.decode(SizeNode.self, from: line)))
         case "scan_done": return .scanDone(try decoder.decode(ScanDoneEvent.self, from: line))
         case "plan_ready": return .planReady(try decoder.decode(PlanReadyEvent.self, from: line))
         case "result": return .result(try decoder.decode(ResultEvent.self, from: line))
@@ -1469,7 +1520,8 @@ public enum EngineRequest: Sendable, Equatable {
     /// A scan of the Files module: the folder the person picked, the least size in
     /// bytes and the window of the recent rule in days. `duplicates` asks the engine to compare contents too.
     /// Never a removal.
-    case scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool)
+    /// `sizes` asks for the Folder sizes tree.
+    case scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool, sizes: Bool)
     /// A plan of Files items. It names no removal, so it is a Trash plan.
     /// `confirmedCount` is the number the person typed, sent only when asked for.
     case planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?)
@@ -1583,9 +1635,10 @@ public enum EngineRequest: Sendable, Equatable {
         case .permissions: break
         case .permissionsReset(let snapshot, let app, let services, let dry):
             o["snapshot"] = snapshot; o["app"] = app; o["services"] = services; o["dry_run"] = dry
-        case .scanFiles(let folder, let minSize, let days, let duplicates):
+        case .scanFiles(let folder, let minSize, let days, let duplicates, let sizes):
             o["modules"] = [filesModuleID]; o["min_size"] = minSize; o["recent_days"] = days
             if duplicates { o["duplicates"] = true }
+            if sizes { o["sizes"] = true }
             if let folder { o["folder"] = folder }
         case .planFiles(let session, let items, let confirmed, let count):
             o["session"] = session; o["items"] = items; o["confirmed"] = confirmed

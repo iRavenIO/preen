@@ -345,6 +345,7 @@ public enum FilesText {
         case .largeOld: "Large and old"
         case .downloads: "Downloads"
         case .duplicates: "Duplicates"
+        case .sizes: "Folder sizes"
         }
     }
 
@@ -353,6 +354,7 @@ public enum FilesText {
         case .largeOld: "Big files and files you have not opened for a long time."
         case .downloads: "Everything in your Downloads folder, by the app it came from. Nothing is ticked until you pick it."
         case .duplicates: "Files with the same content. One copy of each always stays."
+        case .sizes: "Everything in this folder, largest first. This list only shows sizes."
         }
     }
 
@@ -475,6 +477,44 @@ public enum FilesText {
         let lead = detail.isEmpty ? "" : sentence(detail)
         return NoteLine(id: "dup\(index):\(n.reason):\(n.path)", title: "Duplicates",
                         text: lead.isEmpty ? "Some files were not compared." : lead)
+    }
+
+    // MARK: The Folder sizes list
+
+    public static let sizesIntro = "Preen measures every folder below this one, hidden folders and the Library included. This can take a few minutes."
+    public static let measureFolders = "Measure folders"
+    public static let sizesCapped = "This folder has more levels than Preen lists; deeper folders are shown as one line."
+    public static let sizesFailed = "Preen could not measure this folder."
+    public static let sizesEmpty = "This folder is empty."
+
+    /// The measuring line of the scanning screen.
+    public static func measuringLine(items: Int, bytes: Int64) -> String {
+        "Measuring: \(items) items, \(SizeText.format(bytes))"
+    }
+
+    /// The name of a node; the "smaller" line says how many items it stands for.
+    public static func sizeName(_ n: SizeNode) -> String {
+        n.kind == "smaller" ? count(Int(n.entries), "smaller item", "smaller items") : n.name
+    }
+
+    /// The size at the right of a row: "at least" when part of it could not be measured.
+    public static func sizeFigure(_ n: SizeNode) -> String {
+        n.partial ? "at least \(SizeText.format(n.onDisk))" : SizeText.format(n.onDisk)
+    }
+
+    /// The second line at the right, when part of the node is in iCloud only.
+    public static func sizeCloud(_ n: SizeNode) -> String? {
+        n.cloud > 0 ? "\(SizeText.format(n.cloud)) more in iCloud only" : nil
+    }
+
+    /// The line under the name of a folder or package: "12 items"; nil for other kinds.
+    public static func sizeEntries(_ n: SizeNode) -> String? {
+        n.kind == "folder" || n.kind == "package" ? count(Int(n.entries), "item", "items") : nil
+    }
+
+    /// The accessibility value of a row's bar.
+    public static func sizeShareLabel(_ share: Double) -> String {
+        "\(Int((share * 100).rounded())) percent of this folder"
     }
 
     // MARK: Notes of the scan (what was not looked at)
