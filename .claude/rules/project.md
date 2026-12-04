@@ -73,8 +73,14 @@ mark the feature "built, not run", and go on with the next step. Kousha runs the
 - A reply must list: files changed, commands run with their output tail, what was not run, doubts, and changes
   outside the brief. Send back a reply without these.
 - Never trust the report. Read the diff in full for paths, plan, executor, fsx, trash, serve and the engine
-  client. Run `gofmt`, `make vet`, `make test` (with and without the tag, and with `-race`), `swift build` and
-  `swift test`.
+  client.
+- Gates (owner's decision, 2026-12-04). Each step gets the light gate: `gofmt`, `go vet` with and without
+  the tag, and the tests with `-race`, with and without the tag, of the Go packages the step changed and of
+  every package that imports them; `swift build`, the source check and `swift test` only when the step
+  changed `app/`. Two or three small steps on separate files may share one gate and are still committed one
+  by one. The full gate (every Go package plain, tagged and with `-race`, `swift build` and `swift test`)
+  runs once at the end of each phase, and before a tag.
+- Start a new session at the start of each phase, from a handover file in `docs/research/`.
 - Send wrong work back once, with the findings. If it is still wrong, fix it yourself.
 - Keep a ledger in the scratchpad: one line per subagent. Leave no test runs or builds running.
 - Report after each step: what was built, by which model, what was run and the result, what was not tested,
