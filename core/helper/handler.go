@@ -92,6 +92,9 @@ type Config struct {
 	// Names is the source of host names for net_snapshot with names; nil
 	// gives no names.
 	Names NameSource
+	// Firewall owns the rule file and pf; nil makes every fw_* op answer
+	// unsupported and leaves "firewall" out of hello's capabilities.
+	Firewall Firewall
 }
 
 // Handler is the request handler of the helper. It is safe for concurrent use:
@@ -284,6 +287,10 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.protectExecute(c, p, req, send)
 	case OpNetSnapshot:
 		return h.netSnapshot(c, p, req)
+	case OpFwList:
+		return h.fwList(c, p, req)
+	case OpFwChange, OpFwEnable, OpFwLists:
+		return h.fwChange(c, p, req)
 	case OpRead:
 		// The root engine has no system reads yet (docs/plans/todo.md, Root
 		// helper). The request is decoded and checked like any other, so the
@@ -324,6 +331,9 @@ func (h *Handler) hello(c *Conn, id string) []byte {
 	m := helloMsg{head: head{ID: id, Type: "hello"}, Protocol: ProtocolVersion, Build: h.cfg.Build, Bundle: h.cfg.Bundle,
 		Floor: fmt.Sprintf("%08d", h.cfg.Floor.Floor), Status: "ok", Access: Access{Trash: AccessUnknown, TCC: AccessUnknown},
 		Capabilities: []string{"protect"}}
+	if h.cfg.Firewall != nil {
+		m.Capabilities = append(m.Capabilities, "firewall")
+	}
 	if h.cfg.Floor.Older {
 		m.Status = CodeOlderThanBefore
 	}

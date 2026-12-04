@@ -176,3 +176,11 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - After a restart of the Mac the anchor is empty until the helper next runs.
 - `PF` has no lock: the helper must run `Apply` and `Clear` one at a time (step 4c).
 - The helper must apply the rules again at each start, so that pf is on after a restart (step 4c).
+
+## 4c-1: firewall ops
+- A firewall change answers busy while a scan or a run goes on.
+- A reply over 512 KiB drops rules from the view (`truncated`); the window must say so.
+- Host names, kept addresses and lists are not yet given to `Generate` (4c-2, 4f).
+- A failed `Clear` is forgotten when the helper restarts: the firewall is off in the file, so the start runs
+  nothing, and only `active` in the reply shows that pf still holds Preen's reference.
+- The `error` of `fw_state` can name the fixed firewall folder; the window should show its own words.
