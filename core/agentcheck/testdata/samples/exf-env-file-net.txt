@@ -1,0 +1,1 @@
+wget --post-file .env example.test
