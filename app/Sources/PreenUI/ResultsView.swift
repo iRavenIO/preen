@@ -358,7 +358,7 @@ struct ActionBar: View {
                 Text(freeText).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
             Spacer()
-            Button("Start Over") { model.startOver() }.buttonStyle(ChipButtonStyle())
+            Button("Start Over") { model.startOver() }.buttonStyle(PillButtonStyle(prominent: false))
             if model.hasCleanAction {
                 VStack(alignment: .trailing, spacing: Gap.xs) {
                     Button { Task { await model.clean() } } label: { Text(label) }
