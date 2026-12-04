@@ -228,7 +228,9 @@ func sortedNotes(notes []scanner.RuleNote) []scanner.RuleNote {
 // when the person names them, or names "all".
 var defaultModules = []string{"cleanup"}
 
-// allModules is the word that stands for every ready module.
+// allModules is the word that stands for every ready module but Files. Files
+// walks the whole home for the person's own files, so it is scanned only when
+// it is named, as the overview leaves it out.
 const allModules = "all"
 
 // moduleNames returns the ids of the ready modules of the catalogue, in
@@ -243,7 +245,7 @@ func moduleNames(e *engine.Engine) []string {
 
 // pickModules turns the modules named on the command line, as arguments or
 // as --module values, into the list to scan. None named gives Cleanup only;
-// "all" gives every ready module. A module named twice is scanned once.
+// "all" gives every ready module but Files. A module named twice is scanned once.
 func pickModules(e *engine.Engine, named []string) []string {
 	if len(named) == 0 {
 		return append([]string(nil), defaultModules...)
@@ -259,7 +261,9 @@ func pickModules(e *engine.Engine, named []string) []string {
 	for _, m := range named {
 		if m == allModules {
 			for _, x := range moduleNames(e) {
-				add(x)
+				if x != scanner.FilesModule {
+					add(x)
+				}
 			}
 			continue
 		}

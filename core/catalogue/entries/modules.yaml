@@ -21,7 +21,7 @@ modules:
   - id: files
     title: Files
     summary: Large and old files, the Downloads folder, duplicate files and folder sizes, each moved to the Trash only after a yes.
-    ready: false
+    ready: true
 
 groups:
   - id: user-caches

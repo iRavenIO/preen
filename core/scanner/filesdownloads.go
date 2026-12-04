@@ -116,7 +116,7 @@ func SourceOfQuarantine(raw []byte) string {
 	}
 	var b strings.Builder
 	n := 0
-	for _, r := range fields[2] {
+	for _, r := range unescapeQuarantine(fields[2]) {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || r == utf8.RuneError {
 			continue
 		}
@@ -131,6 +131,44 @@ func SourceOfQuarantine(raw []byte) string {
 		return SourceAirDrop
 	}
 	return name
+}
+
+// unescapeQuarantine turns the \\xHH escapes that macOS writes in an agent name
+// (\\x20 for a space, \\x3b for a semicolon) back into their bytes. An escape
+// that is not two hex digits stays as it is. A result that is not valid UTF-8
+// gives the name as it was.
+func unescapeQuarantine(s string) string {
+	if !strings.Contains(s, `\x`) {
+		return s
+	}
+	hex := func(c byte) (byte, bool) {
+		switch {
+		case c >= '0' && c <= '9':
+			return c - '0', true
+		case c >= 'a' && c <= 'f':
+			return c - 'a' + 10, true
+		case c >= 'A' && c <= 'F':
+			return c - 'A' + 10, true
+		}
+		return 0, false
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && s[i+1] == 'x' {
+			hi, ok1 := hex(s[i+2])
+			lo, ok2 := hex(s[i+3])
+			if ok1 && ok2 {
+				out = append(out, hi<<4|lo)
+				i += 3
+				continue
+			}
+		}
+		out = append(out, s[i])
+	}
+	if !utf8.Valid(out) {
+		return s
+	}
+	return string(out)
 }
 
 // sourceOf is the source group of a download: the app in its quarantine
