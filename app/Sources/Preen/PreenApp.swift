@@ -22,6 +22,8 @@ enum Shared {
     static let alertPoster = SystemAlertPoster()
     /// Reads the Mac for the Low disk and Memory pressure alerts. It removes, frees and quits nothing.
     static let alerts = AlertWatcher(app: model, client: client, poster: alertPoster, store: DefaultsPreferenceStore())
+    /// Runs the scheduled scans. A scheduled scan only measures: it makes no plan and cleans nothing.
+    static let scans = ScanScheduler(store: DefaultsPreferenceStore())
     /// True once the menu bar item was first shown and the watcher started.
     static var alertsStarted = false
     /// Opens the main window. Set by the menu bar item's label, which has the window system's action.
@@ -32,6 +34,7 @@ enum Shared {
         guard !alertsStarted else { return }
         alertsStarted = true
         alerts.start()
+        scans.start()
         Task { await alerts.askPermission() }
     }
 
@@ -60,6 +63,10 @@ enum Shared {
         relay.onConnectionFailure = { Task { @MainActor in await helper.refresh() } }
         // The panel hands its readings to the watcher; a click on an alert opens the window on its screen.
         menu.alerts = alerts
+        // The Cleanup size check waits while a main window shows, so it never changes what the person sees.
+        scans.setRunner(.cleanupSize) {
+            await Shared.menu.scheduledSizeCheck(windowOpen: AppDelegate.countWindows() > 0)
+        }
         alertPoster.onOpen = { target in Shared.openAlert(target) }
     }
 
@@ -234,7 +241,7 @@ struct PreenApp: App {
         // The standard Settings window, opened with Command-comma.
         Settings {
             SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper,
-                         login: Shared.login, alerts: Shared.alerts)
+                         login: Shared.login, alerts: Shared.alerts, scans: Shared.scans)
         }
     }
 }
