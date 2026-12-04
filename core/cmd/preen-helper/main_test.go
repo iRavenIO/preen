@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/helper"
 	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/netmon"
 	"gitlab.com/koushamad/preen/core/netview"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/protect/act"
@@ -475,4 +477,98 @@ func TestTheIdleExitWaitsForAJob(t *testing.T) {
 	}
 	cancel()
 	r.wait()
+}
+
+// fakeNames is the helper's name reader in a test: it records what run does
+// with it.
+type fakeNames struct {
+	mu            sync.Mutex
+	starts, stops int
+}
+
+func (f *fakeNames) Start() { f.mu.Lock(); f.starts++; f.mu.Unlock() }
+func (f *fakeNames) Stop()  { f.mu.Lock(); f.stops++; f.mu.Unlock() }
+func (f *fakeNames) Lookup([]netip.Addr) map[netip.Addr]string {
+	return map[netip.Addr]string{}
+}
+
+func (f *fakeNames) counts() (int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts, f.stops
+}
+
+func TestRunStartsTheNameReaderOnlyWhenAskedAndStopsItOnExit(t *testing.T) {
+	r := newRig(t, "00000100")
+	fn := &fakeNames{}
+	r.d.names = func() nameReader { return fn }
+	r.start(context.Background())
+	c := r.dial(100)
+	if _, _, err := c.Call([]byte(`{"op":"net_snapshot"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := fn.counts(); s != 0 {
+		t.Fatal("the reader started without names")
+	}
+	// A snapshot without names stops the reader, on a goroutine of its own.
+	for i := 0; ; i++ {
+		if _, st := fn.counts(); st == 1 {
+			break
+		}
+		if i > 500 {
+			t.Fatal("a snapshot without names did not stop the reader")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	b, _, err := c.Call([]byte(`{"op":"net_snapshot","names":true}`))
+	if err != nil || !strings.Contains(string(b), `"type":"net_snapshot"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	if s, st := fn.counts(); s != 1 || st != 1 {
+		t.Fatalf("starts %d, stops %d", s, st)
+	}
+	if _, _, err := c.Call([]byte(`{"op":"exit"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.wait(); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := fn.counts(); st != 2 {
+		t.Errorf("the reader was stopped %d times, exit included", st)
+	}
+}
+
+func TestRunStopsTheNameReaderWhenIdle(t *testing.T) {
+	r := newRig(t, "00000100")
+	fn := &fakeNames{}
+	r.d.names = func() nameReader { return fn }
+	r.start(context.Background())
+	c := r.dial(100)
+	if _, _, err := c.Call([]byte(`{"op":"net_snapshot","names":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	r.clk.add(helper.IdleTime + time.Second)
+	if err := r.wait(); err != nil {
+		t.Fatal(err)
+	}
+	if s, st := fn.counts(); s != 1 || st != 1 {
+		t.Errorf("starts %d, stops %d", s, st)
+	}
+}
+
+func TestRealDepsGiveTheBPFReader(t *testing.T) {
+	d := realDeps()
+	if d.names == nil {
+		t.Fatal("no name reader")
+	}
+	nr := d.names()
+	if _, ok := nr.(*netmon.Reader); !ok {
+		t.Fatalf("%T", nr)
+	}
+	// Not started: no device is opened by making it.
+	if nr.(*netmon.Reader).Running() {
+		t.Error("the reader runs before a request asks for names")
+	}
+	nr.Stop()
 }

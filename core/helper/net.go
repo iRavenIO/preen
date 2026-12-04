@@ -30,8 +30,17 @@ const (
 // a path; it goes to the helper's log only.
 const netFailedText = "the connections could not be read"
 
-// netRowMsg is one connection. It is written out field by field: no host name
-// and no country, which the engine works out itself.
+// NameSource is where net_snapshot takes host names from: the reader of DNS
+// answers and TLS hellos (netmon.Reader). Start begins reading if it does not
+// read yet and never blocks; Lookup gives the names held for the addresses.
+type NameSource interface {
+	Start()
+	Lookup([]netip.Addr) map[netip.Addr]string
+}
+
+// netRowMsg is one connection. It is written out field by field: no country,
+// which the engine works out itself, and a host only when the request asked
+// for names and the helper holds one.
 type netRowMsg struct {
 	App       string `json:"app"`
 	BundleID  string `json:"bundle_id,omitempty"`
@@ -42,6 +51,7 @@ type netRowMsg struct {
 	Proto     string `json:"proto"`
 	Direction string `json:"direction"`
 	State     string `json:"state,omitempty"`
+	Host      string `json:"host,omitempty"`
 }
 
 type netSnapshotMsg struct {
@@ -62,7 +72,16 @@ func (h *Handler) netSnapshot(c *Conn, p root.Person, req Request) []byte {
 		h.logf("net_snapshot: %v", err)
 		return errReply(id, CodeFailed, netFailedText)
 	}
-	return netSnapshotReply(id, rep)
+	var names NameSource
+	if req.Names {
+		names = h.cfg.Names
+	} else if st, ok := h.cfg.Names.(interface{ Stop() }); ok {
+		// "Show host names" is off: the reader ends and its names are dropped
+		// now, not when the helper leaves. Stop waits for the read loops, so
+		// it does not hold the reply.
+		go st.Stop()
+	}
+	return netSnapshotReply(id, rep, names)
 }
 
 func (h *Handler) logf(format string, args ...any) {
@@ -76,8 +95,10 @@ func (h *Handler) logf(format string, args ...any) {
 
 // netSnapshotReply makes the reply within MaxNetRows and MaxNetReplyBytes. A
 // row whose address does not parse is left out: the engine would refuse the
-// whole reply for it.
-func netSnapshotReply(id string, rep netview.Report) []byte {
+// whole reply for it. With names, the reader is started and each row that is
+// not listening gets the name held for its address, if that name is one the
+// engine accepts.
+func netSnapshotReply(id string, rep netview.Report, names NameSource) []byte {
 	m := netSnapshotMsg{head: head{ID: id, Type: OpNetSnapshot}, Rows: []netRowMsg{}, Unread: max(rep.Unread, 0),
 		Partial: max(rep.Partial, 0), Truncated: rep.Truncated}
 	for _, r := range rep.Rows {
@@ -89,6 +110,9 @@ func netSnapshotReply(id string, rep netview.Report) []byte {
 			break
 		}
 		m.Rows = append(m.Rows, netRowOf(r))
+	}
+	if names != nil {
+		fillHosts(m.Rows, names)
 	}
 	out := marshal(m)
 	for len(out) > MaxNetReplyBytes {
@@ -117,4 +141,61 @@ func netRowOf(r netview.Row) netRowMsg {
 	}
 	return netRowMsg{App: app, BundleID: netClip(r.BundleID, maxNetNameBytes), PID: r.PID, IP: r.IP, Port: r.Port,
 		Service: netClip(r.Service, maxNetShortBytes), Proto: r.Proto, Direction: r.Direction, State: netClip(r.State, maxNetShortBytes)}
+}
+
+// fillHosts sets host on each row that is not listening, from one lookup of
+// their addresses.
+func fillHosts(rows []netRowMsg, names NameSource) {
+	names.Start()
+	var ips []netip.Addr
+	seen := map[netip.Addr]bool{}
+	for _, r := range rows {
+		a, err := netip.ParseAddr(r.IP)
+		if err != nil || r.Direction == "listening" || seen[a] {
+			continue
+		}
+		seen[a] = true
+		ips = append(ips, a)
+	}
+	if len(ips) == 0 {
+		return
+	}
+	got := names.Lookup(ips)
+	for i := range rows {
+		if rows[i].Direction == "listening" {
+			continue
+		}
+		a, err := netip.ParseAddr(rows[i].IP)
+		if err != nil {
+			continue
+		}
+		if h := got[a]; netHostOK(h) {
+			rows[i].Host = h
+		}
+	}
+}
+
+// netHostOK is the engine's check of a host: at most 253 bytes, lower case,
+// labels of 1 to 63 letters, digits, '-' or '_', at least one dot, and not an
+// address. A name that fails it is left out rather than sent, as the engine
+// would refuse the whole reply for it.
+func netHostOK(s string) bool {
+	if s == "" || len(s) > 253 || !strings.Contains(s, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return false
+	}
+	for _, l := range strings.Split(s, ".") {
+		if len(l) < 1 || len(l) > 63 {
+			return false
+		}
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }

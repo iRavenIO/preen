@@ -89,6 +89,9 @@ type Config struct {
 	// Log takes a line for the helper's own log (an error the reply does not
 	// carry); standard error when nil.
 	Log func(string)
+	// Names is the source of host names for net_snapshot with names; nil
+	// gives no names.
+	Names NameSource
 }
 
 // Handler is the request handler of the helper. It is safe for concurrent use:

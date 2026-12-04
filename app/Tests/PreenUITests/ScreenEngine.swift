@@ -189,7 +189,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall { open("protect_root_execute") }
     func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { open("protect_ignore") }
     // Network: one script each.
-    func netSnapshot() async throws -> EngineCall { open("net_snapshot") }
+    func netSnapshot(names: Bool) async throws -> EngineCall { open("net_snapshot") }
     func netMap() async throws -> EngineCall { open("net_map") }
     func recentLog() async -> [String] { log }
     func stop() async {}

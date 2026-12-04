@@ -135,6 +135,9 @@ type Request struct {
 	Action   string
 	Read     string
 	Apps     []string
+	// Names asks net_snapshot for the host names the helper holds (phase 3,
+	// section 10). No other op takes it.
+	Names bool
 }
 
 // Error is a refusal with a code of the protocol.
@@ -170,6 +173,7 @@ type wire struct {
 	Action    *string          `json:"action"`
 	Read      *string          `json:"read"`
 	Apps      *[]string        `json:"apps"`
+	Names     *bool            `json:"names"`
 }
 
 // spec says which fields an op takes. Required ones must be present.
@@ -196,7 +200,7 @@ var specs = map[string]spec{
 	OpProtectScan:    {},
 	OpProtectPlan:    {required: []string{"session", "items"}},
 	OpProtectExecute: {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
-	OpNetSnapshot:    {},
+	OpNetSnapshot:    {optional: []string{"names"}},
 }
 
 // Ops lists the ops the protocol knows, sorted.
@@ -436,6 +440,9 @@ func (r *Request) fill(w *wire) *Error {
 	}
 	if w.DryRun != nil {
 		r.DryRun = *w.DryRun
+	}
+	if w.Names != nil {
+		r.Names = *w.Names
 	}
 	if w.Modules != nil {
 		if len(*w.Modules) == 0 || len(*w.Modules) > MaxModules {

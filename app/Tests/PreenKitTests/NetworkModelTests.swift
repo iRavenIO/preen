@@ -23,8 +23,8 @@ private func snap(_ rows: [NetRow]) -> Step {
 private let failure = Step.event(.error(ErrorEvent(requestID: "x", code: "net-failed", message: "the connections could not be read")))
 
 @MainActor
-private func model(_ e: ScriptedEngine, clock: MemoryClock) -> NetworkModel {
-    NetworkModel(client: e, now: { clock.date }, ticker: clock)
+private func model(_ e: ScriptedEngine, clock: MemoryClock, preferences: Preferences = Preferences()) -> NetworkModel {
+    NetworkModel(client: e, now: { clock.date }, ticker: clock, preferences: preferences)
 }
 
 private func count(_ e: ScriptedEngine, _ r: EngineRequest) -> Int { e.requests.filter { $0 == r }.count }
@@ -249,5 +249,43 @@ private func count(_ e: ScriptedEngine, _ r: EngineRequest) -> Int { e.requests.
         let req = try JSONSerialization.jsonObject(with: EngineRequest.netSnapshot.encoded(id: "q")) as? [String: String]
         #expect(req == ["type": "net_snapshot", "request_id": "q"])
         #expect(EngineRequest.netMap.type == "net_map")
+    }
+
+    // MARK: Show host names
+
+    @Test func testSnapshotAsksNamesByDefault() async {
+        let e = ScriptedEngine()
+        e.script("net_snapshot", [snap([])])
+        let m = model(e, clock: MemoryClock(), preferences: Preferences(store: MemoryPreferenceStore()))
+        await m.refresh()
+        #expect(e.netSnapshotNames == [true])
+    }
+
+    @Test func testSnapshotLeavesNamesOutWhenOff() async {
+        let e = ScriptedEngine()
+        e.script("net_snapshot", [snap([])])
+        let p = Preferences(store: MemoryPreferenceStore([Preferences.showHostNamesKey: false]))
+        let m = model(e, clock: MemoryClock(), preferences: p)
+        await m.refresh()
+        #expect(e.netSnapshotNames == [false])
+    }
+
+    @Test func testSettingChangeAppliesOnNextRefresh() async {
+        let e = ScriptedEngine(), clock = MemoryClock()
+        e.script("net_map", [.event(.netMap(worldMap))])
+        e.script("net_snapshot", [snap([])])
+        let p = Preferences(store: MemoryPreferenceStore())
+        let m = model(e, clock: clock, preferences: p)
+        m.start()
+        await waitUntil("the first sleep") { clock.sleepers == 1 }
+        #expect(e.netSnapshotNames == [true])
+        p.showHostNames = false
+        // The change alone asks nothing.
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(count(e, .netSnapshot) == 1)
+        clock.advance(2)
+        await waitUntil("the second list") { count(e, .netSnapshot) == 2 && clock.sleepers == 1 }
+        #expect(e.netSnapshotNames == [true, false])
+        m.stop()
     }
 }

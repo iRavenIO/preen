@@ -23,6 +23,7 @@ private enum HeldAction {
 final class ScriptedEngine: EngineService, @unchecked Sendable {
     private let lock = NSLock()
     private var _requests: [EngineRequest] = []
+    private var _netNames: [Bool] = []
     private var scripts: [String: [Step]] = [:]
     private var queues: [String: [[Step]]] = [:]
     /// The held stream that is still open, if any.
@@ -58,6 +59,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     }
 
     var requests: [EngineRequest] { lock.withLock { _requests } }
+    /// The `names` value of every net_snapshot request, in order.
+    var netSnapshotNames: [Bool] { lock.withLock { _netNames } }
 
     func script(_ type: String, _ steps: [Step]) { lock.withLock { scripts[type] = steps } }
     /// Answers for the next requests of one kind, one script each, in order.
@@ -281,7 +284,10 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         try open(.protectIgnoreRemove(entry: entry))
     }
     // Network: recorded like the others, one script each ("net_snapshot", "net_map").
-    func netSnapshot() async throws -> EngineCall { try open(.netSnapshot) }
+    func netSnapshot(names: Bool) async throws -> EngineCall {
+        lock.withLock { _netNames.append(names) }
+        return try open(.netSnapshot)
+    }
     func netMap() async throws -> EngineCall { try open(.netMap) }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }

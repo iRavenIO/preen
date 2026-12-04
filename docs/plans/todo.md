@@ -144,7 +144,6 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 
 ## 3b-2a: the network requests
 - `net_map` loads the geo data on the request loop the first time; a slow disk delays other requests once.
-- The helper's `net_names` (BPF) is not built yet.
 
 ## Gate
 - The gate script goes on after a failed Go stage and ends with exit 0. Read its output for "FAIL".
@@ -157,3 +156,10 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A fading point on the map keeps the count of its last list.
 - Without map data the title sits lower than on the other pictures (`network-02-no-helper-no-map`).
 - The menu bar panel's Network row does not open the Network screen yet.
+
+## 3b-4: host names
+- Names seen before the Network screen first asked are missing: the reader starts with the first request.
+- The capture filter skips VLAN-tagged frames, so a Mac on a tagged link learns no names there.
+- Names are probably not learned over a VPN (utun): check the link type and family byte order by hand.
+- No test reaches `core/netmon/bpf_darwin.go` (the real `/dev/bpf` device); hand test H-P3-1 covers it.
+- A neighbour that forges the Mac's own MAC as the source of a frame can still plant a name; the BPF direction flag (extended header) would close it.

@@ -65,7 +65,7 @@ func (s *server) netSnapshot(req request) {
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
-		rep, ok := s.helperNet(ctx, id)
+		rep, ok := s.helperNet(ctx, id, req.Names)
 		var err error
 		switch {
 		case ok:

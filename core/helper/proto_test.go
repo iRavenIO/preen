@@ -265,3 +265,26 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestDecodeNamesOnlyOnNetSnapshot(t *testing.T) {
+	r, e := Decode([]byte(`{"op":"net_snapshot","names":true}`))
+	if e != nil || !r.Names {
+		t.Fatalf("%+v %v", r, e)
+	}
+	if r, e := Decode([]byte(`{"op":"net_snapshot"}`)); e != nil || r.Names {
+		t.Fatalf("%+v %v", r, e)
+	}
+	for _, op := range Ops() {
+		if op == OpNetSnapshot {
+			continue
+		}
+		if _, e := Decode([]byte(`{"op":"` + op + `","names":true}`)); e == nil || e.Code != CodeBadRequest {
+			t.Errorf("%s with names: %v", op, e)
+		}
+	}
+	for _, raw := range []string{`{"op":"net_snapshot","names":"true"}`, `{"op":"net_snapshot","names":[]}`} {
+		if _, e := Decode([]byte(raw)); e == nil || e.Code != CodeBadRequest {
+			t.Errorf("%s: %v", raw, e)
+		}
+	}
+}

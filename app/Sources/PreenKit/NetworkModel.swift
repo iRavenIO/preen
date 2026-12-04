@@ -26,6 +26,8 @@ public final class NetworkModel {
     public private(set) var refreshFailed = false
 
     @ObservationIgnored private let client: any EngineService
+    /// The window's settings: each list asks for host names as `showHostNames` says at that moment.
+    public let preferences: Preferences
     @ObservationIgnored private let interval: Duration
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let ticker: any MemoryTicker
@@ -37,8 +39,10 @@ public final class NetworkModel {
     @ObservationIgnored private var seen: [String: (at: Date, count: Int)] = [:]
 
     public init(client: any EngineService, interval: Duration = .seconds(2),
-                now: @escaping @Sendable () -> Date = { Date() }, ticker: any MemoryTicker = SystemTicker()) {
+                now: @escaping @Sendable () -> Date = { Date() }, ticker: any MemoryTicker = SystemTicker(),
+                preferences: Preferences = Preferences()) {
         self.client = client; self.interval = interval; self.now = now; self.ticker = ticker
+        self.preferences = preferences
     }
 
     /// True while the screen's loop runs.
@@ -95,7 +99,7 @@ public final class NetworkModel {
         defer { inFlight = false }
         var answer: NetSnapshotEvent?
         do {
-            let call = try await client.netSnapshot()
+            let call = try await client.netSnapshot(names: preferences.showHostNames)
             defer { if Task.isCancelled { Task { [client] in try? await client.cancel(call.id) } } }
             for try await ev in call.events {
                 if case .netSnapshot(let s) = ev { answer = s }

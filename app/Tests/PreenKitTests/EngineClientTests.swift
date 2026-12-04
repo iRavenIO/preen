@@ -86,6 +86,16 @@ import Testing
         }
     }
 
+    @Test func netSnapshotLineCarriesNamesOnlyWhenOn() throws {
+        let on = try #require(try JSONSerialization.jsonObject(with: EngineClient.netSnapshotLine(id: "7", names: true)) as? [String: Any])
+        #expect(on.count == 3 && on["type"] as? String == "net_snapshot" && on["request_id"] as? String == "7")
+        #expect(on["names"] as? Bool == true)
+        let line = String(decoding: try EngineClient.netSnapshotLine(id: "7", names: true), as: UTF8.self)
+        #expect(line == #"{"names":true,"request_id":"7","type":"net_snapshot"}"#)
+        let off = try #require(try JSONSerialization.jsonObject(with: EngineClient.netSnapshotLine(id: "8", names: false)) as? [String: Any])
+        #expect(off.count == 2 && off["names"] == nil && off["request_id"] as? String == "8")
+    }
+
     @Test func launchFailureIsTyped() async {
         let client = EngineClient(executable: URL(fileURLWithPath: "/nonexistent/preen"))
         do { try await hello(client); Issue.record("should throw") } catch EngineError.launchFailed {} catch {

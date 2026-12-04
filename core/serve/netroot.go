@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -14,8 +15,9 @@ import (
 )
 
 // The helper's net_snapshot (phase 3, section 9): the connections of every
-// process. The helper says no country and no host name; the engine looks the
-// countries up itself. Any failure of the helper falls back to the person's own
+// process. The helper says no country; the engine looks the countries up
+// itself. Host names come from the helper only when the request asked for
+// them (section 10). Any failure of the helper falls back to the person's own
 // connections, never to an error.
 
 // netRelayWait is how long the helper has to answer. Tests shorten it.
@@ -46,6 +48,7 @@ type hwNetRow struct {
 	Proto     string `json:"proto"`
 	Direction string `json:"direction"`
 	State     string `json:"state"`
+	Host      string `json:"host"`
 }
 
 type hwNetSnapshot struct {
@@ -100,8 +103,40 @@ func (r *hwNetRow) check() error {
 	if r.App == "" {
 		return errors.New("app is missing")
 	}
+	if r.Host != "" {
+		if r.Direction == "listening" {
+			return errors.New("a listening row has a host")
+		}
+		if !netHost(r.Host) {
+			return errors.New("host is not a host name")
+		}
+	}
 	return firstErr(netText("app", r.App, maxNetNameBytes), netText("bundle_id", r.BundleID, maxNetNameBytes),
 		netText("service", r.Service, maxNetShort))
+}
+
+// netHost says whether s is a host name the window may show: at most 253
+// bytes, lower case, dot-separated labels of 1 to 63 letters, digits, '-' or
+// '_', at least one dot, and not an address.
+func netHost(s string) bool {
+	if len(s) > 253 || !strings.Contains(s, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return false
+	}
+	for _, l := range strings.Split(s, ".") {
+		if len(l) < 1 || len(l) > 63 {
+			return false
+		}
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // netText refuses a string over max bytes, of invalid text or with a control
@@ -121,11 +156,12 @@ func netText(name, s string, max int) error {
 	return nil
 }
 
-// helperNet asks the helper for every process's connections. ok is false when
-// the helper is not ready, another relayed snapshot waits, or the call failed;
-// the caller then reads the person's own. A failure of a call that was tried
-// writes one line to the diagnostics.
-func (s *server) helperNet(ctx context.Context, id string) (rep netview.Report, ok bool) {
+// helperNet asks the helper for every process's connections, with host names
+// when names is set. ok is false when the helper is not ready, another
+// relayed snapshot waits, or the call failed; the caller then reads the
+// person's own. A failure of a call that was tried writes one line to the
+// diagnostics.
+func (s *server) helperNet(ctx context.Context, id string, names bool) (rep netview.Report, ok bool) {
 	if !s.relay.ready() {
 		return netview.Report{}, false
 	}
@@ -133,7 +169,7 @@ func (s *server) helperNet(ctx context.Context, id string) (rep netview.Report, 
 		return netview.Report{}, false
 	}
 	defer netRelaying.Delete(s)
-	call := s.relayBegin(opNetSnapshot, id, rootCallEvent{}, netRelayWait, nil, nil)
+	call := s.relayBegin(opNetSnapshot, id, rootCallEvent{Names: names}, netRelayWait, nil, nil)
 	// The wait is its own: after a cancel relayAwait would give a silent helper
 	// 30 more seconds, and the read holds no job at the helper to stop.
 	var end callEnd
@@ -158,6 +194,14 @@ func (s *server) helperNet(ctx context.Context, id string) (rep netview.Report, 
 		s.diag("net_snapshot: the helper's reply was not a net_snapshot, showing your own")
 		return netview.Report{}, false
 	}
+	if !names {
+		for i := range m.Rows {
+			if m.Rows[i].Host != "" {
+				s.diag("net_snapshot: the helper did not give the connections (%s), showing your own", codeBadReply)
+				return netview.Report{}, false
+			}
+		}
+	}
 	return s.netReportOf(m), true
 }
 
@@ -170,7 +214,7 @@ func (s *server) netReportOf(m *hwNetSnapshot) netview.Report {
 		Unread: m.Unread, Partial: m.Partial, Truncated: m.Truncated, Notes: []string{}}
 	for _, r := range m.Rows {
 		rep.Rows = append(rep.Rows, netview.Row{App: r.App, BundleID: r.BundleID, PID: r.PID, IP: r.IP, Port: r.Port,
-			Service: r.Service, Proto: r.Proto, Direction: r.Direction, State: r.State})
+			Service: r.Service, Proto: r.Proto, Direction: r.Direction, State: r.State, Host: r.Host})
 	}
 	netview.FillGeo(rep.Rows, g)
 	if g.Table != nil {
