@@ -35,6 +35,7 @@ import (
 	"gitlab.com/koushamad/preen/core/scanner"
 	"gitlab.com/koushamad/preen/core/sizes"
 	"gitlab.com/koushamad/preen/core/startup"
+	"gitlab.com/koushamad/preen/core/vitals"
 )
 
 // Engine is the part of *engine.Engine that serve uses. Tests can stand in
@@ -121,6 +122,11 @@ type server struct {
 	relay *relay
 	uid   func() uint32
 	root  rootState
+
+	// vit reads the figures of the vitals request. It lives as long as the
+	// server and is safe for one caller only: vitMu is held around each Read.
+	vit   vitalsReader
+	vitMu sync.Mutex
 }
 
 func newServer(eng Engine, version string, out, errw io.Writer) *server {
@@ -137,6 +143,7 @@ func newServer(eng Engine, version string, out, errw io.Writer) *server {
 		relay: newRelay(),
 		uid:   func() uint32 { return uint32(os.Getuid()) },
 		root:  newRootState(),
+		vit:   vitals.NewReader(),
 	}
 }
 
@@ -290,6 +297,8 @@ func (s *server) handle(line []byte) {
 		s.roots(req)
 	case "memory":
 		s.memorySnapshot(req)
+	case "vitals":
+		s.vitals(req)
 	case "quit":
 		s.memoryQuit(req)
 	case "free":
@@ -341,7 +350,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root"}
+	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
 	}

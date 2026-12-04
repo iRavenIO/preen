@@ -37,6 +37,7 @@ const (
 	codeUnknownSnapshot  = "unknown-snapshot"
 	codeUnknownRow       = "unknown-row"
 	codeMemoryFailed     = "memory-failed"
+	codeVitalsFailed     = "vitals-failed"
 	codeQuitFailed       = "quit-failed"
 	codeFreeFailed       = "free-failed"
 	codeStartupFailed    = "startup-failed"
@@ -143,6 +144,9 @@ type request struct {
 	// scan's folder (design part 7 section 8.1). It measures only; no node can be
 	// selected.
 	Sizes bool `json:"sizes"`
+	// Trash asks a vitals request to measure the Trash too (at most once a
+	// minute; in between the last value is returned).
+	Trash bool `json:"trash"`
 	// DupGroup and Keep select the other copies of one group of equal files
 	// in a plan request: DupGroup is the group id of an item's dup_group, Keep
 	// the copy that stays, by item id or exact path. Both are needed. The engine
@@ -196,7 +200,8 @@ type helloEvent struct {
 	LogPath string `json:"log_path"`
 	// Capabilities lists what the engine offers besides the catalogue's
 	// modules. "memory" means the requests memory, quit and free, and
-	// "startup" the requests startup and startup_change.
+	// "startup" the requests startup and startup_change, "vitals" the request
+	// vitals.
 	Capabilities []string `json:"capabilities"`
 }
 
