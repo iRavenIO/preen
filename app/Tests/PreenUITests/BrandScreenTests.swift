@@ -36,8 +36,8 @@ struct BrandScreenTests {
     @Test func theMenuBarGlyphIsATemplateImageOfTheRightHeight() {
         let image = MenuBarGlyph.image
         #expect(image.isTemplate)
-        #expect(image.size.height == 22)
-        #expect(image.representations.first.map { $0.pixelsHigh >= 44 } == true)
+        #expect(image.size.height == 18)
+        #expect(image.representations.first.map { $0.pixelsHigh >= 36 } == true)
     }
 
     @Test func theMenuBarGlyphOnALightAndADarkStrip() throws {
