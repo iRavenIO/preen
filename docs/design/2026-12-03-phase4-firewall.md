@@ -215,3 +215,31 @@ An allow rule may name a local address, because it only opens.
   saved gets a fixed text; the real error, which can hold a path, goes to the helper's log only.
 - Host names, kept addresses and the built-in lists are not yet given to the rule set (steps 4c-2 and 4f).
   Country ranges come from the GeoIP table in root's places.
+
+## 12. Built in step 4c-2: learned addresses and the refresh
+
+Under pf a `domain` or `host` rule blocks the addresses the helper saw for that name. The name map lives in
+memory for an hour and goes with the helper, so the helper now keeps those addresses in a file.
+
+- **What is kept.** Only the addresses of names a rule or a list that is on asks for, each with the second it
+  was last seen. An address not seen for 30 days is dropped. A name keeps at most 256 addresses (the oldest go
+  first) and the file at most 50,000 (the names asked last are cut first). A rule that is removed forgets its
+  addresses at the next apply. A sighting within the hour does not move the time, so the file is not written
+  at every refresh. Turning the firewall off leaves the file as it is, so turning it on again blocks the same
+  addresses.
+- **The file.** `/Library/Application Support/Preen/firewall/learned.json`, read with the checks of the rule
+  file: no link, a regular file, at most 8 MiB, owned by root and closed to writes by others, no unknown
+  field, names in canonical form, addresses without a zone. A file that fails a check is never trusted: the
+  helper goes on with an empty set and writes a new file. It is written as the rule file is (a new 0600 file,
+  flushed, renamed), and only when its content changed. Viewing the rules never writes it.
+- **Kept addresses.** The name servers of `/etc/resolv.conf` (at most 16, from the first 64 KiB) and the
+  gateways of the default routes, read from the routing table with no program run. A block made from a DNS
+  answer never takes one of them (section 9).
+- **The refresh.** Every 15 seconds, while the firewall is on and a name rule or a list needs names, the
+  helper makes the rule set again and loads it into pf only when the anchor or a table differs from what it
+  last loaded. An error is logged once per text. The refresh ends when the listener stops; the firewall is
+  closed after it.
+- **The reader.** At the start and after each change the firewall says whether it needs names; if so the
+  reader of DNS answers starts. While the firewall needs names the reader stays on even when "Show host names"
+  is off. No name leaves the helper then: a snapshot without names carries no host. Each refresh asks for the
+  reader again, so a snapshot that stopped it at the moment of a change does not leave it off.

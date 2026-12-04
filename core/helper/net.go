@@ -75,13 +75,19 @@ func (h *Handler) netSnapshot(c *Conn, p root.Person, req Request) []byte {
 	var names NameSource
 	if req.Names {
 		names = h.cfg.Names
-	} else if st, ok := h.cfg.Names.(interface{ Stop() }); ok {
+	} else if st, ok := h.cfg.Names.(interface{ Stop() }); ok && !h.keepNames() {
 		// "Show host names" is off: the reader ends and its names are dropped
 		// now, not when the helper leaves. Stop waits for the read loops, so
-		// it does not hold the reply.
+		// it does not hold the reply. While the firewall needs names the
+		// reader stays on for it; the reply still carries no host.
 		go st.Stop()
 	}
 	return netSnapshotReply(id, rep, names)
+}
+
+// keepNames says whether the firewall needs the reader to stay on.
+func (h *Handler) keepNames() bool {
+	return h.cfg.KeepNames != nil && h.cfg.KeepNames()
 }
 
 func (h *Handler) logf(format string, args ...any) {

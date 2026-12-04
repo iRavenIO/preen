@@ -523,3 +523,28 @@ func TestReaderNullLinkDirectionByAddress(t *testing.T) {
 	want := netip.MustParseAddr("93.184.216.34")
 	eventually(t, "the name", func() bool { return r.Lookup([]netip.Addr{want})[want] == "example.com" })
 }
+
+func TestReaderSnapshotNilWhenStopped(t *testing.T) {
+	r := NewReader(nil, nil, nil)
+	if got := r.Snapshot(); got != nil {
+		t.Fatalf("not started: %v", got)
+	}
+	f := newFakeNet(en0)
+	r = newTestReader(f)
+	r.Start()
+	eventually(t, "open", func() bool { return f.dev("en0") != nil })
+	f.dev("en0").push(dnsExchange())
+	want := NameAddr{Name: "example.com", Addr: netip.MustParseAddr("93.184.216.34")}
+	eventually(t, "the snapshot", func() bool {
+		for _, na := range r.Snapshot() {
+			if na == want {
+				return true
+			}
+		}
+		return false
+	})
+	r.Stop()
+	if got := r.Snapshot(); got != nil {
+		t.Fatalf("stopped: %v", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -381,5 +382,51 @@ func TestNetSnapshotWithoutNamesStopsReader(t *testing.T) {
 	case <-sn.stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reader was not stopped")
+	}
+}
+
+func TestNetSnapshotWithoutNamesKeepsReaderForFirewall(t *testing.T) {
+	sn := &stoppingNames{stopped: make(chan struct{}, 4)}
+	var keep atomic.Bool
+	keep.Store(true)
+	e := newEnv(t)
+	e.fe.net = func(context.Context, root.Person) (netview.Report, error) { return netview.Report{}, nil }
+	e.start(func(c *Config) { c.Names = sn; c.KeepNames = keep.Load })
+	c := e.dial(502)
+	e.call(c, `{"op":"net_snapshot"}`)
+	select {
+	case <-sn.stopped:
+		t.Fatal("the reader was stopped while the firewall needs names")
+	case <-time.After(300 * time.Millisecond):
+	}
+	// Once the firewall no longer needs names, the switch stops it again.
+	keep.Store(false)
+	e.call(c, `{"op":"net_snapshot"}`)
+	select {
+	case <-sn.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader was not stopped")
+	}
+}
+
+func TestNetSnapshotWithoutNamesStillHasNoHost(t *testing.T) {
+	fn := &fakeNames{names: map[string]string{"93.184.216.34": "example.com", "2001:db8::7": "imap.example.org"}}
+	e := newEnv(t)
+	e.fe.net = func(context.Context, root.Person) (netview.Report, error) {
+		return netview.Report{Rows: []netview.Row{
+			{App: "Safari", PID: 10, IP: "93.184.216.34", Port: 443, Proto: "TCP", Direction: "outgoing", State: "established"},
+			{App: "Mail", PID: 11, IP: "2001:db8::7", Port: 993, Proto: "TCP", Direction: "outgoing", State: "established"},
+		}}, nil
+	}
+	e.start(func(c *Config) { c.Names = fn; c.KeepNames = func() bool { return true } })
+	m := e.call(e.dial(502), `{"op":"net_snapshot"}`)
+	wantType(t, m, "net_snapshot")
+	for i, r := range m["rows"].([]any) {
+		if _, ok := r.(map[string]any)["host"]; ok {
+			t.Errorf("row %d has a host: %v", i, r)
+		}
+	}
+	if s, l := fn.counts(); s != 0 || l != 0 {
+		t.Errorf("starts %d, lookups %d", s, l)
 	}
 }

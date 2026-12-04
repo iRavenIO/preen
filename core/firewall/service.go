@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // The errors of the service. A rule the store refuses is returned as the
@@ -30,6 +33,18 @@ type Service struct {
 	PF   PF
 	// Inputs is called under the lock before each Generate; nil gives Inputs{}.
 	Inputs func() Inputs
+	// Live gives the names and addresses the helper's reader holds now; nil
+	// gives none.
+	Live func() []Seen
+	// Learned keeps the addresses of the names the rules ask for; nil keeps
+	// none, and a name then blocks only what Live holds.
+	Learned *Learned
+	// Keep gives the addresses a name may never block (DNS servers, gateways);
+	// nil gives none beyond Inputs.
+	Keep func() []netip.Addr
+	// WantNames is told, after each Start and each saved change, whether the
+	// firewall needs host names; nil tells nobody.
+	WantNames func(bool)
 
 	mu     sync.Mutex
 	closed bool
@@ -37,6 +52,17 @@ type Service struct {
 	// process: pf is then not what the saved rules say, and every View says so
 	// until an Apply or Clear works.
 	lastApply string
+	// applied is the set the last Apply of this process loaded, nil when the
+	// last Apply or Clear failed or was a Clear.
+	applied *Output
+	// needNames is what WantNames was last told; read without the lock.
+	needNames atomic.Bool
+}
+
+// Seen is one address the helper saw given for a name.
+type Seen struct {
+	Name string
+	Addr netip.Addr
 }
 
 // View is the rules and the state of pf after a call.
@@ -62,11 +88,141 @@ func ListIDs() []string {
 	return out
 }
 
-func (s *Service) inputs() Inputs {
-	if s.Inputs == nil {
-		return Inputs{}
+// inputs takes the inputs of one Generate, under the lock: Inputs, then Keep,
+// then the names. With Learned, the file is loaded again (Begin) and each name
+// resolves to its kept addresses with what Live holds now added. The error is
+// that of Begin; the work goes on with an empty set.
+func (s *Service) inputs() (Inputs, error) {
+	in := Inputs{}
+	if s.Inputs != nil {
+		in = s.Inputs()
 	}
-	return s.Inputs()
+	if s.Keep != nil {
+		in.Keep = s.Keep()
+	}
+	var live liveIndex
+	if s.Live != nil {
+		live = indexLive(s.Live())
+	}
+	if s.Learned == nil {
+		if s.Live != nil {
+			in.Resolved = live.find
+		}
+		return in, nil
+	}
+	err := s.Learned.Begin()
+	l := s.Learned
+	in.Resolved = func(name string, subdomains bool) []netip.Addr {
+		return l.Resolve(name, subdomains, live.find(name, subdomains))
+	}
+	return in, err
+}
+
+// flush saves the learned addresses after a Generate.
+func (s *Service) flush() error {
+	if s.Learned == nil {
+		return nil
+	}
+	_, err := s.Learned.Flush()
+	return err
+}
+
+// liveIndex finds the live addresses of a name: exact holds each name,
+// under holds each name and every parent of it, so that a.b.example.com
+// counts for b.example.com and example.com.
+type liveIndex struct {
+	exact, under map[string][]netip.Addr
+}
+
+func indexLive(seen []Seen) liveIndex {
+	x := liveIndex{exact: map[string][]netip.Addr{}, under: map[string][]netip.Addr{}}
+	for _, s := range seen {
+		if !s.Addr.IsValid() {
+			continue
+		}
+		name, ok := canonicalHost(s.Name)
+		if !ok {
+			continue
+		}
+		x.exact[name] = append(x.exact[name], s.Addr)
+		for n := name; ; {
+			x.under[n] = append(x.under[n], s.Addr)
+			i := strings.IndexByte(n, '.')
+			if i < 0 {
+				break
+			}
+			n = n[i+1:]
+		}
+	}
+	return x
+}
+
+func (x liveIndex) find(name string, subdomains bool) []netip.Addr {
+	if subdomains {
+		return x.under[name]
+	}
+	return x.exact[name]
+}
+
+// needsNames says whether the firewall needs host names: it is on, and a
+// domain or host rule exists or a built-in list is on.
+func needsNames(st State) bool {
+	if !st.Enabled {
+		return false
+	}
+	for _, r := range st.Rules {
+		if r.Kind == KindDomain || r.Kind == KindHost {
+			return true
+		}
+	}
+	for id, on := range st.Lists {
+		if on && knownLists[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// wantNames records need and tells WantNames.
+func (s *Service) wantNames(need bool) {
+	s.needNames.Store(need)
+	if s.WantNames != nil {
+		s.WantNames(need)
+	}
+}
+
+// NeedsNames says whether the firewall needs host names, as WantNames was
+// last told. It does not wait for the lock.
+func (s *Service) NeedsNames() bool { return s.needNames.Load() }
+
+// setApplied records the result of an Apply (out) or a Clear (nil).
+func (s *Service) setApplied(out *Output, err error) {
+	s.lastApply = ""
+	s.applied = nil
+	if err != nil {
+		s.lastApply = err.Error()
+		return
+	}
+	s.applied = out
+}
+
+// sameSet says whether two rule sets load the same anchor and tables.
+func sameSet(a, b Output) bool {
+	if a.Anchor != b.Anchor || len(a.Tables) != len(b.Tables) {
+		return false
+	}
+	for k, av := range a.Tables {
+		bv, ok := b.Tables[k]
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if av[i] != bv[i] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Service) load() (State, error) {
@@ -77,7 +233,8 @@ func (s *Service) load() (State, error) {
 	return st, nil
 }
 
-// View loads the rules and generates the rule set. It runs no program.
+// View loads the rules and generates the rule set. It runs no program and
+// never writes the learned addresses.
 func (s *Service) View() (View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,17 +245,19 @@ func (s *Service) View() (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	out := Generate(st, s.inputs())
+	in, _ := s.inputs()
+	out := Generate(st, in)
 	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.lastApply}
 	s.active(&v)
 	return v, nil
 }
 
-// ensureFolder makes the folder of the rule file when it is missing (0755:
-// the files in it are 0600). The folder, or the parent it is made in, passes
-// the check of the firewall folder: a real folder, and as root owned by root
-// and closed to writes by the group and others.
-func ensureFolder(path string) error {
+// ensureFolder makes the folder of a file when it is missing, with mode: 0755
+// for the folder of the rule file (the files in it are 0600), 0700 for the
+// firewall folder, as PF.checkDir makes it. The folder, or the parent it is
+// made in, passes the check of the firewall folder: a real folder, and as root
+// owned by root and closed to writes by the group and others.
+func ensureFolder(path string, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	err := checkFolder(dir)
 	if !errors.Is(err, os.ErrNotExist) {
@@ -107,7 +266,7 @@ func ensureFolder(path string) error {
 	if err := checkFolder(filepath.Dir(dir)); err != nil {
 		return err
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := os.Mkdir(dir, mode); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	return checkFolder(dir)
@@ -195,28 +354,38 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 	if err != nil {
 		return View{}, err
 	}
-	if err := ensureFolder(s.Path); err != nil {
+	if err := ensureFolder(s.Path, 0o755); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrSave, err)
 	}
 	if err := Save(s.Path, next); err != nil {
 		return View{}, fmt.Errorf("%w: %v", ErrSave, err)
 	}
-	out := Generate(next, s.inputs())
+	// The learned addresses are derived data: a file that fails its checks or
+	// cannot be written does not fail the change.
+	// A firewall that is off resolves nothing, so its learned addresses are
+	// left as they are: flushing then would drop them all.
+	var in Inputs
+	if next.Enabled {
+		in, _ = s.inputs()
+	}
+	out := Generate(next, in)
+	if next.Enabled {
+		_ = s.flush()
+	}
 	v := View{State: next, Status: out.Status, Cut: out.Cut}
 	// Once started, pf is set to its end: a client that goes away does not
 	// leave half a rule set.
 	run := context.WithoutCancel(ctx)
 	if next.Enabled {
 		err = s.PF.Apply(run, out)
+		s.setApplied(&out, err)
 	} else {
 		err = s.PF.Clear(run)
-	}
-	s.lastApply = ""
-	if err != nil {
-		s.lastApply = err.Error()
+		s.setApplied(nil, err)
 	}
 	v.ApplyError = s.lastApply
 	s.active(&v)
+	s.wantNames(needsNames(next))
 	return v, nil
 }
 
@@ -245,17 +414,54 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	st, err := s.load()
 	if err != nil {
+		s.wantNames(false)
 		return err
 	}
+	defer s.wantNames(needsNames(st))
 	if !st.Enabled {
 		return nil
 	}
-	err = s.PF.Apply(context.WithoutCancel(ctx), Generate(st, s.inputs()))
-	s.lastApply = ""
-	if err != nil {
-		s.lastApply = err.Error()
+	in, berr := s.inputs()
+	out := Generate(st, in)
+	ferr := s.flush()
+	err = s.PF.Apply(context.WithoutCancel(ctx), out)
+	s.setApplied(&out, err)
+	// The learned addresses go to the log of the start only; the rules are
+	// applied with what could be kept.
+	return errors.Join(err, berr, ferr)
+}
+
+// Refresh applies the rule set again with the names seen since: nothing when
+// the service is closed, when the file says off, or when no rule needs names.
+// Otherwise it generates, saves the learned addresses, and runs Apply only when
+// the anchor or a table differs from the set this process last applied.
+// applied says Apply ran; err is its failure or that of saving the learned
+// addresses.
+func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, nil
 	}
-	return err
+	st, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	if !needsNames(st) {
+		return false, nil
+	}
+	// Said again at each refresh: a snapshot that raced a change may have
+	// stopped the reader after the change asked for it.
+	s.wantNames(true)
+	in, _ := s.inputs()
+	out := Generate(st, in)
+	ferr := s.flush()
+	if s.applied != nil && sameSet(*s.applied, out) {
+		return false, ferr
+	}
+	err = s.PF.Apply(context.WithoutCancel(ctx), out)
+	s.setApplied(&out, err)
+	return true, errors.Join(err, ferr)
 }
 
 // Close waits for the call that holds the lock; later calls give ErrClosed.

@@ -95,16 +95,26 @@ type deps struct {
 	// names makes the reader of host names for net_snapshot; none when nil.
 	// It reads only once a request asks for names, and run stops it on exit.
 	names func() nameReader
-	// firewall makes the owner of the rule file and pf; none when nil. run
-	// starts it before the listener and closes it after the listener stopped.
-	firewall func() fwService
+	// firewall makes the owner of the rule file and pf, given the name reader
+	// (nil when there is none); no firewall when nil. run starts it before the
+	// listener, refreshes it while the listener serves, and closes it after the
+	// listener stopped.
+	firewall func(nameReader) fwService
+	// refresh is how often the firewall takes the names seen since;
+	// refreshEvery when zero.
+	refresh time.Duration
 }
 
-// fwService is the firewall of the helper: the ops it answers, its start, and
-// its end.
+// refreshEvery is how often the firewall takes the names seen since.
+const refreshEvery = 15 * time.Second
+
+// fwService is the firewall of the helper: the ops it answers, its start, its
+// refresh, whether it needs names, and its end.
 type fwService interface {
 	helper.Firewall
 	Start(context.Context) error
+	Refresh(context.Context) (bool, error)
+	NeedsNames() bool
 	Close()
 }
 
@@ -112,7 +122,33 @@ type fwService interface {
 const (
 	firewallFile = "/Library/Application Support/Preen/firewall.json"
 	firewallDir  = "/Library/Application Support/Preen/firewall"
+	learnedFile  = "/Library/Application Support/Preen/firewall/learned.json"
 )
+
+// newFirewall makes the firewall service: the rule file, pf through runner, the
+// country ranges, the learned addresses, the kept addresses, and the names of
+// nr. When the rules need names, the reader is started; it is never stopped
+// from here.
+func newFirewall(nr nameReader, runner firewall.Runner, file, dir, learned, version string) *firewall.Service {
+	s := &firewall.Service{Path: file, PF: firewall.PF{Runner: runner, Dir: dir}, Inputs: countryInputs(version),
+		Learned: &firewall.Learned{Path: learned}, Keep: netmon.KeepAddrs}
+	if nr != nil {
+		s.Live = func() []firewall.Seen {
+			snap := nr.Snapshot()
+			out := make([]firewall.Seen, 0, len(snap))
+			for _, na := range snap {
+				out = append(out, firewall.Seen{Name: na.Name, Addr: na.Addr})
+			}
+			return out
+		}
+		s.WantNames = func(need bool) {
+			if need {
+				nr.Start()
+			}
+		}
+	}
+	return s
+}
 
 // countryInputs gives the inputs of the rule set: the country ranges of the
 // GeoIP table in root's places, loaded once, on the first call. No table gives
@@ -133,10 +169,12 @@ func countryInputs(version string) func() firewall.Inputs {
 	}
 }
 
-// nameReader is the host-name source of the helper, stopped when it exits.
+// nameReader is the host-name source of the helper, stopped when it exits. The
+// firewall takes its snapshot.
 type nameReader interface {
 	helper.NameSource
 	Stop()
+	Snapshot() []netmon.NameAddr
 }
 
 func realDeps() deps {
@@ -163,9 +201,8 @@ func realDeps() deps {
 			r.Log = func(s string) { fmt.Fprintln(os.Stderr, "preen-helper:", s) }
 			return r
 		},
-		firewall: func() fwService {
-			return &firewall.Service{Path: firewallFile, PF: firewall.PF{Runner: root.Pfctl{}, Dir: firewallDir},
-				Inputs: countryInputs(build)}
+		firewall: func(nr nameReader) fwService {
+			return newFirewall(nr, root.Pfctl{}, firewallFile, firewallDir, learnedFile, build)
 		},
 	}
 }
@@ -196,6 +233,39 @@ func bundleOf(exe string) string {
 		}
 	}
 	return ""
+}
+
+// refreshLoop calls Refresh every interval (refreshEvery when zero) until ctx
+// ends, then closes done. An error is logged once per distinct text.
+func refreshLoop(ctx context.Context, fw fwService, interval time.Duration, done chan<- struct{}) {
+	defer close(done)
+	if interval <= 0 {
+		interval = refreshEvery
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	logged := map[string]bool{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		_, err := fw.Refresh(ctx)
+		if err == nil {
+			continue
+		}
+		if msg := err.Error(); !logged[msg] {
+			if len(logged) >= 64 {
+				logged = map[string]bool{}
+			}
+			logged[msg] = true
+			fmt.Fprintln(os.Stderr, "preen-helper: firewall refresh:", msg)
+		}
+	}
 }
 
 // run is the program after its checks: team, engine, floor, handler, listener,
@@ -230,10 +300,12 @@ func run(ctx context.Context, d deps) error {
 	}
 	cfg := helper.Config{Engine: eng, PersonFor: d.personFor, Build: d.build, Bundle: d.bundle, Floor: fl,
 		Clock: d.clock, IdleTime: d.idle}
+	var reader nameReader
 	if d.names != nil {
 		if nr := d.names(); nr != nil {
 			// The names go with the helper: the reader stops and its map is
 			// dropped when run returns, after the listener has stopped.
+			reader = nr
 			cfg.Names = nr
 			defer nr.Stop()
 		}
@@ -242,12 +314,16 @@ func run(ctx context.Context, d deps) error {
 	// of the Mac). A failure does not stop the helper: the ops still answer, so
 	// the window can show the state and the person can fix it. An older build
 	// acts on nothing, so it does not start the firewall.
+	var fw fwService
 	if d.firewall != nil && !fl.Older {
-		if fw := d.firewall(); fw != nil {
+		if fw = d.firewall(reader); fw != nil {
 			if err := fw.Start(ctx); err != nil {
 				fmt.Fprintln(os.Stderr, "preen-helper: firewall:", err)
 			}
 			cfg.Firewall = fw
+			// While the firewall needs names, the reader stays on whatever
+			// the "Show host names" switch says.
+			cfg.KeepNames = fw.NeedsNames
 			// Deferred before the listener starts, so it runs after the
 			// listener has stopped.
 			defer fw.Close()
@@ -268,6 +344,14 @@ func run(ctx context.Context, d deps) error {
 	// not only on a request (design phase 1, section 3.1).
 	defer stop()
 	go h.PruneLoop(lctx.Done())
+	if fw != nil {
+		// The firewall takes the names seen since, until the listener stops.
+		// Deferred after stop, so it runs first: Close comes only after a
+		// refresh that goes on has ended.
+		refreshed := make(chan struct{})
+		go refreshLoop(lctx, fw, d.refresh, refreshed)
+		defer func() { stop(); <-refreshed }()
+	}
 	// Whatever ends the program, the listener is stopped and has returned first.
 	finish := func(err error) error {
 		stop()

@@ -92,6 +92,9 @@ type Config struct {
 	// Names is the source of host names for net_snapshot with names; nil
 	// gives no names.
 	Names NameSource
+	// KeepNames says that the firewall needs host names, so a snapshot without
+	// names does not stop the reader; nil is false.
+	KeepNames func() bool
 	// Firewall owns the rule file and pf; nil makes every fw_* op answer
 	// unsupported and leaves "firewall" out of hello's capabilities.
 	Firewall Firewall

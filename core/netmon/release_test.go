@@ -72,6 +72,63 @@ func deviceProblems(src []byte) []string {
 	return out
 }
 
+// keepFile reads the kept addresses of the firewall: /etc/resolv.conf, opened
+// read-only, and a read-only dump of the routing table. Its own checks are in
+// keepProblems: of package os only Open, of package syscall only the names
+// below, and no socket.
+const keepFile = "keep_darwin.go"
+
+var keepRules = relguard.Rules{
+	AllowedImports: map[string]bool{"net/netip": true, "io": true, "os": true, "sort": true, "syscall": true},
+	AllowSelectors: keepSelectors(),
+}
+
+// keepSelectors gives the allowed names of package syscall to the generic
+// guard, which knows the package under any import name.
+func keepSelectors() map[string]bool {
+	out := map[string]bool{}
+	for name := range allowedKeepSyscall {
+		out["syscall."+name] = true
+	}
+	return out
+}
+
+var allowedKeepSyscall = map[string]bool{
+	"RouteRIB": true, "NET_RT_DUMP": true, "ParseRoutingMessage": true, "ParseRoutingSockaddr": true,
+	"RoutingMessage": true, "RouteMessage": true, "Sockaddr": true, "SockaddrInet4": true, "SockaddrInet6": true,
+	"RTF_GATEWAY": true, "RTM_GET": true, "SizeofRtMsghdr": true, "RTAX_DST": true, "RTAX_GATEWAY": true, "RTAX_NETMASK": true,
+}
+
+var (
+	keepSysRe = regexp.MustCompile(`\bsyscall\.([A-Za-z0-9_]+)`)
+	keepOSRe  = regexp.MustCompile(`\bos\.([A-Za-z0-9_]+)`)
+	keepRIBRe = regexp.MustCompile(`\bsyscall\.RouteRIB\(([^,]*),`)
+)
+
+// keepProblems is the generic guard, with package syscall checked name by
+// name here instead.
+func keepProblems(src []byte) []string {
+	out := append([]string(nil), relguard.Problems(keepFile, src, keepRules)...)
+	code := commRe.ReplaceAllString(string(src), "")
+	for _, m := range keepSysRe.FindAllStringSubmatch(code, -1) {
+		if !allowedKeepSyscall[m[1]] {
+			out = append(out, "uses syscall."+m[1])
+		}
+	}
+	for _, m := range keepRIBRe.FindAllStringSubmatch(code, -1) {
+		if strings.TrimSpace(m[1]) != "syscall.NET_RT_DUMP" {
+			out = append(out, "calls syscall.RouteRIB with "+strings.TrimSpace(m[1]))
+		}
+	}
+	for _, m := range keepOSRe.FindAllStringSubmatch(code, -1) {
+		if m[1] != "Open" {
+			out = append(out, "uses os."+m[1])
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // cgoFile may import C and unsafe, which the generic guard refuses; its own
 // checks are below.
 const cgoFile = "sockets.go"
@@ -186,6 +243,12 @@ func TestReleaseGuard(t *testing.T) {
 			}
 			continue
 		}
+		if name == keepFile {
+			for _, p := range keepProblems(s) {
+				t.Errorf("%s: %s", name, p)
+			}
+			continue
+		}
 		for _, p := range relguard.Problems(name, s, rules) {
 			t.Errorf("%s: %s", name, p)
 		}
@@ -246,6 +309,39 @@ func TestDeviceGuardCatchesWhatTheDeviceMayNotDo(t *testing.T) {
 	// The parser files keep the short list: unsafe and the unix package stay out.
 	if len(relguard.Problems("x.go", []byte(good), rules)) == 0 {
 		t.Error("a parser file with unsafe and an ioctl was not caught")
+	}
+}
+
+func TestKeepGuardCatchesWhatTheKeepFileMayNotDo(t *testing.T) {
+	bad := "package netmon\nimport (\n\"os\"\n\"syscall\"\n\"net\"\n)\n" +
+		"func f() {\n" +
+		"syscall.RouteRIB(syscall.NET_RT_FLAGS, 0)\n" +
+		"syscall.Socket(1, 2, 3)\n" +
+		"syscall.Write(3, nil)\n" +
+		"os.WriteFile(\"x\", nil, 0o600)\n" +
+		"os.OpenFile(\"x\", os.O_RDWR, 0)\n" +
+		"os.Getenv(\"x\")\n" +
+		"net.Dial(\"tcp\", \"x\")\n}\n"
+	got := strings.Join(keepProblems([]byte(bad)), "|")
+	for _, want := range []string{"calls syscall.RouteRIB with syscall.NET_RT_FLAGS", "uses syscall.Socket", "uses syscall.Write",
+		"uses os.WriteFile", "uses os.OpenFile", "uses os.Getenv", "imports net, which is not on the list"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	good := "package netmon\nimport (\n\"os\"\n\"syscall\"\n)\n" +
+		"func f() { os.Open(\"/etc/resolv.conf\"); syscall.RouteRIB(syscall.NET_RT_DUMP, 0) }\n"
+	if p := keepProblems([]byte(good)); len(p) != 0 {
+		t.Errorf("clean source flagged: %v", p)
+	}
+	// Another name for the package hides nothing.
+	alias := "package netmon\nimport sc \"syscall\"\nfunc f() { sc.Socket(1, 2, 3) }\n"
+	if p := strings.Join(keepProblems([]byte(alias)), "|"); !strings.Contains(p, "uses syscall.Socket") {
+		t.Errorf("a renamed syscall import was not caught: %q", p)
+	}
+	// The parser files keep the short list.
+	if len(relguard.Problems("x.go", []byte(good), rules)) == 0 {
+		t.Error("a parser file that opens a file was not caught")
 	}
 }
 

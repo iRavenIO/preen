@@ -142,6 +142,18 @@ func (r *Reader) Lookup(ips []netip.Addr) map[netip.Addr]string {
 	return run.learner.Names.Lookup(ips, r.now())
 }
 
+// Snapshot gives every live name and address the reader holds; nil when the
+// reader does not run.
+func (r *Reader) Snapshot() []NameAddr {
+	r.mu.Lock()
+	run := r.cur
+	r.mu.Unlock()
+	if run == nil {
+		return nil
+	}
+	return run.learner.Names.Snapshot(r.now())
+}
+
 // manage lists the interfaces now and every 30 seconds, until Stop.
 func (r *Reader) manage(run *readerRun) {
 	defer run.wg.Done()
