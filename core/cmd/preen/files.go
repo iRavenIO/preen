@@ -13,6 +13,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
 
@@ -74,6 +75,16 @@ func (f *filesFlags) options(cmd *cobra.Command) (scanner.FilesOptions, error) {
 		o.RecentDays = f.recentDays
 	}
 	return o, nil
+}
+
+// checkFilesFolder is the check a folder of `preen scan files --in` passes in the
+// engine (design part 7 section 3.1), with the same words: abs is absolute and
+// clean, inside the home, on its volume, not hidden and not in a package.
+func checkFilesFolder(abs string) error {
+	if err := records.CheckFilesFolder(abs); err != nil {
+		return usageErr("%v", fmt.Errorf("%w: %v", scanner.ErrFilesOption, strings.TrimPrefix(err.Error(), "records: ")))
+	}
+	return nil
 }
 
 // parseSize reads a size: a number of bytes, or a number with a unit. kB, MB, GB

@@ -225,3 +225,35 @@ func TestGoldenFilesDuplicatesPlan(t *testing.T) {
 func TestGoldenFilesDuplicatesErrors(t *testing.T) {
 	runGolden(t, "files/duperrors", func(home string) { dupFiles(t, home) })
 }
+
+// sizesFiles makes the folder of the sizes stream: three files of different
+// sizes, a hidden file, a package and a subfolder with one file, and one large
+// old file that is an item, so that the nodes are seen to follow the items.
+func sizesFiles(t *testing.T, home string) {
+	t.Helper()
+	filesSetup(t, 100*24*time.Hour)
+	dir := filepath.Join(home, "Sizes")
+	goldenFile(t, filepath.Join(dir, "film.mov"))
+	for name, n := range map[string]int{
+		"big.bin": 400_000, "mid.bin": 120_000, "small.bin": 30_000, ".hidden.bin": 60_000,
+		filepath.Join("Thing.app", "Contents", "body.bin"): 200_000,
+		filepath.Join("Sub", "inner.bin"):                  9_000,
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, bytes.Repeat([]byte{3}, n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A scan with sizes streams the tree of its folder; one without does not; sizes
+// is an option of the files module alone.
+func TestGoldenFilesSizes(t *testing.T) {
+	home := runGolden(t, "files/sizes", func(home string) { sizesFiles(t, home) })
+	if !exists(filepath.Join(home, "Sizes", "Thing.app", "Contents", "body.bin")) || !exists(filepath.Join(home, "Sizes", ".hidden.bin")) {
+		t.Error("the sizes walk changed the folder")
+	}
+}

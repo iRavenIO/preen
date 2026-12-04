@@ -9,5 +9,5 @@
 {"code":"bad-request","message":"dup_group names no group of equal files in this scan","request_id":"5","type":"error"}
 {"code":"bad-request","message":"keep is not a copy in that group","request_id":"6","type":"error"}
 {"code":"unknown-session","message":"no such scan session","request_id":"7","type":"error"}
-{"code":"bad-request","message":"folder, min_size, recent_days and duplicates are options of a scan of the files module","request_id":"8","type":"error"}
+{"code":"bad-request","message":"folder, min_size, recent_days, duplicates and sizes are options of a scan of the files module","request_id":"8","type":"error"}
 {"code":"bad-request","message":"dup_group and keep are not part of an overview plan","request_id":"9","type":"error"}
