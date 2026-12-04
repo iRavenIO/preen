@@ -2,6 +2,7 @@ package procs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,6 +178,33 @@ func TestOpenCollectSystemProgramsMayRefuseDescriptors(t *testing.T) {
 	// Another kind of failure in a system program is still a failure.
 	other := func(pid int) ([]OpenFile, error) { return nil, errors.New("boom") }
 	if l := collect([]int{1}, other, exe); !l.Incomplete {
+		t.Errorf("%+v", l)
+	}
+}
+
+// A system tool that the system refuses as a whole (login runs as root for the
+// person's Terminal window) is counted and does not make the list incomplete.
+// An app, a tool of the person's and a program with no known path still do.
+func TestOpenCollectSystemProgramRefusedAsAWhole(t *testing.T) {
+	whole := func(pid int) ([]OpenFile, error) {
+		return nil, fmt.Errorf("procs: open files of process %d: %w", pid, syscall.EPERM)
+	}
+	exes := map[int]string{
+		1: "/usr/bin/login", 2: "/System/Applications/Preview.app/Contents/MacOS/Preview", 3: "/Users/p/bin/tool", 4: "",
+	}
+	exe := func(pid int) string { return exes[pid] }
+	l := collect([]int{1}, whole, exe)
+	if l.Incomplete || l.SystemRefused != 1 || !reflect.DeepEqual(l.SystemRefusedBy, []string{"login"}) {
+		t.Errorf("login: %+v", l)
+	}
+	for _, pid := range []int{2, 3, 4} {
+		if l := collect([]int{pid}, whole, exe); !l.Incomplete || l.SystemRefused != 0 {
+			t.Errorf("pid %d (%q): %+v", pid, exes[pid], l)
+		}
+	}
+	// Another whole-process failure of a system tool is still a failure.
+	inval := func(pid int) ([]OpenFile, error) { return nil, fmt.Errorf("x: %w", syscall.EINVAL) }
+	if l := collect([]int{1}, inval, exe); !l.Incomplete {
 		t.Errorf("%+v", l)
 	}
 }

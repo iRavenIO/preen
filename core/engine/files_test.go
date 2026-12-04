@@ -44,14 +44,11 @@ func scanOpts(folder string) scanner.ScanOptions {
 	return scanner.ScanOptions{Files: scanner.FilesOptions{Folder: folder, MinSize: tenMB}}
 }
 
-// The Files module is not offered until it is ready: without the test switch the
-// engine refuses it as an unknown module, as it does for any module that is not
-// ready.
-func TestFilesModuleIsRefusedWhileNotReady(t *testing.T) {
+// The Files module is ready: the engine scans it without the test switch.
+func TestFilesModuleScansWithoutTheTestSwitch(t *testing.T) {
 	fakeHome(t)
 	e := newEngine(t, newFakes())
-	_, err := e.ScanWith(context.Background(), []string{"files"}, scanner.ScanOptions{}, nil, nil)
-	if !errors.Is(err, scanner.ErrUnknownModule) {
+	if _, err := e.ScanWith(context.Background(), []string{"files"}, scanner.ScanOptions{}, nil, nil); err != nil {
 		t.Errorf("error %v", err)
 	}
 }

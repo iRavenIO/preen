@@ -356,7 +356,8 @@ public final class OverviewModel {
     public init(client: any EngineService, modules: [HelloModule] = [], now: @escaping @Sendable () -> Date = { Date() },
                 preferences: Preferences = Preferences()) {
         self.client = client; self.now = now; self.preferences = preferences
-        var ids = modules.map(\.id)
+        // The Files module is its own screen: the engine leaves it out of the overview.
+        var ids = modules.map(\.id).filter { $0 != "files" }
         ids.append(contentsOf: ["memory", "startup"])
         var titles: [String: String] = [:]
         for m in modules { titles[m.id] = m.title }

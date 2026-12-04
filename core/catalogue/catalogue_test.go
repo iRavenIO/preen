@@ -577,7 +577,7 @@ func TestBuiltinDescriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	mods := c.Modules()
-	if len(mods) != 5 || mods[0].ID != "cleanup" || mods[0].Title != "Cleanup" || mods[0].Summary == "" {
+	if len(mods) != 6 || mods[0].ID != "cleanup" || mods[0].Title != "Cleanup" || mods[0].Summary == "" {
 		t.Fatalf("modules %+v", mods)
 	}
 	if len(mods[0].Groups) != 12 || mods[0].Groups[0].ID != "user-caches" {

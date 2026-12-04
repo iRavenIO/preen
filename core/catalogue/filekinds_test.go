@@ -206,20 +206,24 @@ func TestFileKindsFileIsNotAnEntryFile(t *testing.T) {
 	}
 }
 
-// The built-in table: the module is described and hidden, and the lists hold
+// The built-in table: the module is described and offered, and the lists hold
 // what the design names.
 func TestBuiltinFiles(t *testing.T) {
 	c, err := Builtin(allowAll())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ModuleReady("files") {
-		t.Error("files is ready")
+	if !c.ModuleReady("files") {
+		t.Error("files is not ready")
 	}
+	var offered bool
 	for _, m := range c.Modules() {
 		if m.ID == "files" {
-			t.Error("files is offered")
+			offered = true
 		}
+	}
+	if !offered {
+		t.Error("files is not offered")
 	}
 	var found bool
 	for _, m := range c.AllModules() {

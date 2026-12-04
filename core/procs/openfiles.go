@@ -333,7 +333,8 @@ func systemProgram(exe string) bool {
 
 // collect takes the open files of the given processes. A process whose open
 // files cannot be read makes the list incomplete, except that descriptors the
-// system refuses to describe in one of its own programs are only counted. Why
+// system refuses to describe in one of its own programs, and such a program the
+// system refuses as a whole, are only counted. Why
 // names the programs that made the list incomplete.
 func collect(pids []int, ofPID func(int) ([]OpenFile, error), exe func(int) string) OpenList {
 	var l OpenList
@@ -358,6 +359,12 @@ func collect(pids []int, ofPID func(int) ([]OpenFile, error), exe func(int) stri
 		case err == nil:
 		case errors.As(err, &refused) && systemProgram(path):
 			l.SystemRefused += refused.n
+			addName(&sys, name)
+		case errors.Is(err, syscall.EPERM) && systemProgram(path):
+			// The system refuses the whole process: one of its own tools that
+			// runs with other rights for the person (login, for each Terminal
+			// window). It holds no file of the person's that an app would.
+			l.SystemRefused++
 			addName(&sys, name)
 		default:
 			if !l.Incomplete {

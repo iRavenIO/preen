@@ -126,12 +126,11 @@ func TestScanFilesOptionErrors(t *testing.T) {
 	}
 }
 
-// Without the test switch the module is not ready, and the command says so as it
-// does for any module that is not.
-func TestScanFilesIsRefusedWhileNotReady(t *testing.T) {
+// The module is ready: the command scans without the test switch.
+func TestScanFilesRunsWithoutTheTestSwitch(t *testing.T) {
 	fakeHome(t)
 	r := runCmd(t, opts{}, "scan", "files")
-	if r.code != exitUsage || !strings.Contains(r.err, "not ready") {
+	if r.code != 0 || strings.Contains(r.err, "not ready") {
 		t.Errorf("exit %d: %s", r.code, r.err)
 	}
 }
