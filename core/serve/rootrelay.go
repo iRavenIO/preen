@@ -74,6 +74,7 @@ type rootCallEvent struct {
 	Snapshot  string          `json:"snapshot,omitempty"`
 	Row       string          `json:"row,omitempty"`
 	Action    string          `json:"action,omitempty"`
+	Names     bool            `json:"names,omitempty"`
 }
 
 // helperStateEvent answers helper_state.

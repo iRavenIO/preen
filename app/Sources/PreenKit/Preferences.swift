@@ -10,9 +10,12 @@ public protocol PreferenceStore: AnyObject, Sendable {
     /// keeps none reads nil and ignores a write.
     func string(forKey key: String) -> String?
     func set(_ value: String?, forKey key: String)
+    /// The value kept under `key`, or nil when none was ever set. A setting that is on by default reads it.
+    func object(forKey key: String) -> Any?
 }
 
 extension PreferenceStore {
+    public func object(forKey key: String) -> Any? { nil }
     public func string(forKey key: String) -> String? { nil }
     public func set(_ value: String?, forKey key: String) {}
 }
@@ -23,6 +26,7 @@ public final class DefaultsPreferenceStore: PreferenceStore, @unchecked Sendable
     public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
     public func bool(forKey key: String) -> Bool { defaults.bool(forKey: key) }
     public func set(_ value: Bool, forKey key: String) { defaults.set(value, forKey: key) }
+    public func object(forKey key: String) -> Any? { defaults.object(forKey: key) }
     public func string(forKey key: String) -> String? { defaults.string(forKey: key) }
     public func set(_ value: String?, forKey key: String) {
         if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
@@ -37,6 +41,9 @@ public final class MemoryPreferenceStore: PreferenceStore, @unchecked Sendable {
     public init(_ values: [String: Bool] = [:]) { self.values = values }
     public func bool(forKey key: String) -> Bool { lock.withLock { values[key] ?? false } }
     public func set(_ value: Bool, forKey key: String) { lock.withLock { values[key] = value } }
+    public func object(forKey key: String) -> Any? {
+        lock.withLock { () -> Any? in if let b = values[key] { b } else { texts[key] } }
+    }
     public func string(forKey key: String) -> String? { lock.withLock { texts[key] } }
     public func set(_ value: String?, forKey key: String) { lock.withLock { texts[key] = value } }
 }
@@ -57,6 +64,18 @@ public final class Preferences {
             guard developerMode != oldValue else { return }
             store.set(developerMode, forKey: Self.developerModeKey)
             for o in observers.values { o() }
+        }
+    }
+
+    /// The one key under which the host names setting is kept.
+    public static let showHostNamesKey = "showHostNames"
+
+    /// Lets the helper read the names of the sites apps connect to, for the Network screen. On until the
+    /// person turns it off. The next list of the Network screen uses the new value.
+    public var showHostNames: Bool {
+        didSet {
+            guard showHostNames != oldValue else { return }
+            store.set(showHostNames, forKey: Self.showHostNamesKey)
         }
     }
 
@@ -127,6 +146,7 @@ public final class Preferences {
     public init(store: any PreferenceStore) {
         self.store = store
         developerMode = store.bool(forKey: Self.developerModeKey)
+        showHostNames = store.object(forKey: Self.showHostNamesKey) as? Bool ?? true
         lastScreen = store.string(forKey: Self.lastScreenKey)
         showInMenuBar = !store.bool(forKey: Self.menuBarHiddenKey)
         setupDone = store.bool(forKey: Self.setupDoneKey)

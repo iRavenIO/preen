@@ -369,9 +369,17 @@ public actor EngineClient {
     // MARK: Network
 
     /// The Network requests go out only when the engine's hello listed `network`. Both read only.
-    public func netSnapshot() async throws -> EngineCall {
+    public func netSnapshot(names: Bool) async throws -> EngineCall {
         try require(networkCapability)
-        return try open(.netSnapshot)
+        return try open(.netSnapshot) { try Self.netSnapshotLine(id: $0, names: names) }
+    }
+
+    /// The net_snapshot request line. `names` is sent only when true; without it the engine reads no names.
+    static func netSnapshotLine(id: String, names: Bool) throws -> Data {
+        guard names else { return try EngineRequest.netSnapshot.encoded(id: id) }
+        var o = try JSONSerialization.jsonObject(with: EngineRequest.netSnapshot.encoded(id: id)) as? [String: Any] ?? [:]
+        o["names"] = true
+        return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     public func netMap() async throws -> EngineCall {
@@ -531,6 +539,11 @@ public actor EngineClient {
     }
 
     private func open(_ req: EngineRequest) throws -> EngineCall {
+        try open(req) { try req.encoded(id: $0) }
+    }
+
+    /// Opens a request whose line `line` writes for the id it is given.
+    private func open(_ req: EngineRequest, line: (String) throws -> Data) throws -> EngineCall {
         if let e = exited { throw EngineError.engineExited(e) }
         guard process != nil else { throw EngineError.notStarted }
         counter += 1
@@ -541,7 +554,7 @@ public actor EngineClient {
             Task { await self?.forget(id) }
         }
         do {
-            try write(try req.encoded(id: id))
+            try write(try line(id))
         } catch {
             streams[id] = nil
             cont.finish()

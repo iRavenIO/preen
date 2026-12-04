@@ -23,6 +23,55 @@ var rules = relguard.Rules{AllowedImports: map[string]bool{
 	"encoding/binary": true, "net/netip": true, "sync": true, "time": true,
 }}
 
+// deviceFile is the capture device of the name reader. It may open
+// /dev/bpf read-only and make one system call, an ioctl with one of the BPF
+// options below; its own checks are in deviceProblems.
+const deviceFile = "bpf_darwin.go"
+
+var deviceRules = relguard.Rules{AllowedImports: map[string]bool{
+	"encoding/binary": true, "net/netip": true, "sync": true, "time": true,
+	"errors": true, "net": true, "runtime": true, "strconv": true, "unsafe": true, relguard.UnixPkg: true,
+}}
+
+// The BPF options the device may use: never BIOCPROMISC, never a write option.
+var allowedBIOC = map[string]bool{
+	"BIOCSBLEN": true, "BIOCGBLEN": true, "BIOCSETIF": true, "BIOCIMMEDIATE": true, "BIOCGDLT": true,
+	"BIOCSETF": true, "BIOCSRTIMEOUT": true,
+}
+
+var (
+	biocRe    = regexp.MustCompile(`\bunix\.(BIOC[A-Z0-9_]*)`)
+	syscallRe = regexp.MustCompile(`\bunix\.(Syscall[A-Za-z0-9]*|RawSyscall[A-Za-z0-9]*)\(([^,]*),`)
+)
+
+// deviceProblems is the generic guard with two exceptions, each checked here
+// instead: unsafe, and unix.Syscall only as the ioctl of a listed BPF option.
+func deviceProblems(src []byte) []string {
+	var out []string
+	for _, p := range relguard.Problems(deviceFile, src, deviceRules) {
+		if p == "imports unsafe" || p == "uses "+relguard.UnixPkg+".Syscall" {
+			continue
+		}
+		out = append(out, p)
+	}
+	code := commRe.ReplaceAllString(string(src), "")
+	for _, m := range syscallRe.FindAllStringSubmatch(code, -1) {
+		if m[1] != "Syscall" || strings.TrimSpace(m[2]) != "unix.SYS_IOCTL" {
+			out = append(out, "calls unix."+m[1]+" with "+strings.TrimSpace(m[2]))
+		}
+	}
+	for _, m := range biocRe.FindAllStringSubmatch(code, -1) {
+		if !allowedBIOC[m[1]] {
+			out = append(out, "uses "+m[1])
+		}
+	}
+	if strings.Contains(strings.ToUpper(code), "PROMISC") {
+		out = append(out, "names promiscuous mode")
+	}
+	sort.Strings(out)
+	return out
+}
+
 // cgoFile may import C and unsafe, which the generic guard refuses; its own
 // checks are below.
 const cgoFile = "sockets.go"
@@ -131,6 +180,12 @@ func TestReleaseGuard(t *testing.T) {
 		if name == cgoFile {
 			continue
 		}
+		if name == deviceFile {
+			for _, p := range deviceProblems(s) {
+				t.Errorf("%s: %s", name, p)
+			}
+			continue
+		}
 		for _, p := range relguard.Problems(name, s, rules) {
 			t.Errorf("%s: %s", name, p)
 		}
@@ -162,6 +217,35 @@ func TestCProblemsCatchesOtherCalls(t *testing.T) {
 	}
 	if p := cProblems("package x\n/* int a; */\nimport \"C\"\n"); len(p) != 0 {
 		t.Errorf("clean source flagged: %v", p)
+	}
+}
+
+func TestDeviceGuardCatchesWhatTheDeviceMayNotDo(t *testing.T) {
+	bad := "package netmon\nimport (\n\"unsafe\"\n\"golang.org/x/sys/unix\"\n\"os\"\n)\n" +
+		"func f(p unsafe.Pointer) {\n" +
+		"unix.Syscall(unix.SYS_IOCTL, 3, unix.BIOCPROMISC, 0)\n" +
+		"unix.Syscall(unix.SYS_WRITE, 3, 0, 0)\n" +
+		"unix.RawSyscall(unix.SYS_IOCTL, 3, 0, 0)\n" +
+		"unix.IoctlSetInt(3, unix.BIOCSHDRCMPLT, 1)\n" +
+		"unix.Open(\"/dev/bpf0\", unix.O_RDWR, 0)\n" +
+		"unix.Write(3, nil)\n" +
+		"os.Getenv(\"x\")\n}\n"
+	got := strings.Join(deviceProblems([]byte(bad)), "|")
+	for _, want := range []string{"uses BIOCPROMISC", "calls unix.Syscall with unix.SYS_WRITE", "calls unix.RawSyscall",
+		"uses BIOCSHDRCMPLT", "names promiscuous mode", "uses the flag O_RDWR", "uses golang.org/x/sys/unix.Write",
+		"imports os, which is not on the list"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	good := "package netmon\nimport (\n\"unsafe\"\n\"golang.org/x/sys/unix\"\n)\n" +
+		"func f(p unsafe.Pointer) { unix.Syscall(unix.SYS_IOCTL, 3, unix.BIOCSETF, uintptr(p)) }\n"
+	if p := deviceProblems([]byte(good)); len(p) != 0 {
+		t.Errorf("clean source flagged: %v", p)
+	}
+	// The parser files keep the short list: unsafe and the unix package stay out.
+	if len(relguard.Problems("x.go", []byte(good), rules)) == 0 {
+		t.Error("a parser file with unsafe and an ioctl was not caught")
 	}
 }
 

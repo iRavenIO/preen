@@ -4,6 +4,8 @@ import PreenKit
 /// The words on the Settings window.
 public enum SettingsText {
     public static let developerMode = "Developer mode"
+    public static let showHostNames = "Show host names"
+    public static let showHostNamesDetail = "The helper reads the names of the sites your apps connect to. Nothing else is read, and nothing is kept."
     public static let developerModeDetail = "Shows the Dry run switch. A dry run makes every check and removes nothing."
     public static let menuBar = "Show Preen in the menu bar"
     public static let menuBarDetail = "Keeps Preen in the menu bar when its window is closed. Turn it off and closing the window quits Preen."
@@ -117,6 +119,12 @@ public struct SettingsView: View {
                 LoginLaunchSettings(login: login)
                 Divider().padding(.vertical, Gap.xs)
             }
+            Toggle(SettingsText.showHostNames, isOn: $preferences.showHostNames)
+                .accessibilityLabel(SettingsText.showHostNames)
+            Text(SettingsText.showHostNamesDetail)
+                .font(Typo.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, Gap.xs)
             Toggle(SettingsText.developerMode, isOn: $preferences.developerMode)
                 .accessibilityLabel(SettingsText.developerMode)
             Text(SettingsText.developerModeDetail)

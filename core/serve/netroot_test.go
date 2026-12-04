@@ -334,3 +334,95 @@ func TestNetSnapshotWithoutHelperUnchanged(t *testing.T) {
 		t.Errorf("diag without a helper: %q", c.errw.String())
 	}
 }
+
+// netAskNames is netAsk for a request with names set as given.
+func netAskNames(t *testing.T, c *client, names string, reply json.RawMessage) (event, event) {
+	t.Helper()
+	c.send(`{"type":"net_snapshot","request_id":"n1","names":` + names + `}`)
+	call := nextCall(t, c, "net_snapshot")
+	c.sendRelay(map[string]any{"type": "root_reply", "request_id": "r1", "call": call.str("call"), "reply": reply})
+	return call, netSnapshotOf(t, c, "n1")
+}
+
+const netHostRow = `{"app":"Safari","pid":10,"ip":"93.184.216.34","port":443,"proto":"TCP","direction":"outgoing","host":"www.example.com"}`
+
+func TestNetSnapshotNamesAsksHelperAndShowsHost(t *testing.T) {
+	f, n := ownNet(t, true)
+	c, _ := netRelayServer(t, f)
+	call, e := netAskNames(t, c, "true", netHelperReply(netHostRow, netHelperRow))
+	if got := keysOf(call); fmt.Sprint(got) != "[call names op request_id type]" || call["names"] != true {
+		t.Errorf("call = %v", call)
+	}
+	if e["helper"] != true || n.Load() != 0 {
+		t.Fatalf("event = %v", e)
+	}
+	rows := e["rows"].([]any)
+	if h := rows[0].(map[string]any)["host"]; h != "www.example.com" {
+		t.Errorf("host = %v", h)
+	}
+	if _, ok := rows[1].(map[string]any)["host"]; ok {
+		t.Errorf("a host on a row without one: %v", rows[1])
+	}
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNetSnapshotWithoutNamesSendsNoNamesField(t *testing.T) {
+	f, _ := ownNet(t, true)
+	c, _ := netRelayServer(t, f)
+	call, e := netAskNames(t, c, "false", netHelperReply(netHelperRow))
+	if got := keysOf(call); fmt.Sprint(got) != "[call op request_id type]" {
+		t.Errorf("the call carries more than the op: %v", call)
+	}
+	if e["helper"] != true {
+		t.Fatalf("event = %v", e)
+	}
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// netRefusedNames is netRefused for a request that asked for names.
+func netRefusedNames(t *testing.T, names string, reply json.RawMessage) {
+	t.Helper()
+	f, n := ownNet(t, true)
+	c, _ := netRelayServer(t, f)
+	_, e := netAskNames(t, c, names, reply)
+	wantOwn(t, e, n)
+	if err := c.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(c.errw.String(), "net_snapshot: the helper did not give the connections (bad-reply)") {
+		t.Errorf("diag = %q", c.errw.String())
+	}
+}
+
+func TestNetSnapshotRefusesBadHost(t *testing.T) {
+	for _, host := range []string{
+		`"WWW.example.com"`, `"www.example.com\u0001"`, `"www.exa\u0000mple.com"`, `"93.184.216.34"`, `"2001:db8::1"`,
+		`"` + strings.Repeat("a", 60) + "." + strings.Repeat("b", 60) + "." + strings.Repeat("c", 60) + "." + strings.Repeat("d", 70) + `"`,
+		`"` + strings.Repeat("a.", 126) + `aa"`, // 254 bytes
+		`"localhost"`, `"a..b"`, `".a.b"`, `"a b.com"`, `"café.fr"`, `7`,
+	} {
+		netRefusedNames(t, "true", netBadRow("host", host))
+	}
+	// A listening row never has a host.
+	netRefusedNames(t, "true", netHelperReply(netHelperRow,
+		`{"app":"sshd","pid":1,"ip":"0.0.0.0","port":22,"proto":"TCP","direction":"listening","host":"ssh.example.com"}`))
+}
+
+func TestNetSnapshotRefusesHostWhenNotAsked(t *testing.T) {
+	netRefusedNames(t, "false", netHelperReply(netHostRow))
+	netRefused(t, netHelperReply(netHelperRow, netHostRow))
+}
+
+func TestNetHostCheck(t *testing.T) {
+	ok := strings.Repeat("a.", 125) + "abc" // 253 bytes
+	if len(ok) != 253 || !netHost(ok) || !netHost("a-b_c.d1.example") {
+		t.Errorf("a good host refused")
+	}
+	if netHost(ok+"d") || netHost("") {
+		t.Error("a bad host accepted")
+	}
+}

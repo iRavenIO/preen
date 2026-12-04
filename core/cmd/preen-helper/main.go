@@ -16,6 +16,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/helper"
+	"gitlab.com/koushamad/preen/core/netmon"
 	"gitlab.com/koushamad/preen/core/root"
 )
 
@@ -87,6 +88,15 @@ type deps struct {
 	tick  time.Duration
 	// idle is the idle time; the default when zero.
 	idle time.Duration
+	// names makes the reader of host names for net_snapshot; none when nil.
+	// It reads only once a request asks for names, and run stops it on exit.
+	names func() nameReader
+}
+
+// nameReader is the host-name source of the helper, stopped when it exits.
+type nameReader interface {
+	helper.NameSource
+	Stop()
 }
 
 func realDeps() deps {
@@ -108,6 +118,11 @@ func realDeps() deps {
 		listen:    helper.NewListener,
 		checkReq:  helper.CheckRequirement,
 		tick:      time.Second,
+		names: func() nameReader {
+			r := netmon.NewReader(netmon.DefaultOpener(), netmon.DefaultIfaces, time.Now)
+			r.Log = func(s string) { fmt.Fprintln(os.Stderr, "preen-helper:", s) }
+			return r
+		},
 	}
 }
 
@@ -169,8 +184,17 @@ func run(ctx context.Context, d deps) error {
 			return fmt.Errorf("the requirement on the app cannot be used, so no peer could ever connect: %w", err)
 		}
 	}
-	h, err := helper.New(helper.Config{Engine: eng, PersonFor: d.personFor, Build: d.build, Bundle: d.bundle, Floor: fl,
-		Clock: d.clock, IdleTime: d.idle})
+	cfg := helper.Config{Engine: eng, PersonFor: d.personFor, Build: d.build, Bundle: d.bundle, Floor: fl,
+		Clock: d.clock, IdleTime: d.idle}
+	if d.names != nil {
+		if nr := d.names(); nr != nil {
+			// The names go with the helper: the reader stops and its map is
+			// dropped when run returns, after the listener has stopped.
+			cfg.Names = nr
+			defer nr.Stop()
+		}
+	}
+	h, err := helper.New(cfg)
 	if err != nil {
 		return err
 	}

@@ -156,6 +156,9 @@ type request struct {
 	// Trash asks a vitals request to measure the Trash too (at most once a
 	// minute; in between the last value is returned).
 	Trash bool `json:"trash"`
+	// Names asks a net_snapshot for host names: the helper reads them and
+	// fills host on the rows it holds a name for (phase 3, section 10).
+	Names bool `json:"names"`
 	// Entry is the keep list entry a protect_ignore remove takes off.
 	Entry *ignore.Entry `json:"entry"`
 	// Scan, Picks, Keeps and DeletePermanently are a protect_plan: the id of

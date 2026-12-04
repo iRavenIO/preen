@@ -54,26 +54,32 @@ The helper learns names in two ways, and keeps nothing else:
   counts only if its whole extension is in that packet.
 
 Rules:
-- The BPF filter is fixed in the helper (UDP and TCP to and from port 53, and TCP SYN-following packets to 443);
-  no client sets it. Packets are read into a fixed buffer, parsed with bounds checks, and dropped; no
+- The BPF filter is fixed in the helper (UDP and TCP to and from port 53, and TCP to port 443); no client
+  sets it. Packets are read into a fixed buffer, parsed with bounds checks, and dropped; no
   payload is kept, logged or sent.
-- The name map holds at most 8192 entries for at most one hour, in memory only; turning "Show host names"
-  off clears it.
+- The name map holds at most 8192 entries for at most one hour, in memory only.
 - DNS over HTTPS or TLS, and QUIC, hide names; those rows show "no name". Preen does not do reverse
   lookups (they would send the address to a DNS server).
-- The person's engine asks the helper `net_names` with a list of IPs it has seen; the helper answers only
-  names it holds for those IPs.
-- Settings has "Show host names" (on). Off stops the BPF reader.
+- There is no separate request for names. The engine's `net_snapshot` to the helper carries `names: true`
+  when the person wants names. The helper then starts its reader if it is not running, and puts `host` on
+  each row it holds a name for. This keeps one round trip per refresh, and no list of addresses crosses
+  the boundary.
+- The reader runs until a `net_snapshot` comes without `names`, or until the helper exits (10 seconds
+  after its last connection). Either way the reader stops and the name map is dropped.
+- Settings has "Show host names" (on). Off means: the window stops asking for names, and on the next
+  refresh the helper stops reading and drops the names.
 
 ## 4. Engine and helper requests
 
 | Request | Does |
 |---|---|
 | `net_snapshot` | The connections now: process, app, protocol, addresses, ports, state; with the helper, every process, else the person's own |
-| `net_names` | Names for given IPs (helper only) |
 
-Helper ops: `net_snapshot` (fixed, no arguments) and `net_names` (a list of at most 512 IPs, each parsed as
-an address; anything else refused). Neither changes the Mac.
+`net_snapshot` takes one optional field, `names` (true or false). With `names: true` the engine passes it to
+the helper, which adds host names (section 3).
+
+Helper op: `net_snapshot`, whose only field is `names` (a boolean; any other field is refused, and no other
+op takes `names`). It does not change the Mac.
 
 Command line: `preen net [--json] [--watch]` prints the list once, or every 2 seconds with `--watch`.
 
@@ -155,11 +161,11 @@ which both use; `preen net` prints the same as before.
 
 ## 9. Built in step 3b-3: every process through the helper
 
-- Helper op `net_snapshot` takes no field but `id`; any other field is `bad-request`. It passes the gate of every
+- Helper op `net_snapshot` takes no field but `id` (and, since step 3b-4b, `names`); any other field is `bad-request`. It passes the gate of every
   op (floor, person, administrator) and takes no job slot, so it answers during a scan or a run. It reads every
   process with `netview.TakeAll` and changes nothing.
 - The reply has `rows`, `unread`, `partial` and `truncated`. Each row has `app`, `bundle_id`, `pid`, `ip`,
-  `port`, `service`, `proto`, `direction` and `state`. The helper never sends a country or a host name.
+  `port`, `service`, `proto`, `direction` and `state`. The helper never sends a country; it sends a host only when asked (section 10).
 - Caps: at most 4000 rows; a reply over 512 KiB keeps half its rows until it fits. Either sets `truncated`;
   size is never an error. The helper clips `app` and `bundle_id` to 256 bytes and `service` and `state` to
   32, turns control characters into spaces, names an app with no name "process N", and leaves out a row
@@ -179,3 +185,51 @@ which both use; `preen net` prints the same as before.
 - The window passes the op on without knowing its name. It carries at most 512 KiB per helper message, which
   is why the helper cuts its reply at that size. A state may hold digits (`fin-wait-1`). After a cancel the
   engine answers at once and does not wait for the helper.
+
+## 10. Built in step 3b-4b: host names from the helper
+
+The learner (`netmon.Learner`) reads each packet once, in this order, and keeps no payload:
+1. To port 53 from an address of the Mac: a DNS query (for TCP, the whole message after its 2-byte length).
+   It is held for 5 seconds by resolver, client port, ID, name and type.
+2. From port 53 to an address of the Mac: a DNS answer. It counts only if it matches a held query (same
+   resolver, port, ID, name and type), and only once. Each address in it gets the question's name, never a
+   CNAME target.
+3. TCP to port 443 from an address of the Mac, with data: the server name of the TLS hello names the
+   destination address.
+4. Anything else is dropped.
+"An address of the Mac" is an address of a listed interface; a loopback address counts only on a loopback
+interface.
+
+The direction of a frame comes from the link, never from the addresses alone, so a neighbour cannot pose as the
+Mac. A query and a hello count only on a frame the Mac sent, an answer only on one sent to it. On Ethernet the
+interface's own MAC decides (source: sent, destination: received, anything else dropped), and an Ethernet
+interface without a MAC is not read. A loopback interface is the Mac to itself. On any other link (a VPN's
+utun) exactly one side must be the Mac's address. A loopback address on a link that is not loopback is dropped.
+
+The filter (`netmon.Filter`) is a fixed classic BPF program for Ethernet and loopback (null) links; any
+other link is not read. It keeps at most 2048 bytes of a packet and accepts only: IPv4 that is not a later
+fragment, or IPv6 whose next header is TCP or UDP; whose captured packet holds the whole IP length; with
+UDP or TCP from or to port 53, or TCP to port 443. A test runs it in a small interpreter, including every cut
+length of a good frame.
+
+The reader (`netmon.Reader`):
+- Reads at most 8 interfaces that are up and have an address. Interfaces with an address beyond their link
+  (loopback included) come first, so the ones that carry traffic are read.
+- Lists the interfaces again every 30 seconds: new ones are opened, and the Mac's addresses are updated.
+- Opens `/dev/bpf0` to `/dev/bpf255` read-only, takes the first that is free, asks for a 1 MiB buffer and
+  keeps what the kernel gives. It sets the interface, immediate mode, the filter and a 1-second read
+  timeout, so a loop can stop. It never sets promiscuous mode and never writes.
+- An interface that does not open is skipped, with one line in the helper's log. A device whose read fails
+  is closed and opened again at the next listing.
+- `Stop` closes every device, waits for the loops and drops all names. The helper stops the reader when it
+  exits.
+- The package's release test lets only `bpf_darwin.go` import `unsafe` and make a system call, and only as
+  an ioctl with one of the BPF options listed above.
+
+The host check. The helper sends a host only if it passes the engine's check, and the engine checks it
+again: at most 253 bytes, lower case, labels of 1 to 63 letters, digits, `-` or `_`, at least one dot, and
+not an address. A listening row never has a host. A bad host, or any host when the request did not ask for
+names, makes the engine refuse the whole reply and show the person's own connections.
+
+Hand test H-P3-1 (built, not run): with the helper installed, open the Network screen with "Show host names"
+on, then open three sites in a browser. Their names appear within a few seconds.
