@@ -55,6 +55,12 @@ struct OverviewConfirmDialog: View {
                         RootDisclosure(steps: root.steps, initiallyOpen: rootStepsOpen)
                     }
                 }
+                if let first = p.threats.first {
+                    VStack(alignment: .leading, spacing: Gap.s) {
+                        line(first, color: Palette.text)
+                        threatList(Array(p.threats.dropFirst()))
+                    }
+                }
                 ForEach(Array(p.rest.enumerated()), id: \.offset) { _, l in line(l) }
                 if !confirmation.asks.isEmpty { asks }
                 if !confirmation.rejectionLines.isEmpty { rejected }
@@ -114,6 +120,24 @@ struct OverviewConfirmDialog: View {
         }
         .padding(Gap.sm).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+        if rows.count > 6 {
+            Scroller { list }.frame(height: 150)
+        } else {
+            list
+        }
+    }
+
+    /// Each threat on its own line, in the face of a path.
+    @ViewBuilder private func threatList(_ rows: [String]) -> some View {
+        let list = VStack(alignment: .leading, spacing: Gap.xs) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                Text(r).font(Typo.path).foregroundStyle(Palette.text).textSelection(.enabled)
+                    .lineLimit(2).truncationMode(.middle)
+            }
+        }
+        .padding(Gap.sm).frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.row))
+        .recordFrame("confirm-threats")
         if rows.count > 6 {
             Scroller { list }.frame(height: 150)
         } else {

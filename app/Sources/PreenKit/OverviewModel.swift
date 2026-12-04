@@ -80,6 +80,8 @@ public struct OverviewConfirmation: Equatable, Sendable {
     /// True when Preen asked the engine again after the yes and the answer was
     /// not what was shown, so this is the new picture.
     public var changed = false
+    /// The threats the clean moves to Preen's quarantine after the rest, as the engine planned them.
+    public var threats: OverviewThreatPlan? = nil
 
     public var title: String { OverviewText.confirmTitle(self) }
     public var buttonLabel: String { OverviewText.confirmButton(self) }
@@ -87,7 +89,7 @@ public struct OverviewConfirmation: Equatable, Sendable {
     public var parts: OverviewConfirmParts { OverviewText.confirmParts(self) }
     public var rejectionLines: [String] { OverviewText.rejectionLines(self) }
     /// How many items and startup rows a yes would act on.
-    public var runCount: Int { (storage?.count ?? 0) + startup.count }
+    public var runCount: Int { (storage?.count ?? 0) + startup.count + (threats?.count ?? 0) }
     /// The items that ask first and are left off: they are not cleaned.
     public var askedOff: [Confirmation] { asks.filter { !on.contains($0.itemID) } }
 }
@@ -124,12 +126,17 @@ public struct OverviewReport: Equatable, Sendable {
     public var interrupted: String?
     /// True when the engine's plan accepted nothing, so nothing could run.
     public var nothingAccepted = false
+    /// The threat part of the run. Nil when the clean held no threats.
+    public var threats: OverviewThreatReport?
 
     public var dryRun: Bool { storage.dryRun }
     public var cancelledBeforeRun: Bool { storage.cancelledBeforeRun }
     /// True when the run stopped before the end: the engine's error after rows
-    /// ran, or a connection that ended. The lists are what happened until then.
-    public var isPartial: Bool { storage.error != nil || interrupted != nil }
+    /// ran, or a connection that ended, or a threat part that stopped after some results.
+    /// The lists are what happened until then.
+    public var isPartial: Bool {
+        storage.error != nil || interrupted != nil || (threats.map { $0.notRun != nil && !$0.results.isEmpty } ?? false)
+    }
 
     /// How the startup rows ended: the engine's count, or counted from the rows.
     public var startupTotals: StartupTotals? {
@@ -164,14 +171,16 @@ public struct OverviewReport: Equatable, Sendable {
     /// How many things the "Left alone" section lists, and the counter shows: one number.
     public var leftAloneCount: Int {
         storage.leftByChoice.count + skippedStorage.count + storage.rejections.count
-            + startupRejections.count + startupLeftAlone.count
+            + startupRejections.count + startupLeftAlone.count + (threats.map { $0.refused + $0.left.count } ?? 0)
     }
 
     /// The Failed counter: storage items and startup rows that failed.
-    public var failedCount: Int { storage.failed + (startupTotals?.failed ?? 0) }
+    public var failedCount: Int { storage.failed + (startupTotals?.failed ?? 0) + (threats?.failed ?? 0) }
 
     /// True when something was removed, moved to the Trash or partly deleted, or a startup row was removed.
-    public var didAnything: Bool { storage.didAnything || (startupTotals?.removed ?? 0) > 0 }
+    public var didAnything: Bool {
+        storage.didAnything || (startupTotals?.removed ?? 0) > 0 || (threats.map { $0.done > 0 && !$0.dryRun } ?? false)
+    }
 
     /// Things that went wrong or were left for a reason: failed items, items and rows
     /// left alone (except what was gone, ignored, or not reached because the person
@@ -180,11 +189,17 @@ public struct OverviewReport: Equatable, Sendable {
         let t = startupTotals
         let stoppedRows = startup.filter { $0.state == "not-run" && $0.reason == "cancelled" }.count
         let startupProblems = max(0, (t?.failed ?? 0) + (t?.refused ?? 0) + (t?.notRun ?? 0) - stoppedRows)
-        return storage.problemCount + startupProblems + startupRejections.count + (interrupted != nil ? 1 : 0)
+        // Threats that failed, were left alone, or a threat part that did not run.
+        // A threat part that did not run changed nothing: its quiet line says so, it is no problem to count.
+        let threatProblems = threats.map { $0.failed + $0.refused + $0.left.count } ?? 0
+        return storage.problemCount + startupProblems + startupRejections.count + (interrupted != nil ? 1 : 0) + threatProblems
     }
 
     /// True when something went wrong that changed the Mac or cost data. Only this gives the Done mark its warning look.
-    public var costsSomething: Bool { storage.costsSomething || interrupted != nil || (startupTotals?.failed ?? 0) > 0 }
+    public var costsSomething: Bool {
+        storage.costsSomething || interrupted != nil || (startupTotals?.failed ?? 0) > 0
+            || (threats.map { $0.failed > 0 } ?? false)
+    }
 
     /// True when the green tick is honest: nothing went wrong, and the run did something.
     public var wentWell: Bool { problemCount == 0 && !isPartial && (dryRun || didAnything) }
@@ -286,6 +301,8 @@ public final class OverviewModel {
     public private(set) var systemSummary: OverviewSystem?
     /// The startup list the Overview took.
     public private(set) var startupList: OverviewStartupList?
+    /// The Protection group of the summary. Set by the window's model only when Protection is on offer.
+    public internal(set) var threats: OverviewThreats?
     /// The broken startup rows with their ticks.
     public private(set) var startupRows: [OverviewStartupRow] = []
     /// True once a clean has taken items out of the figures.
@@ -349,6 +366,8 @@ public final class OverviewModel {
         var baseIDs: [String]
         /// The items sent as confirmed to make this plan (all accepted).
         var confirmedSet: Set<String>
+        /// The threat plan that runs after the Overview's plan.
+        var threats: OverviewThreatPlan? = nil
     }
 
     /// - Parameters:
@@ -505,7 +524,14 @@ public final class OverviewModel {
             }
             guard g == generation else { return }
             if !finished { await fail(message: "Preen's helper ended the scan without an answer.", generation: g) }
-            else { await scanAgainByItselfIfDue() }
+            else {
+                // The summary shows at once; the Threats card says it is still checking.
+                if case .summary = state, let t = threats {
+                    await t.scan()
+                    guard g == generation else { return }
+                }
+                await scanAgainByItselfIfDue()
+            }
         } catch {
             await handle(error, generation: g)
         }
@@ -636,6 +662,7 @@ public final class OverviewModel {
         session = ""; currentCallID = nil; cancelRequested = false; queuedSkips = []
         lastEventAt = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
         pending = nil; removedItems = []; removedRows = []
+        threats?.reset()
     }
 
     // MARK: What the screen shows
@@ -644,6 +671,10 @@ public final class OverviewModel {
     public var cards: [OverviewCard] {
         guard let s = adjustedSummary else { return [] }
         var cards = OverviewText.cards(s, groupTitle: groupTitle(_:))
+        if let t = threats {
+            let c = OverviewText.threatsCard(phase: t.phase, findings: t.findings)
+            if let i = cards.firstIndex(where: { $0.kind == .ready }) { cards.insert(c, at: i + 1) } else { cards.insert(c, at: 0) }
+        }
         let systemIDs = Set(items.filter(\.isSystem).map(\.group))
         if let c = OverviewText.systemCard(system: systemSummary, groups: groups, systemGroupIDs: systemIDs, groupTitle: groupTitle(_:)) {
             cards.append(c)
@@ -737,17 +768,22 @@ public final class OverviewModel {
     // MARK: The main button
 
     public var mainButtonLabel: String {
-        OverviewText.mainButton(storageCount: selectedCount, storageBytes: selectedSize, startupRows: tickedRows.count, dryRun: dryRun)
+        OverviewText.mainButton(storageCount: selectedCount, storageBytes: selectedSize, startupRows: tickedRows.count,
+                                threats: threatCount, dryRun: dryRun)
     }
 
     public var selectionLine: String {
-        OverviewText.selectionLine(storageCount: selectedCount, storageBytes: selectedSize, startupRows: tickedRows.count)
+        OverviewText.selectionLine(storageCount: selectedCount, storageBytes: selectedSize, startupRows: tickedRows.count,
+                                   threats: threatCount)
     }
+
+    /// The ticked threats: 0 unless the Protection scan found some.
+    public var threatCount: Int { threats?.picks.count ?? 0 }
 
     /// True when the main button has something to do.
     public var canRun: Bool {
         guard case .summary = state else { return false }
-        return selectedCount > 0 || !tickedRows.isEmpty
+        return selectedCount > 0 || !tickedRows.isEmpty || threatCount > 0
     }
 
     public var isScanExpired: Bool {
@@ -811,7 +847,8 @@ public final class OverviewModel {
         leftOff = []
         askOn = []
         // From here the plan is asked for exactly these, whatever happens to the ticks.
-        await makePlan(ids: selectedItems.map(\.id), rows: tickedRows.map(\.broken))
+        let picked = threats?.picks ?? []
+        await makePlan(ids: selectedItems.map(\.id), rows: tickedRows.map(\.broken), threats: picked)
     }
 
     // MARK: Plan
@@ -943,7 +980,7 @@ public final class OverviewModel {
         return c
     }
 
-    private func makePlan(ids: [String], rows: [OverviewBrokenRow]) async {
+    private func makePlan(ids: [String], rows: [OverviewBrokenRow], threats picked: [ProtectFinding] = []) async {
         generation += 1
         let g = generation
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -951,16 +988,30 @@ public final class OverviewModel {
         let freeBefore = free
         let startupReq: OverviewStartupRequest? = rows.isEmpty ? nil
             : OverviewStartupRequest(snapshot: rows[0].snapshot, rows: rows.map(\.row), count: rows.count)
-        state = .running(done: 0, total: ids.count + rows.count, current: "", dryRun: dry)
+        state = .running(done: 0, total: ids.count + rows.count + picked.count, current: "", dryRun: dry)
         cancelRequested = false
         executeSent = false
         runOutcomes = []
         startupOutcomes = []
         currentCallID = nil
 
-        // Nothing is confirmed in this request: the items that ask first come back as needing a yes.
-        guard let got = await askPlan(generation: g, ids: ids, confirmed: [:], startup: startupReq) else { return }
+        let got: PlanReadyEvent
+        if ids.isEmpty && rows.isEmpty {
+            // Threats only: the Overview's own plan is not asked for.
+            got = PlanReadyEvent(requestID: "", plan: "")
+        } else {
+            // Nothing is confirmed in this request: the items that ask first come back as needing a yes.
+            guard let p = await askPlan(generation: g, ids: ids, confirmed: [:], startup: startupReq) else { return }
+            got = p
+        }
+        var tp: OverviewThreatPlan?
+        if !picked.isEmpty {
+            tp = await threats?.plan()
+            guard g == generation else { return }
+        }
         var ready = assemble(got, requested: Set(ids), confirmedSet: [], previous: nil, byID: byID, dry: dry, freeBefore: freeBefore, changed: false)
+        ready.threats = tp
+        ready.confirmation.threats = tp
         await present(&ready, generation: g)
     }
 
@@ -968,17 +1019,22 @@ public final class OverviewModel {
     /// or ends with a report when the plan holds nothing the person can still choose.
     private func present(_ ready: inout PendingPlan, generation g: Int) async {
         let got = ready.plan
-        if ready.baseIDs.isEmpty && ready.rows.isEmpty && ready.confirmation.asks.isEmpty || cancelRequested {
+        let threatCount = ready.threats?.count ?? 0
+        if ready.baseIDs.isEmpty && ready.rows.isEmpty && ready.confirmation.asks.isEmpty && threatCount == 0 || cancelRequested {
             var d = emptyReport(dry: ready.dry, freeBefore: ready.freeBefore, rejections: ready.confirmation.rejectedStorage)
             d.cancelledBeforeRun = cancelRequested
             var r = OverviewReport(storage: d)
             r.startupRejections = ready.confirmation.rejectedStartup
             r.nothingAccepted = !cancelRequested
+            // Threats the plan left out, or a plan that could not be made, are said.
+            if !cancelRequested, let tp = ready.threats, !tp.left.isEmpty || tp.failure != nil {
+                r.threats = OverviewThreatReport(dryRun: ready.dry, left: tp.left, notRun: tp.failure)
+            }
             pending = nil
             state = .done(r)
             return
         }
-        let seconds = got.expiresInSeconds ?? Int(enginePlanLimit)
+        let seconds = Self.planSeconds(got, threats: ready.threats)
         ready.deadline = now().addingTimeInterval(TimeInterval(seconds))
         pending = ready
         if seconds <= 0 { pending = nil; needNewScan(.planExpired); return }
@@ -990,6 +1046,15 @@ public final class OverviewModel {
         askOn = ready.confirmedSet
         planShownAt = now()
         state = .confirm(Self.confirmation(of: ready, on: askOn))
+    }
+
+    /// The seconds a plan may still run: the earlier of the Overview plan's and the threat plan's. With no Overview
+    /// plan, the threat plan's.
+    private static func planSeconds(_ got: PlanReadyEvent, threats tp: OverviewThreatPlan?) -> Int {
+        let threatSeconds = tp.flatMap { $0.plan.isEmpty ? nil : $0.expiresIn }
+        if got.plan.isEmpty, let t = threatSeconds { return t }
+        let own = got.expiresInSeconds ?? Int(enginePlanLimit)
+        return threatSeconds.map { min(own, $0) } ?? own
     }
 
     private func emptyReport(dry: Bool, freeBefore: FreeBody, rejections: [Rejection]) -> DoneReport {
@@ -1084,14 +1149,19 @@ public final class OverviewModel {
         let matches = sameItems && sameRows && sameRoot && !cancelRequested
         var p = assemble(got, requested: Set(wantIDs), confirmedSet: Set(yes.keys), previous: ready, byID: ready.byID, dry: dry,
                          freeBefore: ready.freeBefore, changed: !matches && !cancelRequested)
+        // The threat plan is carried over as it is.
+        p.threats = ready.threats
+        p.confirmation.threats = ready.threats
         guard matches else {
             // Not what was shown (or stopped): show it again as it is now. The person decides again.
             await present(&p, generation: g)
             return
         }
         leftOff = shown.askedOff
-        let seconds = got.expiresInSeconds ?? Int(enginePlanLimit)
+        let seconds = Self.planSeconds(got, threats: ready.threats)
         p.deadline = now().addingTimeInterval(TimeInterval(seconds))
+        // The threat plan's time was counted from when it was made.
+        if ready.threats != nil { p.deadline = min(p.deadline, ready.deadline) }
         pending = p
         if seconds <= 0 { pending = nil; needNewScan(.planExpired); return }
         guard dryRunStillMatches(dry) else { return }
@@ -1114,6 +1184,11 @@ public final class OverviewModel {
     }
 
     private func execute(_ ready: PendingPlan, generation g: Int) async {
+        if ready.plan.plan.isEmpty || (ready.plan.accepted.isEmpty && ready.rows.isEmpty) {
+            // No Overview plan to run: only the threats.
+            await executeThreatsOnly(ready, generation: g)
+            return
+        }
         let rootRows = ready.dry ? 0 : rootRowCount(ready.rows)
         if !ready.dry, ready.plan.hasSystemItems || rootRows > 0 {
             // The check is on screen: a second press of the Yes finds the screen busy.
@@ -1130,7 +1205,7 @@ public final class OverviewModel {
             }
         }
         let plan = ready.plan, dry = ready.dry, byID = ready.byID
-        let total = plan.accepted.count + ready.rows.count
+        let total = plan.accepted.count + ready.rows.count + (ready.threats?.count ?? 0)
         let namesByRow = Dictionary(ready.rows.map { ($0.row, $0) }, uniquingKeysWith: { a, _ in a })
         state = .running(done: 0, total: total, current: "", dryRun: dry)
         release()
@@ -1190,6 +1265,14 @@ public final class OverviewModel {
                     report.startupRejections = ready.confirmation.rejectedStartup
                     report.engineStartupTotals = d.startup
                     report.startupShown = ready.rows.count
+                    if let tp = ready.threats {
+                        if cancelRequested || d.error != nil {
+                            report.threats = OverviewThreatReport(dryRun: dry, left: tp.left, notRun: OverviewText.threatsStopped)
+                        } else {
+                            report.threats = await runThreats(tp, dry: dry, done: runOutcomes.count + startupOutcomes.count, total: total)
+                            guard g == generation else { return }
+                        }
+                    }
                     state = .done(report)
                     return
                 case .error(let e):
@@ -1218,6 +1301,49 @@ public final class OverviewModel {
                 await interrupt(message: "The connection to Preen's helper failed.", runID: runID, dry: dry, generation: g, ready: ready)
             }
         }
+    }
+
+    /// A clean of threats only: no Overview plan, no owner check, no execute of the Overview.
+    private func executeThreatsOnly(_ ready: PendingPlan, generation g: Int) async {
+        let dry = ready.dry
+        let total = ready.threats?.count ?? 0
+        state = .running(done: 0, total: total, current: "", dryRun: dry)
+        release()
+        executeSent = true
+        runOutcomes = []
+        startupOutcomes = []
+        var report = OverviewReport(storage: emptyReport(dry: dry, freeBefore: ready.freeBefore, rejections: ready.confirmation.rejectedStorage))
+        report.startupRejections = ready.confirmation.rejectedStartup
+        if let tp = ready.threats {
+            if cancelRequested {
+                report.threats = OverviewThreatReport(dryRun: dry, left: tp.left, notRun: OverviewText.threatsStopped)
+            } else {
+                report.threats = await runThreats(tp, dry: dry, done: 0, total: total)
+                guard g == generation else { return }
+            }
+        }
+        state = .done(report)
+    }
+
+    /// Runs the threat part after the Overview's own part, with the progress saying so.
+    /// Stop pressed before it starts: the threats are not run. Stop pressed while it runs cancels its call.
+    private func runThreats(_ tp: OverviewThreatPlan, dry: Bool, done: Int, total: Int) async -> OverviewThreatReport {
+        if cancelRequested {
+            return OverviewThreatReport(dryRun: dry, left: tp.left, notRun: OverviewText.threatsStopped)
+        }
+        state = .running(done: done, total: total, current: "Threats", dryRun: dry)
+        guard let t = threats else {
+            return OverviewThreatReport(dryRun: dry, left: tp.left, notRun: tp.failure ?? OverviewThreats.notHandled)
+        }
+        var report = await t.run(tp, dry: dry, started: { [weak self] id in
+            guard let self else { return }
+            self.currentCallID = id
+            if self.cancelRequested { try? await self.client.cancel(id) }
+        })
+        if cancelRequested && report.notRun != nil && report.results.isEmpty {
+            report.notRun = OverviewText.threatsStopped
+        }
+        return report
     }
 
     /// An error answer to execute with nothing run: a plan that is too old or
@@ -1261,6 +1387,10 @@ public final class OverviewModel {
         report.startup = startupOutcomes
         report.startupRejections = ready.confirmation.rejectedStartup
         report.startupShown = ready.rows.count
+        if let tp = ready.threats {
+            // The Overview's part did not finish: the threat part never started.
+            report.threats = OverviewThreatReport(dryRun: dry, left: tp.left, notRun: OverviewText.threatsStopped)
+        }
         report.interrupted = dry
             ? "\(message) The dry run was interrupted and is not resumed. Nothing was changed."
             : "\(message) The clean was interrupted and is not resumed. Some items may already have been removed. Preen's log shows what happened."

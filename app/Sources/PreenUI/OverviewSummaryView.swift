@@ -164,6 +164,13 @@ struct OverviewCardView: View {
                     }
                 }
             }
+            if card.kind == .threats, let t = model.threats, t.phase == .found, !t.findings.isEmpty {
+                VStack(alignment: .leading, spacing: Gap.tight) {
+                    ForEach(t.findings) { f in
+                        OverviewThreatRowView(threats: t, finding: f, enabled: selectionOpen)
+                    }
+                }
+            }
             if card.needsSetUp {
                 Button(SystemText.setUp) { openSettings() }
                     .buttonStyle(ChipButtonStyle())
@@ -266,6 +273,57 @@ struct OverviewLineView: View {
         case .warning:
             ReasonLine(text: line.text, tier: .caution)
         }
+    }
+}
+
+// MARK: Threat rows
+
+/// One finding on the Threats card. A threat that can be quarantined here has a tick (on at the start) and is
+/// one button; a Suspicious finding has no tick and says where to review it. The normal style: no warning look.
+struct OverviewThreatRowView: View {
+    let threats: OverviewThreats
+    let finding: ProtectFinding
+    var enabled = true
+    @Environment(\.clickCount) private var clickCount
+
+    var body: some View {
+        if threats.canPick(finding) {
+            let on = threats.ticked.contains(finding.id)
+            Button { if clickCount() <= 1 { threats.toggle(finding.id) } } label: {
+                HStack(alignment: .firstTextBaseline, spacing: Gap.sm) {
+                    TickBox(state: on ? .on : .off, enabled: enabled)
+                        .recordFrame("overview-threat-tick:\(finding.id)")
+                    name
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(!enabled)
+            .accessibilityLabel(OverviewText.threatName(finding))
+            .accessibilityValue(on ? "Selected" : "Not selected")
+            .accessibilityHint("Switches whether this threat goes to quarantine")
+            .recordFrame("overview-threat-row:\(finding.id)")
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: Gap.sm) {
+                Color.clear.frame(width: TickBox.target, height: 1).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    name
+                    Text(OverviewText.threatNotPickable).font(Typo.caption).foregroundStyle(Palette.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
+            .accessibilityElement(children: .combine)
+            .recordFrame("overview-threat-row:\(finding.id)")
+        }
+    }
+
+    private var name: some View {
+        Text(OverviewText.threatName(finding)).font(Typo.body).foregroundStyle(Palette.text)
+            .lineLimit(1).truncationMode(.middle)
     }
 }
 

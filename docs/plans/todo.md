@@ -134,5 +134,17 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A helper run started from the results ends on the done screen; the other findings show again after a new scan.
 - Not run: the button in the live window with a real helper (hand test H-P2-2).
 
+## 2e: the Overview's Protection group
+- The Overview's scan list has no step row for Protection; the Threats card says "Checking…" instead.
+- The Threats card has no tick for the whole group and uses the fallback symbol. `CategoryTile.swift`.
+- In the confirmation, "Each file goes to the Trash" (about startup items) stands after the threats block; move it up.
+- While Protection already scans, the Overview checks it every 50 ms until that scan ends. `OverviewThreats.swift`.
+- Stop after some threats were handled keeps the "could not be handled" line, not the "stopped" line.
+- Not run: the Overview's quarantine in the live window (hand test H-P2-3).
+
+## 3b-2a: the network requests
+- `net_map` loads the geo data on the request loop the first time; a slow disk delays other requests once.
+- `helper` is always false; the helper's `net_snapshot` and `net_names` are not built yet.
+
 ## Gate
 - The gate script goes on after a failed Go stage and ends with exit 0. Read its output for "FAIL".

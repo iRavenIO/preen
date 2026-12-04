@@ -253,6 +253,17 @@ public final class ProtectionModel {
         }
     }
 
+    /// The Overview ran a plan of this scan: the engine's scan is gone, so the list is dropped. The alerts are not
+    /// told: the Overview's own run says what happened.
+    func scanSpent() {
+        switch phase {
+        case .results, .idle, .failed: break
+        default: return
+        }
+        result = nil; ticked = []; kept = []; plan = nil
+        phase = .idle
+    }
+
     // MARK: Removal with the helper
 
     static let needsHelper = "needs-helper"
