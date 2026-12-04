@@ -16,6 +16,7 @@ import (
 	"gitlab.com/koushamad/preen/core/geo"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/netmon"
+	"gitlab.com/koushamad/preen/core/netview"
 )
 
 // netTestRun runs `preen net` with the seams of the test and returns the
@@ -31,15 +32,15 @@ func netTestRun(t *testing.T, ctx context.Context, args ...string) (int, string,
 }
 
 // netTestSeams sets the process list, the sockets and the geo data for one test.
-func netTestSeams(t *testing.T, rows []memory.Row, conns []netmon.Conn, g netGeoData) {
+func netTestSeams(t *testing.T, rows []memory.Row, conns []netmon.Conn, g netview.Geo) {
 	t.Helper()
-	oldP, oldS, oldG, oldW, oldM, oldU := netProcesses, netSnapshot, netGeoLoad, netWait, netMaxRounds, netUID
+	oldS, oldG, oldW, oldM := netSource, netGeoLoad, netWait, netMaxRounds
 	t.Cleanup(func() {
-		netProcesses, netSnapshot, netGeoLoad, netWait, netMaxRounds, netUID = oldP, oldS, oldG, oldW, oldM, oldU
+		netSource, netGeoLoad, netWait, netMaxRounds = oldS, oldG, oldW, oldM
 	})
-	netUID = func() uint32 { return 501 }
-	netProcesses = func(context.Context) (*memory.Snapshot, error) { return &memory.Snapshot{Rows: rows}, nil }
-	netSnapshot = func(pids []int) (netmon.Result, error) {
+	netSource.UID = func() uint32 { return 501 }
+	netSource.Processes = func(context.Context) (*memory.Snapshot, error) { return &memory.Snapshot{Rows: rows}, nil }
+	netSource.Sockets = func(pids []int) (netmon.Result, error) {
 		var r netmon.Result
 		for _, c := range conns {
 			for _, p := range pids {
@@ -50,7 +51,7 @@ func netTestSeams(t *testing.T, rows []memory.Row, conns []netmon.Conn, g netGeo
 		}
 		return r, nil
 	}
-	netGeoLoad = func(string) netGeoData { return g }
+	netGeoLoad = func(string) netview.Geo { return g }
 }
 
 func netTestRow(name, bundle string, pids ...int) memory.Row {
@@ -61,7 +62,7 @@ func netTestRow(name, bundle string, pids ...int) memory.Row {
 	return r
 }
 
-func netTestGeo(t *testing.T) netGeoData {
+func netTestGeo(t *testing.T) netview.Geo {
 	t.Helper()
 	b := []byte("AVGI\x01" + "2026-12 ")
 	b = binary.BigEndian.AppendUint16(b, 3)
@@ -88,7 +89,7 @@ func netTestGeo(t *testing.T) netGeoData {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return netGeoData{table: tb, world: w}
+	return netview.Geo{Table: tb, World: w}
 }
 
 func netTestConn(pid int, proto, remote string, port uint16, state string) netmon.Conn {
@@ -101,10 +102,10 @@ func netTestConn(pid int, proto, remote string, port uint16, state string) netmo
 }
 
 type netTestJSON struct {
-	Rows    []netRow `json:"rows"`
-	GeoData bool     `json:"geo_data"`
-	Helper  bool     `json:"helper"`
-	Notes   []string `json:"notes"`
+	Rows    []netview.Row `json:"rows"`
+	GeoData bool          `json:"geo_data"`
+	Helper  bool          `json:"helper"`
+	Notes   []string      `json:"notes"`
 }
 
 func TestNetShowsListenerAndConnection(t *testing.T) {
@@ -133,14 +134,12 @@ func TestNetShowsListenerAndConnection(t *testing.T) {
 	}
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	// The real socket reader, with this test process as the only app.
-	oldP := netProcesses
-	defer func() { netProcesses = oldP }()
-	netProcesses = func(context.Context) (*memory.Snapshot, error) {
+	oldS := netSource
+	defer func() { netSource = oldS }()
+	netSource.Processes = func(context.Context) (*memory.Snapshot, error) {
 		return &memory.Snapshot{Rows: []memory.Row{netTestRow("Test app", "org.example.t", os.Getpid())}}, nil
 	}
-	oldU := netUID
-	defer func() { netUID = oldU }()
-	netUID = func() uint32 { return 501 }
+	netSource.UID = func() uint32 { return 501 }
 	code, out, errs := netTestRun(t, context.Background(), "--json")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
@@ -181,7 +180,7 @@ func TestNetRealProcessList(t *testing.T) {
 	defer ln.Close()
 	oldG := netGeoLoad
 	defer func() { netGeoLoad = oldG }()
-	netGeoLoad = func(string) netGeoData { return netGeoData{} }
+	netGeoLoad = func(string) netview.Geo { return netview.Geo{} }
 	code, out, errs := netTestRun(t, context.Background(), "--json")
 	if code != 0 && strings.Contains(errs, "test build") {
 		t.Skip("the test build has no kernel figures")
@@ -227,7 +226,7 @@ func TestNetWithGeoData(t *testing.T) {
 	if !rep.GeoData || rep.Helper || len(rep.Rows) != 7 {
 		t.Fatalf("%+v", rep)
 	}
-	got := map[string]netRow{}
+	got := map[string]netview.Row{}
 	for _, r := range rep.Rows {
 		if r.Port == 3001 {
 			continue
@@ -246,7 +245,7 @@ func TestNetWithGeoData(t *testing.T) {
 	if r := got["9.9.9.9/TCP"]; r.Country != "" || r.Service != "HTTPS alternate" {
 		t.Errorf("9.9.9.9 (gap): %+v", r)
 	}
-	var pub netRow
+	var pub netview.Row
 	for _, r := range rep.Rows {
 		if r.Direction == "listening" && r.Port == 3001 {
 			pub = r
@@ -274,7 +273,7 @@ func TestNetWithGeoData(t *testing.T) {
 }
 
 func TestNetWithoutGeoData(t *testing.T) {
-	netTestSeams(t, []memory.Row{netTestRow("Browser", "", 10)}, []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established")}, netGeoData{})
+	netTestSeams(t, []memory.Row{netTestRow("Browser", "", 10)}, []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established")}, netview.Geo{})
 	code, out, _ := netTestRun(t, context.Background())
 	if code != 0 || strings.Contains(out, "DB-IP") || strings.Contains(out, "US") ||
 		!strings.Contains(out, "No IP geolocation data is installed") ||
@@ -302,7 +301,7 @@ func TestNetGroupsAndSorts(t *testing.T) {
 		netTestConn(2, "tcp", "1.1.1.1", 53, "established"),
 		netTestConn(2, "tcp", "10.0.0.1", 80, "established"),
 	}
-	netTestSeams(t, rows, conns, netGeoData{})
+	netTestSeams(t, rows, conns, netview.Geo{})
 	_, out, _ := netTestRun(t, context.Background(), "--json")
 	var rep netTestJSON
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
@@ -325,7 +324,7 @@ func TestNetGroupsAndSorts(t *testing.T) {
 
 func TestNetQuotesHostileNames(t *testing.T) {
 	name := "Evil\x1b[31m‮App\x07\nline"
-	netTestSeams(t, []memory.Row{netTestRow(name, "", 10)}, []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established")}, netGeoData{})
+	netTestSeams(t, []memory.Row{netTestRow(name, "", 10)}, []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established")}, netview.Geo{})
 	_, out, _ := netTestRun(t, context.Background())
 	for _, bad := range []string{"\x1b", "‮", "\x07"} {
 		if strings.Contains(out, bad) {
@@ -343,7 +342,7 @@ func TestNetQuotesHostileNames(t *testing.T) {
 }
 
 func TestNetWatchStopsAfterRounds(t *testing.T) {
-	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established")}, netGeoData{})
+	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established")}, netview.Geo{})
 	var waits []time.Duration
 	netWait = func(_ context.Context, d time.Duration) bool { waits = append(waits, d); return true }
 	netMaxRounds = 3
@@ -370,7 +369,7 @@ func TestNetWatchStopsAfterRounds(t *testing.T) {
 }
 
 func TestNetWatchStopsWhenInterrupted(t *testing.T) {
-	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, nil, netGeoData{})
+	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, nil, netview.Geo{})
 	ctx, cancel := context.WithCancel(context.Background())
 	rounds := 0
 	netWait = func(ctx context.Context, _ time.Duration) bool {
@@ -397,17 +396,17 @@ func TestNetShowsOnlyOwnProcesses(t *testing.T) {
 	other := netTestRow("Theirs", "", 20)
 	other.PIDs[0].UID = 0
 	conns := []netmon.Conn{netTestConn(10, "tcp", "8.8.8.8", 443, "established"), netTestConn(20, "tcp", "9.9.9.9", 443, "established")}
-	netTestSeams(t, []memory.Row{own, other}, conns, netGeoData{})
+	netTestSeams(t, []memory.Row{own, other}, conns, netview.Geo{})
 	var asked []int
-	inner := netSnapshot
-	netSnapshot = func(pids []int) (netmon.Result, error) { asked = pids; return inner(pids) }
-	netProcesses = func(context.Context) (*memory.Snapshot, error) {
+	inner := netSource.Sockets
+	netSource.Sockets = func(pids []int) (netmon.Result, error) { asked = pids; return inner(pids) }
+	netSource.Processes = func(context.Context) (*memory.Snapshot, error) {
 		return &memory.Snapshot{Rows: []memory.Row{own, other}, Unread: 255}, nil
 	}
 	_, out, _ := netTestRun(t, context.Background(), "--json")
 	var rep struct {
-		Rows   []netRow `json:"rows"`
-		Unread int      `json:"unread"`
+		Rows   []netview.Row `json:"rows"`
+		Unread int           `json:"unread"`
 	}
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatal(err)
@@ -421,8 +420,8 @@ func TestNetShowsOnlyOwnProcesses(t *testing.T) {
 }
 
 func TestNetSaysWhenProcessesAreOnlyPartlyRead(t *testing.T) {
-	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, nil, netGeoData{})
-	netSnapshot = func([]int) (netmon.Result, error) {
+	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, nil, netview.Geo{})
+	netSource.Sockets = func([]int) (netmon.Result, error) {
 		return netmon.Result{PartialPIDs: 2, Truncated: true, Unread: 1}, nil
 	}
 	_, out, _ := netTestRun(t, context.Background())
@@ -432,9 +431,9 @@ func TestNetSaysWhenProcessesAreOnlyPartlyRead(t *testing.T) {
 }
 
 func TestNetInterruptIsACleanStop(t *testing.T) {
-	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, nil, netGeoData{})
+	netTestSeams(t, []memory.Row{netTestRow("A", "", 10)}, nil, netview.Geo{})
 	ctx, cancel := context.WithCancel(context.Background())
-	netProcesses = func(context.Context) (*memory.Snapshot, error) { cancel(); return nil, ctx.Err() }
+	netSource.Processes = func(context.Context) (*memory.Snapshot, error) { cancel(); return nil, ctx.Err() }
 	if code, _, errs := netTestRun(t, ctx); code != 0 || errs != "" {
 		t.Fatalf("%d %q", code, errs)
 	}

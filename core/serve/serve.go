@@ -129,6 +129,9 @@ type server struct {
 	vit   vitalsReader
 	vitMu sync.Mutex
 
+	// net answers net_snapshot and net_map (net.go).
+	net netTaker
+
 	// The Protection scan and the keep list (protect.go).
 	protectState
 	// The Protection requests that go to the root helper (protectroot.go).
@@ -150,6 +153,7 @@ func newServer(eng Engine, version string, out, errw io.Writer) *server {
 		uid:   func() uint32 { return uint32(os.Getuid()) },
 		root:  newRootState(),
 		vit:   vitals.NewReader(),
+		net:   newRealNet(version),
 
 		protectState: protectState{protScan: scan.Scan},
 	}
@@ -307,6 +311,10 @@ func (s *server) handle(line []byte) {
 		s.memorySnapshot(req)
 	case "vitals":
 		s.vitals(req)
+	case "net_snapshot":
+		s.netSnapshot(req)
+	case "net_map":
+		s.netMap(req)
 	case "protect_scan":
 		s.protectScan(req)
 	case "protect_ignore":
@@ -380,6 +388,7 @@ func (s *server) hello(req request) {
 	if _, ok := s.eng.(permissionsEngine); ok {
 		caps = append(caps, "permissions", "permissions-leftovers")
 	}
+	caps = append(caps, "network")
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 
