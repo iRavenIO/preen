@@ -3,8 +3,10 @@ package scan
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gitlab.com/koushamad/preen/core/codesig"
@@ -137,7 +139,41 @@ func (s *scanner) findings() []Finding {
 		}
 		sum := sha256.Sum256([]byte(p + "\x00" + f.RuleID))
 		f.ID = hex.EncodeToString(sum[:8])
+		if f.SHA256 == "" || c.noFile {
+			// The kind of object is part of the key, so a key kept for a folder
+			// never hides a file that takes its place.
+			if kind := s.kindOf(c); kind != "" {
+				f.Key = keyOf(kind, f.RuleID, p)
+			}
+		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// keyOf makes the key of a finding that has no hash or no file: a hash of its
+// parts, each with its length in front, so no separator can make two findings
+// share a key.
+func keyOf(parts ...string) string {
+	var b []byte
+	for _, p := range parts {
+		b = append(b, strconv.Itoa(len(p))...)
+		b = append(b, ':')
+		b = append(b, p...)
+	}
+	sum := sha256.Sum256(b)
+	return "k1:" + hex.EncodeToString(sum[:])
+}
+
+// kindOf says what a finding with no hash is: "nofile" (an extension with no
+// file or folder), "dir" (a folder), or "" for anything else, such as a file
+// that could not be read. Only the first two can be kept by key.
+func (s *scanner) kindOf(c *cand) string {
+	if c.noFile {
+		return "nofile"
+	}
+	if st, err := os.Lstat(s.disk(c.path)); err == nil && st.IsDir() {
+		return "dir"
+	}
+	return ""
 }

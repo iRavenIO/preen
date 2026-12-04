@@ -243,3 +243,29 @@ func TestAddCannotOutgrowTheReadCap(t *testing.T) {
 		t.Errorf("err = %v, want ErrFull", err)
 	}
 }
+
+func TestKeyEntries(t *testing.T) {
+	good := Entry{Key: "rule|firefox|p|ext@x"}
+	if err := Check(good); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Entry{
+		{Key: "k", SHA256: strings.Repeat("a", 64), Path: "/x"},
+		{Key: "k", Path: "/x"},
+		{Key: "bad\nkey"},
+		{Key: strings.Repeat("k", MaxKeyBytes+1)},
+		{},
+	} {
+		if Check(bad) == nil {
+			t.Errorf("%+v was accepted", bad)
+		}
+	}
+	st := open(t, home(t))
+	if err := st.Add(good); err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.Matcher()
+	if err != nil || !m.HasKey(good.Key) || m.HasKey("") || m.Has("", "") {
+		t.Fatalf("matcher: %v", err)
+	}
+}

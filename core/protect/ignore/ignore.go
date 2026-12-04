@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -49,9 +50,15 @@ var (
 
 // Entry is one kept finding.
 type Entry struct {
-	SHA256 string `json:"sha256"`
-	Path   string `json:"path"`
+	SHA256 string `json:"sha256,omitempty"`
+	Path   string `json:"path,omitempty"`
+	// Key keeps a finding that has no file or no hash: the rule id and the
+	// extension or item id. An entry has either SHA256 and Path, or Key.
+	Key string `json:"key,omitempty"`
 }
+
+// MaxKeyBytes is the longest key.
+const MaxKeyBytes = 1024
 
 type fileForm struct {
 	Version int     `json:"version"`
@@ -62,6 +69,17 @@ var shaRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Check says whether an entry is well formed.
 func Check(e Entry) error {
+	if e.Key != "" {
+		if e.SHA256 != "" || e.Path != "" || len(e.Key) > MaxKeyBytes || !utf8.ValidString(e.Key) {
+			return ErrBadEntry
+		}
+		for _, r := range e.Key {
+			if r < 0x20 || r == 0x7f {
+				return ErrBadEntry
+			}
+		}
+		return nil
+	}
 	if !shaRE.MatchString(e.SHA256) || e.Path == "" || len(e.Path) > MaxPathBytes ||
 		!filepath.IsAbs(e.Path) || filepath.Clean(e.Path) != e.Path || strings.ContainsAny(e.Path, "\x00\n") {
 		return ErrBadEntry
@@ -108,6 +126,9 @@ type Matcher map[Entry]bool
 
 // Has says whether a file with this SHA-256 at this path was kept.
 func (m Matcher) Has(sha256, path string) bool { return m[Entry{SHA256: sha256, Path: path}] }
+
+// HasKey says whether a finding with this key was kept.
+func (m Matcher) HasKey(key string) bool { return key != "" && m[Entry{Key: key}] }
 
 // Matcher reads the list once and returns a lookup.
 func (s *Store) Matcher() (Matcher, error) {
@@ -172,7 +193,10 @@ func sortEntries(es []Entry) {
 		if es[i].Path != es[j].Path {
 			return es[i].Path < es[j].Path
 		}
-		return es[i].SHA256 < es[j].SHA256
+		if es[i].SHA256 != es[j].SHA256 {
+			return es[i].SHA256 < es[j].SHA256
+		}
+		return es[i].Key < es[j].Key
 	})
 }
 

@@ -115,9 +115,11 @@ func askedKey(r records.Record) string { return r.Plan + "\x00" + r.Item }
 
 // printRun shows the line that closes a run.
 func printRun(w io.Writer, r records.Run) {
-	line := fmt.Sprintf("%s  run  %d deleted, %d trashed, %d skipped, %d failed  %s freed",
-		r.Time.Local().Format("2006-01-02 15:04"), r.Deleted, r.Trashed, r.Skipped, r.Failed,
-		formatSize(r.FreedBytes))
+	counts := fmt.Sprintf("%d deleted, %d trashed, %d skipped, %d failed", r.Deleted, r.Trashed, r.Skipped, r.Failed)
+	if r.Quarantined > 0 {
+		counts += fmt.Sprintf(", %d quarantined", r.Quarantined)
+	}
+	line := fmt.Sprintf("%s  run  %s  %s freed", r.Time.Local().Format("2006-01-02 15:04"), counts, formatSize(r.FreedBytes))
 	if r.Quits > 0 {
 		line += "  " + plural(r.Quits, "app") + " asked to quit"
 	}
