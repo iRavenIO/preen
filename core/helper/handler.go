@@ -11,6 +11,7 @@ import (
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/protect/act"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
@@ -113,6 +114,9 @@ type ownedID struct {
 	digest string // plan: the digest the client was shown
 	plan   bool
 	made   time.Time
+	// protect marks a Protection scan or plan: only the protect ops take it,
+	// and they take nothing else.
+	protect bool
 }
 
 // job is the scan or run that holds the helper.
@@ -266,6 +270,12 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.startupChange(c, p, req)
 	case OpBTMReset:
 		return h.btmReset(c, p, req)
+	case OpProtectScan:
+		return h.protectScan(c, p, req, send)
+	case OpProtectPlan:
+		return h.protectPlan(c, p, req)
+	case OpProtectExecute:
+		return h.protectExecute(c, p, req, send)
 	case OpRead:
 		// The root engine has no system reads yet (docs/plans/todo.md, Root
 		// helper). The request is decoded and checked like any other, so the
@@ -304,7 +314,8 @@ func (h *Handler) person(peer Peer) (root.Person, *Error) {
 
 func (h *Handler) hello(c *Conn, id string) []byte {
 	m := helloMsg{head: head{ID: id, Type: "hello"}, Protocol: ProtocolVersion, Build: h.cfg.Build, Bundle: h.cfg.Bundle,
-		Floor: fmt.Sprintf("%08d", h.cfg.Floor.Floor), Status: "ok", Access: Access{Trash: AccessUnknown, TCC: AccessUnknown}}
+		Floor: fmt.Sprintf("%08d", h.cfg.Floor.Floor), Status: "ok", Access: Access{Trash: AccessUnknown, TCC: AccessUnknown},
+		Capabilities: []string{"protect"}}
 	if h.cfg.Floor.Older {
 		m.Status = CodeOlderThanBefore
 	}
@@ -532,7 +543,18 @@ func (h *Handler) ownedBy(id string, uid uint32, wantPlan bool) (ownedID, bool) 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	o, ok := h.owned[id]
-	if !ok || o.uid != uid || o.plan != wantPlan {
+	if !ok || o.uid != uid || o.plan != wantPlan || o.protect {
+		return ownedID{}, false
+	}
+	return o, true
+}
+
+// protectOwnedBy is ownedBy for the Protection scans and plans.
+func (h *Handler) protectOwnedBy(id string, uid uint32, wantPlan bool) (ownedID, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	o, ok := h.owned[id]
+	if !ok || o.uid != uid || o.plan != wantPlan || !o.protect {
 		return ownedID{}, false
 	}
 	return o, true
@@ -836,6 +858,14 @@ func mapErr(err error, notYours string) *Error {
 		return &Error{CodePlanUsed, msg}
 	case errors.Is(err, plan.ErrPlanExpired):
 		return &Error{CodePlanExpired, msg}
+	case errors.Is(err, act.ErrUnknownFinding):
+		return &Error{CodeUnknownFinding, msg}
+	case errors.Is(err, act.ErrUsed):
+		return &Error{CodePlanUsed, msg}
+	case errors.Is(err, act.ErrExpired):
+		return &Error{CodePlanExpired, msg}
+	case errors.Is(err, act.ErrDigest):
+		return &Error{CodeConfirmMismatch, msg}
 	case errors.Is(err, plan.ErrRootTooLarge):
 		return &Error{CodeTooLarge, msg}
 	case errors.Is(err, engine.ErrRootConfirmMismatch), errors.Is(err, root.ErrStartupConfirm):

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/codesig"
+	"gitlab.com/koushamad/preen/core/paths"
 )
 
 var (
@@ -189,3 +190,50 @@ func afterRename(path string) {
 }
 
 func SetAfterRenameForTest(f func(string)) func() { return set(&afterHook, f) }
+
+var (
+	rootCheckStub func(path string) paths.RootVerdict
+	starterDirs   []string
+)
+
+// targetSig reads who signed a root target. The signer stub stands in for
+// both kinds.
+func targetSig(path string, bundle bool) (codesig.Facts, error) {
+	seamMu.Lock()
+	f := sigStub
+	seamMu.Unlock()
+	if f != nil {
+		return f(path)
+	}
+	if bundle {
+		return codesig.New().Bundle(path)
+	}
+	return codesig.New().Program(path)
+}
+
+func rootCheck(path string) paths.RootVerdict {
+	seamMu.Lock()
+	f := rootCheckStub
+	seamMu.Unlock()
+	if f != nil {
+		return f(path)
+	}
+	c, err := paths.NewRootChecker()
+	if err != nil || c == nil {
+		return paths.RootVerdict{Reason: paths.RootReasonUnresolved}
+	}
+	return c.CheckAct(path)
+}
+
+func systemStarterDirs() []string {
+	seamMu.Lock()
+	d := starterDirs
+	seamMu.Unlock()
+	if d != nil {
+		return d
+	}
+	return []string{"/Library/LaunchDaemons", "/Library/LaunchAgents"}
+}
+
+func SetRootCheckForTest(f func(string) paths.RootVerdict) func() { return set(&rootCheckStub, f) }
+func SetStarterDirsForTest(d []string) func()                     { return set(&starterDirs, d) }

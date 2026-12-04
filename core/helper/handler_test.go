@@ -17,6 +17,8 @@ import (
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/protect/act"
+	"gitlab.com/koushamad/preen/core/protect/scan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
@@ -41,6 +43,10 @@ type fakeEngine struct {
 
 	btm    func(ctx context.Context, p root.Person, dry bool) (root.Result, error)
 	prunes int
+
+	pscan func(ctx context.Context, p root.Person, progress func(scan.Progress)) (string, scan.Result, error)
+	pplan func(ctx context.Context, p root.Person, session string, items []string) (*act.Plan, error)
+	pexec func(ctx context.Context, p root.Person, planID string, dry bool, digest string) ([]act.Result, error)
 }
 
 func (f *fakeEngine) BTMReset(ctx context.Context, p root.Person, dry bool) (root.Result, error) {

@@ -60,6 +60,9 @@ const (
 	ReasonStranded Reason = "stranded"
 	// ReasonPartly: Restore put back some parts of an entry and not all.
 	ReasonPartly Reason = "partly-restored"
+	// ReasonNotRoot: the target is the person's own, in their home, so the
+	// person's engine removes it and the helper does not.
+	ReasonNotRoot Reason = "not-root"
 )
 
 // Reasons lists the reasons of design section 9, in the order of the design.

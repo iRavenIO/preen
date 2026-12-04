@@ -119,6 +119,9 @@ type RootEngine struct {
 	// startup keeps the snapshots of the two system folders and makes the
 	// changes of their rows (root.StartupKeeper).
 	startup *root.StartupKeeper
+
+	// protect holds the Protection scans and plans (rootprotect.go).
+	protect *protectState
 }
 
 // dryItem is what the dry run said about one accepted item, kept with the plan.
@@ -677,6 +680,7 @@ func (e *RootEngine) Prune() {
 			delete(e.plans, id)
 		}
 	}
+	e.pruneProtectLocked(now)
 	e.mu.Unlock()
 }
 

@@ -44,6 +44,9 @@ type helloMsg struct {
 	Status   string     `json:"status"` // "ok" or "older-than-before"
 	Person   personBody `json:"person"`
 	Access   Access     `json:"access"`
+	// Capabilities name the parts of the protocol past the first version that
+	// this helper answers: "protect" for the Protection ops.
+	Capabilities []string `json:"capabilities"`
 }
 
 type itemMsg struct {

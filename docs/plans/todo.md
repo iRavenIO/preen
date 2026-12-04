@@ -110,6 +110,20 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   waiting" line.
 - Not run: the screen in the live window, a real scan of the real home. Hand test.
 
+## 2d-1: the helper acts on root findings
+- The root mover's limits stay: `MoveBundle` takes only apps one or two folders below `/Applications`;
+  `CheckAct` refuses places outside its list; the Startup module only switches off daemons that are on, so a
+  starter in `/Library/LaunchAgents` ends `turn-off-failed`. `core/root`.
+- A finding inside a bundle is planned by the bundle's fresh identity; the finding file's hash is not read
+  again at plan time. `core/protect/act/root.go` (`rootTarget`).
+- The stop skips only pid 1 and the helper; the person's own Preen engine is not named. `root.go`.
+- After a failed move, programs that were stopped are not named in the line. `root.go` (`runRootOne`).
+- Root findings land in the person's Trash, not the quarantine, so execute bits stay.
+- The helper's scan sends no version string and applies no keep list; the window must filter kept findings.
+- `stops` lists program paths and `turn_off` the plist path; a dry run counts as done in `protect_execute_done`.
+- `rootProtectOps.TurnOff` makes the Startup confirm itself from snapshot and row ids. `core/engine/rootprotect.go`.
+- Hand test H-P2-2: built, not run.
+
 ## Gate
 - Flaky: `TestRealSanity` in `core/vitals` failed once under `-race` on a loaded Mac (the second reading had no
   CPU percent) and passed in the three other modes of the same gate. `core/vitals/real_test.go:35`.

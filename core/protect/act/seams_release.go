@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"gitlab.com/koushamad/preen/core/codesig"
+	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/procs"
 )
 
@@ -59,3 +60,25 @@ func beforeRename(string) {}
 
 // afterRename runs right after the rename. A release build does nothing there.
 func afterRename(string) {}
+
+// targetSig reads who signed a root target: a bundle as a bundle, a file as a
+// program.
+func targetSig(path string, bundle bool) (codesig.Facts, error) {
+	if bundle {
+		return codesig.New().Bundle(path)
+	}
+	return codesig.New().Program(path)
+}
+
+// rootCheck is the root mover's own place check (paths.RootChecker.CheckAct).
+func rootCheck(path string) paths.RootVerdict {
+	c, err := paths.NewRootChecker()
+	if err != nil || c == nil {
+		return paths.RootVerdict{Reason: paths.RootReasonUnresolved}
+	}
+	return c.CheckAct(path)
+}
+
+// systemStarterDirs are the folders of the system's launch jobs that the
+// helper switches off.
+func systemStarterDirs() []string { return []string{"/Library/LaunchDaemons", "/Library/LaunchAgents"} }
