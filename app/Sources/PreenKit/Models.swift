@@ -945,6 +945,121 @@ public struct MemoryEvent: Codable, Sendable, Equatable {
     }
 }
 
+/// The capability an engine lists when it answers `vitals`.
+public let vitalsCapability = "vitals"
+
+/// The answer to a vitals request: the figures of the menu bar panel besides memory.
+/// The memory part of the event is not decoded here; the panel keeps its memory request.
+public struct VitalsEvent: Codable, Sendable, Equatable {
+    public struct Disk: Codable, Sendable, Equatable {
+        public var total: Int64
+        public var free: Int64
+        public var freePurgeable: Int64
+        enum CodingKeys: String, CodingKey { case total, free, freePurgeable = "free_purgeable" }
+        public init(total: Int64 = 0, free: Int64 = 0, freePurgeable: Int64 = 0) {
+            self.total = total; self.free = free; self.freePurgeable = freePurgeable
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            total = try c.value(.total, 0); free = try c.value(.free, 0); freePurgeable = try c.value(.freePurgeable, 0)
+        }
+    }
+
+    public struct CPU: Codable, Sendable, Equatable {
+        /// Nil while the engine has only one sample.
+        public var percent: Double?
+        public var uptimeSeconds: Int64
+        enum CodingKeys: String, CodingKey { case percent, uptimeSeconds = "uptime_seconds" }
+        public init(percent: Double? = nil, uptimeSeconds: Int64 = 0) {
+            self.percent = percent; self.uptimeSeconds = uptimeSeconds
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            percent = try c.decodeIfPresent(Double.self, forKey: .percent)
+            uptimeSeconds = try c.value(.uptimeSeconds, 0)
+        }
+    }
+
+    public struct Battery: Codable, Sendable, Equatable {
+        public var present: Bool
+        public var percent: Int
+        public var charging: Bool
+        public var onBattery: Bool
+        public var minutesLeft: Int?
+        public var condition: String
+        enum CodingKeys: String, CodingKey {
+            case present, percent, charging, onBattery = "on_battery", minutesLeft = "minutes_left", condition
+        }
+        public init(present: Bool = false, percent: Int = 0, charging: Bool = false, onBattery: Bool = false,
+                    minutesLeft: Int? = nil, condition: String = "") {
+            self.present = present; self.percent = percent; self.charging = charging; self.onBattery = onBattery
+            self.minutesLeft = minutesLeft; self.condition = condition
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            present = try c.value(.present, false)
+            percent = try c.value(.percent, 0)
+            charging = try c.value(.charging, false)
+            onBattery = try c.value(.onBattery, false)
+            minutesLeft = try c.decodeIfPresent(Int.self, forKey: .minutesLeft)
+            condition = try c.value(.condition, "")
+        }
+    }
+
+    public struct Trash: Codable, Sendable, Equatable {
+        public var bytes: Int64
+        /// "ok", "no-access" or "partial".
+        public var state: String
+        /// RFC 3339 text.
+        public var measuredAt: String
+        enum CodingKeys: String, CodingKey { case bytes, state, measuredAt = "measured_at" }
+        public init(bytes: Int64 = 0, state: String = "ok", measuredAt: String = "") {
+            self.bytes = bytes; self.state = state; self.measuredAt = measuredAt
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            bytes = try c.value(.bytes, 0); state = try c.value(.state, ""); measuredAt = try c.value(.measuredAt, "")
+        }
+    }
+
+    public struct Network: Codable, Sendable, Equatable {
+        /// Bytes a second; nil until the engine has two samples.
+        public var inBps: Double?
+        public var outBps: Double?
+        enum CodingKeys: String, CodingKey { case inBps = "in_bps", outBps = "out_bps" }
+        public init(inBps: Double? = nil, outBps: Double? = nil) { self.inBps = inBps; self.outBps = outBps }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            inBps = try c.decodeIfPresent(Double.self, forKey: .inBps)
+            outBps = try c.decodeIfPresent(Double.self, forKey: .outBps)
+        }
+    }
+
+    public var requestID: String
+    public var disk: Disk?
+    public var cpu: CPU?
+    public var battery: Battery?
+    /// Nil when the request did not ask for the Trash, or the engine could not read it.
+    public var trash: Trash?
+    public var network: Network?
+
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", disk, cpu, battery, trash, network }
+    public init(requestID: String, disk: Disk? = nil, cpu: CPU? = nil, battery: Battery? = nil,
+                trash: Trash? = nil, network: Network? = nil) {
+        self.requestID = requestID; self.disk = disk; self.cpu = cpu; self.battery = battery
+        self.trash = trash; self.network = network
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        disk = try c.decodeIfPresent(Disk.self, forKey: .disk)
+        cpu = try c.decodeIfPresent(CPU.self, forKey: .cpu)
+        battery = try c.decodeIfPresent(Battery.self, forKey: .battery)
+        trash = try c.decodeIfPresent(Trash.self, forKey: .trash)
+        network = try c.decodeIfPresent(Network.self, forKey: .network)
+    }
+}
+
 /// The end of a quit. `state` is quit, still-running, gone, refused or failed.
 /// `before` and `after` are the figures around the request, absent when no
 /// request was sent.
@@ -1338,6 +1453,7 @@ public enum EngineEvent: Sendable, Equatable {
     case roots(RootsEvent)
     case status(StatusEvent)
     case memory(MemoryEvent)
+    case vitals(VitalsEvent)
     case quitDone(QuitDoneEvent)
     case freeDone(FreeDoneEvent)
     case startup(StartupEvent)
@@ -1377,6 +1493,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .roots(let e): e.requestID
         case .status(let e): e.requestID
         case .memory(let e): e.requestID
+        case .vitals(let e): e.requestID
         case .quitDone(let e): e.requestID
         case .freeDone(let e): e.requestID
         case .startup(let e): e.requestID
@@ -1401,7 +1518,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// True for the event that ends a request's stream.
     public var isTerminal: Bool {
         switch self {
-        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone, .startupResetDone: true
+        case .hello, .scanDone, .planReady, .runDone, .ignore, .roots, .status, .memory, .vitals, .quitDone, .freeDone, .startup, .startupDone, .error, .helperState, .rootRestoreDone, .startupResetDone: true
         case .quitDecided, .permissions, .permissionsResetDone: true
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1424,6 +1541,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "roots": return .roots(try decoder.decode(RootsEvent.self, from: line))
         case "status": return .status(try decoder.decode(StatusEvent.self, from: line))
         case "memory": return .memory(try decoder.decode(MemoryEvent.self, from: line))
+        case "vitals": return .vitals(try decoder.decode(VitalsEvent.self, from: line))
         case "quit_done" where env.app_key != nil: return .appQuit(try decoder.decode(UninstallQuitEvent.self, from: line))
         case "quit_pending": return .quitPending(try decoder.decode(QuitPendingEvent.self, from: line))
         case "settings_done": return .settingsDone(try decoder.decode(SettingsDoneEvent.self, from: line))
@@ -1478,6 +1596,8 @@ public enum EngineRequest: Sendable, Equatable {
     case status
     /// One memory snapshot.
     case memory
+    /// The panel's figures: CPU, battery, network, and the Trash when `trash` is true.
+    case vitals(trash: Bool)
     /// Ask the app of one row of a snapshot to quit. A request names the
     /// snapshot and the row the engine gave; it never names a pid or a path
     /// of its own.
@@ -1548,6 +1668,7 @@ public enum EngineRequest: Sendable, Equatable {
         case .roots: "roots"
         case .status: "status"
         case .memory: "memory"
+        case .vitals: "vitals"
         case .quit: "quit"
         case .free: "free"
         case .startup: "startup"
@@ -1600,6 +1721,8 @@ public enum EngineRequest: Sendable, Equatable {
             o["op"] = op.rawValue; o["module"] = module
             if let path { o["path"] = path }
         case .status, .memory, .free, .startup: break
+        case .vitals(let trash):
+            if trash { o["trash"] = true }
         case .startupChange(let snapshot, let row, let action, let dry):
             o["snapshot"] = snapshot; o["row"] = row; o["action"] = action.rawValue; o["dry_run"] = dry
         case .quit(let snapshot, let row, let force):

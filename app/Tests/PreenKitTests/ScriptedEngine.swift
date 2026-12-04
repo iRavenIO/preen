@@ -186,6 +186,7 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     }
     func status() async throws -> EngineCall { try open(.status) }
     func memory() async throws -> EngineCall { try open(.memory) }
+    func vitals(trash: Bool) async throws -> EngineCall { try open(.vitals(trash: trash)) }
     func quit(snapshot: String, row: String, force: Bool) async throws -> EngineCall {
         if let gate = lock.withLock({ gates["quit"] }) { for await _ in gate { break } }
         return try open(.quit(snapshot: snapshot, row: row, force: force))

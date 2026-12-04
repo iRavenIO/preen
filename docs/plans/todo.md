@@ -54,3 +54,12 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A sizes scan is a new session, so the duplicates results go, and the other way round.
 - No Reveal in Finder on a row, and no removal from this list (step 15 waits for the owner).
 - In the rendered tree screen the content sits low, with a white strip under the footer. Check in the real window.
+
+## 7c and 7d: the vitals request and its rows in the menu bar panel
+- A cancel cannot stop a vitals request that waits for the reader; the answer comes when the reading before it ends.
+- The serve tests use a fake reader; the real reader runs only in the tests of `core/vitals`.
+- A refresh that does not ask for the Trash keeps the last Trash figure.
+- The Trash row's Review opens Cleanup, not the Trash group.
+- The Network row does not open a Network screen yet (phase 4 builds it).
+- The menu bar title has no network speed choice yet (design phase 7, section 1).
+- Hand test: open the panel on the real Mac and compare CPU, battery and network with Activity Monitor.

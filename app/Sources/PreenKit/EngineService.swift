@@ -47,6 +47,8 @@ public protocol EngineService: Sendable {
     func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall
     /// Resets the background items list. Only an engine that offers it takes it; a stand-in that does not refuses.
     func startupReset(dryRun: Bool) async throws -> EngineCall
+    /// The menu bar panel's figures. Only an engine that lists `vitals` takes it; a stand-in that does not refuses.
+    func vitals(trash: Bool) async throws -> EngineCall
 }
 
 extension EngineService {
@@ -62,6 +64,7 @@ extension EngineService {
     public func planFiles(session: String, items: [String], confirmed: [String: Bool], confirmedCount: Int?) async throws -> EngineCall { throw unsupported }
     public func rootRestore(record: String, dryRun: Bool) async throws -> EngineCall { throw unsupported }
     public func startupReset(dryRun: Bool) async throws -> EngineCall { throw unsupported }
+    public func vitals(trash: Bool) async throws -> EngineCall { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

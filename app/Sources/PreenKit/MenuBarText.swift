@@ -107,4 +107,79 @@ public enum MenuBarText {
         let d = h / 24
         return d == 1 ? "1 day ago" : "\(d) days ago"
     }
+
+    // MARK: CPU
+
+    public static let cpuTitle = "CPU"
+    public static let cpuMeasuring = "Measuring"
+
+    /// "12%", or "Measuring" before the engine has a second sample.
+    public static func cpu(_ percent: Double?) -> String {
+        guard let p = percent, p.isFinite else { return cpuMeasuring }
+        return "\(Int(max(0, p).rounded()))%"
+    }
+
+    private static func count(_ n: Int, _ word: String) -> String { n == 1 ? "1 \(word)" : "\(n) \(word)s" }
+
+    /// "Up 2 days 3 hours", "Up 5 hours 12 minutes", "Up 7 minutes".
+    public static func uptime(_ seconds: Int64) -> String {
+        let m = Int(max(0, seconds) / 60)
+        let h = m / 60, d = h / 24
+        if d > 0 { return "Up \(count(d, "day")) \(count(h % 24, "hour"))" }
+        if h > 0 { return "Up \(count(h, "hour")) \(count(m % 60, "minute"))" }
+        return "Up \(count(m, "minute"))"
+    }
+
+    // MARK: Battery
+
+    public static let batteryTitle = "Battery"
+
+    /// "80%", "80%, charging", "80%, on battery".
+    public static func battery(percent: Int, charging: Bool, onBattery: Bool) -> String {
+        let base = "\(max(0, min(100, percent)))%"
+        if charging { return base + ", charging" }
+        if onBattery { return base + ", on battery" }
+        return base
+    }
+
+    /// "3 h 10 min", or "45 min" under one hour.
+    private static func hoursMinutes(_ minutes: Int) -> String {
+        let m = max(0, minutes)
+        return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
+    }
+
+    /// The time left or the time to full, and the condition when it is not Normal. Nil when there is neither.
+    public static func batteryDetail(charging: Bool, onBattery: Bool, minutesLeft: Int?, condition: String) -> String? {
+        var parts: [String] = []
+        if let m = minutesLeft {
+            if charging { parts.append("\(hoursMinutes(m)) until full") }
+            else if onBattery { parts.append("\(hoursMinutes(m)) left") }
+        }
+        let c = DisplayText.safe(condition).trimmingCharacters(in: .whitespaces)
+        if !c.isEmpty, c.lowercased() != "normal" { parts.append("Battery condition: \(c)") }
+        return parts.isEmpty ? nil : parts.joined(separator: ". ")
+    }
+
+    // MARK: Trash
+
+    public static let trashTitle = "Trash"
+    public static let trashEmpty = "Empty"
+    public static let trashNoAccess = "Allow Full Disk Access to see the Trash"
+    public static let review = "Review"
+
+    public static func trash(_ bytes: Int64, partial: Bool) -> String {
+        partial ? "At least \(SizeText.format(bytes))" : "\(SizeText.format(bytes))"
+    }
+
+    // MARK: Network
+
+    public static let networkTitle = "Network"
+    public static let networkMeasuring = "Measuring"
+
+    /// "1.20 KB/s down, 300 bytes/s up".
+    public static func network(inBps: Double?, outBps: Double?) -> String {
+        guard let i = inBps, let o = outBps, i.isFinite, o.isFinite else { return networkMeasuring }
+        func rate(_ v: Double) -> String { "\(SizeText.format(Int64(max(0, v).rounded())))/s" }
+        return "\(rate(i)) down, \(rate(o)) up"
+    }
 }

@@ -4,6 +4,8 @@ import Observation
 /// Where a button of the menu bar panel leads.
 public enum MenuTarget: Equatable, Sendable {
     case overview, memory, cleanup, settings
+    /// The Trash row. It opens Cleanup; the Trash group is not singled out yet.
+    case trash
 }
 
 /// What the panel can say about Preen's helper, the program that does the work.
@@ -51,6 +53,28 @@ public struct MenuDiskLine: Equatable, Sendable {
     public var known: Bool
 }
 
+public struct MenuCPULine: Equatable, Sendable {
+    public var headline: String
+    public var detail: String
+}
+
+public struct MenuBatteryLine: Equatable, Sendable {
+    public var headline: String
+    public var detail: String?
+    /// The charge, 0 to 1.
+    public var fraction: Double
+}
+
+public struct MenuTrashLine: Equatable, Sendable {
+    public var headline: String
+    /// True when there is something in the Trash to review.
+    public var canReview: Bool
+}
+
+public struct MenuNetworkLine: Equatable, Sendable {
+    public var headline: String
+}
+
 public struct MenuScanLine: Equatable, Sendable {
     public var title: String
     public var detail: String?
@@ -79,9 +103,15 @@ public final class MenuBarModel {
     public static let refreshEvery: Duration = .seconds(2)
     /// How long the line after a Free Up stays.
     public static let freeShownFor: TimeInterval = 10
+    /// How often the Trash is measured again while the panel is open.
+    public static let trashEvery: TimeInterval = 60
 
     public private(set) var reading: MemoryStats?
     public private(set) var readFailure: String?
+    /// The last CPU, battery, Trash and network figures. A failed read leaves them in place.
+    public private(set) var vitals: VitalsEvent?
+    /// When the Trash was last asked for. Cleared when the panel closes, so opening it asks again.
+    public private(set) var lastTrashAsk: Date?
     public private(set) var visible = false
     /// Touched by every reading and every change of the time-bound lines, so a view redraws.
     public private(set) var tick = 0
@@ -134,6 +164,8 @@ public final class MenuBarModel {
         clientGone = false
         reading = nil
         readFailure = nil
+        vitals = nil
+        lastTrashAsk = nil
         await app.restartEngine()
         tick += 1
     }
@@ -163,6 +195,42 @@ public final class MenuBarModel {
         let detail = [MenuBarText.purgeable(raw: o.free.raw, withPurgeable: o.free.withPurgeable), MenuBarText.diskAsOf]
             .compactMap { $0 }.joined(separator: "\n")
         return MenuDiskLine(headline: MenuBarText.diskFree(o.free.raw), detail: detail, known: true)
+    }
+
+    // MARK: CPU, battery, Trash and network
+
+    public var cpu: MenuCPULine? {
+        _ = tick
+        guard let c = vitals?.cpu else { return nil }
+        return MenuCPULine(headline: MenuBarText.cpu(c.percent), detail: MenuBarText.uptime(c.uptimeSeconds))
+    }
+
+    /// Nil on a Mac without a battery.
+    public var battery: MenuBatteryLine? {
+        _ = tick
+        guard let b = vitals?.battery, b.present else { return nil }
+        return MenuBatteryLine(headline: MenuBarText.battery(percent: b.percent, charging: b.charging, onBattery: b.onBattery),
+                               detail: MenuBarText.batteryDetail(charging: b.charging, onBattery: b.onBattery,
+                                                                 minutesLeft: b.minutesLeft, condition: b.condition),
+                               fraction: min(1, max(0, Double(b.percent) / 100)))
+    }
+
+    public var trash: MenuTrashLine? {
+        _ = tick
+        guard let t = vitals?.trash else { return nil }
+        switch t.state {
+        case "no-access": return MenuTrashLine(headline: MenuBarText.trashNoAccess, canReview: false)
+        case "partial": return MenuTrashLine(headline: MenuBarText.trash(t.bytes, partial: true), canReview: t.bytes > 0)
+        default:
+            if t.bytes <= 0 { return MenuTrashLine(headline: MenuBarText.trashEmpty, canReview: false) }
+            return MenuTrashLine(headline: MenuBarText.trash(t.bytes, partial: false), canReview: true)
+        }
+    }
+
+    public var network: MenuNetworkLine? {
+        _ = tick
+        guard let n = vitals?.network else { return nil }
+        return MenuNetworkLine(headline: MenuBarText.network(inBps: n.inBps, outBps: n.outBps))
     }
 
     // MARK: The last Overview
@@ -254,7 +322,7 @@ public final class MenuBarModel {
         switch target {
         case .overview: app.chooseScreen(AppModel.overviewID)
         case .memory: app.chooseScreen(AppModel.memoryID)
-        case .cleanup: if !app.chooseScreen("cleanup") { app.chooseScreen(AppModel.overviewID) }
+        case .cleanup, .trash: if !app.chooseScreen("cleanup") { app.chooseScreen(AppModel.overviewID) }
         case .settings: break
         }
     }
@@ -292,6 +360,7 @@ public final class MenuBarModel {
     /// The panel closed: no more requests.
     public func panelDisappeared() {
         visible = false
+        lastTrashAsk = nil
         loop?.cancel()
         loop = nil
     }
@@ -302,6 +371,11 @@ public final class MenuBarModel {
         guard visible, !readInFlight, !freeing, app.state == .ready, app.hasMemory, !clientGone else { return }
         readInFlight = true
         defer { readInFlight = false }
+        await readMemory()
+        if app.hasVitals, !clientGone, visible { await readVitals() }
+    }
+
+    private func readMemory() async {
         do {
             let call = try await client.memory()
             for try await ev in call.events {
@@ -319,6 +393,27 @@ public final class MenuBarModel {
             if let e = error as? EngineError, case .engineExited = e { clientGone = true }
             else { readFailure = DisplayText.safe("\(error.localizedDescription)") }
             tick += 1
+        }
+    }
+
+    /// One vitals read. The Trash is asked for on the first read after the panel
+    /// opens and then once a minute; between those the last Trash figure stays.
+    /// A failure leaves the last figures in place and shows no line.
+    private func readVitals() async {
+        let t = now()
+        let askTrash = lastTrashAsk.map { t.timeIntervalSince($0) >= Self.trashEvery } ?? true
+        if askTrash { lastTrashAsk = t }
+        do {
+            let call = try await client.vitals(trash: askTrash)
+            for try await ev in call.events {
+                if case .vitals(var v) = ev {
+                    if !askTrash, v.trash == nil { v.trash = vitals?.trash }
+                    vitals = v
+                    tick += 1
+                }
+            }
+        } catch {
+            if let e = error as? EngineError, case .engineExited = e { clientGone = true; tick += 1 }
         }
     }
 }
