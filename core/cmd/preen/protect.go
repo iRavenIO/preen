@@ -32,7 +32,7 @@ func newProtectCmd(a *app) *cobra.Command {
 			return &exitCode{exitUsage, nil}
 		},
 	}
-	cmd.AddCommand(newProtectScanCmd(a), newProtectIgnoreCmd(a))
+	cmd.AddCommand(newProtectScanCmd(a), newProtectIgnoreCmd(a), newProtectCleanCmd(a), newProtectQuarantineCmd(a), newProtectRestoreCmd(a))
 	return cmd
 }
 

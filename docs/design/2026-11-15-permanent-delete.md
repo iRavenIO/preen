@@ -103,6 +103,7 @@ allowed kinds below.
 | System files (`remove-system-file`) | the person's Trash, by root | unchanged | Root and an irreversible delete outside the home is the worst pairing. Rule 6 |
 | Startup plists | Trash | Trash, unchanged | Startup actions are not plan runs; the choice is not shown there. Put Back and Enable is the undo |
 | Files module, every item | Trash | Trash | The person's documents (below) |
+| Protection finding (phase 2) with the choice "Delete permanently" | Quarantine | **deleted permanently** | Kousha's answer 6 (2026-12-03). Only the person's own findings; root findings wait for the helper. The choice is per run, never a fallback for a failed quarantine |
 
 The Files module stays Trash only in this version. A large or old file may be the only copy of
 something kept for years; a Downloads entry may be a folder the person worked in; a file in iCloud

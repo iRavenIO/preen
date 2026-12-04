@@ -37,7 +37,9 @@ const (
 	Deleted State = "deleted"
 	Trashed State = "trashed"
 	Skipped State = "skipped"
-	Failed  State = "failed"
+	// Quarantined is an item moved to Preen's quarantine (Protection).
+	Quarantined State = "quarantined"
+	Failed      State = "failed"
 	// Asked is written right before an item is deleted, so that an engine
 	// that stops during the delete still leaves a trace. The outcome follows
 	// as a second line. An asked line with no outcome after it means the item
@@ -47,7 +49,7 @@ const (
 
 func (s State) valid() bool {
 	switch s {
-	case Deleted, Trashed, Skipped, Failed, Asked:
+	case Deleted, Trashed, Skipped, Failed, Asked, Quarantined:
 		return true
 	}
 	return false
@@ -343,16 +345,18 @@ const kindRun = "run"
 // freed. A dry run writes none. A free space value that could not be measured
 // is left out.
 type Run struct {
-	Time         time.Time `json:"time"`
-	Session      string    `json:"session"`
-	Plan         string    `json:"plan"`
-	Kind         string    `json:"kind"`
-	Deleted      int       `json:"deleted"`
-	Trashed      int       `json:"trashed"`
-	Skipped      int       `json:"skipped"`
-	Failed       int       `json:"failed"`
-	FreedBytes   int64     `json:"freed_bytes"`
-	TrashedBytes int64     `json:"trashed_bytes"`
+	Time    time.Time `json:"time"`
+	Session string    `json:"session"`
+	Plan    string    `json:"plan"`
+	Kind    string    `json:"kind"`
+	Deleted int       `json:"deleted"`
+	Trashed int       `json:"trashed"`
+	Skipped int       `json:"skipped"`
+	// Quarantined counts the items moved to the quarantine. Left out when zero.
+	Quarantined  int   `json:"quarantined,omitempty"`
+	Failed       int   `json:"failed"`
+	FreedBytes   int64 `json:"freed_bytes"`
+	TrashedBytes int64 `json:"trashed_bytes"`
 	// Removal is the removal the plan was made for, "trash" or
 	// "delete-permanently". It is left out when empty.
 	Removal string `json:"removal,omitempty"`

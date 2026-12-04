@@ -79,15 +79,18 @@ const (
 
 // Finding is one thing the scan raises.
 type Finding struct {
-	ID        string   `json:"id"`
-	Path      string   `json:"path"`
-	Size      int64    `json:"size"`
-	SHA256    string   `json:"sha256,omitempty"`
-	Group     Group    `json:"group"`
-	Family    string   `json:"family,omitempty"`
-	Severity  string   `json:"severity,omitempty"` // malware, adware, pup, or suspicious
-	Source    string   `json:"source,omitempty"`   // Preen or Apple XProtect; empty for Suspicious
-	RuleID    string   `json:"rule_id,omitempty"`
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256,omitempty"`
+	Group    Group  `json:"group"`
+	Family   string `json:"family,omitempty"`
+	Severity string `json:"severity,omitempty"` // malware, adware, pup, or suspicious
+	Source   string `json:"source,omitempty"`   // Preen or Apple XProtect; empty for Suspicious
+	RuleID   string `json:"rule_id,omitempty"`
+	// Key names a finding that has no file or no hash, for the ignore list:
+	// the rule id and the extension or item it was found in.
+	Key       string   `json:"key,omitempty"`
 	Desc      string   `json:"description,omitempty"`
 	StartedBy string   `json:"started_by,omitempty"`
 	Running   bool     `json:"running"`
@@ -261,7 +264,7 @@ func (s *scanner) finish() Result {
 			" checked only in the first 64 MB.")
 	}
 	for _, f := range s.findings() {
-		if s.o.Ignore != nil && f.SHA256 != "" && s.o.Ignore.Has(f.SHA256, f.Path) {
+		if s.kept(f) {
 			r.Ignored++
 			continue
 		}
@@ -343,4 +346,21 @@ func (s *scanner) disk(p string) string {
 
 func hasPrefixDir(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// keyed is an Ignorer that can also keep a finding by its key.
+type keyed interface{ HasKey(key string) bool }
+
+// kept says whether the person kept the finding, by hash and path or by key.
+func (s *scanner) kept(f Finding) bool {
+	if s.o.Ignore == nil {
+		return false
+	}
+	if f.SHA256 != "" && s.o.Ignore.Has(f.SHA256, f.Path) {
+		return true
+	}
+	if k, ok := s.o.Ignore.(keyed); ok && f.Key != "" && k.HasKey(f.Key) {
+		return true
+	}
+	return false
 }

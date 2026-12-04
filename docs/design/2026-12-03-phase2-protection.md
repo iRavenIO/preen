@@ -219,3 +219,79 @@ Command line: `preen protect scan`, `preen protect clean [--apply] [--delete-per
 - Stop: identity changed between scan and stop is refused; Apple-signed is refused.
 - Hand test H-P2-1 (built, not run): scan the real Mac with the helper and the EICAR-like test file Preen
   ships for this purpose; quarantine it; restore it.
+
+## 9. Built in step 2c: the person's engine acts on findings
+
+Step 2c builds the three choices, the stop and the turn-off for the person's own findings, on the command line.
+The helper's part (root findings) is step 2d; the window and `protect_plan`/`protect_execute` follow in 2c-2.
+
+**Which findings.** A finding whose target the person owns and can change. A target owned by another user or
+root, on the sealed volume, in a protected path, or inside Preen's own quarantine is refused `needs-helper` or
+`protected`; the finding stays open with that reason. In 2c Preen acts only inside the person's home; a
+target the person owns elsewhere (an app in `/Applications`, a file under `$TMPDIR`) is refused `needs-helper`
+and waits for the helper (2d).
+
+**Target.** A file finding acts on the file. A finding inside a `.app` acts on the outermost `.app` (section 4).
+A folder counts as an app bundle only when it holds `Contents/Info.plist` (read without following a link) and
+the finding lies under its `Contents`; a plain folder whose name ends in `.app` is not a bundle, and the
+finding itself is the target. A browser extension acts on its own folder (`<profile>/Extensions/<id>`) or
+`.xpi`: a narrow exception inside the protected browser folders, for that folder only, and only while the
+browser is not running ("Quit <browser> to remove it"). A `no_file` finding offers only Keep; the others are
+refused `no-file`, and the line says "Remove it in Firefox's Add-ons page".
+
+**Plan.** `preen protect clean` runs a fresh scan and plans from it; no path comes from the person. Malware and
+Adware are picked with the choice Quarantine; Suspicious only when named (`--pick ID`). `--keep ID` makes a
+finding Keep. Each target carries its identity (device, inode, size, modification time, and the SHA-256 of a
+file) taken by handle without following a link. The plan has a digest, expires after 10 minutes and runs
+once, like a cleanup plan. Without `--apply` it is a dry run.
+
+**Order per finding.** Turn off what starts it, stop its processes, then move or delete. The turn-off comes
+first because launchd would start a `KeepAlive` job again after the stop. A step that fails
+ends that finding there, says what was done, and leaves the rest in place. A failed quarantine never
+becomes a delete.
+
+**Stop.** Only the person's own processes; others are `needs-helper`. Pid, start time and path are read again
+right before the signal. Apple-signed programs and programs on the sealed volume are never stopped
+(`apple`). SIGTERM, then SIGKILL after 5 seconds; a process still there ends the finding with `stop-failed`.
+A pid can be reused in the moment between the last check and the signal; the check narrows that to
+milliseconds and cannot close it without the kernel's help.
+
+**Turn off.** A launch agent of the person in `~/Library/LaunchAgents` that starts the finding is switched off
+through the Startup module's own launchctl forms (gui domain of the person only), and its plist moves into the
+same quarantine entry. With Delete permanently the plist still moves to a quarantine entry of its own: a
+startup plist is never deleted permanently. Other starters (login items, background items) are named in a line: "Turn it off in
+System Settings, General, Login Items." Preen changes them in phase 1's BTM work, not here.
+
+**Quarantine.** `~/Library/Application Support/Preen/Quarantine`, mode 0700, owned by the person; a link or a
+folder of another owner there is refused. Each entry is a folder with a random 16-hex id holding the moved
+item and `record.json` (original path, the identity of the original folder and of the item, size, SHA-256,
+finding id, family, rule, time, and the modes changed). The move is one rename through folder handles; a
+target on another volume is refused `other-volume` and stays. After the rename the moved object's identity
+is read again in the entry; if it is not the checked one, it is renamed back and the finding ends `changed`. After the move every regular file in the item
+loses its execute bits (a walk that follows no link, at most 100,000 entries; past that the record says
+`modes-partial`), and every regular file in it gets `com.apple.quarantine`. The record keeps the old modes and whether the
+attribute was there.
+
+**Restore.** `preen protect quarantine list` and `preen protect restore ID [--apply]`. The item goes back only
+when the original folder still has the recorded identity and the name is free; Restore never overwrites. The
+record is checked before anything moves: its original path must equal its folder plus name, and the folder
+must pass the same place rules as a plan (inside home, not protected, not in the quarantine, same volume).
+The list and the dry run show the place that will be written. The modes come back (permission bits only, never
+setuid or setgid), and the attribute is removed only if it was not there before. When one part of an entry
+cannot go back, the parts already back leave the record and the result says "partly restored" with what is
+left. A launch agent that was switched off stays switched off; the result line says so.
+
+**Delete permanently.** `--apply --delete-permanently`, as for cleanup: the yes names the findings, gives count
+and size, says it cannot be undone and the Trash keeps no copy, and the count is typed at a terminal. Never as
+root. The removal re-checks the identity by handle and follows no link. Before anything is turned off or
+stopped, the whole target is checked for removal (as an uninstall does); a target with one part that cannot be
+removed is refused at plan time and again at run time, so it is never half deleted.
+
+**Keep.** Adds the finding's SHA-256 and path to the protection ignore list (step 2b). A finding with no file
+or no hash is kept by its key instead (rule id and the extension or item id), and the scan matches that key.
+
+Each action is written to Preen's run log, as for cleanup: every stop, turn-off, move, delete and refusal,
+with its reason. A move to the quarantine has its own state, `quarantined`.
+
+In 2c the run-once guard and the digest protect plans made and run in one command. Before the window sends
+plans (2c-2), the engine keeps the plans it issued by id and runs only those, once.
