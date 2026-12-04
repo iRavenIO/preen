@@ -334,6 +334,107 @@ public enum FilesText {
 
     public static let doneSpaceNote = "The space comes back when the Trash is emptied and, where local snapshots exist, when those end."
 
+    // MARK: The Downloads list
+
+    public static let otherSource = "Other"
+    /// The longest source name shown, in characters. The engine caps it too; it is capped again here.
+    public static let sourceLimit = 40
+
+    public static func listTitle(_ l: FilesList) -> String {
+        switch l {
+        case .largeOld: "Large and old"
+        case .downloads: "Downloads"
+        }
+    }
+
+    public static func listCaption(_ l: FilesList) -> String {
+        switch l {
+        case .largeOld: "Big files and files you have not opened for a long time."
+        case .downloads: "Everything in your Downloads folder, by the app it came from. Nothing is ticked until you pick it."
+        }
+    }
+
+    public static func downloadsSortTitle(_ s: DownloadsSort) -> String {
+        switch s {
+        case .added: "Date Added"
+        case .size: "Size"
+        case .name: "Name"
+        }
+    }
+
+    public static let downloadsNothing = "Nothing to show in Downloads."
+    public static let downloadsNothingSearch = "No file in Downloads matches this search."
+    public static func itemsLine(_ n: Int) -> String { count(n, "item", "items") }
+    public static let sourceTickHelp = "Tick every file from this source that can be ticked"
+
+    /// A source name from a file's quarantine attribute. It is untrusted text: control and invisible formatting characters
+    /// are taken out, the length is capped, and a name that is empty afterwards is "Other".
+    public static func cleanSource(_ raw: String) -> String {
+        var out = String.UnicodeScalarView()
+        for u in raw.unicodeScalars {
+            switch u.properties.generalCategory {
+            case .control:
+                if u == "\t" || u == "\n" || u == "\r" { out.append(" ") }
+            case .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned, .surrogate:
+                continue
+            default:
+                out.append(u)
+            }
+        }
+        var t = String(out).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.count > sourceLimit { t = String(t.prefix(sourceLimit - 1)) + "\u{2026}" }
+        return t.isEmpty ? otherSource : t
+    }
+
+    /// "Added 3 months ago", or "Date added not known".
+    public static func addedLine(_ item: ItemBody, now: Date) -> String {
+        guard AppList.date(item.files.added) != nil else { return "Date added not known" }
+        return "Added \(relative(item.files.added, now: now))"
+    }
+
+    /// The kind of a Downloads row: "Folder" for a plain folder.
+    public static func downloadKind(_ item: ItemBody) -> String {
+        item.files.folder ? "Folder" : kindName(item.files.kind)
+    }
+
+    /// Where a Downloads item came from, for the confirmation. Nil for an item that is not from Downloads.
+    public static func sourceLine(_ item: ItemBody) -> String? {
+        guard item.group == filesDownloadsGroup || !item.files.source.isEmpty else { return nil }
+        let name = cleanSource(item.files.source)
+        return name == otherSource ? "Source not known" : "From \(name)"
+    }
+
+    /// One note of the Downloads scan as a quiet line.
+    public static func downloadsNoteLine(_ n: NoteBody, index: Int) -> NoteLine {
+        let id = "dl\(index):\(n.reason):\(n.path)"
+        let detail = DisplayText.safe(n.detail)
+        let lead = detail.isEmpty ? "" : sentence(detail)
+        let where_ = DisplayText.path(n.path, limit: 60)
+        switch n.reason {
+        case "hidden":
+            return NoteLine(id: id, title: "Hidden entries", text: "\(lead) Hidden entries are not listed.".trimmed)
+        case "cloud-only-files":
+            return NoteLine(id: id, title: "Stored only in iCloud",
+                            text: (lead.isEmpty ? "Some files are stored only in iCloud." : lead) + " Preen never opens them.")
+        case "cloud-only-folder":
+            return NoteLine(id: id, title: "Stored only in iCloud", text: "\(where_) is stored only in iCloud, so Preen did not open it.")
+        case "photos-library":
+            return NoteLine(id: id, title: "Photos library", text: "A Photos library in Downloads was not looked at. Manage it in the Photos app.")
+        case "unreadable":
+            return NoteLine(id: id, title: "Could not be read", text: (lead.isEmpty ? "Some entries could not be read." : lead) + " They are not listed.")
+        case "protected":
+            return NoteLine(id: id, title: "Protected", text: "\(where_) is protected, so it is not listed.")
+        case "other-device":
+            return NoteLine(id: id, title: "On another disk", text: "\(where_) is on another disk, so it is not listed.")
+        case "walk-cap":
+            return NoteLine(id: id, title: "List cut short",
+                            text: (lead.isEmpty ? "Downloads holds more entries than Preen lists." : lead) + " Some entries are missing from the list.")
+        default:
+            return NoteLine(id: id, title: "Not looked at", text: lead.isEmpty ? "Something in Downloads was not looked at." : lead)
+        }
+    }
+
     // MARK: Notes of the scan (what was not looked at)
 
     public struct NoteLine: Equatable, Sendable, Identifiable {
@@ -393,6 +494,9 @@ public enum FilesText {
         "duplicate-path": "This file was listed twice, so it was moved once and the second was left alone.",
         "locked": "It is locked or belongs to someone else, so Preen cannot move it.",
         "cloud-only": "It is stored only in iCloud now, so Preen left it alone. Nothing was downloaded.",
+        "no-copy-left": "No copy of this file could be shown to be still in place, so it was left alone.",
+        "last-copy": "That would leave no copy of this file in place, so it was left alone.",
+        "inside-selected": "It lies inside another item that was moved, so it went with that item.",
     ]
 
     /// The codes this window words for the Files module, for the coverage test.
@@ -406,6 +510,9 @@ public enum FilesText {
         "offered-elsewhere": "Another module offers this one, so it stays here. Clean it there.",
         "duplicate-path": "This file is listed twice, so it moves once and the second stays.",
         "locked": "It is locked or belongs to someone else, so it stays.",
+        "no-copy-left": "No copy of this file could be shown to be still in place, so it stays.",
+        "last-copy": "That would leave no copy of this file in place, so it stays.",
+        "inside-selected": "It lies inside another item that moves, so it goes with that item.",
         "unknown-item": "It is not part of this scan any more, so it stays. Scan again.",
         "partial": "Part of it could not be read, so it stays.",
         "protected": "It is protected, so it stays.",

@@ -246,7 +246,7 @@ struct FilesStartTests {
                     "scanner: files option: search folder refused: \"relative/path\" is not an absolute path",
                     "scanner: files option: search folder refused: something new"] {
             let words = FilesText.folderRefusal(msg)
-            #expect(words.hasSuffix(".") && !filesHasCode(words) && !words.contains("scanner"), words)
+            #expect(words.hasSuffix(".") && !filesHasCode(words) && !words.contains("scanner"), Comment(rawValue: words))
         }
     }
 
@@ -329,7 +329,7 @@ struct FilesListTests {
         #expect(texts(fItem("a") { $0.elsewhereInside = true }) == ["Holds an item another module offers"])
         #expect(texts(fItem("a")).isEmpty)
         for it in [fItem("a") { $0.openBy = "Preview" }, fItem("b", risk: "never-auto") { $0.synced = "file-provider" }] {
-            for t in texts(it) { #expect(!filesHasCode(t), t) }
+            for t in texts(it) { #expect(!filesHasCode(t), Comment(rawValue: t)) }
         }
     }
 
@@ -427,7 +427,7 @@ struct FilesListTests {
         for t in all {
             let l = t.lowercased()
             for bad in ["clone", "inode", "dataless", "hard link", "cloud-only"] { #expect(!l.contains(bad), "\(bad) in: \(t)") }
-            #expect(!t.contains("\u{2014}"), t)
+            #expect(!t.contains("\u{2014}"), Comment(rawValue: t))
         }
     }
 
@@ -521,7 +521,7 @@ struct FilesConfirmationTests {
         await m.clean(); clock.advance(1); m.refreshArming(); await m.confirm()
         for r in e.requests {
             let json = String(decoding: try r.encoded(id: "t"), as: UTF8.self)
-            #expect(!json.contains("delete-permanently") && !json.contains("confirmed_permanent") && !json.contains("\"removal\""), json)
+            #expect(!json.contains("delete-permanently") && !json.contains("confirmed_permanent") && !json.contains("\"removal\""), Comment(rawValue: json))
             if case .execute(_, _, let removal, let permanent) = r { #expect(removal == .trash && permanent == nil) }
         }
     }
@@ -724,13 +724,13 @@ struct FilesDoneTests {
         #expect(left.contains { $0.hasPrefix("It changed after the scan") })
         #expect(left.contains { $0.hasPrefix("It is stored only in iCloud now") })
         #expect(left.contains { $0.hasPrefix("An app has it open") })
-        for t in left { #expect(!filesHasCode(t), t) }
+        for t in left { #expect(!filesHasCode(t), Comment(rawValue: t)) }
         #expect(r.heroLabel == "In the Trash")
     }
 
     @Test func everyReasonOfTheFilesModuleHasASentenceWithNoCode() throws {
         // The Go readers of the reason fixtures do not parse core/executor/files.go and core/plan/files.go yet, so this list is the Swift test's own.
-        let codes = ["file-open", "open-unknown", "recently-changed", "offered-elsewhere", "duplicate-path", "locked", "cloud-only", "changed"]
+        let codes = ["file-open", "open-unknown", "recently-changed", "offered-elsewhere", "duplicate-path", "locked", "cloud-only", "changed", "no-copy-left", "last-copy", "inside-selected"]
         for code in codes {
             let words = ResultText.words(reason: code)
             #expect(ResultText.sentence(code) != nil, "\(code) has no sentence of its own")

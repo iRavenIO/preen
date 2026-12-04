@@ -32,11 +32,18 @@ public struct FilesFields: Sendable, Equatable {
     /// What removing the item alone gives back at once. Nil when the engine did not say.
     public var frees: Int64?
     public var freesUnknown = false
+    /// The Downloads review: the app named in the quarantine attribute, as the engine cleaned it. Untrusted text.
+    public var source = ""
+    /// True for a plain folder in Downloads.
+    public var folder = false
+    /// The other groups whose list shows this same item (`large-old`).
+    public var alsoIn: [String] = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case kind, package, added, modified, synced, locked, recent, elsewhere, frees
+        case kind, package, added, modified, synced, locked, recent, elsewhere, frees, source, folder
+        case alsoIn = "also_in"
         case lastOpenedSource = "last_opened_source", sharesBlocks = "shares_blocks", hardLinks = "hard_links"
         case recentDays = "recent_days", openBy = "open_by", openUnknown = "open_unknown"
         case elsewhereInside = "elsewhere_inside", freesUnknown = "frees_unknown"
@@ -63,6 +70,9 @@ extension FilesFields: Decodable {
         elsewhereInside = try c.decodeIfPresent(Bool.self, forKey: .elsewhereInside) ?? false
         frees = try c.decodeIfPresent(Int64.self, forKey: .frees)
         freesUnknown = try c.decodeIfPresent(Bool.self, forKey: .freesUnknown) ?? false
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        folder = try c.decodeIfPresent(Bool.self, forKey: .folder) ?? false
+        alsoIn = try c.decodeIfPresent([String].self, forKey: .alsoIn) ?? []
     }
 }
 

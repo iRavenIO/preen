@@ -15,7 +15,7 @@ struct LeftoverPermissionsScreenTests {
         e.script("scan", Recorded.appsScan())
         e.script("permissions", [.event(.permissions(Recorded.leftoverPermissionsList(v)))])
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello, capabilities: Self.caps)
-        let app = AppModel(client: e, now: { TestClock().date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { TestClock().date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         let m = app.selectedModule!
@@ -66,7 +66,7 @@ struct LeftoverPermissionsScreenTests {
         e.script("scan", Recorded.appsScan())
         e.script("permissions", [.event(.permissions(Recorded.leftoverPermissionsList(.full)))])
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello, capabilities: Recorded.uninstallCaps)
-        let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         await app.permissions?.refresh()
         #expect(app.permissions?.leftoversEnabled == false && app.permissions?.showsLeftovers == false)

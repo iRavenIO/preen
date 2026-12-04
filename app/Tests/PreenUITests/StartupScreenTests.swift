@@ -67,7 +67,7 @@ struct StartupScreenTests {
         async -> (AppModel, StartupModel) {
         e.helloResult = Recorded.startupHello
         e.script("startup", [first])
-        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.startupID
         let m = app.startup!
@@ -78,7 +78,7 @@ struct StartupScreenTests {
     @Test func theEntryIsInTheSidebarOnlyWhenTheEngineOffersStartup() async throws {
         let (app, m) = await startupWindow(ScreenEngine())
         #expect(app.hasStartup && app.startupSelected && m.snapshot?.rows.count == 11)
-        let plain = AppModel(client: ScreenEngine())
+        let plain = AppModel(client: ScreenEngine(), ownerCheck: UIOwnerCheck())
         await plain.start()
         #expect(!plain.hasStartup)
         try await snapshot("80-startup-list", window(app), tall: true)

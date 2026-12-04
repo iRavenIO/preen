@@ -125,7 +125,7 @@ struct UninstallRootWireTests {
         }
         for code in ["app-identity", "no-app-row", "no-app-link", "app-known", "app-unsure", "app-groups"] {
             let said = try #require(AppRootText.scanNote(reason: code, detail: ""))
-            #expect(said.contains(" ") && !said.contains(code), code)
+            #expect(said.contains(" ") && !said.contains(code), Comment(rawValue: code))
         }
         #expect(AppRootText.scanNote(reason: "something-else", detail: "") == nil)
     }
@@ -208,7 +208,7 @@ struct UninstallRootRowTests {
     @Test func everyBlockedReasonOfTheHelperHasASentence() {
         for code in ["macos", "system-extension", "startup-locked", "unreadable", "other-person"] {
             let said = AppRootText.blocked(code, appName: "Foo", by: "")
-            #expect(said != nil && !said!.contains(code), code)
+            #expect(said != nil && !said!.contains(code), Comment(rawValue: code))
         }
         #expect(AppRootText.blocked("startup-locked", appName: "Foo", by: "a launch daemon holds it")?.hasSuffix("A launch daemon holds it.") == true)
         #expect(AppRootText.blocked("needs-admin", appName: "Foo", by: "") == nil)
@@ -388,7 +388,7 @@ struct UninstallRootResultTests {
                      "other-person", "bundle-refused", "startup-locked", "unreadable", "bad-reply"]
         for c in codes {
             let said = ResultText.text(reason: c, detail: "")
-            #expect(ResultText.sentence(c) != nil && said != ResultText.unknownReason && !said.contains(c), c)
+            #expect(ResultText.sentence(c) != nil && said != ResultText.unknownReason && !said.contains(c), Comment(rawValue: c))
         }
         #expect(AppRootText.note("not uninstalled; its files are in the Trash") == "Not uninstalled; its files are in the Trash.")
     }
@@ -434,7 +434,7 @@ struct UninstallRootFollowUpTests {
         for golden in ["un-held-rows", "un-part-stays", "un-dry"] {
             let plan = try #require(try unPlan(golden))
             let listed = plan.administrator?.apps.flatMap(\.parts) ?? []
-            #expect(listed == ["r2", "r3"], golden)
+            #expect(listed == ["r2", "r3"], Comment(rawValue: golden))
             let byID = Dictionary(try unItems(golden).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let part = try #require(AppRootPart.make(key: "k1", plan: plan, byID: byID, acceptedIDs: plan.accepted.map(\.item)))
             let shown = Set(part.items.map(\.id))

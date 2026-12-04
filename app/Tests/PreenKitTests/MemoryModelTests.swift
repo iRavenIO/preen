@@ -291,8 +291,8 @@ private func memoryRequests(_ e: ScriptedEngine) -> Int { e.requests.filter { $0
         #expect(rows.filter(\.quittable).map(\.name) == ["Notes", "Other"])
         #expect(model.snapshot?.unread == 3)
         #expect(rows.filter { !$0.quittable }.map { MemoryText.whyNot($0.whyNot) } == [
-            "system app", "part of Preen or what runs it", "part of Preen or what runs it",
-            "background program", "not an app"])
+            "System app", "Part of Preen", "Part of Preen",
+            "Background program", "Not an app"])
         #expect(!rows.contains(where: MemoryText.isHeavy))
         model.screenLeft()
     }
@@ -331,7 +331,7 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
         m.askToQuit(finderRow)
         m.askToQuit(helperRow)
         #expect(m.dialog == nil)
-        #expect(MemoryText.whyNot(helperRow.whyNot) == "cannot be checked")
+        #expect(MemoryText.whyNot(helperRow.whyNot) == "Preen cannot check it")
         m.screenLeft()
     }
 
@@ -359,7 +359,7 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
         ask(m, notesRow, clock)
         await m.confirmDialog()
         #expect(quitRequests(e) == [.quit(snapshot: "snap1", row: "/Applications/Notes.app", force: false)])
-        #expect(m.outcome?.state == "quit" && m.outcome?.text == "Notes (org.example.notes) ended after the request to quit.")
+        #expect(m.outcome?.state == "quit" && m.outcome?.text == "Notes quit.")
         #expect(m.forceOffer == nil && m.availableForce == nil)
         #expect(m.activity == .idle)
         m.screenLeft()
@@ -401,13 +401,13 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
     @Test func everyOutcomeIsInTheEnginesWords() async {
         let cases: [(Step, String, String)] = [
             (quitDone("gone", reason: "already-gone", before: nil, after: nil), "gone",
-             "Notes (org.example.notes) was no longer running; nothing was asked."),
+             "Notes was no longer open, so nothing was asked."),
             (quitDone("refused", reason: "not-quittable", detail: "system", before: nil, after: nil), "refused",
-             "The request to quit Notes (org.example.notes) was refused (not-quittable): system."),
+             "Notes did not quit. Preen does not quit this one."),
             (quitDone("failed", reason: "not-sent", detail: "the system took no request", before: nil, after: nil), "failed",
-             "The request to quit Notes (org.example.notes) failed (not-sent): the system took no request."),
+             "Notes did not quit. macOS took no request for this app. The system took no request."),
             (quitDone("still-running", detail: "the app is still running; it may be asking to save"), "still-running",
-             "Notes (org.example.notes) is still running after the request to quit: it may be asking to save."),
+             "Notes is still open after the request to quit: it may be asking to save."),
         ]
         for (step, state, text) in cases {
             let clock = MemoryClock()
@@ -447,7 +447,7 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
         e.script("memory", [memStep("snap2", rows: [otherRow])])
         ask(m, notesRow, clock)
         await m.confirmDialog()
-        #expect(m.outcome?.text.contains("(changed)") == true)
+        #expect(m.outcome?.text.contains(MemoryText.reasonSentences["changed"]!) == true)
         #expect(m.snapshot?.id == "snap2")
         m.screenLeft()
     }
@@ -577,7 +577,7 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
             e.script("memory", [memStep("snap2", rows: [otherRow])])
             ask(m, notesRow, clock)
             await m.confirmDialog()
-            #expect(m.outcome?.text.contains("(\(reason))") == true)
+            #expect(m.outcome?.text.contains(MemoryText.reasonSentences[reason]!) == true)
             #expect(m.snapshot?.id == "snap2", "\(reason)")
             m.screenLeft()
         }
@@ -809,7 +809,8 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
                                    detail: "ask the app to quit normally first, and force only if it stays running",
                                    name: "Other", bundle: "org.example.other", force: true, before: nil, after: nil)])
         await m.confirmDialog()
-        #expect(m.outcome?.state == "refused" && m.outcome?.text.contains("force-not-allowed") == true)
+        #expect(m.outcome?.state == "refused" && m.outcome?.text.contains(MemoryText.reasonSentences["force-not-allowed"]!) == true
+                && m.outcome?.text.contains("force-not-allowed") == false)
         #expect(m.availableForce == nil)
         m.screenLeft()
     }
@@ -876,7 +877,7 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
                                    before: nil, after: nil)])
         await m.freeUp()
         #expect(m.freeOutcome?.kind == .notEmptied)
-        #expect(m.freeOutcome?.text == "The file cache was not emptied (exit-status): purge ended with status 1")
+        #expect(m.freeOutcome?.text == "The file cache was not emptied. The tool ended with an error. Purge ended with status 1.")
         m.screenLeft()
     }
 
@@ -964,8 +965,8 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
     }
 
     @Test func theNoteSaysHowTheTwoFiguresAreWorkedOut() {
-        #expect(MemoryText.formulas.contains("app memory + wired + compressed"))
-        #expect(MemoryText.formulas.contains("file-backed + purgeable"))
+        #expect(MemoryText.formulas.contains("app memory plus system memory plus compressed memory"))
+        #expect(MemoryText.formulas.contains("Cached files are kept"))
     }
 
     @Test func aForceHasItsOwnWaitingLine() {
@@ -978,22 +979,22 @@ func recordedMemoryLines(_ file: String, from path: String = #filePath) throws -
     @Test func aStillRunningOutcomeSaysItOnce() {
         let q = QuitDoneEvent(requestID: "x", state: "still-running", detail: "the app is still running; it may be asking to save")
         let t = MemoryText.quitOutcome(q, label: "Notes")
-        #expect(t == "Notes is still running after the request to quit: it may be asking to save.")
-        #expect(t.components(separatedBy: "still running").count == 2)
+        #expect(t == "Notes is still open after the request to quit: it may be asking to save.")
+        #expect(t.components(separatedBy: "still").count == 2)
         let bare = QuitDoneEvent(requestID: "x", state: "still-running", detail: "the app is still running")
-        #expect(MemoryText.quitOutcome(bare, label: "Notes") == "Notes is still running after the request to quit.")
+        #expect(MemoryText.quitOutcome(bare, label: "Notes") == "Notes is still open after the request to quit.")
         let other = QuitDoneEvent(requestID: "x", state: "still-running", detail: "it is busy")
-        #expect(MemoryText.quitOutcome(other, label: "Notes") == "Notes is still running after the request to quit: it is busy.")
+        #expect(MemoryText.quitOutcome(other, label: "Notes") == "Notes is still open after the request to quit: it is busy.")
     }
 
     @Test func theWordsForRowsWithoutAQuit() {
-        #expect(MemoryText.whyNot("not-an-app") == "not an app")
-        #expect(MemoryText.whyNot("background") == "background program")
-        #expect(MemoryText.whyNot("system") == "system app")
-        #expect(MemoryText.whyNot("preen") == "part of Preen or what runs it")
-        #expect(MemoryText.whyNot("other-user") == "belongs to another user")
-        #expect(MemoryText.whyNot("unknown") == "cannot be checked")
-        #expect(MemoryText.whyNot("") == "cannot be checked")
+        #expect(MemoryText.whyNot("not-an-app") == "Not an app")
+        #expect(MemoryText.whyNot("background") == "Background program")
+        #expect(MemoryText.whyNot("system") == "System app")
+        #expect(MemoryText.whyNot("preen") == "Part of Preen")
+        #expect(MemoryText.whyNot("other-user") == "Belongs to another user")
+        #expect(MemoryText.whyNot("unknown") == "Preen cannot check it")
+        #expect(MemoryText.whyNot("") == "Preen cannot check it")
     }
 }
 

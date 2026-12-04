@@ -369,7 +369,7 @@ private func menuOpen(_ menu: MenuBarModel, _ e: ScriptedEngine, reads: Int = 1)
         let allowed: Set<String> = ["memory", "free", "scan"]
         #expect(Set(sent).isSubset(of: allowed), "sent \(sent)")
         for banned in ["plan", "execute", "quit", "quit_decision", "startup_change", "permissions_reset", "ignore", "roots"] {
-            #expect(!sent.contains(banned), banned)
+            #expect(!sent.contains(banned), Comment(rawValue: banned))
         }
         #expect(sent.filter { $0 == "free" }.count == 1)
         #expect(sent.filter { $0 == "scan" }.count == 1)

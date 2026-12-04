@@ -10,7 +10,7 @@ import Testing
 struct AppsScreenTests {
     private func appsWindow(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello)
-        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs())
+        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         return (app, app.selectedModule!)
@@ -31,7 +31,7 @@ struct AppsScreenTests {
 
     @Test func theModuleIsOfferedOnlyWhenTheEngineListsIt() async {
         let e = ScreenEngine()
-        let app = AppModel(client: e, preferences: uiDevPrefs())
+        let app = AppModel(client: e, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         #expect(app.modules.map(\.id) == ["cleanup"])
         let (_, withApps, _) = await scannedApps()

@@ -17,7 +17,7 @@ struct RoundTwoScreenTests {
         if supportsPermanent { hello.capabilities = ["delete-permanently"] }
         e.helloResult = hello
         let app = AppModel(client: e, now: { clock.date },
-                           preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                           preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         return (app, app.modules[0])
     }
@@ -119,7 +119,7 @@ struct RoundTwoScreenTests {
         let e = ScreenEngine(), clock = TestClock()
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
         e.script("scan", Recorded.scan(Recorded.vmItems, Recorded.vmGroups))
-        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "virtual-machines"
         let m = try #require(app.selectedModule)
@@ -169,7 +169,7 @@ struct RoundTwoScreenTests {
         let e = ScreenEngine()
         e.helloResult = Recorded.startupHello
         e.script("startup", [Recorded.startupEvent()])
-        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.startupID
         await app.startup!.load()
@@ -185,7 +185,7 @@ struct RoundTwoScreenTests {
         e.helloResult = Recorded.memoryHello
         e.script("memory", [Recorded.memEvent()])
         e.script("free", [Recorded.freeDone("refused", reason: "needs-root", detail: "emptying the file cache needs the engine to run as root", exit: -1)])
-        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.memoryID
         let m = try #require(app.memory)

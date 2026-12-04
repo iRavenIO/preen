@@ -31,7 +31,7 @@ private struct Failure: Error, CustomStringConvertible {
 @MainActor
 func drawOnce(_ name: String, _ view: some View, tall: Bool) throws -> Data {
     let framed: AnyView = tall
-        ? AnyView(view.environment(\.staticFullHeight, true).frame(width: 1100).fixedSize(horizontal: false, vertical: true))
+        ? AnyView(view.environment(\.staticFullHeight, true).frame(width: 1100).frame(minHeight: 720).fixedSize(horizontal: false, vertical: true))
         : AnyView(view.frame(width: 1100, height: 720))
     let r = ImageRenderer(content: framed.preferredColorScheme(.dark))
     r.scale = 1
@@ -79,7 +79,7 @@ func window(_ app: AppModel) -> some View { RootView(app: app, autoStart: false,
 @MainActor
 private func ready(_ e: ScreenEngine, clock: TestClock = TestClock(), developerMode: Bool = true) async -> (AppModel, ModuleModel) {
     let app = AppModel(client: e, now: { clock.date },
-                       preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                       preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
     await app.start()
     return (app, app.modules[0])
 }
@@ -341,7 +341,7 @@ struct ScreenTests {
     }
 
     @Test func launching() async throws {
-        let app = AppModel(client: ScreenEngine(), preferences: uiDevPrefs())
+        let app = AppModel(client: ScreenEngine(), preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         #expect(app.state == .launching)
         try await snapshot("12-launching", window(app))
     }
@@ -369,7 +369,7 @@ struct ScreenTests {
     /// The window on one of the three newer modules, with the four-module sidebar.
     private func moduleWindow(_ id: String, _ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
-        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs())
+        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = id
         return (app, app.selectedModule!)

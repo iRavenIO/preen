@@ -12,7 +12,7 @@ struct PermanentScreenTests {
         async -> (AppModel, ModuleModel) {
         e.helloResult = Recorded.permHello
         let app = AppModel(client: e, now: { clock.date },
-                           preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                           preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         return (app, app.modules[0])
     }
@@ -48,7 +48,7 @@ struct PermanentScreenTests {
     @Test func noChoiceWithoutTheCapability() async throws {
         let e = ScreenEngine()
         e.script("scan", Recorded.permScanSteps())
-        let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         let m = app.modules[0]
         await m.scan()
@@ -147,7 +147,7 @@ struct PermanentScreenTests {
         e.script("scan", Recorded.appsScan())
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello,
                                    capabilities: ["delete-permanently"])
-        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         let m = app.selectedModule!

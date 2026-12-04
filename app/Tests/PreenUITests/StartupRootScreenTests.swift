@@ -43,7 +43,7 @@ struct StartupRootScreenTests {
         hello.capabilities.append(StartupText.rootCapability)
         e.helloResult = hello
         e.script("startup", [first ?? event("RS1", Self.rows)])
-        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.startupID
         await app.startup!.load()

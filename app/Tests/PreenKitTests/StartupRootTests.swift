@@ -258,7 +258,7 @@ struct StartupRootTextTests {
         for code in StartupText.lockCodes + StartupText.answerCodes {
             #expect(known.contains(code), "\(code) is worded but is not in startup-reasons.txt")
         }
-        for code in StartupText.relayCodes { #expect(StartupText.reason(code) != ResultText.unknownReason, code) }
+        for code in StartupText.relayCodes { #expect(StartupText.reason(code) != ResultText.unknownReason, Comment(rawValue: code)) }
     }
 
     @Test func theHelperNotBeingReadSaysSoInOneQuietLine() {

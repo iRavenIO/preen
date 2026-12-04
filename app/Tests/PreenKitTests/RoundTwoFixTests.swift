@@ -199,8 +199,8 @@ private func swiftSources(from file: String = #filePath) -> [(String, String)] {
     @Test func noSizeIsEverWrittenWithAUnitOtherThanTheFindersDecimalOnes() {
         for bytes: Int64 in [0, 1, 999, 1_000, 12_345, 999_999, 1_000_000, 123_456_789, 4_000_000_000, 1_030_000_000, 5_000_000_000_000, Int64.max] {
             let s = SizeText.format(bytes)
-            #expect(s.range(of: Self.wrong, options: .regularExpression) == nil, s)
-            #expect(s.range(of: #"^\d+(\.\d+)? (bytes?|KB|MB|GB|TB|PB)$"#, options: .regularExpression) != nil, s)
+            #expect(s.range(of: Self.wrong, options: .regularExpression) == nil, Comment(rawValue: s))
+            #expect(s.range(of: #"^\d+(\.\d+)? (bytes?|KB|MB|GB|TB|PB)$"#, options: .regularExpression) != nil, Comment(rawValue: s))
         }
         #expect(SizeText.format(12_345) == "12.3 KB" && SizeText.format(1_030_000_000) == "1.03 GB")
         #expect(MemoryText.size(16 * 1024 * 1024 * 1024) == "16.0 GB")
@@ -224,7 +224,7 @@ private func swiftSources(from file: String = #filePath) -> [(String, String)] {
         #expect(FirstLaunchText.title == "Let Preen see everything")
         let withList = FirstLaunchText.readLine(unreadable: ["Trash"])
         let without = FirstLaunchText.readLine(unreadable: [])
-        for line in [withList, without, FirstLaunchText.withoutLine] { #expect(line.count < 120, line) }
+        for line in [withList, without, FirstLaunchText.withoutLine] { #expect(line.count < 120, Comment(rawValue: line)) }
         #expect(FirstLaunchText.withoutLine.contains("works without it") && FirstLaunchText.withoutLine.contains("cannot read some groups"))
         #expect(withList.contains("read these folders") && without.contains("folders that macOS protects"))
         #expect(FirstLaunchText.openSettingsButton == "Open System Settings" && FirstLaunchText.continueButton == "Continue Without It")

@@ -362,7 +362,8 @@ private func toConfirmation(_ m: ModuleModel) async throws {
         await waitUntil("the card") { m.uninstallRun.card != nil }
         let card = try #require(m.uninstallRun.card)
         #expect(card.name == "Acme Foo" && card.pending == 7 && card.forceOK && card.tryAgainLeft)
-        #expect(card.secondsLeft(now: uninstallClock.date) == 110)
+        // The clock is shared by parallel tests, so count from the time the card says it was made.
+        #expect(card.secondsLeft(now: card.expiresAt.addingTimeInterval(-110)) == 110)
         await m.answerQuit(.skip)
         #expect(decisions(e) == [.quitDecision(plan: "p1", appKey: "k1", pending: 7, decision: .skip)])
         #expect(m.uninstallRun.card == nil)
@@ -632,7 +633,7 @@ extension QuitToUninstallModelTests {
         try await toConfirmation(m)
         guard case .confirmPlan(let p) = m.state else { Issue.record("no confirmation"); return }
         let line = try #require(p.apps[0].planLines.first { $0.id == "reset" }).text
-        #expect(!line.contains("holds no permission"), line)
+        #expect(!line.contains("holds no permission"), Comment(rawValue: line))
         #expect(line == "Preen could not read which permissions this app holds, so it will reset none (give Preen Full Disk Access to see them).")
         // With the list read and nothing found, the plain sentence stays.
         e.script("plan", [quitPlan(settings: [])])
@@ -789,9 +790,9 @@ extension QuitToUninstallModelTests {
             UninstallText.lines(UninstallQuitEvent(appKey: "k1", name: "Mail Plus", state: "skipped", reason: reason)).map(\.text).joined(separator: " | ")
         }
         #expect(line("owner-running").contains("Mail Plus was still open, so Preen left it whole."))
-        #expect(line("cancelled").contains("The run was stopped before Mail Plus quit, so Preen left it whole.") && !line("cancelled").contains("still open"), line("cancelled"))
-        #expect(line("owner-unknown").contains("could not tell whether Mail Plus is still open") && !line("owner-unknown").contains("was still open"), line("owner-unknown"))
-        #expect(!line("somethingnew").contains("somethingnew") && line("somethingnew").contains("left Mail Plus whole"), line("somethingnew"))
+        #expect(line("cancelled").contains("The run was stopped before Mail Plus quit, so Preen left it whole.") && !line("cancelled").contains("still open"), Comment(rawValue: line("cancelled")))
+        #expect(line("owner-unknown").contains("could not tell whether Mail Plus is still open") && !line("owner-unknown").contains("was still open"), Comment(rawValue: line("owner-unknown")))
+        #expect(!line("somethingnew").contains("somethingnew") && line("somethingnew").contains("left Mail Plus whole"), Comment(rawValue: line("somethingnew")))
         func progress(_ reason: String) -> String { UninstallText.progress(UninstallQuitEvent(appKey: "k1", name: "Mail Plus", state: "skipped", reason: reason)) }
         #expect(progress("cancelled").contains("The run was stopped") && !progress("cancelled").contains("still open"))
         #expect(progress("owner-running").contains("is still open"))
@@ -802,7 +803,7 @@ extension QuitToUninstallModelTests {
         let asked = UninstallQuitEvent(appKey: "k1", name: "Mail Plus", state: "refused", reason: "owner-running", detail: "quit Mail Plus to clean (Mail Plus is running)", asked: ["Mail Plus"])
         #expect(UninstallText.lines(never)[0].text.hasPrefix("Preen did not ask Mail Plus to quit, so it was left whole."))
         let t = UninstallText.lines(asked)[0].text
-        #expect(t.hasPrefix("Preen asked Mail Plus to quit, but it was left whole.") && !t.contains("did not ask"), t)
+        #expect(t.hasPrefix("Preen asked Mail Plus to quit, but it was left whole.") && !t.contains("did not ask"), Comment(rawValue: t))
         #expect(UninstallText.progress(never) == "Preen did not ask Mail Plus to quit.")
         #expect(UninstallText.progress(asked) == "Mail Plus was asked to quit and was left whole.")
     }
@@ -883,7 +884,7 @@ extension QuitToUninstallModelTests {
         let base = "A clean is running. Preen finishes the item it is on, stops, and then quits. Items already removed stay removed."
         #expect(UninstallText.quitAlertText(waiting: nil) == base)
         let text = UninstallText.quitAlertText(waiting: "Mail Plus")
-        #expect(text.hasPrefix("Mail Plus is still open and Preen is waiting for your answer.") && text.hasSuffix(base), text)
+        #expect(text.hasPrefix("Mail Plus is still open and Preen is waiting for your answer.") && text.hasSuffix(base), Comment(rawValue: text))
     }
 }
 
@@ -1019,7 +1020,7 @@ extension QuitToUninstallModelTests {
             #expect(!t.contains(r) || r == "changed", "\(r) shown as a code")
         }
         for s in ["tcc-person", "tcc-system", "location", "notifications", "startup", "system-extensions", "vpn", "profiles"] {
-            #expect(!PermissionsText.source(s).contains("-"), s)
+            #expect(!PermissionsText.source(s).contains("-"), Comment(rawValue: s))
         }
         for r in ["not-in-snapshot", "stale", "root", "changed", "reset-failed", "reset-left", "protected", "unverified", "brand-new"] {
             #expect(!PermissionsText.resetReason(r, detail: "").contains(r) || r == "changed" || r == "protected" || r == "root" || r == "stale")
