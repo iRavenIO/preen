@@ -60,6 +60,11 @@ const (
 	OpBTMReset = "btm_reset"
 	OpRead     = "read"
 	OpExit     = "exit"
+	// The Protection ops (phase 2, section 10): a scan as root, a plan of
+	// the picked findings by their ids, and its run. No path or pid is taken.
+	OpProtectScan    = "protect_scan"
+	OpProtectPlan    = "protect_plan"
+	OpProtectExecute = "protect_execute"
 )
 
 // Error codes (design section 10, plus Failed, Unsupported, ConfirmMismatch and
@@ -84,8 +89,11 @@ const (
 	// CodeUnknownSnapshot and CodeUnknownRow are the codes of a startup change
 	// that names a snapshot that is not the person's, is unknown or has
 	// expired, or a row that is not in it.
-	CodeUnknownSnapshot  = "unknown-snapshot"
-	CodeUnknownRow       = "unknown-row"
+	CodeUnknownSnapshot = "unknown-snapshot"
+	CodeUnknownRow      = "unknown-row"
+	// CodeUnknownFinding is a protect_plan that names an id that is not a
+	// finding of its scan.
+	CodeUnknownFinding   = "unknown-finding"
 	CodeCancelled        = "cancelled"
 	CodeFailed           = "failed"
 	codeUnknownOpMessage = "unknown op"
@@ -168,20 +176,23 @@ type spec struct {
 }
 
 var specs = map[string]spec{
-	OpHello:         {},
-	OpScan:          {required: []string{"modules"}},
-	OpCancel:        {}, // exactly one of session, run, request: checked below
-	OpPlan:          {required: []string{"session", "items"}, optional: []string{"confirmed"}},
-	OpExecute:       {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
-	OpStartup:       {},
-	OpStartupChange: {required: []string{"snapshot", "row", "action", "dry_run"}, optional: []string{"confirm"}},
-	OpRestore:       {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
-	OpFinish:        {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
-	OpMoves:         {},
-	OpFree:          {},
-	OpBTMReset:      {required: []string{"dry_run"}},
-	OpRead:          {required: []string{"read"}, optional: []string{"apps"}},
-	OpExit:          {},
+	OpHello:          {},
+	OpScan:           {required: []string{"modules"}},
+	OpCancel:         {}, // exactly one of session, run, request: checked below
+	OpPlan:           {required: []string{"session", "items"}, optional: []string{"confirmed"}},
+	OpExecute:        {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
+	OpStartup:        {},
+	OpStartupChange:  {required: []string{"snapshot", "row", "action", "dry_run"}, optional: []string{"confirm"}},
+	OpRestore:        {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
+	OpFinish:         {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
+	OpMoves:          {},
+	OpFree:           {},
+	OpBTMReset:       {required: []string{"dry_run"}},
+	OpRead:           {required: []string{"read"}, optional: []string{"apps"}},
+	OpExit:           {},
+	OpProtectScan:    {},
+	OpProtectPlan:    {required: []string{"session", "items"}},
+	OpProtectExecute: {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
 }
 
 // Ops lists the ops the protocol knows, sorted.

@@ -295,3 +295,61 @@ with its reason. A move to the quarantine has its own state, `quarantined`.
 
 In 2c the run-once guard and the digest protect plans made and run in one command. Before the window sends
 plans (2c-2), the engine keeps the plans it issued by id and runs only those, once.
+
+## 10. Step 2d: the helper acts on the findings the person cannot
+
+**Which findings.** The ones the person's engine refuses `needs-helper`: a target outside the home, a target
+another user or root owns, a process of another user. Everything the person can do stays with the person's
+engine; the helper refuses a target that lies in the person's home and belongs to the person (`not-root`).
+
+**Requests.** The helper gets three fixed ops. None takes a path, a pid or a command.
+
+| Op | Fields | Does |
+|---|---|---|
+| `protect_scan` | none | Root runs the Protection scan itself, for the person the peer names, and keeps the result as a session of that person. Events: progress, then the findings and the verdict. |
+| `protect_plan` | `session`, `items` (finding ids) | Plans from that session only. An id the session does not hold is refused `unknown-finding`. Answers the plan id, its digest, and per item: target, size, what will be turned off and stopped, or the refusal. |
+| `protect_execute` | `plan`, `dry_run`, `confirm` (the digest) | Runs the plan once. A real run needs the digest. |
+
+A finding id is the hash of path and rule, so the id the window got from the person's scan names the same
+finding in root's scan, or nothing. The keep list stays with the person's engine: Keep never needs root, and
+root's scan does not read it. Root acts only on the ids it is handed and found itself.
+
+**The one choice.** Quarantine. Root never deletes permanently (the project rule); the window does not offer
+Delete permanently for these findings, and a plan that asks for it is refused `root`.
+
+**The plan trusts the scan's place and hash.** The folder of a finding must be the folder the scan named: if a
+folder above it is a link now, the item is refused `link` (only the system's own `/tmp`, `/var` and `/etc`
+links count as the same place). A file finding whose SHA-256 is no longer the scan's is refused `changed`.
+
+**Where the item goes.** Through the root mover that cleanup and uninstall use (`root.Mover`): an app bundle
+with `MoveBundle`, anything else with `Move`. Its checks all hold: handles, no link followed, identity, the
+root lists of protected paths, the sealed volume, one rename, records before and after. The item lands in
+the person's Trash and shows in Preen's list of moves, where Restore puts it back. It does not go into the
+person's quarantine folder: root never writes there. The result line says "Moved to the Trash".
+
+**Order per finding**, as in section 9: turn off what starts it, stop its processes, move.
+- Turn off: a job in `/Library/LaunchDaemons` or `/Library/LaunchAgents` whose program is the target is
+  switched off through the root package's own switch (the Startup module's forms). Its plist moves with the
+  mover and is never deleted. A job that cannot be switched off ends the finding `turn-off-failed`; nothing moved.
+- Stop: a process of any user whose program is the target. Pid, start time and path are read again right
+  before each signal. Never an Apple-signed program, never one on the sealed volume, never pid 1, never
+  Preen's own helper or engine. SIGTERM, then SIGKILL after 5 seconds; still there ends the finding `stop-failed`.
+- Move: a refusal or failure of the mover ends the finding with the mover's reason. What was turned off
+  stays off and the line says so.
+
+**Never.** A target Apple signed, on the sealed volume, in the root lists of protected paths, or inside
+Preen's own folders. A finding with no file. More than one run of a plan; a plan older than 10 minutes.
+
+**Records.** Every turn-off, stop, move and refusal goes to root's log with its reason, as for cleanup.
+
+**The window.** After a run, the findings refused `needs-helper` stay listed with one button, "Remove with
+the helper", shown when the helper is approved. It runs root's scan, plans those ids, shows one confirmation
+(names, count, size, "moved to the Trash", what will be stopped) and runs the plan. Without the helper the
+line says "Preen's helper is needed to remove these."
+
+**Tests.** Root mode on a fake tree with fake process and launchctl seams: outside-home target moved; a
+person's own target refused `not-root`; delete refused `root`; an unknown id refused; Apple-signed and
+sealed refused; a changed identity refused; turn-off failure moves nothing; the plan runs once; a dry run
+changes nothing. Protocol: strict fields per op, a path field is refused `bad-request`.
+Hand test H-P2-2 (built, not run): with the helper approved, a harmless test file owned by root in
+`/Library/Application Support` whose hash the test data names is found, moved to the Trash and restored.

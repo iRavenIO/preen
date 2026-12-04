@@ -19,6 +19,8 @@ import (
 	"gitlab.com/koushamad/preen/core/helper"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/paths"
+	"gitlab.com/koushamad/preen/core/protect/act"
+	"gitlab.com/koushamad/preen/core/protect/scan"
 	"gitlab.com/koushamad/preen/core/root"
 	"gitlab.com/koushamad/preen/core/scanner"
 )
@@ -117,6 +119,18 @@ func (fakeEng) BTMReset(context.Context, root.Person, bool) (root.Result, error)
 }
 
 func (fakeEng) Prune() {}
+
+func (fakeEng) ProtectScan(context.Context, root.Person, func(scan.Progress)) (string, scan.Result, error) {
+	return "", scan.Result{}, errors.New("not here")
+}
+
+func (fakeEng) ProtectPlan(context.Context, root.Person, string, []string) (*act.Plan, error) {
+	return nil, errors.New("not here")
+}
+
+func (fakeEng) ProtectExecute(context.Context, root.Person, string, bool, string) ([]act.Result, error) {
+	return nil, errors.New("not here")
+}
 
 func (fakeEng) Free(context.Context, root.Person) (memory.FreeResult, error) {
 	return memory.FreeResult{}, errors.New("no")
