@@ -304,7 +304,7 @@ func TestFilesScanPackageHoldingAnotherModulesItemIsNotOffered(t *testing.T) {
 		{ID: "f2", Module: FilesModule, Path: filepath.Join(home, "Stuff", "Pack.bundle2"), FilesFields: FilesFields{Package: true}},
 		{ID: "f3", Module: FilesModule, Path: filepath.Join(home, "Stuff", "Other.dmg")},
 	}}
-	w.markElsewhere()
+	w.markElsewhere(w.cands)
 	if c := w.cands[0]; c.Elsewhere != "cleanup" || !c.ElsewhereInside {
 		t.Errorf("the package that holds it: %+v", c.FilesFields)
 	}

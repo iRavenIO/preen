@@ -138,8 +138,17 @@ func filesWords(it scanner.Item) []string {
 	if it.Kind != "" && it.Kind != "other" {
 		w = append(w, it.Kind)
 	}
-	if it.Package {
+	switch {
+	case it.Folder:
+		w = append(w, "folder, one item")
+	case it.Package:
 		w = append(w, "package, one item")
+	}
+	if it.Source != "" {
+		w = append(w, "from "+visible(it.Source))
+	}
+	if len(it.AlsoIn) > 0 {
+		w = append(w, "also in "+strings.Join(it.AlsoIn, ", "))
 	}
 	if it.LastUsedSource == scanner.LastOpenedModified {
 		w = append(w, "last used by modified date")

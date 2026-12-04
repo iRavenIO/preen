@@ -204,6 +204,7 @@ func newCleanCmd(a *app) *cobra.Command {
 		apply, asJSON, all, none bool
 		items, groups, rules     []string
 		appNames, resetNames     []string
+		sources                  []string
 		exItems, exGroups        []string
 		exRules                  []string
 		modules                  []string
@@ -226,6 +227,8 @@ func newCleanCmd(a *app) *cobra.Command {
 			"  --item <id|path> one item, by id or exact path\n" +
 			"  --app <name|id|path>    an installed app: its bundle and its default parts (applications)\n" +
 			"  --reset <name|id|path>  the same without the bundle: its default data parts\n" +
+			"  --source <app>   the entries of ~/Downloads that an app downloaded (files), as scan prints them;\n" +
+			"                   never-auto entries and ones another module offers are left for --item\n" +
 			"  --except-group, --except-rule, --except-item take items out again\n" +
 			"The applications module has no whole-module selector: --all and --group installed-apps\n" +
 			"select nothing of it and stop the command; name apps with --app or --reset. A name that\n" +
@@ -294,7 +297,7 @@ func newCleanCmd(a *app) *cobra.Command {
 			res := plan.SelectResult(sess, plan.Selection{
 				None: none, All: all, Groups: groups, Rules: rules, Named: items,
 				ExceptGroups: exGroups, ExceptRules: exRules, ExceptNamed: exItems,
-				Apps: appNames, Resets: resetNames,
+				Apps: appNames, Resets: resetNames, Sources: sources,
 				// A dry run plans the quit of a running app, to say what it would
 				// do; a real run does so only when --quit says it may.
 				QuitRunning: quit || !apply,
@@ -336,6 +339,18 @@ func newCleanCmd(a *app) *cobra.Command {
 			out.LeftOut, out.LeftOutBytes = leftOut(sess, ids)
 			for _, n := range res.ProtectedApps {
 				out.Notes = append(out.Notes, fmt.Sprintf("%s is a protected kind of app, so nothing of it is selected. Name its bundle and parts one by one with --item; each is confirmed on its own with --apply in a terminal.", visible(n)))
+			}
+			for _, l := range res.SourceLeftOut {
+				if l.NeverAuto > 0 {
+					text := fmt.Sprintf("--source %s left out %s that need their own yes; name them one by one with --item.", visible(l.Source), plural(l.NeverAuto, "item"))
+					if l.NeverAuto == 1 {
+						text = fmt.Sprintf("--source %s left out 1 item that needs its own yes; name it with --item.", visible(l.Source))
+					}
+					out.Notes = append(out.Notes, text)
+				}
+				if l.Elsewhere > 0 {
+					out.Notes = append(out.Notes, fmt.Sprintf("--source %s left out %s that another module offers.", visible(l.Source), plural(l.Elsewhere, "item")))
+				}
 			}
 			for _, g := range sess.Groups() {
 				if g.State == scanner.GroupNoAccess {
@@ -558,6 +573,7 @@ func newCleanCmd(a *app) *cobra.Command {
 	f.StringArrayVar(&rules, "rule", nil, "also take every item of this rule (repeatable)")
 	f.StringArrayVar(&appNames, "app", nil, "an installed app, by name, bundle id or bundle path: its bundle and default parts (repeatable)")
 	f.StringArrayVar(&resetNames, "reset", nil, "an installed app, by name, bundle id or bundle path: its default data parts, without the bundle (repeatable)")
+	f.StringArrayVar(&sources, "source", nil, "files: also take the Downloads entries that this app downloaded, AirDrop or Other (repeatable)")
 	f.StringArrayVar(&items, "item", nil, "also take this item, by id or exact path (repeatable)")
 	f.StringArrayVar(&exGroups, "except-group", nil, "leave out every item of this group (repeatable)")
 	f.StringArrayVar(&exRules, "except-rule", nil, "leave out every item of this rule (repeatable)")
@@ -576,6 +592,8 @@ func unmatchedText(u plan.Unmatched) string {
 	switch u.Kind {
 	case "app", "reset":
 		return fmt.Sprintf("--%s %q names no installed app (preen scan applications prints them; a bundle path must be written as scan prints it)", u.Kind, u.Name)
+	case "source":
+		return fmt.Sprintf("%s %q names no source of the Downloads entries that were scanned (preen scan files prints each entry's source)", flag, u.Name)
 	case "item":
 		return fmt.Sprintf("%s %q names no scanned item (use an item path exactly as scan prints it)", flag, u.Name)
 	default:
@@ -591,13 +609,22 @@ func refusedText(r plan.Refusal) string {
 		if r.Name != "" {
 			flag += " " + r.Name
 		}
-		return fmt.Sprintf("%s selects nothing of the files module: %s; name each one with --item <id or path> (preen scan files prints them)", flag, r.Reason)
+		return fmt.Sprintf("%s selects nothing of the files module: %s; name each one with --item <id or path> (preen scan files prints them)%s", flag, r.Reason, filesPointer(r))
 	}
 	flag := "--" + r.Kind
 	if r.Name != "" {
 		flag += " " + r.Name
 	}
 	return fmt.Sprintf("%s selects nothing of the applications module: %s; name the app with --app <name> or --reset <name>", flag, r.Reason)
+}
+
+// filesPointer adds to the refusal of a whole Downloads selector the way to take
+// a source group.
+func filesPointer(r plan.Refusal) string {
+	if r.Name == scanner.GroupDownloads || r.Name == scanner.RuleDownloads {
+		return ", or all that one app downloaded with --source <app>"
+	}
+	return ""
 }
 
 // ambiguousText lists the apps an app name or id fits, with their paths, and

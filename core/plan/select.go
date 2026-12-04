@@ -28,6 +28,12 @@ type Selection struct {
 	// items; a reset picks the same without the bundle.
 	Apps   []string
 	Resets []string
+	// Sources name Downloads source groups: the app that downloaded the entries
+	// (AirDrop, Other, Safari). A source takes the entries of that app that can
+	// be ticked: not the never-auto ones, which need their own yes, and not the
+	// ones another module offers. It is the one group selection of the Files
+	// module, as CleanMyMac allows it.
+	Sources []string
 	// QuitRunning lets --app pick an app whose bundle is blocked only because
 	// the app runs: the caller then plans its quit (QuitApps of the plan
 	// request). Without it such an app is refused as before.
@@ -53,6 +59,15 @@ const RefusedInstalledApps = "installed apps are selected one app at a time"
 // Files module as a whole: there is no select-all across the module, and nothing
 // in it is ticked for the person.
 const RefusedFiles = "the items of Files are named one by one"
+
+// SourceLeftOut counts the Downloads entries of a source that a source selector
+// did not take, so that a caller can say so: they are named one by one.
+type SourceLeftOut struct {
+	Source string
+	// NeverAuto entries need their own yes; Elsewhere entries are offered by
+	// another module in this session.
+	NeverAuto, Elsewhere int
+}
 
 // Refusal is a selector that exists but is not allowed to pick items: the
 // applications module and the Files module have no whole-module selector. It is
@@ -131,6 +146,9 @@ type Selected struct {
 	// Refused lists the selectors that would have taken installed apps, and
 	// took nothing from them. A caller stops when it is not empty.
 	Refused []Refusal
+	// SourceLeftOut lists, per source selector that took something, the entries
+	// it left out.
+	SourceLeftOut []SourceLeftOut
 }
 
 // Select turns a selection into item ids, in scan order and without
@@ -254,6 +272,36 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 		}
 	}
 
+	// A source takes the Downloads entries of one app that can be ticked. A name
+	// is compared whole, without case: no part of it counts, no pattern.
+	sourcePick := map[string]bool{}
+	for _, name := range sel.Sources {
+		var left SourceLeftOut
+		found := false
+		for _, it := range items {
+			if !scanner.IsFiles(it) || it.Group != scanner.GroupDownloads || it.Source == "" || !strings.EqualFold(it.Source, name) {
+				continue
+			}
+			found = true
+			left.Source = it.Source
+			switch {
+			case it.Risk == catalogue.RiskNeverAuto:
+				left.NeverAuto++
+			case it.Elsewhere != "":
+				left.Elsewhere++
+			default:
+				sourcePick[it.ID] = true
+			}
+		}
+		if !found {
+			unmatched = append(unmatched, Unmatched{Kind: "source", Name: name})
+			continue
+		}
+		if left.NeverAuto > 0 || left.Elsewhere > 0 {
+			res.SourceLeftOut = append(res.SourceLeftOut, left)
+		}
+	}
+
 	// The whole-module selectors of the applications module pick nothing.
 	hasApps := groups[scanner.GroupInstalledApps] || groups[scanner.GroupLeftovers]
 	if sel.All && hasApps {
@@ -335,7 +383,7 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 		in := it.Preselected && !sel.None && !app && !fileItem
 		switch {
 		case fileItem:
-			in = addNamed[it.ID]
+			in = addNamed[it.ID] || sourcePick[it.ID]
 		case !app:
 			if sel.All || addGroups[it.Group] || addRules[it.RuleID] || addNamed[it.ID] {
 				in = true
@@ -385,7 +433,7 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 // isFilesGroup says whether the id is a group of the Files module.
 func isFilesGroup(id string) bool {
 	switch id {
-	case scanner.GroupLargeOld, "downloads", "duplicates", "folder-sizes":
+	case scanner.GroupLargeOld, scanner.GroupDownloads, "duplicates", "folder-sizes":
 		return true
 	}
 	return false

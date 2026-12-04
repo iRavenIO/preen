@@ -538,6 +538,7 @@ func (p *Planner) Make(req Request) (*Plan, error) {
 	if !p.d.RootEngine {
 		pl.refuseStayingApps(selected)
 	}
+	dropInsideSelected(pl)
 	pl.filesPlan(req)
 	if p.d.RootEngine {
 		if err := rootCaps(pl); err != nil {

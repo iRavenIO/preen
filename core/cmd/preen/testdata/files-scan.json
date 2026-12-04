@@ -73,6 +73,18 @@
       "selected": 0,
       "selected_size": 0,
       "state": "ok"
+    },
+    {
+      "id": "downloads",
+      "title": "Downloads",
+      "rules": [
+        "files.downloads"
+      ],
+      "items": 0,
+      "size": 0,
+      "selected": 0,
+      "selected_size": 0,
+      "state": "empty"
     }
   ],
   "notes": [],

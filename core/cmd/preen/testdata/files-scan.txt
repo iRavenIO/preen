@@ -5,6 +5,9 @@ Large and old files [large-old]: 3 items, 30.0 MB (selected: 0 items, 0 B)
   [-]    10.0 MB  last used DATE  never-auto  $HOME/Parallels/Win.pvm  vm; package, one item; last used by modified date; offered in virtual-machines
   [ ]    10.0 MB  last used DATE  review  $HOME/Stuff/Thing.app  app; package, one item; last used by modified date
 
+Downloads [downloads]: nothing found
+  rules: files.downloads
+
 Notes
   $HOME: 1 build folder offered by Developer, not here; size not measured; see Developer  (files.large-old)
   $HOME: 1 hidden entry skipped  (files.large-old)
