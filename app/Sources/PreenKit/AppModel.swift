@@ -237,10 +237,12 @@ public final class AppModel {
     @discardableResult
     public func selectNetwork() -> Bool { chooseScreen(Self.networkID) }
 
-    /// True while the Protection screen scans, makes its plan or runs it.
+    /// True while the Protection screen scans, makes its plan or runs it. A scan the schedule asked for
+    /// does not count: it only looks, and the person did not start it.
     var protectionBusy: Bool {
         switch protection?.phase {
-        case .scanning, .planning, .running: true
+        case .scanning: protection?.inBackground != true
+        case .planning, .running: true
         default: false
         }
     }
