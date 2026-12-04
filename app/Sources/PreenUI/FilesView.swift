@@ -251,6 +251,11 @@ struct FilesScanningView: View {
                 }
             }
             .frame(minHeight: 96)
+            if let read = model.dupRead {
+                Text(FilesText.comparingLine(read: read, left: model.dupLeft)).font(Typo.body).foregroundStyle(Palette.secondary)
+                    .monospacedDigit().lineLimit(1)
+                    .recordFrame("files-dup-reading")
+            }
             if model.scanLooksStalled {
                 VStack(spacing: Gap.s) {
                     Banner(kind: .note, text: OverviewText.stalled)

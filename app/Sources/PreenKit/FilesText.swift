@@ -344,6 +344,7 @@ public enum FilesText {
         switch l {
         case .largeOld: "Large and old"
         case .downloads: "Downloads"
+        case .duplicates: "Duplicates"
         }
     }
 
@@ -351,6 +352,7 @@ public enum FilesText {
         switch l {
         case .largeOld: "Big files and files you have not opened for a long time."
         case .downloads: "Everything in your Downloads folder, by the app it came from. Nothing is ticked until you pick it."
+        case .duplicates: "Files with the same content. One copy of each always stays."
         }
     }
 
@@ -433,6 +435,46 @@ public enum FilesText {
         default:
             return NoteLine(id: id, title: "Not looked at", text: lead.isEmpty ? "Something in Downloads was not looked at." : lead)
         }
+    }
+
+    // MARK: The Duplicates list
+
+    public static let duplicatesIntro = "Preen compares the contents of files of 100 KB and more in this folder. This reads the files, so it takes longer than the first scan."
+    public static let findDuplicates = "Find duplicates"
+    public static let duplicatesNothing = "No files with the same content were found."
+    public static let duplicatesSharedHeading = "These copies already share their space"
+    public static let freesAlmostNothing = "frees almost nothing"
+    public static let staysMark = "Stays"
+    public static let keepThisOne = "Keep this one"
+    public static let selectOtherCopies = "Select the other copies"
+
+    /// The hashing line of the scanning screen.
+    public static func comparingLine(read: Int64, left: Int64?) -> String {
+        "Comparing files: \(SizeText.format(read)) read, about \(SizeText.format(left ?? 0)) left"
+    }
+
+    /// "3 copies, 1.2 GB each".
+    public static func copiesLine(_ g: DuplicateGroup) -> String {
+        "\(count(g.copies.count, "copy", "copies")), \(SizeText.format(g.copySize)) each"
+    }
+
+    /// What a group frees, at the right of its row.
+    public static func groupFrees(_ g: DuplicateGroup) -> String {
+        g.shared ? freesAlmostNothing : "frees \(SizeText.format(g.gain))"
+    }
+
+    /// "Modified 3 months ago", or "Date modified not known".
+    public static func modifiedLine(_ item: ItemBody, now: Date) -> String {
+        guard AppList.date(item.files.modified) != nil else { return "Date modified not known" }
+        return "Modified \(relative(item.files.modified, now: now))"
+    }
+
+    /// One note of the duplicates comparison as a quiet line.
+    public static func duplicatesNoteLine(_ n: NoteBody, index: Int) -> NoteLine {
+        let detail = DisplayText.safe(n.detail)
+        let lead = detail.isEmpty ? "" : sentence(detail)
+        return NoteLine(id: "dup\(index):\(n.reason):\(n.path)", title: "Duplicates",
+                        text: lead.isEmpty ? "Some files were not compared." : lead)
     }
 
     // MARK: Notes of the scan (what was not looked at)

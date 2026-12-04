@@ -97,6 +97,22 @@ struct FilesClickTests {
         #expect(m.list == .largeOld && m.selected == ["d1", "d2", "d3"])
     }
 
+    @Test func selectTheOtherCopiesTicksTwoOfThree() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.filesScan(Recorded.duplicatesMix(), notes: Recorded.duplicatesNotes))
+        let m = await model(e)
+        m.chooseFolder("\(Recorded.home)/Movies")
+        await m.scan()
+        await m.scanDuplicates()
+        let w = try await host(FilesView(model: m)); defer { w.close() }
+        #expect(m.list == .duplicates && m.selected.isEmpty)
+        try await clickFrame(w, "files-dup-group:g-film")
+        #expect(m.openDuplicateGroup == "g-film")
+        try await clickFrame(w, "files-dup-select:g-film")
+        #expect(m.selected == ["m2", "m3"], "every copy but the one that stays")
+        #expect(m.selection.line == "2 items selected, \(SizeText.format(2_800_000_000)) on disk")
+    }
+
     // MARK: The start screen
 
     @Test func aQuickFolderIsChosenByAClickAndStillNeedsTheScanButton() async throws {

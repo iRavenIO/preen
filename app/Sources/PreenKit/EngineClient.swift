@@ -282,9 +282,9 @@ public actor EngineClient {
         }
     }
 
-    public func scanFiles(folder: String?, minSize: Int64, recentDays: Int) async throws -> EngineCall {
+    public func scanFiles(folder: String?, minSize: Int64, recentDays: Int, duplicates: Bool) async throws -> EngineCall {
         try requireFiles()
-        return try open(.scanFiles(folder: folder, minSize: minSize, recentDays: recentDays))
+        return try open(.scanFiles(folder: folder, minSize: minSize, recentDays: recentDays, duplicates: duplicates))
     }
 
     public func planFiles(session: String, items: [String], confirmed: [String: Bool],

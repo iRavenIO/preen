@@ -185,7 +185,7 @@ struct FilesRequestTests {
     @Test func aScanSendsTheFolderTheLeastSizeAndTheRecentWindowAndNothingElse() async throws {
         let (m, e, _) = await filesScanned([fItem("a")])
         #expect(m.state == .list)
-        guard case .scanFiles(let folder, let min, let days) = try #require(e.requests.first) else { Issue.record("not a files scan"); return }
+        guard case .scanFiles(let folder, let min, let days, _) = try #require(e.requests.first) else { Issue.record("not a files scan"); return }
         #expect(folder == "/Users/t/Movies" && min == 50_000_000 && days == 7)
         let json = String(decoding: try #require(e.requests.first).encodedForTest(), as: UTF8.self)
         #expect(json.contains("\"modules\":[\"files\"]") && json.contains("\"folder\":\"/Users/t/Movies\"") && json.contains("\"min_size\":50000000"))
@@ -199,7 +199,7 @@ struct FilesRequestTests {
         m.chooseFolder("/Users/t/Downloads")
         m.setSizeFloor(.gb1); m.setAge(.oneYear)
         await m.scan()
-        guard case .scanFiles(_, let min, _) = try #require(e.requests.first) else { Issue.record("not a files scan"); return }
+        guard case .scanFiles(_, let min, _, _) = try #require(e.requests.first) else { Issue.record("not a files scan"); return }
         #expect(min == 1_000_000_000)
         #expect(m.age == .oneYear)
     }
@@ -1222,7 +1222,7 @@ struct FilesReviewFixTests {
             let m = filesModel(e)
             m.chooseFolder("/Users/t/Pictures"); m.setSizeFloor(choice)
             await m.scan()
-            guard case .scanFiles(_, let min, _) = try #require(e.requests.first) else { Issue.record("not a files scan"); return }
+            guard case .scanFiles(_, let min, _, _) = try #require(e.requests.first) else { Issue.record("not a files scan"); return }
             #expect(min == bytes)
         }
     }

@@ -4,8 +4,8 @@ import Foundation
 // grouped by the app a file came from. The engine decides what is listed and
 // what may be ticked; this file only arranges and words it.
 
-/// The two lists of the Files screen after a scan.
-public enum FilesList: String, CaseIterable, Identifiable, Sendable { case largeOld, downloads; public var id: String { rawValue } }
+/// The lists of the Files screen after a scan.
+public enum FilesList: String, CaseIterable, Identifiable, Sendable { case largeOld, downloads, duplicates; public var id: String { rawValue } }
 
 /// How the rows inside one source are ordered.
 public enum DownloadsSort: String, CaseIterable, Identifiable, Sendable { case added, size, name; public var id: String { rawValue } }
@@ -15,6 +15,9 @@ public let filesDownloadsGroup = "downloads"
 public let filesLargeOldGroup = "large-old"
 /// The rule whose notes are shown over the Downloads list.
 public let filesDownloadsRule = "files.downloads"
+/// The id of the Duplicates group, and the rule whose notes are shown over the Duplicates list.
+public let filesDuplicatesGroup = "duplicates"
+public let filesDuplicatesRule = "files.duplicates"
 
 /// The rows of one source (the app the files came from) in the Downloads list.
 public struct DownloadSource: Equatable, Sendable, Identifiable {
@@ -28,10 +31,13 @@ public struct DownloadSource: Equatable, Sendable, Identifiable {
 }
 
 extension FilesModel {
-    /// True when the Large and old list shows the item: its own items, and the Downloads items that say so.
+    /// True when the Large and old list shows the item: its own items, and the items of other lists that say so.
     static func inLargeOld(_ item: ItemBody) -> Bool {
-        item.group != filesDownloadsGroup || item.files.alsoIn.contains(filesLargeOldGroup)
+        item.group == filesLargeOldGroup || item.files.alsoIn.contains(filesLargeOldGroup)
     }
+
+    /// True when the Duplicates list shows the item: it is a copy in a group of equal files.
+    static func inDuplicates(_ item: ItemBody) -> Bool { !item.files.dupGroup.isEmpty }
 
     /// True when the Downloads list shows the item.
     static func inDownloads(_ item: ItemBody) -> Bool {

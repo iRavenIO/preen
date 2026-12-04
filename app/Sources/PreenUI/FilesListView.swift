@@ -29,6 +29,8 @@ struct FilesListView: View {
             Scroller {
                 if model.list == .downloads {
                     downloadsBody
+                } else if model.list == .duplicates {
+                    FilesDuplicatesBody(model: model)
                 } else {
                     VStack(alignment: .leading, spacing: Gap.xs) {
                         if rows.isEmpty {
@@ -67,7 +69,7 @@ struct FilesListView: View {
                             .font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                SizeFigure(bytes: (model.list == .downloads ? model.downloadItems : model.largeOldItems).reduce(0) { $0 + $1.sizeOnDisk }, style: .row).padding(.leading, Gap.xs)
+                SizeFigure(bytes: listItems(model.list).reduce(0) { $0 + $1.sizeOnDisk }, style: .row).padding(.leading, Gap.xs)
                 Spacer(minLength: Gap.m)
                 SearchField(prompt: FilesText.searchPrompt, text: Bindable(model).query, focus: $searchFocused)
                     .frame(maxWidth: 260)
@@ -75,7 +77,8 @@ struct FilesListView: View {
             }
             SegmentedGroup {
                 ForEach(FilesList.allCases) { l in
-                    ChipChoice(title: "\(FilesText.listTitle(l)) \(l == .downloads ? model.downloadItems.count : model.largeOldItems.count)",
+                    ChipChoice(title: l == .duplicates && !model.duplicatesScanned ? FilesText.listTitle(l)
+                               : "\(FilesText.listTitle(l)) \(listItems(l).count)",
                                chosen: model.list == l) { model.list = l }
                         .recordFrame("files-list:\(l.rawValue)")
                 }
@@ -93,7 +96,7 @@ struct FilesListView: View {
                     }
                     .fixedSize()
                 }
-            } else {
+            } else if model.list == .largeOld {
                 HStack(spacing: Gap.m) {
                     SegmentedGroup {
                         ForEach(FilesFilter.allCases) { f in
@@ -116,12 +119,21 @@ struct FilesListView: View {
                 }
             }
             let q = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            Text(q.isEmpty ? (model.list == .downloads ? FilesText.listCaption(.downloads) : FilesText.filterCaption(model.filter, age: model.age))
+            Text(q.isEmpty ? (model.list == .largeOld ? FilesText.filterCaption(model.filter, age: model.age) : FilesText.listCaption(model.list))
                  : FilesText.searchCaption(q))
                 .font(Typo.caption).foregroundStyle(Palette.tertiary).lineLimit(1)
         }
         .padding(.horizontal, Gap.l).padding(.top, Gap.s).padding(.bottom, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The items a list shows, whatever the search.
+    private func listItems(_ l: FilesList) -> [ItemBody] {
+        switch l {
+        case .largeOld: model.largeOldItems
+        case .downloads: model.downloadItems
+        case .duplicates: model.duplicateItems
+        }
     }
 
     // MARK: Downloads
