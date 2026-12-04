@@ -60,7 +60,8 @@ struct SetupRulesTests {
         #expect(row(.unsigned).text == HelperText.unsigned && row(.unsigned).button == nil)
         #expect(row(.wrongPlace).text == HelperText.wrongPlace && row(.wrongPlace).button == nil, "no Install button that cannot work")
         #expect(row(.notAdmin).text == HelperText.notAdmin && row(.notAdmin).button == nil)
-        #expect(row(.olderThanBefore).button == nil && row(.noAnswer).button == nil)
+        #expect(row(.olderThanBefore).button == nil && row(.noAnswer).button == .reinstallHelper)
+        #expect(SetupButton.reinstallHelper.title == "Reinstall Helper" && !SetupButton.reinstallHelper.opensSystemSettings)
         for s in [HelperState.unsigned, .wrongPlace, .notAdmin, .olderThanBefore, .noAnswer] { #expect(row(s).mark == .todo) }
     }
 

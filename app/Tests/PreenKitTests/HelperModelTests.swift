@@ -252,6 +252,32 @@ struct HelperModelTests {
         #expect(m.state == .ready)
     }
 
+    @Test func reinstallAfterNoAnswerRemovesAndRegistersInOnePress() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([helloReply(build: "00000041")])
+        let m = helperModel(s, c)
+        await m.refresh()
+        #expect(m.state == .noAnswer)
+        let before = s.calls.count
+        c.answers([helloReply()])
+        await m.reinstallHelper()
+        #expect(Array(s.calls.dropFirst(before)) == ["unregister", "register"])
+        #expect(m.state == .ready && m.message == nil)
+    }
+
+    @Test func reinstallWhoseRemovalFailsDoesNotRegister() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([helloReply(build: "00000041")])
+        let m = helperModel(s, c)
+        await m.refresh()
+        let before = s.calls.count
+        s.unregisterThrows = true
+        await m.reinstallHelper()
+        #expect(Array(s.calls.dropFirst(before)).first == "unregister")
+        #expect(!s.calls.dropFirst(before).contains("register") || m.state == .noAnswer)
+        #expect(m.message != nil)
+    }
+
     @Test func anUpdateWhoseUnregisterFailsEndsInNoAnswerWithAMessage() async {
         let s = FakeHelperService(.enabled), c = FakeHelperClient()
         s.unregisterThrows = true

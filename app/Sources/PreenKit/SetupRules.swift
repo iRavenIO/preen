@@ -14,12 +14,14 @@ public enum SetupStep: Equatable, Sendable {
 public enum SetupButton: Equatable, Sendable {
     case openSystemSettings
     case installHelper
+    case reinstallHelper
     case openLoginItems
 
     public var title: String {
         switch self {
         case .openSystemSettings: FirstLaunchText.openSettingsButton
         case .installHelper: HelperText.installButton
+        case .reinstallHelper: HelperText.reinstallButton
         case .openLoginItems: HelperText.openLoginItemsButton
         }
     }
@@ -28,7 +30,7 @@ public enum SetupButton: Equatable, Sendable {
     public var step: SetupStep { self == .openSystemSettings ? .access : .helper }
 
     /// True when the button opens System Settings, where the person works: a floating guide goes with it.
-    public var opensSystemSettings: Bool { self != .installHelper }
+    public var opensSystemSettings: Bool { self != .installHelper && self != .reinstallHelper }
 }
 
 /// Where a row is in the person's way: done and folded, the one to do now, or still to come.
@@ -124,7 +126,7 @@ public enum SetupRules {
     }
 
     /// Step 2: the helper. Only a state in which a button can work gets one: Install Helper when nothing is registered,
-    /// Open Login Items Settings while macOS waits for the person. Every other state says what is wrong and offers no button.
+    /// Open Login Items Settings while macOS waits for the person, Reinstall Helper when it does not answer. Every other state says what is wrong and offers no button.
     public static func helperRow(_ state: HelperState, skipped: Bool) -> SetupStepRow {
         var row: SetupStepRow
         func make(_ text: String, _ mark: SetupMark, _ button: SetupButton?) -> SetupStepRow {
@@ -140,7 +142,7 @@ public enum SetupRules {
         case .wrongPlace: row = make(HelperText.wrongPlace, .todo, nil)
         case .notAdmin: row = make(HelperText.notAdmin, .todo, nil)
         case .olderThanBefore: row = make(HelperText.olderThanBefore, .todo, nil)
-        case .noAnswer: row = make(HelperText.noAnswer, .todo, nil)
+        case .noAnswer: row = make(HelperText.noAnswer, .todo, .reinstallHelper)
         }
         // The step is optional. Once skipped it says so, and offers no second skip.
         row.canSkip = !skipped
