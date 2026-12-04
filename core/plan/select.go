@@ -34,6 +34,13 @@ type Selection struct {
 	// ones another module offers. It is the one group selection of the Files
 	// module, as CleanMyMac allows it.
 	Sources []string
+	// DupGroup and Keep select the other copies of one group of equal files
+	// (design part 7 section 7.3): DupGroup is the group id, Keep the copy that
+	// stays, by item id or exact path. Without Keep nothing is selected, and the
+	// result says so (Selected.DupNoKeep). A Keep that is not a copy of that group
+	// names nothing. The plan still refuses a selection that leaves no copy.
+	DupGroup string
+	Keep     string
 	// QuitRunning lets --app pick an app whose bundle is blocked only because
 	// the app runs: the caller then plans its quit (QuitApps of the plan
 	// request). Without it such an app is refused as before.
@@ -149,6 +156,9 @@ type Selected struct {
 	// SourceLeftOut lists, per source selector that took something, the entries
 	// it left out.
 	SourceLeftOut []SourceLeftOut
+	// DupNoKeep is the group id of a DupGroup selector that came without Keep, and
+	// so selected nothing. A caller says so and stops.
+	DupNoKeep string
 }
 
 // Select turns a selection into item ids, in scan order and without
@@ -168,6 +178,9 @@ func Select(s *scanner.Session, sel Selection) (ids []string, unmatched []Unmatc
 	unmatched = r.Unmatched
 	for _, f := range r.Refused {
 		unmatched = append(unmatched, Unmatched{Kind: f.Kind, Name: f.Name})
+	}
+	if r.DupNoKeep != "" {
+		unmatched = append(unmatched, Unmatched{Kind: "keep", Name: ""})
 	}
 	for _, a := range r.Ambiguous {
 		unmatched = append(unmatched, Unmatched{Kind: a.Flag, Name: a.Name})
@@ -302,6 +315,53 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 		}
 	}
 
+	// The other copies of one group of equal files: every member but the one named
+	// to stay. The group id and the copy are compared whole.
+	dupPick := map[string]bool{}
+	if sel.DupGroup != "" || sel.Keep != "" {
+		var members []scanner.Item
+		if sel.DupGroup != "" {
+			for _, it := range items {
+				if scanner.IsFiles(it) && it.DupGroup == sel.DupGroup {
+					members = append(members, it)
+				}
+			}
+		}
+		keepID := ""
+		switch {
+		case len(members) == 0:
+			if sel.DupGroup != "" {
+				unmatched = append(unmatched, Unmatched{Kind: "dup-group", Name: sel.DupGroup})
+			} else {
+				unmatched = append(unmatched, Unmatched{Kind: "keep", Name: sel.Keep})
+			}
+		case sel.Keep == "":
+			res.DupNoKeep = sel.DupGroup
+		default:
+			var byPath []string
+			for _, m := range members {
+				if m.ID == sel.Keep {
+					keepID = m.ID
+				}
+				if filepath.IsAbs(sel.Keep) && paths.Relate(m.Path, sel.Keep) == paths.Equal {
+					byPath = append(byPath, m.ID)
+				}
+			}
+			if keepID == "" && len(byPath) == 1 {
+				keepID = byPath[0]
+			}
+			if keepID == "" {
+				unmatched = append(unmatched, Unmatched{Kind: "keep", Name: sel.Keep})
+			} else {
+				for _, m := range members {
+					if m.ID != keepID {
+						dupPick[m.ID] = true
+					}
+				}
+			}
+		}
+	}
+
 	// The whole-module selectors of the applications module pick nothing.
 	hasApps := groups[scanner.GroupInstalledApps] || groups[scanner.GroupLeftovers]
 	if sel.All && hasApps {
@@ -383,7 +443,7 @@ func SelectResult(s *scanner.Session, sel Selection) (res Selected) {
 		in := it.Preselected && !sel.None && !app && !fileItem
 		switch {
 		case fileItem:
-			in = addNamed[it.ID] || sourcePick[it.ID]
+			in = addNamed[it.ID] || sourcePick[it.ID] || dupPick[it.ID]
 		case !app:
 			if sel.All || addGroups[it.Group] || addRules[it.RuleID] || addNamed[it.ID] {
 				in = true

@@ -168,6 +168,9 @@ func (sc *Scanner) scanStaged(ctx context.Context, modules []string, opts ScanOp
 	if scanned[FilesModule] {
 		sess.addGroup(GroupLargeOld, RuleLargeOld)
 		sess.addGroup(GroupDownloads, RuleDownloads)
+		if filesOpts.Duplicates {
+			sess.addGroup(GroupDuplicates, RuleDuplicates)
+		}
 	}
 	r := &run{sc: sc, ctx: ctx, sess: sess, emit: emit, stage: stage, cat: sc.Catalogue, scanned: scanned,
 		seen: map[string]bool{}, notes: map[RuleNote]bool{}, comps: map[string]catalogue.Pattern{},

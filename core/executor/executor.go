@@ -881,6 +881,11 @@ func (r *run) item(ctx context.Context, a plan.Accepted) Result {
 		if res := r.filesRecheck(ctx, dir, name, it); res != nil {
 			return *res
 		}
+		// A copy of a group of equal files moves only while one copy that stays
+		// is still as it was hashed. This is the last look before the move.
+		if it.DupGroup != "" && !r.hasStayingCopy(it, a.Stays) {
+			return r.skip(it, ReasonNoCopyLeft)
+		}
 	}
 
 	// The slow checks come first, so that only the synced write of the asked

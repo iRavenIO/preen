@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -323,6 +324,20 @@ func (f fakeSession) EndedAt() time.Time   { return f.ended }
 func (f fakeSession) Item(id string) (scanner.Item, bool) {
 	it, ok := f.items[id]
 	return it, ok
+}
+
+// Items lists the items by id, as a session does.
+func (f fakeSession) Items() []scanner.Item {
+	ids := make([]string, 0, len(f.items))
+	for id := range f.items {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]scanner.Item, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, f.items[id])
+	}
+	return out
 }
 
 // fakeItem returns a plausible item inside the fake home.

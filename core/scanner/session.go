@@ -317,6 +317,24 @@ const (
 	ReasonCloudFolder   = "cloud-only-folder"
 	ReasonProcessPolicy = "process-policy"
 	ReasonSkippedFolder = "folder-refused"
+
+	// Reasons of the duplicate scan (design part 7 section 7.1). Each note
+	// counts what the scan left out or could not do; none is silent.
+	// ReasonDupHardLinks counts names of one file folded into one candidate,
+	// ReasonDupReadErrors files dropped because they could not be read,
+	// ReasonDupChanged files dropped because they were not the scanned file or
+	// changed while read, ReasonDupReadCap says the 1 TB bound stopped the reading,
+	// ReasonDupClones counts files whose content was taken from a clone and not
+	// read, ReasonDupNotRun says the duplicate scan did not run.
+	ReasonDupHardLinks  = "dup-hard-links"
+	ReasonDupReadErrors = "dup-read-errors"
+	ReasonDupChanged    = "dup-changed"
+	ReasonDupReadCap    = "dup-read-cap"
+	ReasonDupClones     = "dup-clones-not-read"
+	ReasonDupNotRun     = "dup-not-run"
+	// ReasonDupGroupDropped counts groups left out because fewer than two of their
+	// copies could be listed, or because a copy is not the file another list shows.
+	ReasonDupGroupDropped = "dup-group-dropped"
 )
 
 // RuleNote tells why a rule offered nothing for a place, so that the absence
