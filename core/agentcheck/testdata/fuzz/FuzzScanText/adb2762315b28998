@@ -1,0 +1,4 @@
+go test fuzz v1
+string("[servers.0.env]\nTOKEN=\"0\"")
+byte('\x03')
+byte('\x03')
