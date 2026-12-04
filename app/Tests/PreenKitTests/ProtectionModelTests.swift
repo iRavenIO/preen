@@ -29,13 +29,36 @@ private func cancelledError() -> EngineEvent { .error(ErrorEvent(requestID: "x",
 
 @MainActor
 private func setup(_ e: ScriptedEngine, caps: [String] = ["protect"]) async -> ProtectionModel {
+    await setupWithApp(e, caps: caps).1
+}
+
+@MainActor
+private func setupWithApp(_ e: ScriptedEngine, caps: [String] = ["protect"]) async -> (AppModel, ProtectionModel) {
     e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t",
                                         modules: [HelloModule(id: "cleanup", title: "Cleanup")], capabilities: caps))
     let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
     await app.start()
     let m = ProtectionModel(app: app, client: e)
     protectKeep.append(app); protectKeep.append(m)
-    return m
+    return (app, m)
+}
+
+/// Records what the model told about threats.
+@MainActor
+private final class Told {
+    var keys: [Set<String>] = []
+    func listen(_ m: ProtectionModel) { m.onThreats = { [self] k in keys.append(k) } }
+}
+
+private func scans(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .protectScan }.count }
+
+private func actsOrPlans(_ e: ScriptedEngine) -> Bool {
+    e.requests.contains {
+        switch $0 {
+        case .protectPlan, .protectExecute: true
+        default: false
+        }
+    }
 }
 
 /// A model with one scan done.
@@ -262,6 +285,170 @@ private func text(_ r: EngineRequest) throws -> String { String(decoding: try r.
         await m.removeKeep(b)
         #expect(m.keepList == [a] && m.keepFailure == nil)
         #expect(e.requests.contains(.protectIgnoreList) && e.requests.contains(.protectIgnoreRemove(entry: b)))
+    }
+
+    @Test func threatKeysLeaveSuspiciousOut() {
+        let keys = ProtectionModel.threatKeys([pMal, pAd, pSus])
+        #expect(keys == ["aa", "/Users/t/Library/y/ad"])
+        #expect(ProtectionModel.threatKeys([pSus]).isEmpty)
+    }
+
+    @Test func threatKeysFallBackToHashThenPath() {
+        let withKey = ProtectFinding(id: "a", path: "/p/a", sha256: "ha", group: .malware, key: "rule:a")
+        let emptyKey = ProtectFinding(id: "b", path: "/p/b", sha256: "hb", group: .adware, key: "")
+        let emptyHash = ProtectFinding(id: "c", path: "/p/c", sha256: "", group: .malware)
+        let bare = ProtectFinding(id: "d", path: "/p/d", group: .adware)
+        #expect(ProtectionModel.threatKeys([withKey, emptyKey, emptyHash, bare]) == ["rule:a", "hb", "/p/c", "/p/d"])
+    }
+
+    @Test func scanDoneTellsTheThreats() async {
+        let e = ScriptedEngine()
+        e.scriptEach("protect_scan", [[scanDone()], [scanDone([pSus])], [scanDone([])]])
+        let m = await setup(e)
+        let told = Told(); told.listen(m)
+        await m.scan()
+        await m.scan()
+        await m.scan()
+        // Every finished scan tells, whatever its verdict; a scan with only suspicious items tells an empty set.
+        #expect(told.keys == [["aa", "/Users/t/Library/y/ad"], [], []])
+    }
+
+    @Test func cancelledScanTellsNothing() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [.event(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps"))), .hold])
+        e.onCancel = [cancelledError()]
+        let m = await setup(e)
+        let told = Told(); told.listen(m)
+        let t = Task { await m.scan() }
+        await waitUntil("the progress") { m.progress != nil }
+        await m.stop()
+        await t.value
+        #expect(m.phase == .idle && told.keys.isEmpty)
+
+        // A failed scan tells nothing either.
+        let e2 = ScriptedEngine()
+        e2.script("protect_scan", [.event(.error(ErrorEvent(requestID: "x", code: "protect-failed", message: "no")))])
+        let m2 = await setup(e2)
+        let told2 = Told(); told2.listen(m2)
+        await m2.scan()
+        #expect(m2.phase == .failed("no") && told2.keys.isEmpty)
+    }
+
+    @Test func cleanRunClearsTheThreats() async {
+        let e = ScriptedEngine()
+        e.script("protect_plan", [planDone()])
+        e.script("protect_execute", runSteps())
+        let m = await scanned(e)
+        let told = Told(); told.listen(m)
+        await m.makePlan()
+        #expect(told.keys.isEmpty, "a plan tells nothing")
+        await m.confirm()
+        #expect(m.phase == .done && told.keys == [[]])
+    }
+
+    @Test func runWithARefusalKeepsTheThreats() async {
+        for done in [ProtectExecuteDoneEvent(requestID: "x", done: 1, refused: 1),
+                     ProtectExecuteDoneEvent(requestID: "x", done: 1, failed: 1)] {
+            let e = ScriptedEngine()
+            e.script("protect_plan", [planDone()])
+            e.script("protect_execute", [.event(.protectExecuteDone(done))])
+            let m = await scanned(e)
+            let told = Told(); told.listen(m)
+            await m.makePlan()
+            await m.confirm()
+            #expect(m.phase == .done && told.keys.isEmpty)
+        }
+        // A run that ends in an error tells nothing either.
+        let e = ScriptedEngine()
+        e.script("protect_plan", [planDone()])
+        e.script("protect_execute", [.event(.error(ErrorEvent(requestID: "x", code: "plan-expired", message: "expired")))])
+        let m = await scanned(e)
+        let told = Told(); told.listen(m)
+        await m.makePlan()
+        await m.confirm()
+        #expect(m.phase == .failed("expired") && told.keys.isEmpty)
+    }
+
+    @Test func scheduledScanIsPutOffWhileBusy() async {
+        // No Protection: put off, nothing asked.
+        let e0 = ScriptedEngine()
+        e0.script("protect_scan", [scanDone()])
+        let m0 = await setup(e0, caps: ["memory"])
+        #expect(await m0.scheduledScan(windowOpen: false) == false)
+        #expect(scans(e0) == 0)
+
+        // Another screen busy (the app's own Protection screen scanning): put off.
+        let e = ScriptedEngine()
+        e.scriptEach("protect_scan", [[.event(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps"))), .hold]])
+        e.onCancel = [cancelledError()]
+        let (app, m) = await setupWithApp(e)
+        guard let busy = app.protection else { Issue.record("no protection"); return }
+        let t = Task { await busy.scan() }
+        await waitUntil("the other scan") { busy.progress != nil }
+        #expect(app.anyBusy)
+        #expect(await m.scheduledScan(windowOpen: false) == false)
+        #expect(scans(e) == 1)
+        await busy.stop()
+        await t.value
+
+        // A plan waiting for its confirmation: put off, and the plan stays.
+        let e2 = ScriptedEngine()
+        e2.script("protect_plan", [planDone()])
+        let m2 = await scanned(e2)
+        await m2.makePlan()
+        #expect(await m2.scheduledScan(windowOpen: false) == false)
+        #expect(m2.phase == .confirming && m2.plan != nil && scans(e2) == 1)
+    }
+
+    @Test func scheduledScanIsPutOffWhileTheListShows() async {
+        let e = ScriptedEngine()
+        e.scriptEach("protect_scan", [[scanDone()], [scanDone([pAd], scan: "p2")]])
+        let m = await setup(e)
+        await m.scan()
+        m.toggle("f2")
+        #expect(await m.scheduledScan(windowOpen: true) == false)
+        #expect(scans(e) == 1 && m.result?.scan == "p1" && m.ticked == ["f1"])
+        // With no window the list is not in front of anyone: the scan runs.
+        #expect(await m.scheduledScan(windowOpen: false) == true)
+        #expect(scans(e) == 2 && m.result?.scan == "p2")
+    }
+
+    @Test func scheduledScanRunsAndReports() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [scanDone()])
+        let m = await setup(e)
+        let told = Told(); told.listen(m)
+        #expect(await m.scheduledScan(windowOpen: true) == true)
+        #expect(m.phase == .results && scans(e) == 1)
+        #expect(told.keys == [["aa", "/Users/t/Library/y/ad"]])
+        // It only looks: no plan, no run.
+        #expect(!actsOrPlans(e) && m.plan == nil)
+    }
+
+    @Test func failedScheduledScanTriesAgain() async {
+        let e = ScriptedEngine()
+        e.scriptEach("protect_scan", [[.event(.error(ErrorEvent(requestID: "x", code: "protect-failed", message: "no")))],
+                                      [scanDone()]])
+        let m = await setup(e)
+        #expect(await m.scheduledScan(windowOpen: false) == false)
+        #expect(m.phase == .failed("no"))
+        #expect(await m.scheduledScan(windowOpen: false) == true)
+        #expect(m.phase == .results && scans(e) == 2)
+
+        // A cancelled scan puts the earlier list back, and still counts as not run.
+        let e2 = ScriptedEngine()
+        e2.scriptEach("protect_scan", [[scanDone()], [.hold]])
+        e2.onCancel = [cancelledError()]
+        let m2 = await setup(e2)
+        await m2.scan()
+        let t = Task { await m2.scheduledScan(windowOpen: false) }
+        await waitUntil("the second scan") { m2.phase == .scanning }
+        e2.push(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps")))
+        await waitUntil("the second progress") { m2.progress != nil }
+        await m2.stop()
+        #expect(await t.value == false)
+        #expect(m2.phase == .results && m2.result?.scan == "p1")
+        #expect(!actsOrPlans(e) && !actsOrPlans(e2))
     }
 
     @Test func textsForCountsAndReasons() {
