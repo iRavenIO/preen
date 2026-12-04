@@ -59,8 +59,14 @@ mark the feature "built, not run", and go on with the next step. Kousha runs the
 - Standing go-ahead: go step after step through parts 2 to 7 without stopping, except at the stops above.
 - Order: design document, then catalogue, code and tests as one step with one commit on `main`, pushed. Commit
   and push a step before the next one on the same files.
-- The lead manages. Sonnet subagents build. Opus subagents review anything that removes or changes things on
-  the Mac or talks to the engine; fix their findings before the commit.
+- The lead manages. Opus subagents at medium effort build. One other subagent reviews quickly, once; it is
+  Opus for anything that removes or changes things on the Mac or talks to the engine.
+- The brief carries the detail, so that the builder does not have to decide: the exact files, types and
+  function names, the rule for each case, the words of each message, and the tests to write by name. A step
+  that needs a second round means the brief was too loose: fix the brief, not only the code.
+- Fix the important findings (data loss, a wrong removal, a broken rule, a wrong line shown to the person)
+  before the commit. Write every other finding to `docs/plans/todo.md` and go on to the next step.
+- Spend as few tokens as give an acceptable result: short briefs to read, short replies, no second review.
 - One owner per file. Work on the same package runs one after another.
 - A brief names the step, the design lines, the files it may and may not touch, the commands that prove it is
   done, and what it must not do (real home, removal, sudo, commit, push).
@@ -69,8 +75,7 @@ mark the feature "built, not run", and go on with the next step. Kousha runs the
 - Never trust the report. Read the diff in full for paths, plan, executor, fsx, trash, serve and the engine
   client. Run `gofmt`, `make vet`, `make test` (with and without the tag, and with `-race`), `swift build` and
   `swift test`.
-- Send wrong work back with the findings. After two failed rounds on one point, give it to Opus or do it
-  yourself.
+- Send wrong work back once, with the findings. If it is still wrong, fix it yourself.
 - Keep a ledger in the scratchpad: one line per subagent. Leave no test runs or builds running.
 - Report after each step: what was built, by which model, what was run and the result, what was not tested,
   what was sent back. After each part, add screenshots.
