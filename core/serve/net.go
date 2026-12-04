@@ -14,6 +14,8 @@ type netTaker interface {
 	Take(ctx context.Context) (netview.Report, error)
 	// Map is the world map, or nil when no map data is installed.
 	Map() *geo.Map
+	// Geo is the country table and the map, for the helper's rows.
+	Geo() netview.Geo
 }
 
 // realNet reads the person's own connections. The geo data is loaded once, on
@@ -37,6 +39,8 @@ func (n *realNet) Take(ctx context.Context) (netview.Report, error) {
 
 func (n *realNet) Map() *geo.Map { return n.load().World }
 
+func (n *realNet) Geo() netview.Geo { return n.load() }
+
 // netSnapshotEvent answers a net_snapshot request. The report is embedded, so
 // rows, geo_data, helper, unread, truncated, partial and notes are top-level
 // keys.
@@ -50,7 +54,8 @@ type netSnapshotEvent struct {
 // read. The raw error goes to the diagnostics only: it can hold a path.
 const netFailedText = "the connections could not be read"
 
-// netSnapshot answers with the connections of the person's own apps now. It
+// netSnapshot answers with the connections now: of every process through the
+// helper when it is ready (netroot.go), else of the person's own apps. It
 // reads only and changes nothing on the Mac.
 func (s *server) netSnapshot(req request) {
 	ctx, ok := s.start(req.RequestID, "net_snapshot")
@@ -60,7 +65,15 @@ func (s *server) netSnapshot(req request) {
 	go func() {
 		defer s.wg.Done()
 		id := req.RequestID
-		rep, err := s.net.Take(ctx)
+		rep, ok := s.helperNet(ctx, id)
+		var err error
+		switch {
+		case ok:
+		case ctx.Err() != nil:
+			err = ctx.Err() // cancelled while the helper was asked
+		default:
+			rep, err = s.net.Take(ctx)
+		}
 		stopped := ctx.Err() != nil
 		s.finish(id)
 		switch {

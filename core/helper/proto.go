@@ -65,6 +65,9 @@ const (
 	OpProtectScan    = "protect_scan"
 	OpProtectPlan    = "protect_plan"
 	OpProtectExecute = "protect_execute"
+	// OpNetSnapshot is the connections of every process now (phase 3, section
+	// 9). It takes no field: no path, pid or filter comes from a client.
+	OpNetSnapshot = "net_snapshot"
 )
 
 // Error codes (design section 10, plus Failed, Unsupported, ConfirmMismatch and
@@ -193,6 +196,7 @@ var specs = map[string]spec{
 	OpProtectScan:    {},
 	OpProtectPlan:    {required: []string{"session", "items"}},
 	OpProtectExecute: {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
+	OpNetSnapshot:    {},
 }
 
 // Ops lists the ops the protocol knows, sorted.

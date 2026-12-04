@@ -17,10 +17,12 @@ import (
 type fakeNet struct {
 	take  func(ctx context.Context) (netview.Report, error)
 	world *geo.Map
+	table *geo.Table
 }
 
 func (f *fakeNet) Take(ctx context.Context) (netview.Report, error) { return f.take(ctx) }
 func (f *fakeNet) Map() *geo.Map                                    { return f.world }
+func (f *fakeNet) Geo() netview.Geo                                 { return netview.Geo{Table: f.table, World: f.world} }
 
 func netServer(t *testing.T, f *fakeNet) *server {
 	t.Helper()

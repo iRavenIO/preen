@@ -93,19 +93,44 @@ func DefaultSource() Source {
 	}
 }
 
-// Take reads the processes and their sockets and builds the report.
+// Take reads the processes of the source's user and their sockets and builds
+// the report, with countries from g.
 func Take(ctx context.Context, src Source, g Geo) (Report, error) {
+	uid := src.UID()
+	rep, err := take(ctx, src, func(u uint32) bool { return u == uid }) // only the caller's own, also under sudo
+	if err != nil {
+		return Report{}, err
+	}
+	FillGeo(rep.Rows, g)
+	rep.GeoData = g.Table != nil
+	if g.Table != nil {
+		rep.Notes = append(rep.Notes, LicenceLine)
+	} else {
+		rep.Notes = append(rep.Notes, NoGeoLine)
+	}
+	rep.Notes = append(rep.Notes, HelperLine)
+	return rep, nil
+}
+
+// TakeAll reads every process and its sockets, whatever its user. It is the
+// root helper's view: rows have no country, GeoData is false and there are no
+// notes; the engine that shows the list adds them.
+func TakeAll(ctx context.Context, src Source) (Report, error) {
+	return take(ctx, src, func(uint32) bool { return true })
+}
+
+// take builds the rows of the processes whose user passes keep.
+func take(ctx context.Context, src Source, keep func(uid uint32) bool) (Report, error) {
 	snap, err := src.Processes(ctx)
 	if err != nil {
 		return Report{}, fmt.Errorf("cannot read the process list: %w", err)
 	}
 	byPID := map[int]*memory.Row{}
 	var pids []int
-	uid := src.UID()
 	for i := range snap.Rows {
 		for _, p := range snap.Rows[i].PIDs {
-			if p.UID != uid {
-				continue // only the caller's own processes, also under sudo
+			if !keep(p.UID) {
+				continue
 			}
 			if _, dup := byPID[p.PID]; !dup {
 				byPID[p.PID] = &snap.Rows[i]
@@ -117,7 +142,7 @@ func Take(ctx context.Context, src Source, g Geo) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("cannot read the connections: %w", err)
 	}
-	rep := Report{Rows: []Row{}, GeoData: g.Table != nil, Unread: res.Unread, Truncated: res.Truncated, Partial: res.PartialPIDs, Notes: []string{}}
+	rep := Report{Rows: []Row{}, Unread: res.Unread, Truncated: res.Truncated, Partial: res.PartialPIDs, Notes: []string{}}
 	listeners := map[int][]netmon.Conn{}
 	for _, c := range res.Conns {
 		if c.Proto == "tcp" && c.State == "listen" {
@@ -129,16 +154,35 @@ func Take(ctx context.Context, src Source, g Geo) (Report, error) {
 		if !ok {
 			continue
 		}
-		rep.Rows = append(rep.Rows, makeNetRow(c, row, g, isIncoming(c, listeners[c.PID])))
+		rep.Rows = append(rep.Rows, makeNetRow(c, row, isIncoming(c, listeners[c.PID])))
 	}
 	sortNetRows(rep.Rows)
-	if g.Table != nil {
-		rep.Notes = append(rep.Notes, LicenceLine)
-	} else {
-		rep.Notes = append(rep.Notes, NoGeoLine)
-	}
-	rep.Notes = append(rep.Notes, HelperLine)
 	return rep, nil
+}
+
+// FillGeo sets the country of each row from g's table, and its name from g's
+// map. A listening row never gets one, nor do the ranges the table refuses
+// (geo.Local). A country already in a row is replaced or cleared.
+func FillGeo(rows []Row, g Geo) {
+	for i := range rows {
+		r := &rows[i]
+		r.Country, r.CountryName = "", ""
+		if r.Direction == "listening" || g.Table == nil {
+			continue
+		}
+		ip, err := netip.ParseAddr(r.IP)
+		if err != nil {
+			continue
+		}
+		if code, ok := g.Table.Lookup(ip); ok {
+			r.Country = code
+			if g.World != nil {
+				if country, ok := g.World.Country(code); ok {
+					r.CountryName = country.Name
+				}
+			}
+		}
+	}
 }
 
 // isIncoming reports whether a TCP connection was accepted by a listener of
@@ -156,7 +200,7 @@ func isIncoming(c netmon.Conn, listeners []netmon.Conn) bool {
 	return false
 }
 
-func makeNetRow(c netmon.Conn, owner *memory.Row, g Geo, incoming bool) Row {
+func makeNetRow(c netmon.Conn, owner *memory.Row, incoming bool) Row {
 	r := Row{App: owner.Name, BundleID: owner.BundleID, PID: c.PID, Proto: strings.ToUpper(c.Proto), State: c.State}
 	ip, port := c.RemoteIP, c.RemotePort
 	switch {
@@ -175,16 +219,6 @@ func makeNetRow(c netmon.Conn, owner *memory.Row, g Geo, incoming bool) Row {
 	}
 	r.Port = port
 	r.Service = netmon.ServiceName(c.Proto, port)
-	if r.Direction != "listening" && g.Table != nil {
-		if code, ok := g.Table.Lookup(ip); ok {
-			r.Country = code
-			if g.World != nil {
-				if country, ok := g.World.Country(code); ok {
-					r.CountryName = country.Name
-				}
-			}
-		}
-	}
 	return r
 }
 

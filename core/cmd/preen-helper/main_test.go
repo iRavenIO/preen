@@ -18,6 +18,7 @@ import (
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/helper"
 	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/netview"
 	"gitlab.com/koushamad/preen/core/paths"
 	"gitlab.com/koushamad/preen/core/protect/act"
 	"gitlab.com/koushamad/preen/core/protect/scan"
@@ -119,6 +120,10 @@ func (fakeEng) BTMReset(context.Context, root.Person, bool) (root.Result, error)
 }
 
 func (fakeEng) Prune() {}
+
+func (fakeEng) NetSnapshot(context.Context, root.Person) (netview.Report, error) {
+	return netview.Report{Rows: []netview.Row{}, Notes: []string{}}, nil
+}
 
 func (fakeEng) ProtectScan(context.Context, root.Person, func(scan.Progress)) (string, scan.Result, error) {
 	return "", scan.Result{}, errors.New("not here")
