@@ -424,22 +424,29 @@ public enum OverviewText {
     // MARK: The main button
 
     /// The label of the main button: what it does, with the figures.
-    public static func mainButton(storageCount: Int, storageBytes: Int64, startupRows: Int, dryRun: Bool) -> String {
+    public static func mainButton(storageCount: Int, storageBytes: Int64, startupRows: Int, threats: Int = 0,
+                                  dryRun: Bool) -> String {
         var parts: [String] = []
         if storageCount > 0 { parts.append(size(storageBytes)) }
         if startupRows > 0 { parts.append(count(startupRows, "Startup Item")) }
+        if threats > 0 { parts.append(count(threats, "Threat")) }
         if parts.isEmpty { return "Nothing Selected" }
         if dryRun { return "Dry Run: " + parts.joined(separator: " and ") }
-        if startupRows == 0 { return "Clean \(parts[0])" }
-        if storageCount == 0 { return "Remove \(count(startupRows, "Broken Startup Item"))" }
-        return "Clean \(parts[0]) and Remove \(count(startupRows, "Startup Item"))"
+        var verbs: [String] = []
+        if storageCount > 0 { verbs.append("Clean \(size(storageBytes))") }
+        if startupRows > 0 {
+            verbs.append(storageCount == 0 ? "Remove \(count(startupRows, "Broken Startup Item"))" : "Remove \(count(startupRows, "Startup Item"))")
+        }
+        if threats > 0 { verbs.append("Quarantine \(count(threats, "Threat"))") }
+        return verbs.joined(separator: " and ")
     }
 
     /// The line under the main button that says what is selected.
-    public static func selectionLine(storageCount: Int, storageBytes: Int64, startupRows: Int) -> String {
+    public static func selectionLine(storageCount: Int, storageBytes: Int64, startupRows: Int, threats: Int = 0) -> String {
         var parts: [String] = []
         if storageCount > 0 { parts.append("\(count(storageCount, "item")) (\(size(storageBytes)))") }
         if startupRows > 0 { parts.append(count(startupRows, "broken startup item")) }
+        if threats > 0 { parts.append(count(threats, "threat")) }
         return parts.isEmpty ? "Nothing is selected" : parts.joined(separator: " and ") + " selected"
     }
 
@@ -451,6 +458,10 @@ public enum OverviewText {
     public static func confirmTitle(_ c: OverviewConfirmation) -> String {
         let rows = c.startup.count
         let n = c.storage?.count ?? 0
+        let th = c.threats?.count ?? 0
+        if th > 0 && n == 0 && rows == 0 {
+            return c.dry ? "Dry run to quarantine \(count(th, "threat"))?" : "Quarantine \(count(th, "threat"))?"
+        }
         if c.dry {
             switch (n > 0, rows) {
             case (true, 0): return c.storage?.title ?? "Dry run"
@@ -469,7 +480,7 @@ public enum OverviewText {
 
     public static func confirmButton(_ c: OverviewConfirmation) -> String {
         mainButton(storageCount: c.storage?.count ?? 0, storageBytes: c.storage?.bytes ?? 0,
-                   startupRows: c.startup.count, dryRun: c.dry)
+                   startupRows: c.startup.count, threats: c.threats?.count ?? 0, dryRun: c.dry)
     }
 
     /// The lines of the confirmation, in the groups the dialog draws them in.
@@ -495,6 +506,20 @@ public enum OverviewText {
             }
             if !c.dry { parts.rest.append("Each file goes to the Trash, so you can put it back.") }
         }
+        if let t = c.threats, t.count > 0 {
+            let n = t.count, sz = size(t.bytes)
+            if c.dry {
+                parts.threats.append("A dry run would move \(count(n, "threat")) (\(sz)) to Preen's quarantine.")
+            } else if n == 1 {
+                parts.threats.append("1 threat (\(sz)) will go to Preen's quarantine. You can put it back from Protection.")
+            } else {
+                parts.threats.append("\(n) threats (\(sz)) will go to Preen's quarantine. You can put them back from Protection.")
+            }
+            for i in t.items {
+                let family = i.family.map { DisplayText.safe($0) } ?? ""
+                parts.threats.append(family.isEmpty ? threatPath(i.path) : "\(threatPath(i.path)) (\(family))")
+            }
+        }
         if c.dry {
             if parts.storage.isEmpty { parts.rest.append("Nothing is removed. A dry run only shows what a clean would do.") }
         } else if c.runCount > 0 {
@@ -511,6 +536,7 @@ public enum OverviewText {
         let p = confirmParts(c)
         var out = p.storage
         if let lead = p.lead { out.append(lead); out.append(contentsOf: p.rows) }
+        out.append(contentsOf: p.threats)
         out.append(contentsOf: p.rest)
         return out
     }
@@ -523,6 +549,76 @@ public enum OverviewText {
             out.append("\(name.isEmpty ? "An item" : name): \(rejectionText(reason: r.reason, detail: r.detail))")
         }
         for r in c.rejectedStartup { out.append("\(r.name): \(r.text)") }
+        if let t = c.threats {
+            for i in t.left { out.append(threatLeftLine(i)) }
+            if let f = t.failure { out.append(f) }
+        }
+        return out
+    }
+
+    // MARK: Threats
+
+    /// A threat's path with the home written as `~`, as the Overview shows paths.
+    public static func threatPath(_ path: String, home: String = NSHomeDirectory()) -> String {
+        FilesText.homePath(path, home: home)
+    }
+
+    /// A threat the plan left out, with the plan's line.
+    static func threatLeftLine(_ i: ProtectPlanItem) -> String {
+        let line = i.line.map { DisplayText.safe($0) } ?? ""
+        return "\(threatPath(i.path)): \(line.isEmpty ? "It was left alone." : line)"
+    }
+
+    /// The name of a finding on the Threats card: the last part of its path, and its family when set.
+    public static func threatName(_ f: ProtectFinding) -> String {
+        let name = DisplayText.safe((f.path as NSString).lastPathComponent)
+        let family = f.family.map { DisplayText.safe($0) } ?? ""
+        return family.isEmpty ? name : "\(name) · \(family)"
+    }
+
+    public static let threatNotPickable = "Review in Protection"
+    public static let threatsNote = "Ticked threats go to Preen's quarantine with the clean."
+    public static let threatsStopped = "The run stopped before the threats. They were not touched."
+
+    /// The Threats card of the summary. The finding rows with their ticks are drawn by the view from the model.
+    @MainActor public static func threatsCard(phase: OverviewThreats.Phase, findings: [ProtectFinding]) -> OverviewCard {
+        var c = OverviewCard(kind: .threats, title: "Threats")
+        c.review = OverviewReview(screen: AppModel.protectionID, adopt: false)
+        switch phase {
+        case .scanning:
+            c.headline = "Checking…"
+            c.detail = "Preen is looking for harmful files."
+        case .found where findings.isEmpty:
+            c.headline = "No threats"
+            c.detail = "Nothing harmful was found."
+        case .found:
+            c.headline = count(findings.count, "threat")
+            c.note = threatsNote
+        case .failed(let m):
+            c.headline = "Not checked"
+            c.state = .unavailable(m)
+        case .none:
+            c.headline = "Not checked"
+            c.detail = "Open Protection to scan."
+        }
+        return c
+    }
+
+    /// The lines of the Threats block of the Done screen.
+    public static func threatDoneLines(_ t: OverviewThreatReport) -> [String] {
+        var out: [String] = []
+        if t.done > 0 {
+            if t.dryRun {
+                out.append("A dry run: \(count(t.done, "threat")) would move to quarantine.")
+            } else {
+                out.append(t.done == 1 ? "1 threat moved to quarantine." : "\(t.done) threats moved to quarantine.")
+            }
+        }
+        for r in t.results where r.state == "refused" || r.state == "failed" {
+            out.append("\(threatPath(r.path)): \(DisplayText.safe(r.line))")
+        }
+        for i in t.left { out.append(threatLeftLine(i)) }
+        if let n = t.notRun { out.append(n) }
         return out
     }
 
@@ -666,7 +762,8 @@ public enum OverviewText {
         if let a = s.freeBefore, let b = s.freeAfter, !r.dryRun {
             out.append("Free space: \(size(a.raw)) before, \(size(b.raw)) after.")
         }
-        if out.isEmpty || (out.count == 1 && r.warning != nil) { out.append("Nothing was removed.") }
+        // Threats moved to quarantine are said in their own block, so the run did not remove nothing.
+        if (out.isEmpty || (out.count == 1 && r.warning != nil)) && (r.threats?.done ?? 0) == 0 { out.append("Nothing was removed.") }
         return out
     }
 }
@@ -677,12 +774,14 @@ public struct OverviewConfirmParts: Equatable, Sendable {
     public var storage: [String] = []
     public var lead: String?
     public var rows: [String] = []
+    /// What happens to the threats: one line, then one line for each.
+    public var threats: [String] = []
     public var rest: [String] = []
 }
 
 /// One card of the summary.
 public struct OverviewCard: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case ready, look, apps, leftovers, memory, startup, system }
+    public enum Kind: String, Sendable { case ready, threats, look, apps, leftovers, memory, startup, system }
     public enum State: Equatable, Sendable {
         case normal
         /// The card's step did not end well: this says why, in place of figures.

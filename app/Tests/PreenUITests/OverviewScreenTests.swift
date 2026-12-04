@@ -8,8 +8,8 @@ import Testing
 /// here scans, lists or removes anything on the Mac that runs the tests.
 @MainActor
 func overviewWindow(_ e: ScreenEngine, clock: TestClock = TestClock(), developerMode: Bool = false,
-                    denied: Bool = false) async -> (AppModel, OverviewModel) {
-    e.helloResult = Recorded.overviewHello
+                    denied: Bool = false, hello: HelloEvent = Recorded.overviewHello) async -> (AppModel, OverviewModel) {
+    e.helloResult = hello
     if denied {
         e.script("status", [.event(.status(StatusEvent(requestID: "x", version: "0.1.0", fullDiskAccess: "denied", locations: [])))])
     }
@@ -28,6 +28,21 @@ func overviewScanned(noAccess: Bool = false, clock: TestClock = TestClock(), dev
     e.script("overview_plan", Recorded.ovPlanSteps())
     e.script("overview_execute", Recorded.ovRunSteps(finish: true))
     let (app, m) = await overviewWindow(e, clock: clock, developerMode: developerMode, denied: noAccess)
+    await m.scan()
+    return (e, app, m)
+}
+
+/// The same, with Protection: the scan also finds two threats to quarantine and one to review.
+@MainActor
+func overviewThreatsScanned(clock: TestClock = TestClock()) async -> (ScreenEngine, AppModel, OverviewModel) {
+    let e = ScreenEngine()
+    e.script("overview_scan", Recorded.ovScanSteps())
+    e.script("overview_plan", Recorded.ovPlanSteps())
+    e.script("overview_execute", Recorded.ovRunSteps(finish: true))
+    e.script("protect_scan", Recorded.ovThreatScanSteps())
+    e.script("protect_plan", Recorded.ovThreatPlanSteps())
+    e.script("protect_execute", Recorded.ovThreatRunSteps())
+    let (app, m) = await overviewWindow(e, clock: clock, hello: Recorded.overviewThreatsHello)
     await m.scan()
     return (e, app, m)
 }
@@ -67,6 +82,39 @@ struct OverviewScreenTests {
         guard case .summary = m.state else { Issue.record("not at the summary: \(m.state)"); return }
         #expect(m.cards.count == 6 && m.tickedRows.count == 2)
         try await snapshot("overview-03-summary", window(app), tall: true)
+    }
+
+    @Test func threatsSummary() async throws {
+        let (_, app, m) = await overviewThreatsScanned()
+        guard case .summary = m.state else { Issue.record("not at the summary: \(m.state)"); return }
+        #expect(m.cards.contains { $0.kind == .threats } && m.threatCount == 2)
+        try await snapshot("overview-threats-01-summary", window(app), tall: true)
+    }
+
+    @Test func threatsConfirm() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await overviewThreatsScanned(clock: clock)
+        await m.clean()
+        guard case .confirm(let c) = m.state else { Issue.record("no confirmation: \(m.state)"); return }
+        #expect(c.threats?.count == 2)
+        #expect(e.requestTypes.filter { $0.hasSuffix("_plan") } == ["overview_plan", "protect_plan"])
+        clock.advance(1)
+        m.refreshArming()
+        try await snapshot("overview-threats-02-confirm", window(app), tall: true)
+    }
+
+    @Test func threatsDone() async throws {
+        let clock = TestClock()
+        let (e, app, m) = await overviewThreatsScanned(clock: clock)
+        await m.clean()
+        clock.advance(1)
+        m.refreshArming()
+        await m.confirmPlan()
+        guard case .done(let r) = m.state else { Issue.record("not done: \(m.state)"); return }
+        #expect(r.threats?.done == 2)
+        #expect(e.requestTypes.filter { $0.hasSuffix("_execute") } == ["overview_execute", "protect_execute"])
+        #expect(e.protectRunRequests.first?.confirmedCount == nil)
+        try await snapshot("overview-threats-03-done", window(app), tall: true)
     }
 
     @Test func summaryWithoutAccess() async throws {

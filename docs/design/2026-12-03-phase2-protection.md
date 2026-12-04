@@ -192,6 +192,17 @@ stopped. A stop that fails leaves the file in place and the finding open, with t
 The Overview scan runs the Protection scan as one more group. Its findings join the one plan with the
 default choice (quarantine). The confirmation names them as threats with count and size.
 
+The Overview's Protection group (step 2e). The window does the joining; the engine does not change. When the
+Overview's scan ends, the window runs the ordinary Protection scan, so the Protection screen shows the same
+list. The summary shows at once and its Threats card says "Checking…" until that scan ends. Malware and Adware
+are ticked; Suspicious is listed without a tick and is reviewed in Protection. The one button makes the
+Overview's plan and then a Protection plan of the ticked threats with the choice Quarantine, never a permanent
+delete. The one confirmation states both, the threats with count and size and each path. On yes the Overview's
+plan runs first, then the Protection plan; a run that was stopped or ended with an error leaves the threats
+untouched and says so. With only threats ticked, no Overview plan is made. A threat the plan refuses (it needs
+the helper, it changed) is listed with its reason and is handled on the Protection screen. Every check of both
+plans holds, as each runs through its own request. The scan list has no step row for Protection yet.
+
 ## 7. Engine and helper requests
 
 | Request | Does |

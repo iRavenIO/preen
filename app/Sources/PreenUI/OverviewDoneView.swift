@@ -25,6 +25,7 @@ struct OverviewDoneView: View {
                     if let s = storage.stoppedLine { Banner(kind: .info, text: s) }
                     counts
                     if !report.startupHandled.isEmpty { startupSection }
+                    if let t = report.threats { threatsSection(t) }
                     if !report.systemMoved.isEmpty { systemSection }
                     if !report.failedStorage.isEmpty { failedSection }
                     if report.leftAloneCount > 0 { leftAlone }
@@ -123,6 +124,25 @@ struct OverviewDoneView: View {
             }
         }
         .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+    }
+
+    // MARK: Threats
+
+    /// What happened to the threats: quiet lines in plain words.
+    private func threatsSection(_ t: OverviewThreatReport) -> some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            HStack(spacing: Gap.s) {
+                CategoryTile(OverviewCardStyle.style(.threats), size: TileSide.list)
+                Text("Threats").font(Typo.heading).foregroundStyle(Palette.text)
+            }
+            ForEach(Array(OverviewText.threatDoneLines(t).enumerated()), id: \.offset) { _, l in
+                Text(l).font(Typo.body).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Gap.m).frame(maxWidth: .infinity, alignment: .leading).tile()
+        .accessibilityElement(children: .contain)
+        .recordFrame("overview-done-threats")
     }
 
     // MARK: What failed, what was left, and why

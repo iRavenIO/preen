@@ -14,6 +14,41 @@ extension Recorded {
     static let overviewHello = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: overviewModules,
                                           capabilities: ["overview", "memory", "startup"])
 
+    /// The Overview with Protection: the window also scans for threats.
+    static let overviewThreatsHello = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: overviewModules,
+                                                 capabilities: ["overview", "memory", "startup", "protect"])
+
+    static let ovThreats: [ProtectFinding] = [
+        ProtectFinding(id: "t1", path: home + "/Library/LaunchAgents/com.updater.helper/updater", size: 3_400_000,
+                       sha256: "aa", group: .malware, family: "Shlayer"),
+        ProtectFinding(id: "t2", path: home + "/Library/Application Support/SearchPal/searchpal", size: 820_000,
+                       group: .adware, family: "Pirrit"),
+        ProtectFinding(id: "t3", path: home + "/Downloads/tool/run.sh", size: 4_000, group: .suspicious),
+    ]
+
+    static func ovThreatScanSteps() -> [ScreenEngine.Step] {
+        [.event(.protectScanDone(ProtectScanDoneEvent(requestID: "x", scan: "p1", verdict: "found", findings: ovThreats)))]
+    }
+
+    static func ovThreatPlanSteps() -> [ScreenEngine.Step] {
+        let items = ovThreats.filter { $0.group != .suspicious }.map {
+            ProtectPlanItem(findingID: $0.id, path: $0.path, group: $0.group, family: $0.family, choice: .quarantine,
+                            size: $0.size)
+        }
+        return [.event(.protectPlanDone(ProtectPlanDoneEvent(requestID: "x", plan: "tp1", expiresIn: 600,
+                                                             deletePermanently: false, deleteCount: 0, deleteSize: 0,
+                                                             items: items)))]
+    }
+
+    static func ovThreatRunSteps() -> [ScreenEngine.Step] {
+        let picked = ovThreats.filter { $0.group != .suspicious }
+        return picked.map {
+            .event(.protectResult(ProtectResultEvent(requestID: "x", findingID: $0.id, path: $0.path, state: "done",
+                                                     line: "Moved to Preen's quarantine")))
+        } + [.event(.protectExecuteDone(ProtectExecuteDoneEvent(requestID: "x", dryRun: false, done: picked.count,
+                                                                bytes: picked.reduce(0) { $0 + $1.size })))]
+    }
+
     /// The ids of the steps, in the order they run.
     static let ovStepIDs = ["cleanup", "developer", "virtual-machines", "ai-models", "applications", "memory", "startup"]
 

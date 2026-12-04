@@ -403,6 +403,7 @@ public final class AppModel {
             protection?.helperReady = restores.helperReady
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
+                if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }
                 o.logPath = logPath
                 o.restores = restores
                 o.ownerCheck = ownerCheck
