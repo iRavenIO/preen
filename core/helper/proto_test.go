@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"gitlab.com/koushamad/preen/core/firewall"
 )
 
 const hex32 = "0123456789abcdef0123456789abcdef"
@@ -204,7 +206,7 @@ func TestNoFieldCarriesAPathOrCommand(t *testing.T) {
 }
 
 func TestOpsAreTheDesignsPlusTwo(t *testing.T) {
-	want := []string{"btm_reset", "cancel", "execute", "exit", "finish", "free", "hello", "moves", "net_snapshot", "plan", "protect_execute", "protect_plan", "protect_scan", "read", "restore", "scan", "startup", "startup_change"}
+	want := []string{"btm_reset", "cancel", "execute", "exit", "finish", "free", "fw_change", "fw_enable", "fw_list", "fw_lists", "hello", "moves", "net_snapshot", "plan", "protect_execute", "protect_plan", "protect_scan", "read", "restore", "scan", "startup", "startup_change"}
 	if got := Ops(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ops %v", got)
 	}
@@ -285,6 +287,73 @@ func TestDecodeNamesOnlyOnNetSnapshot(t *testing.T) {
 	for _, raw := range []string{`{"op":"net_snapshot","names":"true"}`, `{"op":"net_snapshot","names":[]}`} {
 		if _, e := Decode([]byte(raw)); e == nil || e.Code != CodeBadRequest {
 			t.Errorf("%s: %v", raw, e)
+		}
+	}
+}
+
+func TestDecodeFirewallOps(t *testing.T) {
+	const rid = "0123456789abcdef"
+	cases := []struct {
+		raw  string
+		want Request
+	}{
+		{`{"op":"fw_list"}`, Request{Op: "fw_list"}},
+		{`{"id":"f1","op":"fw_change","change":"add","rule":{"action":"block","kind":"domain","value":"example.com","direction":"out","app":{"bundle_id":"com.example.app","team_id":"ABCDE12345","name":"Example"},"note":"n"}}`,
+			Request{ID: "f1", Op: "fw_change", Change: "add", Rule: &firewall.Rule{Action: "block", Kind: "domain", Value: "example.com", Direction: "out",
+				App: &firewall.App{BundleID: "com.example.app", TeamID: "ABCDE12345", Name: "Example"}, Note: "n"}}},
+		{`{"op":"fw_change","change":"replace","rule":{"id":"` + rid + `","action":"allow","kind":"ip","value":"203.0.113.7","direction":"in"}}`,
+			Request{Op: "fw_change", Change: "replace", Rule: &firewall.Rule{ID: rid, Action: "allow", Kind: "ip", Value: "203.0.113.7", Direction: "in"}}},
+		{`{"op":"fw_change","change":"remove","rule_id":"` + rid + `"}`, Request{Op: "fw_change", Change: "remove", RuleID: rid}},
+		{`{"op":"fw_enable","on":true}`, Request{Op: "fw_enable", On: true}},
+		{`{"op":"fw_enable","on":false}`, Request{Op: "fw_enable"}},
+		{`{"op":"fw_lists","list":"trackers","on":true}`, Request{Op: "fw_lists", List: "trackers", On: true}},
+	}
+	for _, c := range cases {
+		got, err := Decode([]byte(c.raw))
+		if err != nil {
+			t.Errorf("%s: %v", c.raw, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v want %+v", c.raw, got, c.want)
+		}
+	}
+}
+
+func TestDecodeFirewallRefusals(t *testing.T) {
+	const rule = `{"action":"block","kind":"ip","value":"203.0.113.7","direction":"out"}`
+	cases := []struct{ name, raw, msg string }{
+		{"fw_change without change", `{"op":"fw_change","rule":` + rule + `}`, `the field "change" is missing`},
+		{"an unknown change", `{"op":"fw_change","change":"move","rule":` + rule + `}`, "change is add, replace or remove"},
+		{"add without rule", `{"op":"fw_change","change":"add"}`, `the field "rule" is missing`},
+		{"add with a null rule", `{"op":"fw_change","change":"add","rule":null}`, `the field "rule" is missing`},
+		{"add with rule_id", `{"op":"fw_change","change":"add","rule":` + rule + `,"rule_id":"0123456789abcdef"}`, `the field "rule_id" does not belong to add`},
+		{"replace with rule_id", `{"op":"fw_change","change":"replace","rule":` + rule + `,"rule_id":"0123456789abcdef"}`, `the field "rule_id" does not belong to replace`},
+		{"add with rule.id", `{"op":"fw_change","change":"add","rule":{"id":"0123456789abcdef","action":"block","kind":"ip","value":"203.0.113.7","direction":"out"}}`, "a new rule has no id"},
+		{"remove with rule", `{"op":"fw_change","change":"remove","rule_id":"0123456789abcdef","rule":` + rule + `}`, `the field "rule" does not belong to remove`},
+		{"remove without rule_id", `{"op":"fw_change","change":"remove"}`, `the field "rule_id" is missing`},
+		{"rule with an unknown field", `{"op":"fw_change","change":"add","rule":{"action":"block","kind":"ip","value":"203.0.113.7","direction":"out","pf":"pass all"}}`, "rule is not a rule"},
+		{"rule app with an unknown field", `{"op":"fw_change","change":"add","rule":{"action":"block","kind":"app","value":"","direction":"out","app":{"bundle_id":"a.b","name":"A","path":"/x"}}}`, "rule is not a rule"},
+		{"rule that is a string", `{"op":"fw_change","change":"add","rule":"block all"}`, "rule is not a rule"},
+		{"rule_id with a space", `{"op":"fw_change","change":"remove","rule_id":"a b"}`, "rule_id has a character"},
+		{"fw_enable with on as a string", `{"op":"fw_enable","on":"true"}`, ""},
+		{"fw_enable without on", `{"op":"fw_enable"}`, `the field "on" is missing`},
+		{"fw_lists with list Trackers", `{"op":"fw_lists","list":"Trackers","on":true}`, "list is 1 to 32 lower-case letters"},
+		{"fw_lists with a long list", `{"op":"fw_lists","list":"` + strings.Repeat("a", 33) + `","on":true}`, "list is 1 to 32 lower-case letters"},
+		{"fw_lists without on", `{"op":"fw_lists","list":"trackers"}`, `the field "on" is missing`},
+		{"on given to net_snapshot", `{"op":"net_snapshot","on":true}`, `the field "on" does not belong to net_snapshot`},
+		{"rule given to fw_list", `{"op":"fw_list","rule":` + rule + `}`, `the field "rule" does not belong to fw_list`},
+		{"list given to fw_enable", `{"op":"fw_enable","on":true,"list":"trackers"}`, `the field "list" does not belong to fw_enable`},
+		{"change given to fw_lists", `{"op":"fw_lists","list":"trackers","on":true,"change":"add"}`, `the field "change" does not belong to fw_lists`},
+	}
+	for _, c := range cases {
+		_, err := Decode([]byte(c.raw))
+		if err == nil {
+			t.Errorf("%s: accepted", c.name)
+			continue
+		}
+		if err.Code != CodeBadRequest || !strings.Contains(err.Message, c.msg) {
+			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 }

@@ -11,10 +11,14 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/datafile"
 	"gitlab.com/koushamad/preen/core/engine"
+	"gitlab.com/koushamad/preen/core/firewall"
+	"gitlab.com/koushamad/preen/core/geo"
 	"gitlab.com/koushamad/preen/core/helper"
 	"gitlab.com/koushamad/preen/core/netmon"
 	"gitlab.com/koushamad/preen/core/root"
@@ -91,6 +95,42 @@ type deps struct {
 	// names makes the reader of host names for net_snapshot; none when nil.
 	// It reads only once a request asks for names, and run stops it on exit.
 	names func() nameReader
+	// firewall makes the owner of the rule file and pf; none when nil. run
+	// starts it before the listener and closes it after the listener stopped.
+	firewall func() fwService
+}
+
+// fwService is the firewall of the helper: the ops it answers, its start, and
+// its end.
+type fwService interface {
+	helper.Firewall
+	Start(context.Context) error
+	Close()
+}
+
+// The places of the firewall, folders only root can write.
+const (
+	firewallFile = "/Library/Application Support/Preen/firewall.json"
+	firewallDir  = "/Library/Application Support/Preen/firewall"
+)
+
+// countryInputs gives the inputs of the rule set: the country ranges of the
+// GeoIP table in root's places, loaded once, on the first call. No table gives
+// no ranges.
+func countryInputs(version string) func() firewall.Inputs {
+	var once sync.Once
+	var table *geo.Table
+	return func() firewall.Inputs {
+		once.Do(func() {
+			if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoIPKind, true), datafile.GeoIPKind, version); err == nil {
+				table, _ = geo.ParseGeoIP(l.Raw)
+			}
+		})
+		if table == nil {
+			return firewall.Inputs{}
+		}
+		return firewall.Inputs{Country: table.Prefixes}
+	}
 }
 
 // nameReader is the host-name source of the helper, stopped when it exits.
@@ -122,6 +162,10 @@ func realDeps() deps {
 			r := netmon.NewReader(netmon.DefaultOpener(), netmon.DefaultIfaces, time.Now)
 			r.Log = func(s string) { fmt.Fprintln(os.Stderr, "preen-helper:", s) }
 			return r
+		},
+		firewall: func() fwService {
+			return &firewall.Service{Path: firewallFile, PF: firewall.PF{Runner: root.Pfctl{}, Dir: firewallDir},
+				Inputs: countryInputs(build)}
 		},
 	}
 }
@@ -192,6 +236,21 @@ func run(ctx context.Context, d deps) error {
 			// dropped when run returns, after the listener has stopped.
 			cfg.Names = nr
 			defer nr.Stop()
+		}
+	}
+	// The firewall loads its rules into pf again (pf forgets them at a restart
+	// of the Mac). A failure does not stop the helper: the ops still answer, so
+	// the window can show the state and the person can fix it. An older build
+	// acts on nothing, so it does not start the firewall.
+	if d.firewall != nil && !fl.Older {
+		if fw := d.firewall(); fw != nil {
+			if err := fw.Start(ctx); err != nil {
+				fmt.Fprintln(os.Stderr, "preen-helper: firewall:", err)
+			}
+			cfg.Firewall = fw
+			// Deferred before the listener starts, so it runs after the
+			// listener has stopped.
+			defer fw.Close()
 		}
 	}
 	h, err := helper.New(cfg)

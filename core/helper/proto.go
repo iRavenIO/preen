@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"gitlab.com/koushamad/preen/core/firewall"
 )
 
 // ProtocolVersion is the version of the protocol of this file.
@@ -68,6 +70,22 @@ const (
 	// OpNetSnapshot is the connections of every process now (phase 3, section
 	// 9). It takes no field: no path, pid or filter comes from a client.
 	OpNetSnapshot = "net_snapshot"
+	// The firewall ops (phase 4, section 6). fw_list reads the rules;
+	// fw_change adds, replaces or removes one rule; fw_enable turns the
+	// firewall on or off; fw_lists turns a built-in list on or off. The helper
+	// writes the rule set itself from its own rule file: no pf text, path or
+	// argument comes from a client.
+	OpFwList   = "fw_list"
+	OpFwChange = "fw_change"
+	OpFwEnable = "fw_enable"
+	OpFwLists  = "fw_lists"
+)
+
+// The changes of fw_change.
+const (
+	FwAdd     = "add"
+	FwReplace = "replace"
+	FwRemove  = "remove"
 )
 
 // Error codes (design section 10, plus Failed, Unsupported, ConfirmMismatch and
@@ -138,6 +156,15 @@ type Request struct {
 	// Names asks net_snapshot for the host names the helper holds (phase 3,
 	// section 10). No other op takes it.
 	Names bool
+	// The fields of the firewall ops. Change is add, replace or remove; Rule
+	// is the rule of add and replace, decoded strictly but not checked (the
+	// firewall service checks it); RuleID is the id of remove; List is a
+	// built-in list; On is the new state of fw_enable and fw_lists.
+	Change string
+	Rule   *firewall.Rule
+	RuleID string
+	List   string
+	On     bool
 }
 
 // Error is a refusal with a code of the protocol.
@@ -174,6 +201,11 @@ type wire struct {
 	Read      *string          `json:"read"`
 	Apps      *[]string        `json:"apps"`
 	Names     *bool            `json:"names"`
+	Change    *string          `json:"change"`
+	Rule      *json.RawMessage `json:"rule"`
+	RuleID    *string          `json:"rule_id"`
+	List      *string          `json:"list"`
+	On        *bool            `json:"on"`
 }
 
 // spec says which fields an op takes. Required ones must be present.
@@ -201,6 +233,10 @@ var specs = map[string]spec{
 	OpProtectPlan:    {required: []string{"session", "items"}},
 	OpProtectExecute: {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
 	OpNetSnapshot:    {optional: []string{"names"}},
+	OpFwList:         {},
+	OpFwChange:       {required: []string{"change"}, optional: []string{"rule", "rule_id"}}, // checked below by change
+	OpFwEnable:       {required: []string{"on"}},
+	OpFwLists:        {required: []string{"list", "on"}},
 }
 
 // Ops lists the ops the protocol knows, sorted.
@@ -283,6 +319,11 @@ func Decode(raw []byte) (Request, *Error) {
 			return Request{}, bad("cancel names exactly one of session, run and request")
 		}
 	}
+	if op == OpFwChange {
+		if e := r.fwChange(keys, &w); e != nil {
+			return Request{}, e
+		}
+	}
 	return r, nil
 }
 
@@ -317,6 +358,16 @@ func isNull(w *wire, f string) bool {
 		return w.Action == nil
 	case "read":
 		return w.Read == nil
+	case "change":
+		return w.Change == nil
+	case "rule":
+		return w.Rule == nil
+	case "rule_id":
+		return w.RuleID == nil
+	case "list":
+		return w.List == nil
+	case "on":
+		return w.On == nil
 	}
 	return false
 }
@@ -444,6 +495,31 @@ func (r *Request) fill(w *wire) *Error {
 	if w.Names != nil {
 		r.Names = *w.Names
 	}
+	if r.Change, e = str("change", w.Change, MaxString); e != nil {
+		return e
+	}
+	if w.Change != nil && r.Change != FwAdd && r.Change != FwReplace && r.Change != FwRemove {
+		return bad("change is add, replace or remove")
+	}
+	if r.RuleID, e = id("rule_id", w.RuleID, false); e != nil {
+		return e
+	}
+	if w.List != nil {
+		if !listText(*w.List) {
+			return bad("list is 1 to 32 lower-case letters")
+		}
+		r.List = *w.List
+	}
+	if w.On != nil {
+		r.On = *w.On
+	}
+	if w.Rule != nil {
+		rule, err := decodeRule(*w.Rule)
+		if err != nil {
+			return bad("rule is not a rule: %v", err)
+		}
+		r.Rule = &rule
+	}
 	if w.Modules != nil {
 		if len(*w.Modules) == 0 || len(*w.Modules) > MaxModules {
 			return bad("modules holds 1 to %d names", MaxModules)
@@ -490,6 +566,60 @@ func (r *Request) fill(w *wire) *Error {
 		}
 	}
 	return nil
+}
+
+// fwChange checks the fields of fw_change against its change: add and
+// replace take a rule and no rule_id, remove takes a rule_id and no rule, and
+// a new rule has no id. A field given as null counts as given.
+func (r *Request) fwChange(keys []string, w *wire) *Error {
+	switch r.Change {
+	case FwAdd, FwReplace:
+		if has(keys, "rule_id") {
+			return bad("the field %q does not belong to %s", "rule_id", r.Change)
+		}
+		if w.Rule == nil {
+			return bad("the field %q is missing", "rule")
+		}
+		if r.Change == FwAdd && r.Rule.ID != "" {
+			return bad("a new rule has no id")
+		}
+	case FwRemove:
+		if has(keys, "rule") {
+			return bad("the field %q does not belong to %s", "rule", r.Change)
+		}
+		if w.RuleID == nil {
+			return bad("the field %q is missing", "rule_id")
+		}
+	}
+	return nil
+}
+
+// decodeRule reads one JSON object into a rule: no unknown field and no data
+// after the object. It does not check the values.
+func decodeRule(raw []byte) (firewall.Rule, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var rule firewall.Rule
+	if err := dec.Decode(&rule); err != nil {
+		return firewall.Rule{}, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return firewall.Rule{}, fmt.Errorf("data after the object")
+	}
+	return rule, nil
+}
+
+// listText says whether s is 1 to 32 lower-case letters.
+func listText(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'a' || s[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 // idText says whether s is 1 or more characters of the printable ASCII range

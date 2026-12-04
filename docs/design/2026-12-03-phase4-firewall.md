@@ -181,3 +181,37 @@ An allow rule may name a local address, because it only opens.
   cannot be written to its file, Preen gives it back with `-X` at once and reports the error.
 - **The runner's folder.** The runner in `core/root` takes a rule file only from
   `/Library/Application Support/Preen/firewall`. A table entry with a `%` zone, a space or a tab is refused.
+
+## 11. Built in step 4c-1: the service and the helper ops
+
+`Service` in `core/firewall` owns the rule file and `pf`. The helper answers four ops with it.
+
+- **One lock.** Every method of the service takes one lock, so two changes, or a change and the start, never
+  run `pfctl` at the same time. After `Close` every call is refused with "the helper is leaving".
+- **Save, then apply.** A change loads the rule file, makes the new state with the store's own checks, saves
+  it, and only then sets `pf`: `Apply` when the firewall is on, `Clear` when it is off. A file that cannot be
+  read is an error, never an empty rule list, and nothing is saved or run. A refused rule or list saves and
+  runs nothing.
+- **An apply failure.** A failed `Apply` or `Clear` is not an error of the change. The saved rules stay, and
+  the reply carries the failure in `error`, which the window shows in the warning look (section 3). The
+  service keeps that failure, also one of the start, and every later `fw_list` carries it until an `Apply` or
+  `Clear` works: the window never shows rules as enforced that `pf` did not take.
+- **The folder.** The first change makes `/Library/Application Support/Preen` when it is missing. The folder,
+  or the parent it is made in, must be a real folder owned by root and closed to others; a link is refused.
+- **Once started, to its end.** `Apply` and `Clear` do not follow the cancel of the request or the end of
+  the connection.
+- **The start of the helper.** When it starts, the helper loads the rules and, if the firewall is on, applies
+  them again, as `pf` forgets them at a restart of the Mac. If it is off, nothing runs. A failure is written to
+  the helper's log and the helper goes on, so the window can show the state. A helper older than the floor
+  does not start the firewall. The service is closed after the listener stopped.
+- **The ops.** `fw_list` reads and runs nothing; it takes no job slot. `fw_change` (add, replace or remove
+  one rule), `fw_enable` and `fw_lists` share the one slot of a scan or a run: while one goes on they answer
+  busy. All four pass the gate of every op: the signed app, the floor and an administrator. The Touch ID check
+  is the window's (phase 1); the helper does not see it.
+- **One reply.** All four answer `fw_state`: on or off, the engine, whether `pf` holds Preen's reference, the
+  rules in the order of the file with whether each is enforced, every built-in list, whether a table was cut,
+  and the error of the apply. A reply over 512 KiB drops rules and says `truncated`.
+- **Errors.** A refused rule or list and an unknown rule id are bad requests. A file that cannot be read or
+  saved gets a fixed text; the real error, which can hold a path, goes to the helper's log only.
+- Host names, kept addresses and the built-in lists are not yet given to the rule set (steps 4c-2 and 4f).
+  Country ranges come from the GeoIP table in root's places.

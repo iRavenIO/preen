@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/firewall"
 	"gitlab.com/koushamad/preen/core/helper"
 	"gitlab.com/koushamad/preen/core/memory"
 	"gitlab.com/koushamad/preen/core/netmon"
@@ -571,4 +573,162 @@ func TestRealDepsGiveTheBPFReader(t *testing.T) {
 		t.Error("the reader runs before a request asks for names")
 	}
 	nr.Stop()
+}
+
+// fakeFW is the helper's firewall in a test: it records, in one list with
+// the listener's start and end, what run does with it.
+type fakeFW struct {
+	mu       sync.Mutex
+	events   *[]string
+	startErr error
+}
+
+func (f *fakeFW) log(s string) { f.mu.Lock(); *f.events = append(*f.events, s); f.mu.Unlock() }
+
+func (f *fakeFW) Start(context.Context) error { f.log("fw start"); return f.startErr }
+func (f *fakeFW) Close()                      { f.log("fw close") }
+func (f *fakeFW) View() (firewall.View, error) {
+	f.log("fw view")
+	return firewall.View{}, nil
+}
+func (f *fakeFW) Add(context.Context, firewall.Rule) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+func (f *fakeFW) Replace(context.Context, firewall.Rule) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+func (f *fakeFW) Remove(context.Context, string) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+func (f *fakeFW) Enable(context.Context, bool) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+func (f *fakeFW) SetList(context.Context, string, bool) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+
+func (f *fakeFW) got() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), *f.events...)
+}
+
+// loggedListener records when the listener starts and when it has stopped.
+type loggedListener struct {
+	l   helper.Listener
+	log func(string)
+}
+
+func (l loggedListener) Serve(ctx context.Context) error {
+	err := l.l.Serve(ctx)
+	l.log("listener stopped")
+	return err
+}
+
+func fwRig(t *testing.T, build string) (*rig, *fakeFW) {
+	r := newRig(t, build)
+	f := &fakeFW{events: &[]string{}}
+	r.d.firewall = func() fwService { return f }
+	listen := r.d.listen
+	r.d.listen = func(c helper.ListenConfig) (helper.Listener, error) {
+		f.log("listen")
+		l, err := listen(c)
+		if err != nil {
+			return nil, err
+		}
+		return loggedListener{l: l, log: f.log}, nil
+	}
+	return r, f
+}
+
+func (r *rig) exit(c *helper.Client) {
+	r.t.Helper()
+	if _, _, err := c.Call([]byte(`{"op":"exit"}`)); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.wait(); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestRunStartsFirewallBeforeListening(t *testing.T) {
+	r, f := fwRig(t, "00000100")
+	r.start(context.Background())
+	c := r.dial(100)
+	h := hello(t, c)
+	if fmt.Sprint(h["capabilities"]) != "[protect firewall]" {
+		t.Errorf("hello %v", h)
+	}
+	b, _, err := c.Call([]byte(`{"op":"fw_list"}`))
+	if err != nil || !strings.Contains(string(b), `"type":"fw_state"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	r.exit(c)
+	if got := f.got(); len(got) < 2 || got[0] != "fw start" || got[1] != "listen" {
+		t.Errorf("events %v", got)
+	}
+}
+
+func TestRunGoesOnWhenFirewallStartFails(t *testing.T) {
+	r, f := fwRig(t, "00000100")
+	f.startErr = errors.New("the rules could not be loaded")
+	r.start(context.Background())
+	c := r.dial(100)
+	b, _, err := c.Call([]byte(`{"op":"fw_list"}`))
+	if err != nil || !strings.Contains(string(b), `"type":"fw_state"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	r.exit(c)
+}
+
+func TestRunClosesFirewallAfterTheListener(t *testing.T) {
+	r, f := fwRig(t, "00000100")
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	r.dial(100).Close()
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Fatal(err)
+	}
+	got := f.got()
+	if len(got) != 4 || got[2] != "listener stopped" || got[3] != "fw close" {
+		t.Errorf("events %v", got)
+	}
+}
+
+func TestRunOlderFloorDoesNotStartFirewall(t *testing.T) {
+	r, f := fwRig(t, "00000100")
+	if _, err := helper.ApplyFloor(r.dir, 500); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	c := r.dial(500)
+	b, _, _ := c.Call([]byte(`{"op":"fw_list"}`))
+	if !strings.Contains(string(b), "older-than-before") {
+		t.Errorf("fw_list %s", b)
+	}
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range f.got() {
+		if strings.HasPrefix(ev, "fw ") {
+			t.Errorf("the firewall was used: %v", f.got())
+		}
+	}
+}
+
+func TestRealDepsGiveTheFirewallService(t *testing.T) {
+	d := realDeps()
+	if d.firewall == nil {
+		t.Fatal("no firewall")
+	}
+	s, ok := d.firewall().(*firewall.Service)
+	if !ok || s.Path != "/Library/Application Support/Preen/firewall.json" || s.PF.Dir != "/Library/Application Support/Preen/firewall" || s.Inputs == nil {
+		t.Fatalf("%+v", s)
+	}
+	if _, ok := s.PF.Runner.(root.Pfctl); !ok {
+		t.Errorf("runner %T", s.PF.Runner)
+	}
 }
