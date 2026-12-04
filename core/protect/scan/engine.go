@@ -91,6 +91,7 @@ type cand struct {
 	sig       *Sig
 	gone      bool
 	matches   []rules.Match
+	noFile    bool // an extension with no file or folder: Path stays empty
 	forced    bool // reached by an item or a process, so judged for suspicion
 }
 

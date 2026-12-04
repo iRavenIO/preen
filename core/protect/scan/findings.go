@@ -102,7 +102,7 @@ func (s *scanner) findings() []Finding {
 	var out []Finding
 	for _, p := range paths {
 		c := s.cands[p]
-		f := Finding{Path: c.path, Running: c.running, PIDs: c.pids, User: c.user, Parent: c.parent,
+		f := Finding{Path: c.path, NoFile: c.noFile, Running: c.running, PIDs: c.pids, User: c.user, Parent: c.parent,
 			StartedBy: strings.Join(c.startedBy, "; ")}
 		if c.info != nil {
 			f.Size, f.SHA256 = c.info.size, c.info.sha
@@ -135,7 +135,7 @@ func (s *scanner) findings() []Finding {
 			}
 			f.Group, f.Severity, f.Reasons = GroupSuspicious, "suspicious", rs
 		}
-		sum := sha256.Sum256([]byte(f.Path + "\x00" + f.RuleID))
+		sum := sha256.Sum256([]byte(p + "\x00" + f.RuleID))
 		f.ID = hex.EncodeToString(sum[:8])
 		out = append(out, f)
 	}
