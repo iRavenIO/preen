@@ -167,6 +167,21 @@ func (s *Set) index() {
 	}
 }
 
+// NeedsSignature reports whether any rule of the set can match only with a
+// file's signature: a Team ID or code directory hash rule, or a name rule that
+// also needs a Team ID (Apple's blocked Safari extensions).
+func (s *Set) NeedsSignature() bool {
+	if s == nil {
+		return false
+	}
+	for _, r := range s.pre {
+		if r.kind == kTeam || r.kind == kCDHash || (r.kind == kName && r.needTeam != "") {
+			return true
+		}
+	}
+	return false
+}
+
 // Merge joins sets into one. The last non-default budget is kept.
 func Merge(sets ...*Set) *Set {
 	out := newSet()

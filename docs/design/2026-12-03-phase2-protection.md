@@ -91,7 +91,23 @@ program is scanned.
 
 **Suspicious, not malware.** A finding with no rule match but at least two of: no valid signature, starts
 at login, lives in a hidden folder or `/tmp`, its file is gone while it runs, its name imitates an Apple
-name. Suspicious findings are shown in their own group, never ticked, with the reasons in plain words.
+name. At least one of the two must be a strong reason (starts at login, file gone while it runs, imitates
+an Apple name); no signature plus a hidden folder is not enough, as developer tools live there. Only
+running programs and programs that persistence starts can be suspicious; a file the walk finds is
+reported only on a rule match. "No valid signature" counts only for a Mach-O program, since scripts are
+never signed. Suspicious findings are shown in their own group, never ticked, with the reasons in plain
+words. (A real scan of a developer's Mac gave 1,796 false findings under the looser rule.)
+
+**What the scan does not read, and says so.** A program that a persistence item or a process names is
+read even when its path holds a space or other odd characters; one that cannot be read is listed as "not
+read" with the reason, and the scan does not call the Mac clean while such an item is listed. Inside an
+app bundle only the main program is read (the one `CFBundleExecutable` names, or at most 32 programs of
+`Contents/MacOS`; past that the rest is listed as not read); a folder named `.app` with no
+`Contents/MacOS` is walked as a folder. A `BundleProgram` item is listed as not read. Walked files that
+are kept in iCloud only are counted in a note; a program that persistence or a process names and that is
+in iCloud only makes the scan incomplete. Walked loose files are not matched against Team ID or code
+directory hash rules (too many to check one by one); items, processes and the main programs of apps are.
+The person's ignore list can be written by malware running as that person; the root helper keeps its own.
 
 **Running often.** Until Apple grants Endpoint Security, the window repeats the process part every 10
 seconds while Protection is open, and the menu bar does it every 5 minutes (phase 7 shows its alerts).
