@@ -79,6 +79,7 @@ struct SetupView: View {
         case .openSystemSettings: FirstLaunchView.openSettings()
         // The same call as Settings: the model checks the place and the signature, then registers.
         case .installHelper: Task { await app.helper?.installHelper() }
+        case .reinstallHelper: Task { await app.helper?.reinstallHelper() }
         case .openLoginItems: LoginItemsSettings.openPage()
         }
     }

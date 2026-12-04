@@ -117,6 +117,23 @@ public final class HelperModel {
         if let failure { message = failure }
     }
 
+    /// The Reinstall Helper button of the setup, for a helper that does not answer: the registration is
+    /// removed and made again in one press. A removal that fails stops there, with its reason.
+    public func reinstallHelper() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        updatedNote = false
+        updateTries = 0
+        var failure: String?
+        do {
+            try await service.unregister()
+            do { try service.register() } catch { failure = HelperText.installFailed(Self.reason(error)) }
+        } catch { failure = HelperText.removeFailed(Self.reason(error)) }
+        await reload()
+        // "Needs approval" is not a failure: the steps for it are on the screen.
+        if let failure, state != .needsApproval, state != .ready { message = failure }
+    }
+
     // MARK: Steps
 
     private func facts(_ hello: HelloProbe) -> HelperFacts {

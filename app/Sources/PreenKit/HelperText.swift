@@ -23,6 +23,7 @@ public enum HelperText {
     public static let installButton = "Install Helper"
     public static let openLoginItemsButton = "Open Login Items Settings"
     public static let removeButton = "Remove Helper"
+    public static let reinstallButton = "Reinstall Helper"
 
     public static let notInstalled = "Some of the Mac's files belong to the system: its caches and logs, apps installed for all users, and what removed apps left behind. Preen can scan and clean them with a helper that runs as administrator. macOS asks you to allow it once, with an administrator password. After that Preen does not ask again. Every clean still shows you what it will do first, and everything it moves goes to your Trash."
     public static let needsApproval = "macOS is waiting for you to allow Preen's helper. In Login Items, under Allow in the Background, switch Preen on. macOS will ask for an administrator password."
