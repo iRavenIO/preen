@@ -168,6 +168,24 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
         lock.withLock { filesPlans.append(FilesPlanAsk(items: items, confirmed: confirmed, count: confirmedCount)) }
         return open("plan")
     }
+    // Protection: one script each, and a record of what the plan and the run asked for.
+    struct ProtectPlanAsk: Equatable { var picks: [String]; var keeps: [String]; var deletePermanently: Bool }
+    struct ProtectRunAsk: Equatable { var plan: String; var dryRun: Bool; var confirmedCount: Int? }
+    private var protectPlans: [ProtectPlanAsk] = []
+    private var protectRuns: [ProtectRunAsk] = []
+    var protectPlanRequests: [ProtectPlanAsk] { lock.withLock { protectPlans } }
+    var protectRunRequests: [ProtectRunAsk] { lock.withLock { protectRuns } }
+    func protectScan() async throws -> EngineCall { open("protect_scan") }
+    func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall {
+        lock.withLock { protectPlans.append(ProtectPlanAsk(picks: picks, keeps: keeps, deletePermanently: deletePermanently)) }
+        return open("protect_plan")
+    }
+    func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall {
+        lock.withLock { protectRuns.append(ProtectRunAsk(plan: plan, dryRun: dryRun, confirmedCount: confirmedCount)) }
+        return open("protect_execute")
+    }
+    func protectKeepList() async throws -> EngineCall { open("protect_ignore") }
+    func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { open("protect_ignore") }
     func recentLog() async -> [String] { log }
     func stop() async {}
     func restart() async {}

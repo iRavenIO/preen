@@ -20,6 +20,7 @@ enum CategorySymbol {
     // (`AppModel.memoryID` and `AppModel.startupID`; a test keeps them equal).
     static let memoryKey = "memory"
     static let startupKey = "startup"
+    static let protectionKey = "protection"
 
     static let modules: [String: CategoryStyle] = [
         "overview": CategoryStyle(symbol: "gauge.with.dots.needle.67percent", tint: Tint.violet, gradient: true),
@@ -28,6 +29,7 @@ enum CategorySymbol {
         "files": CategoryStyle(symbol: "scalemass.fill", tint: Tint.brown),
         memoryKey: CategoryStyle(symbol: "memorychip.fill", tint: Tint.teal),
         startupKey: CategoryStyle(symbol: "power", tint: Tint.indigo),
+        protectionKey: CategoryStyle(symbol: "shield", tint: Tint.indigo),
         "developer": CategoryStyle(symbol: "hammer.fill", tint: Tint.orange),
         "virtual-machines": CategoryStyle(symbol: "square.stack.3d.up.fill", tint: Tint.blue),
         "ai-models": CategoryStyle(symbol: "brain.head.profile", tint: Tint.purple),

@@ -76,7 +76,8 @@ enum Shared {
         switch target {
         case .cleanup: menu.choose(.cleanup)
         case .memory: menu.choose(.memory)
-        case .protection, .agentCheck, .firewall: break
+        case .protection: model.chooseScreen(AppModel.protectionID)
+        case .agentCheck, .firewall: break
         }
         AppDelegate.comeToFront()
         if let openMain {

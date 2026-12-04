@@ -36,6 +36,10 @@ public final class AppModel {
     public private(set) var startup: StartupModel?
     /// The sidebar choice that stands for the Startup screen.
     public static let startupID = "startup"
+    /// The Protection screen's model; nil when the engine does not offer `protect`.
+    public private(set) var protection: ProtectionModel?
+    /// The sidebar choice that stands for the Protection screen.
+    public static let protectionID = "protection"
     /// The Large Files screen's model; nil unless the engine's hello lists the module `files`.
     public private(set) var files: FilesModel?
     /// The sidebar choice that stands for Large Files.
@@ -203,12 +207,29 @@ public final class AppModel {
     /// True when the engine offers the menu bar panel's figures (`vitals`).
     public var hasVitals: Bool { capabilities.contains(vitalsCapability) }
 
+    /// True when the engine offers the Protection scan (`protect`).
+    public var hasProtect: Bool { capabilities.contains(protectCapability) }
+
     /// True when the sidebar shows the Startup entry: only when the engine
     /// says it offers startup.
     public var hasStartup: Bool { startup != nil }
 
     /// True while the Startup screen is the one chosen.
     public var startupSelected: Bool { selectedModuleID == Self.startupID && startup != nil }
+
+    /// True when the sidebar shows the Protection entry: only when the engine offers `protect`.
+    public var hasProtection: Bool { protection != nil }
+
+    /// True while the Protection screen is the one chosen.
+    public var protectionSelected: Bool { selectedModuleID == Self.protectionID && protection != nil }
+
+    /// True while the Protection screen scans, makes its plan or runs it.
+    var protectionBusy: Bool {
+        switch protection?.phase {
+        case .scanning, .planning, .running: true
+        default: false
+        }
+    }
 
     /// True while the Memory screen is the one chosen.
     public var memorySelected: Bool { selectedModuleID == Self.memoryID && memory != nil }
@@ -234,6 +255,7 @@ public final class AppModel {
     /// True when any module is scanning, running or asking a question.
     public var anyBusy: Bool {
         modules.contains { $0.isBusy } || overview?.isBusy == true || startup?.isRemovingBroken == true || files?.isBusy == true
+            || protectionBusy
     }
 
     /// True when the sidebar shows Large Files: only when the engine lists the module.
@@ -376,6 +398,7 @@ public final class AppModel {
             startup?.ownerCheck = ownerCheck
             memory?.onRestart = { [weak self] in await self?.restartEngine() }
             startup?.onRestart = { [weak self] in await self?.restartEngine() }
+            protection = h.capabilities.contains(protectCapability) ? ProtectionModel(app: self, client: client) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath
@@ -429,6 +452,7 @@ public final class AppModel {
         watcher = nil
         await client.restart()
         modules = []; memory = nil; startup = nil; overview = nil; permissions = nil; files = nil
+        protection = nil
         capabilities = []; engineVersion = ""
         access = .unknown; accessLocations = []
         overviewNotice = nil

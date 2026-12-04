@@ -1,0 +1,293 @@
+import Foundation
+import Testing
+@testable import PreenKit
+
+@MainActor private var protectKeep: [AnyObject] = []
+
+private let pMal = ProtectFinding(id: "f1", path: "/Users/t/Library/x/evil", size: 2_000, sha256: "aa", group: .malware,
+                                  family: "Evil", startedBy: "com.evil.agent", running: true)
+private let pAd = ProtectFinding(id: "f2", path: "/Users/t/Library/y/ad", size: 500, group: .adware)
+private let pSus = ProtectFinding(id: "f3", path: "/Users/t/z/sus", size: 10, group: .suspicious)
+
+private func scanDone(_ findings: [ProtectFinding] = [pMal, pAd, pSus], scan: String = "p1") -> Step {
+    .event(.protectScanDone(ProtectScanDoneEvent(requestID: "x", scan: scan, verdict: findings.isEmpty ? "clean" : "found",
+                                                 findings: findings)))
+}
+
+private func planDone(deleteCount: Int = 0, deleteSize: Int64 = 0, delete: Bool = false) -> Step {
+    .event(.protectPlanDone(ProtectPlanDoneEvent(requestID: "x", plan: "pl1", expiresIn: 600, deletePermanently: delete,
+                                                 deleteCount: deleteCount, deleteSize: deleteSize,
+                                                 items: [ProtectPlanItem(findingID: "f1", choice: delete ? .deletePermanently : .quarantine)])))
+}
+
+private func runSteps() -> [Step] {
+    [.event(.protectResult(ProtectResultEvent(requestID: "x", findingID: "f1", state: "done", line: "Moved"))),
+     .event(.protectExecuteDone(ProtectExecuteDoneEvent(requestID: "x", dryRun: false, done: 1)))]
+}
+
+private func cancelledError() -> EngineEvent { .error(ErrorEvent(requestID: "x", code: "cancelled", message: "cancelled")) }
+
+@MainActor
+private func setup(_ e: ScriptedEngine, caps: [String] = ["protect"]) async -> ProtectionModel {
+    e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t",
+                                        modules: [HelloModule(id: "cleanup", title: "Cleanup")], capabilities: caps))
+    let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
+    await app.start()
+    let m = ProtectionModel(app: app, client: e)
+    protectKeep.append(app); protectKeep.append(m)
+    return m
+}
+
+/// A model with one scan done.
+@MainActor
+private func scanned(_ e: ScriptedEngine) async -> ProtectionModel {
+    e.script("protect_scan", [scanDone()])
+    let m = await setup(e)
+    await m.scan()
+    return m
+}
+
+private func text(_ r: EngineRequest) throws -> String { String(decoding: try r.encoded(id: "7"), as: UTF8.self) }
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct ProtectionModelTests {
+    @Test func decodesScanDoneWithMissingOptionalFields() throws {
+        let line = #"""
+        {"type":"protect_scan_done","request_id":"1","scan":"p1","verdict":"found","summary":"s","findings":[{"id":"f1","path":"/a","size":3,"group":"Malware","running":false},{"id":"f2","path":"","size":0,"group":"Something new","running":true,"no_file":true,"pids":[4,5],"reasons":["r"]}],"counts":{"files":2,"read":1,"bytes":9,"processes":3,"launch_items":4,"extensions":5,"login_items":6,"too_large":7},"ignored":1,"preen_rules":2,"xprotect_rules":3}
+        """#
+        guard case .protectScanDone(let d) = try EngineEvent.decode(line: Data(line.utf8)) else {
+            Issue.record("not a scan done"); return
+        }
+        #expect(d.scan == "p1" && d.verdict == "found" && d.findings.count == 2)
+        #expect(d.notes.isEmpty && d.notRead.isEmpty && d.incomplete.isEmpty)
+        #expect(d.counts == ProtectCounts(files: 2, read: 1, bytes: 9, processes: 3, launchItems: 4, extensions: 5, loginItems: 6))
+        #expect(d.ignored == 1 && d.preenRules == 2 && d.xprotectRules == 3)
+        let f = d.findings[0]
+        #expect(f.group == .malware && f.sha256 == nil && f.family == nil && f.pids.isEmpty && f.reasons.isEmpty && !f.noFile)
+        #expect(d.findings[1].group == .unknown && d.findings[1].noFile && d.findings[1].pids == [4, 5])
+        #expect(EngineEvent.protectScanDone(d).isTerminal)
+        let progress = #"{"type":"protect_progress","request_id":"1","place":"Apps","files":3,"read":2,"bytes":5,"findings":0}"#
+        let p = try EngineEvent.decode(line: Data(progress.utf8))
+        #expect(!p.isTerminal)
+        #expect(p == .protectProgress(ProtectProgressEvent(requestID: "1", place: "Apps", files: 3, read: 2, bytes: 5)))
+    }
+
+    @Test func encodesPlanRequest() throws {
+        #expect(try text(.protectScan) == #"{"request_id":"7","type":"protect_scan"}"#)
+        #expect(try text(.protectPlan(scan: "p1", picks: ["a", "b"], keeps: ["c"], deletePermanently: false))
+            == #"{"delete_permanently":false,"keeps":["c"],"picks":["a","b"],"request_id":"7","scan":"p1","type":"protect_plan"}"#)
+        #expect(try text(.protectIgnoreList) == #"{"op":"list","request_id":"7","type":"protect_ignore"}"#)
+        #expect(try text(.protectIgnoreRemove(entry: ProtectKeepEntry(key: "k1")))
+            == #"{"entry":{"key":"k1"},"op":"remove","request_id":"7","type":"protect_ignore"}"#)
+    }
+
+    @Test func encodesExecuteWithAndWithoutCount() throws {
+        #expect(try text(.protectExecute(plan: "pl", dryRun: false, confirmedCount: 2))
+            == #"{"confirmed_count":2,"dry_run":false,"plan":"pl","request_id":"7","type":"protect_execute"}"#)
+        #expect(try text(.protectExecute(plan: "pl", dryRun: true, confirmedCount: nil))
+            == #"{"dry_run":true,"plan":"pl","request_id":"7","type":"protect_execute"}"#)
+    }
+
+    @Test func scanTicksMalwareAndAdwareOnly() async {
+        let m = await scanned(ScriptedEngine())
+        #expect(m.phase == .results)
+        #expect(m.ticked == ["f1", "f2"])
+        #expect(m.groups.map(\.0) == [.malware, .adware, .suspicious])
+        #expect(m.pickedCount == 2 && m.canAct)
+    }
+
+    @Test func scanNeedsTheCapability() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [scanDone()])
+        let m = await setup(e, caps: ["memory"])
+        await m.scan()
+        #expect(m.phase == .idle)
+        #expect(!e.requests.contains(.protectScan))
+    }
+
+    @Test func cancelledScanGoesBackToIdle() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [.event(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps"))), .hold])
+        e.onCancel = [cancelledError()]
+        let m = await setup(e)
+        let t = Task { await m.scan() }
+        await waitUntil("the progress") { m.progress != nil }
+        #expect(m.phase == .scanning)
+        await m.stop()
+        await t.value
+        #expect(m.phase == .idle && m.progress == nil && m.result == nil)
+        #expect(e.requests.contains { if case .cancel = $0 { true } else { false } })
+
+        // A cancel after an earlier scan keeps that scan's list.
+        let e2 = ScriptedEngine()
+        e2.scriptEach("protect_scan", [[scanDone()], [.hold]])
+        e2.onCancel = [cancelledError()]
+        let m2 = await setup(e2)
+        await m2.scan()
+        m2.toggle("f2")
+        let t2 = Task { await m2.scan() }
+        await waitUntil("the second scan") { m2.phase == .scanning }
+        e2.push(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps")))
+        await waitUntil("the second progress") { m2.progress != nil }
+        await m2.stop()
+        await t2.value
+        #expect(m2.phase == .results && m2.result?.scan == "p1" && m2.ticked == ["f1"])
+    }
+
+    @Test func scanFailureShowsTheMessage() async {
+        let e = ScriptedEngine()
+        e.script("protect_scan", [.event(.error(ErrorEvent(requestID: "x", code: "protect-failed",
+                                                          message: "The scan failed\u{202E}.")))])
+        let m = await setup(e)
+        await m.scan()
+        #expect(m.phase == .failed("The scan failed?."))
+    }
+
+    @Test func keepUnticks() async {
+        let m = await scanned(ScriptedEngine())
+        m.setKeep("f1", true)
+        #expect(m.kept == ["f1"] && m.ticked == ["f2"])
+        m.toggle("f1")
+        #expect(m.ticked.contains("f1") && !m.kept.contains("f1"))
+        m.setKeep("nope", true)
+        #expect(!m.kept.contains("nope"))
+    }
+
+    @Test func planSendsSortedIds() async {
+        let e = ScriptedEngine()
+        e.script("protect_plan", [planDone()])
+        let m = await scanned(e)
+        m.toggle("f3")
+        m.setKeep("f2", true)
+        await m.makePlan()
+        #expect(e.requests.contains(.protectPlan(scan: "p1", picks: ["f1", "f3"], keeps: ["f2"], deletePermanently: false)))
+        #expect(m.phase == .confirming && m.plan?.plan == "pl1")
+        m.cancelPlan()
+        #expect(m.phase == .results && m.plan == nil)
+    }
+
+    @Test func staleScanSaysScanAgain() async {
+        let e = ScriptedEngine()
+        e.script("protect_plan", [.event(.error(ErrorEvent(requestID: "x", code: "unknown-session", message: "gone")))])
+        let m = await scanned(e)
+        await m.makePlan()
+        #expect(m.phase == .failed(ProtectText.stale))
+        #expect(ProtectText.stale == "The list is out of date. Scan again.")
+    }
+
+    @Test func confirmSendsCountOnlyForDelete() async {
+        let e = ScriptedEngine()
+        e.scriptEach("protect_plan", [[planDone()], [planDone(deleteCount: 2, deleteSize: 9, delete: true)]])
+        e.script("protect_execute", runSteps())
+        e.script("protect_scan", [scanDone()])
+        let m = await scanned(e)
+        await m.makePlan()
+        await m.confirm()
+        #expect(e.requests.contains(.protectExecute(plan: "pl1", dryRun: false, confirmedCount: nil)))
+
+        await m.scan()
+        m.deletePermanently = true
+        await m.makePlan()
+        #expect(e.requests.contains(.protectPlan(scan: "p1", picks: ["f1", "f2"], keeps: [], deletePermanently: true)))
+        await m.confirm()
+        #expect(e.requests.contains(.protectExecute(plan: "pl1", dryRun: false, confirmedCount: 2)))
+    }
+
+    @Test func confirmIsARealRun() async {
+        let e = ScriptedEngine()
+        e.script("protect_plan", [planDone()])
+        e.script("protect_execute", runSteps())
+        let m = await scanned(e)
+        // Nothing runs before the confirmation.
+        await m.confirm()
+        #expect(!e.requests.contains { if case .protectExecute = $0 { true } else { false } })
+        await m.makePlan()
+        #expect(!e.requests.contains { if case .protectExecute = $0 { true } else { false } })
+        await m.confirm()
+        let runs = e.requests.compactMap { r -> Bool? in if case .protectExecute(_, let dry, _) = r { dry } else { nil } }
+        #expect(runs == [false])
+        #expect(m.phase == .done && m.results.count == 1 && m.summary?.done == 1)
+        #expect(ProtectText.resultLine(m.summary!) == "1 done.")
+    }
+
+    @Test func deleteChoiceIsForgottenAfterARun() async {
+        let e = ScriptedEngine()
+        e.script("protect_plan", [planDone(deleteCount: 1, deleteSize: 5, delete: true)])
+        e.script("protect_execute", runSteps())
+        let m = await scanned(e)
+        m.deletePermanently = true
+        await m.makePlan()
+        await m.confirm()
+        #expect(m.phase == .done && !m.deletePermanently)
+
+        // A failed run forgets it too.
+        let e2 = ScriptedEngine()
+        e2.script("protect_plan", [planDone(deleteCount: 1, deleteSize: 5, delete: true)])
+        e2.script("protect_execute", [.event(.error(ErrorEvent(requestID: "x", code: "plan-expired", message: "expired")))])
+        let m2 = await scanned(e2)
+        m2.deletePermanently = true
+        await m2.makePlan()
+        await m2.confirm()
+        #expect(m2.phase == .failed("expired") && !m2.deletePermanently)
+    }
+
+    @Test func deleteChoiceIsForgottenByANewScan() async {
+        let e = ScriptedEngine()
+        let m = await scanned(e)
+        m.deletePermanently = true
+        await m.scan()
+        #expect(m.phase == .results && !m.deletePermanently)
+    }
+
+    @Test func runClearsTheScan() async {
+        let e = ScriptedEngine()
+        e.script("protect_plan", [planDone()])
+        e.script("protect_execute", runSteps())
+        let m = await scanned(e)
+        await m.makePlan()
+        await m.confirm()
+        #expect(m.result == nil && m.groups.isEmpty && m.ticked.isEmpty && m.plan == nil && !m.canAct)
+    }
+
+    @Test func keepListLoadsAndRemoves() async {
+        let e = ScriptedEngine()
+        let a = ProtectKeepEntry(sha256: String(repeating: "a", count: 64), path: "/Users/t/a")
+        let b = ProtectKeepEntry(key: "rule:ext")
+        e.scriptEach("protect_ignore", [[.event(.protectIgnoreDone(ProtectIgnoreDoneEvent(requestID: "x", entries: [a, b])))],
+                                        [.event(.protectIgnoreDone(ProtectIgnoreDoneEvent(requestID: "x", removed: true,
+                                                                                         entries: [a])))]])
+        let m = await setup(e)
+        await m.loadKeepList()
+        #expect(m.keepList == [a, b])
+        await m.removeKeep(b)
+        #expect(m.keepList == [a] && m.keepFailure == nil)
+        #expect(e.requests.contains(.protectIgnoreList) && e.requests.contains(.protectIgnoreRemove(entry: b)))
+    }
+
+    @Test func textsForCountsAndReasons() {
+        #expect(ProtectText.found(1) == "1 threat found." && ProtectText.found(3) == "3 threats found.")
+        let inc = ProtectScanDoneEvent(verdict: "incomplete", notRead: ["a", "b"], incomplete: ["c"])
+        #expect(ProtectText.verdict(inc) == "The scan could not read everything. 3 places could not be read.")
+        #expect(ProtectText.verdict(ProtectScanDoneEvent(verdict: "clean")) == "No threats found.")
+        #expect(ProtectText.checking("Apps\u{202E}") == "Checking Apps?")
+        #expect(ProtectText.filesChecked(12) == "12 files checked")
+        #expect(ProtectText.groupTitle(.adware) == "Adware and unwanted apps")
+        #expect(ProtectText.detail(pMal) == "Evil · 2.00 KB · running · started by com.evil.agent")
+        #expect(ProtectText.detail(ProtectFinding(id: "n", size: 99, group: .adware, noFile: true)) == "")
+        #expect(ProtectText.action(picked: 2, kept: 0, deletePermanently: false) == "Quarantine 2")
+        #expect(ProtectText.action(picked: 2, kept: 0, deletePermanently: true) == "Delete 2 permanently")
+        #expect(ProtectText.action(picked: 0, kept: 3, deletePermanently: false) == "Keep 3")
+        #expect(ProtectText.action(picked: 1, kept: 1, deletePermanently: false) == "Apply to 2")
+        #expect(ProtectText.quarantineTitle(1) == "Quarantine 1 item?" && ProtectText.quarantineTitle(2) == "Quarantine 2 items?")
+        #expect(ProtectText.deleteTitle(1) == "Delete 1 item permanently?")
+        #expect(ProtectText.deleteTitle(4) == "Delete 4 items permanently?")
+        #expect(ProtectText.deleteBody(1, size: 500) == "1 item, 500 bytes. This cannot be undone. The Trash keeps no copy.")
+        #expect(ProtectText.deleteBody(2, size: 500) == "2 items, 500 bytes. This cannot be undone. The Trash keeps no copy.")
+        #expect(ProtectText.reason("needs-helper") == "Needs the Preen helper")
+        #expect(ProtectText.reason("changed") == "Changed since the scan. Scan again")
+        #expect(ProtectText.reason("other-volume") == "On another disk")
+        #expect(ProtectText.reason("whatever") == "Could not be done")
+        #expect(ProtectText.resultLine(done: 2, refused: 0, failed: 1) == "2 done, 1 failed.")
+        #expect(ProtectText.resultLine(done: 0, refused: 0, failed: 0) == "Nothing was changed.")
+    }
+}

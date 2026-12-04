@@ -26,6 +26,8 @@ enum HelpText {
               text: "Shows how much memory is used and which apps use the most. You can ask an app to quit to free memory."),
         Entry(id: "startup", name: "Startup",
               text: "Lists what opens when your Mac starts or you log in. You can switch an item off, or remove one that is broken."),
+        Entry(id: "protection", name: "Protection",
+              text: "Looks for malware, adware and suspicious programs. What you pick goes to Preen's quarantine, where you can restore it, or you keep it and Preen does not raise it again."),
         Entry(id: "developer", name: "Code and Builds",
               text: "Finds build folders and the caches of developer tools, so you can free the space they take."),
         Entry(id: "virtual-machines", name: "Virtual Machines",

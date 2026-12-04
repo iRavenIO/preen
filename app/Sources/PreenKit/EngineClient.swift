@@ -325,6 +325,34 @@ public actor EngineClient {
         return try open(.vitals(trash: trash))
     }
 
+    // MARK: Protection
+
+    /// The Protection requests go out only when the engine's hello listed `protect`.
+    public func protectScan() async throws -> EngineCall {
+        try require(protectCapability)
+        return try open(.protectScan)
+    }
+
+    public func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall {
+        try require(protectCapability)
+        return try open(.protectPlan(scan: scan, picks: picks, keeps: keeps, deletePermanently: deletePermanently))
+    }
+
+    public func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall {
+        try require(protectCapability)
+        return try open(.protectExecute(plan: plan, dryRun: dryRun, confirmedCount: confirmedCount))
+    }
+
+    public func protectKeepList() async throws -> EngineCall {
+        try require(protectCapability)
+        return try open(.protectIgnoreList)
+    }
+
+    public func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall {
+        try require(protectCapability)
+        return try open(.protectIgnoreRemove(entry: entry))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {
