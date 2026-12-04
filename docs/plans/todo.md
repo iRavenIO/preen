@@ -63,3 +63,19 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - The Network row does not open a Network screen yet (phase 4 builds it).
 - The menu bar title has no network speed choice yet (design phase 7, section 1).
 - Hand test: open the panel on the real Mac and compare CPU, battery and network with Activity Monitor.
+
+## 16: Files marked ready (dry run on the real home)
+- One folder that cannot be read marks the whole group "cannot be read (needs Full Disk Access)", also when
+  the group lists items. `Session.Groups` in `core/scanner/session.go`. Say "some folders could not be read".
+- `preen sizes --depth 1` on the whole home took 3 min 50 s; a files scan took 23 s. No progress line on the
+  command line for the sizes walk.
+- A setuid system tool that the system refuses as a whole (login) is counted, not shown; the count has no line
+  in the command line output.
+- `preen scan all` and the Overview leave Files out; the design of the overview still says "every ready module".
+- Hand test: a real clean of one file from the Files window and from `preen clean files --apply`.
+
+## 7e: alerts
+- Only Low disk and Memory pressure are wired. Threat, agent and firewall alerts wait for their phases.
+- The 30 second loop keeps running while the panel is open (the panel also feeds its readings).
+- The Appearance picker draws as a placeholder in the rendered Settings screen.
+- Not run: the real notification path (permission, posting, a click on an alert). Hand test.

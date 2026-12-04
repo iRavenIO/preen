@@ -18,6 +18,22 @@ enum Shared {
     static let login = LoginLaunchModel(service: MainAppLoginLaunch())
     /// Carries the engine's calls to the helper.
     static let relay = RootRelay(transport: client, helper: helperClient)
+    /// Posts the alerts as macOS notifications.
+    static let alertPoster = SystemAlertPoster()
+    /// Reads the Mac for the Low disk and Memory pressure alerts. It removes, frees and quits nothing.
+    static let alerts = AlertWatcher(app: model, client: client, poster: alertPoster, store: DefaultsPreferenceStore())
+    /// True once the menu bar item was first shown and the watcher started.
+    static var alertsStarted = false
+    /// Opens the main window. Set by the menu bar item's label, which has the window system's action.
+    static var openMain: (@MainActor () -> Void)?
+
+    /// Starts the watcher and asks for permission to post, once, when the menu bar item first shows.
+    static func startAlerts() {
+        guard !alertsStarted else { return }
+        alertsStarted = true
+        alerts.start()
+        Task { await alerts.askPermission() }
+    }
 
     /// Joins the parts: the relay starts after each engine hello, and hears of each change of the helper's state.
     static func wire() {
@@ -42,6 +58,25 @@ enum Shared {
         // The helper is not updated while a call is open, and a failed connection takes `ready` back.
         helper.hasOpenCalls = { relay.openCalls > 0 }
         relay.onConnectionFailure = { Task { @MainActor in await helper.refresh() } }
+        // The panel hands its readings to the watcher; a click on an alert opens the window on its screen.
+        menu.alerts = alerts
+        alertPoster.onOpen = { target in Shared.openAlert(target) }
+    }
+
+    /// Opens the window on the screen an alert names: Cleanup as the panel's Disk row does, Memory as its
+    /// Memory row does, any other alert on the window as it is.
+    static func openAlert(_ target: AlertTarget) {
+        switch target {
+        case .cleanup: menu.choose(.cleanup)
+        case .memory: menu.choose(.memory)
+        case .protection, .agentCheck, .firewall: break
+        }
+        AppDelegate.comeToFront()
+        if let openMain {
+            openMain()
+        } else if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) {
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 }
 
@@ -57,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Shared.wire()
         AppAppearance.apply(Shared.model.preferences.appearance)
+        // The menu bar item shows from launch: the alerts start, and macOS asks once for permission to post.
+        if Shared.model.preferences.showInMenuBar { Shared.startAlerts() }
         // Opening at login is on by default: turned on once, the first time Preen runs from Applications.
         // The state is read first, so the launch that turns it on never counts as a login launch.
         let login = Shared.login
@@ -152,6 +189,25 @@ struct MenuBarHost: View {
     }
 }
 
+/// The picture of the menu bar item. When it first shows, it hands the window system's open action to
+/// `Shared` and starts the alerts.
+struct MenuBarLabel: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Group {
+            switch Shared.menu.statusIcon {
+            case .brand: Image(nsImage: MenuBarGlyph.image)
+            case .warning(let symbol): Image(systemName: symbol)
+            }
+        }
+        .onAppear {
+            Shared.openMain = { openWindow(id: "main") }
+            Shared.startAlerts()
+        }
+    }
+}
+
 @main
 struct PreenApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -172,16 +228,13 @@ struct PreenApp: App {
                                          set: { Shared.model.preferences.showInMenuBar = $0 })) {
             MenuBarHost()
         } label: {
-            switch Shared.menu.statusIcon {
-            case .brand: Image(nsImage: MenuBarGlyph.image)
-            case .warning(let symbol): Image(systemName: symbol)
-            }
+            MenuBarLabel()
         }
         .menuBarExtraStyle(.window)
         // The standard Settings window, opened with Command-comma.
         Settings {
             SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper,
-                         login: Shared.login)
+                         login: Shared.login, alerts: Shared.alerts)
         }
     }
 }

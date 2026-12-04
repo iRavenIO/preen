@@ -30,6 +30,7 @@ public struct MenuBarPanel: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: Gap.s) {
             header
+            if !model.alertLines.isEmpty { alertLines }
             switch model.engine {
             case .starting: starting
             case .stopped(let text): stopped(text)
@@ -54,6 +55,19 @@ public struct MenuBarPanel: View {
         }
         .padding(.horizontal, Gap.xs)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Quiet lines while an alert's condition holds: no colour, no symbol, no box.
+    private var alertLines: some View {
+        VStack(alignment: .leading, spacing: Gap.xxs) {
+            ForEach(model.alertLines, id: \.self) { line in
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, Gap.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .recordFrame("menu:alerts")
     }
 
     private var starting: some View {

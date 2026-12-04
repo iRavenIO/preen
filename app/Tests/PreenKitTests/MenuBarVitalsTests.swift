@@ -249,4 +249,35 @@ private func lines(_ v: VitalsEvent) async -> MenuBarModel {
         #expect(app.selectedModuleID == "cleanup")
         #expect(e.requests.count == before, "choosing a screen sends nothing")
     }
+
+    @Test func alertLinesFollowTheWatcher() async {
+        var low = vitalsEvent()
+        low.disk = VitalsEvent.Disk(total: 500_000_000_000, free: 4_000_000_000, freePurgeable: 0)
+        low.pressure = "critical"
+        let e = ScriptedEngine()
+        let (app, menu) = await vitalsSetup(e, vitals: [vitalsStep(low)])
+        #expect(menu.alertLines.isEmpty, "no watcher, no line")
+        let poster = FakeAlertPoster()
+        let watcher = AlertWatcher(app: app, client: e, poster: poster, store: MemoryPreferenceStore(), ticker: MemoryClock())
+        vitalsKeep.append(watcher)
+        menu.alerts = watcher
+        #expect(menu.alertLines.isEmpty)
+        // The panel's own readings reach the watcher: the disk line after one, the memory line after two.
+        menu.panelAppeared()
+        await waitUntil("the disk line") { menu.alertLines == ["Your startup disk is low on space."] }
+        menu.panelDisappeared()
+        #expect(poster.posted.map(\.kind) == [.lowDisk])
+        await watcher.feed(low)
+        #expect(menu.alertLines == ["Your startup disk is low on space.", "Memory is under pressure."])
+        // Only the memory condition holds: only its line.
+        var memOnly = low
+        memOnly.disk = VitalsEvent.Disk(total: 500_000_000_000, free: 100_000_000_000, freePurgeable: 0)
+        await watcher.feed(memOnly)
+        #expect(menu.alertLines == ["Memory is under pressure."])
+        // Both gone: no line.
+        var calm = memOnly
+        calm.pressure = "normal"
+        await watcher.feed(calm)
+        #expect(menu.alertLines.isEmpty)
+    }
 }
