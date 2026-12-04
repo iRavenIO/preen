@@ -1,6 +1,10 @@
 package serve
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"gitlab.com/koushamad/preen/core/protect/ignore"
+)
 
 // ProtocolVersion is the version of the line protocol. The app sends its own
 // in hello; a difference ends the conversation.
@@ -38,6 +42,7 @@ const (
 	codeUnknownRow       = "unknown-row"
 	codeMemoryFailed     = "memory-failed"
 	codeVitalsFailed     = "vitals-failed"
+	codeProtectFailed    = "protect-failed"
 	codeQuitFailed       = "quit-failed"
 	codeFreeFailed       = "free-failed"
 	codeStartupFailed    = "startup-failed"
@@ -147,6 +152,8 @@ type request struct {
 	// Trash asks a vitals request to measure the Trash too (at most once a
 	// minute; in between the last value is returned).
 	Trash bool `json:"trash"`
+	// Entry is the keep list entry a protect_ignore remove takes off.
+	Entry *ignore.Entry `json:"entry"`
 	// DupGroup and Keep select the other copies of one group of equal files
 	// in a plan request: DupGroup is the group id of an item's dup_group, Keep
 	// the copy that stays, by item id or exact path. Both are needed. The engine
@@ -201,7 +208,7 @@ type helloEvent struct {
 	// Capabilities lists what the engine offers besides the catalogue's
 	// modules. "memory" means the requests memory, quit and free, and
 	// "startup" the requests startup and startup_change, "vitals" the request
-	// vitals.
+	// vitals, "protect" the requests protect_scan and protect_ignore.
 	Capabilities []string `json:"capabilities"`
 }
 
