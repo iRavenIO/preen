@@ -89,3 +89,11 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A remove whose read of the list fails says "could not be written". `core/serve/protect.go`.
 - Decide what `protect_scan` does in the root helper (whose home, which keep list) with 2d.
 - The serve tests use a fake scan; the real scan runs only in the tests of `core/protect/scan`.
+
+## 2c-2b: the Protection plan and run on the protocol
+- `protect_plan` answers while an applied run goes on; that plan is dropped when the run ends. Refuse it as busy.
+- An applied run that ends with an error keeps the scan, so a new plan can be made from it. Clear it then too.
+- A wrong count leaves the plan usable; a root refusal applies to dry runs; a scan is `busy` during a run. Say so
+  in the design.
+- An item's `note` can name a launch agent file in the home.
+- Not run: the real home, a cancel during a run. Seven acting tests run only with `-tags preentest`.

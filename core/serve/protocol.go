@@ -48,6 +48,9 @@ const (
 	codeStartupFailed    = "startup-failed"
 	codeChangeFailed     = "startup-change-failed"
 	codeCancelled        = "cancelled"
+	// Codes of the Protection plan and run.
+	codeProtectPlanFailed = "protect-plan-failed"
+	codeProtectRunFailed  = "protect-run-failed"
 	// Codes of the Files module: a plan of too many items, and a real run of a
 	// plan that needs the person's count without it.
 	codeTooMany       = "too-many-items"
@@ -154,6 +157,13 @@ type request struct {
 	Trash bool `json:"trash"`
 	// Entry is the keep list entry a protect_ignore remove takes off.
 	Entry *ignore.Entry `json:"entry"`
+	// Scan, Picks, Keeps and DeletePermanently are a protect_plan: the id of
+	// the last Protection scan, the findings to act on and to keep (by finding
+	// id), and the choice to delete permanently for this plan. No path is sent.
+	Scan              string   `json:"scan"`
+	Picks             []string `json:"picks"`
+	Keeps             []string `json:"keeps"`
+	DeletePermanently bool     `json:"delete_permanently"`
 	// DupGroup and Keep select the other copies of one group of equal files
 	// in a plan request: DupGroup is the group id of an item's dup_group, Keep
 	// the copy that stays, by item id or exact path. Both are needed. The engine
