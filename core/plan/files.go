@@ -46,6 +46,9 @@ const (
 	// ReasonDuplicatePath: two items of the request are one path. One path is one
 	// item, and the second is left out.
 	ReasonDuplicatePath Reason = "duplicate-path"
+	// ReasonInsideSelected: the item lies inside another Files item that the plan
+	// removes. The outer item takes it along, so it is not counted or moved twice.
+	ReasonInsideSelected Reason = "inside-selected"
 )
 
 // Whole-request refusals of Files plans.
@@ -283,4 +286,39 @@ func filesCount(items []scanner.Item) int {
 		}
 	}
 	return n
+}
+
+// dropInsideSelected refuses every accepted Files item whose path lies under the
+// path of another accepted Files item: the outer one moves it along, and the
+// totals would count its bytes twice. Paths are compared without case.
+func dropInsideSelected(pl *Plan) {
+	var outer []string
+	for _, a := range pl.Accepted {
+		if IsFilesItem(a.Item) {
+			outer = append(outer, strings.ToLower(a.Item.Path)+"/")
+		}
+	}
+	if len(outer) < 2 {
+		return
+	}
+	kept := pl.Accepted[:0:0]
+	for _, a := range pl.Accepted {
+		if IsFilesItem(a.Item) {
+			p := strings.ToLower(a.Item.Path) + "/"
+			inside := ""
+			for _, o := range outer {
+				if o != p && strings.HasPrefix(p, o) {
+					inside = o
+					break
+				}
+			}
+			if inside != "" {
+				pl.Rejected = append(pl.Rejected, Rejected{ItemID: a.Item.ID, Path: a.Item.Path, Reason: ReasonInsideSelected,
+					Detail: "it lies inside another item of the request, which takes it along"})
+				continue
+			}
+		}
+		kept = append(kept, a)
+	}
+	pl.Accepted = kept
 }

@@ -643,6 +643,10 @@ func (s *server) filesFields(b *itemBody, it scanner.Item) {
 	b.SharesBlocks, b.HardLinks, b.Synced = it.SharesBlocks, it.HardLinks, it.Synced
 	b.Recent, b.OpenBy, b.OpenUnknown, b.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
 	b.Locked, b.ElsewhereInside = it.Locked, it.ElsewhereInside
+	b.Source, b.Folder = it.Source, it.Folder
+	if len(it.AlsoIn) > 0 {
+		b.AlsoIn = append([]string{}, it.AlsoIn...)
+	}
 	if it.Recent {
 		b.RecentDays = it.RecentDays
 	}

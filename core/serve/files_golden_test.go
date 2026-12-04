@@ -135,3 +135,44 @@ func TestGoldenFilesOptionErrors(t *testing.T) {
 		put(t, filepath.Join(home, ".hidden", "x"), "x")
 	})
 }
+
+// The Downloads review: the top-level entries of ~/Downloads with their source,
+// whatever folder the scan was given. An entry that is also a large file is one
+// item, marked as also in large-old. A plan of two of them moves both to the Trash.
+func TestGoldenFilesDownloads(t *testing.T) {
+	home := runGolden(t, "files/downloads", func(home string) {
+		filesSetup(t, 100*24*time.Hour)
+		from := map[string]string{
+			"a-first.zip": "0083;5f3e1a2b;Safari;U",
+			"b-unpacked":  "0083;5f3e1a2b;Mail;U",
+			"c-photo.jpg": "0081;5f3e1a2b;sharingd;",
+			"e\x1b[2Jx":   "0083;5f3e1a2b;\x1b[2Jevil;U",
+		}
+		t.Cleanup(scanner.SetQuarantineForTest(func(name string) ([]byte, bool) {
+			v, ok := from[name]
+			return []byte(v), ok
+		}))
+		old := time.Now().Add(-400 * 24 * time.Hour)
+		for _, p := range []string{"a-first.zip", filepath.Join("b-unpacked", "inside.txt"), "c-photo.jpg", "d-plain.txt", "e\x1b[2Jx"} {
+			put(t, filepath.Join(home, "Downloads", p), "downloaded")
+			if err := os.Chtimes(filepath.Join(home, "Downloads", p), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(filepath.Join(home, "Downloads", "b-unpacked"), old, old); err != nil {
+			t.Fatal(err)
+		}
+		goldenFile(t, filepath.Join(home, "Downloads", "film.mov"))
+		goldenFile(t, filepath.Join(home, "Movies", "clip.mov"))
+	})
+	for _, n := range []string{"a-first.zip", "b-unpacked"} {
+		if exists(filepath.Join(home, "Downloads", n)) || !exists(filepath.Join(home, ".Trash", n)) {
+			t.Errorf("%s was not moved to the Trash", n)
+		}
+	}
+	for _, n := range []string{"c-photo.jpg", "d-plain.txt", "film.mov"} {
+		if !exists(filepath.Join(home, "Downloads", n)) {
+			t.Errorf("%s was moved", n)
+		}
+	}
+}

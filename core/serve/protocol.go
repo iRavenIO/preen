@@ -321,6 +321,14 @@ type itemBody struct {
 	ElsewhereInside  bool    `json:"elsewhere_inside,omitempty"`
 	Frees            *int64  `json:"frees,omitempty"`
 	FreesUnknown     bool    `json:"frees_unknown,omitempty"`
+	// Source, Folder and AlsoIn belong to the Downloads review. Source is the app
+	// that downloaded the entry (AirDrop, Other when it has no record), text taken
+	// from a file and shown, never used as a path. Folder says the entry is a
+	// plain folder (Package is true for it too: it is measured and removed whole).
+	// AlsoIn lists the other groups whose list shows the same item, with the same id.
+	Source string   `json:"source,omitempty"`
+	Folder bool     `json:"folder,omitempty"`
+	AlsoIn []string `json:"also_in,omitempty"`
 }
 
 type itemEvent struct {

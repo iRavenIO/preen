@@ -187,7 +187,7 @@ func TestFilesScanOffersLargeFilesOnly(t *testing.T) {
 		t.Errorf("kinds %q and %q", items["Movies/film.mov"].Kind, items["projects/deep/er/data.bin"].Kind)
 	}
 	g := s.Groups()
-	if len(g) != 1 || g[0].ID != "large-old" || g[0].Items != 2 || g[0].Selected != 0 || g[0].State != GroupOK {
+	if len(g) != 2 || g[0].ID != "large-old" || g[0].Items != 2 || g[0].Selected != 0 || g[0].State != GroupOK || g[1].ID != "downloads" || g[1].Items != 0 {
 		t.Errorf("groups %+v", g)
 	}
 	if g[0].Rules[0] != "files.large-old" {
@@ -691,11 +691,13 @@ func TestFilesScanSharedSessionKeepsCleanupsItems(t *testing.T) {
 	if f.ID == "" || f.Elsewhere != "cleanup" {
 		t.Errorf("files item: %+v", f)
 	}
-	if m := items["files:Downloads/movie.mov"]; m.ID == "" || m.Elsewhere != "" {
+	if m := items["files:Downloads/movie.mov"]; m.ID == "" || m.Elsewhere != "" || m.Group != "downloads" || len(m.AlsoIn) != 1 || m.AlsoIn[0] != "large-old" {
 		t.Errorf("a file nobody else offers: %+v", m)
 	}
 	for _, g := range s.Groups() {
-		if g.ID == "large-old" && g.Items != 1 {
+		// Downloads entries belong to the downloads group first: the movie is its
+		// one item, and the installer, Cleanup's here, is counted there.
+		if g.ID == "large-old" && g.Items != 0 || g.ID == "downloads" && g.Items != 1 {
 			t.Errorf("the group counts a path twice: %+v", g)
 		}
 		if g.ID == "installers" && g.Items != 1 {

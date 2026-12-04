@@ -191,6 +191,11 @@ func (it Item) clone() Item {
 	if len(it.Stops) == 0 {
 		it.Stops = nil
 	}
+	if len(it.AlsoIn) > 0 {
+		it.AlsoIn = append([]string(nil), it.AlsoIn...)
+	} else {
+		it.AlsoIn = nil
+	}
 	return it
 }
 

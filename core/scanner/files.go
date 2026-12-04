@@ -94,6 +94,8 @@ type filesWalk struct {
 	candsDrop    int            // large files left out of the list because it was full
 	folderCapped map[string]int // folder -> files not looked at, past the per-folder limit
 	claims       map[string]string
+
+	dl *dlState // the top level of ~/Downloads, read apart from the walk
 }
 
 // scanFiles offers the large files of the picked folder (design part 7
@@ -119,10 +121,15 @@ func (r *run) scanFiles() error {
 		return err
 	}
 	rel, ok := r.filesFolder(opts.Folder)
-	if !ok {
-		return nil
-	}
 	w := &filesWalk{r: r, opts: opts, unreadable: map[string]int{}, folderCapped: map[string]int{}, home: len(rel) == 0}
+	// Downloads is always looked at, whatever folder was picked, also when the
+	// picked folder was refused.
+	if err := w.collectDownloads(ok && coversDownloads(rel)); err != nil {
+		return err
+	}
+	if !ok {
+		return w.offerDownloadsOnly()
+	}
 	for _, e := range r.cat.Entries() {
 		if e.Found != nil {
 			w.found = append(w.found, e)
@@ -131,7 +138,7 @@ func (r *run) scanFiles() error {
 	w.root = r.relPath(rel)
 	dir, dev, ok := r.openFolderFor([]string{RuleLargeOld}, rel, true)
 	if !ok {
-		return nil
+		return w.offerDownloadsOnly()
 	}
 	defer dir.Close()
 	w.dev = dev
@@ -724,10 +731,28 @@ func (w *filesWalk) finish() {
 		r.addNote(RuleNote{RuleID: RuleLargeOld, Path: v, Reason: ReasonOtherVolume})
 	}
 
-	w.lookOpen()
-	w.markElsewhere()
+	w.downloadNotes()
 	w.sortCands()
-	for _, it := range w.cands {
+	w.offerAll()
+}
+
+// offerDownloadsOnly ends a Files scan whose picked folder could not be walked:
+// Downloads is still offered.
+func (w *filesWalk) offerDownloadsOnly() error {
+	w.downloadNotes()
+	w.offerAll()
+	return w.r.ctx.Err()
+}
+
+// offerAll looks up the open files of what is to be offered, marks what other
+// modules offer, and gives the items to the session: the Downloads items first,
+// then the large files, largest first.
+func (w *filesWalk) offerAll() {
+	r := w.r
+	all := w.settleDownloads()
+	w.lookOpen(all)
+	w.markElsewhere(all)
+	for _, it := range all {
 		if r.ctx.Err() != nil {
 			return
 		}
@@ -752,29 +777,29 @@ func plural(n int, one, many string) string {
 
 // lookOpen asks, once, which candidates a process of the person has open. With
 // no lookup, nobody can say, and every candidate shows that.
-func (w *filesWalk) lookOpen() {
+func (w *filesWalk) lookOpen(cands []Item) {
 	r := w.r
-	if len(w.cands) == 0 {
+	if len(cands) == 0 {
 		return
 	}
 	if r.sc.Open == nil {
-		for i := range w.cands {
-			w.cands[i].OpenUnknown = true
+		for i := range cands {
+			cands[i].OpenUnknown = true
 		}
 		return
 	}
-	targets := make([]OpenTarget, len(w.cands))
-	for i, it := range w.cands {
+	targets := make([]OpenTarget, len(cands))
+	for i, it := range cands {
 		targets[i] = OpenTargetOf(it, r.resolvedPathOf(it.Path))
 	}
 	states := r.sc.Open(r.ctx, targets)
-	for i := range w.cands {
+	for i := range cands {
 		if i >= len(states) {
-			w.cands[i].OpenUnknown = true
+			cands[i].OpenUnknown = true
 			continue
 		}
-		w.cands[i].OpenBy = states[i].By
-		w.cands[i].OpenUnknown = states[i].Unknown && states[i].By == ""
+		cands[i].OpenBy = states[i].By
+		cands[i].OpenUnknown = states[i].Unknown && states[i].By == ""
 	}
 }
 
@@ -827,7 +852,7 @@ func (r *run) resolvedPathOf(p string) string {
 //     in Downloads) is not a claim here, since the age is that module's to judge;
 //   - for a package, an item of another module lies inside it. The package is
 //     then shown as holding another module's item and is not offered.
-func (w *filesWalk) markElsewhere() {
+func (w *filesWalk) markElsewhere(cands []Item) {
 	r := w.r
 	by := map[string]string{}
 	for _, it := range r.sess.Items() {
@@ -835,8 +860,8 @@ func (w *filesWalk) markElsewhere() {
 			by[strings.ToLower(it.Path)] = it.Module
 		}
 	}
-	for i := range w.cands {
-		c := &w.cands[i]
+	for i := range cands {
+		c := &cands[i]
 		if m := w.claimModule(c.Path); m != "" {
 			c.Elsewhere = m
 		}

@@ -15,6 +15,10 @@ const (
 	FilesModule   = "files"
 	GroupLargeOld = "large-old"
 	RuleLargeOld  = "files.large-old"
+	// GroupDownloads and RuleDownloads are the group and the rule of the top-level
+	// entries of ~/Downloads (design part 7 section 6).
+	GroupDownloads = "downloads"
+	RuleDownloads  = "files.downloads"
 )
 
 // Sources of the last-opened date of a Files item.
@@ -100,6 +104,19 @@ type FilesFields struct {
 	// CloneRefs how many files share it (0 when not known).
 	CloneID   uint64
 	CloneRefs uint32
+	// Source is set for a Downloads item only: the app named in the quarantine
+	// attribute of the entry (AirDrop for the system's sharing agent), or Other
+	// when it has none. It is text from a file: it is shown and compared, and
+	// never used as a path or a command.
+	Source string
+	// Folder is set for a Downloads item that is a plain folder (an unpacked
+	// download). It is measured and removed as one item, as a package is, so
+	// Package is true for it as well.
+	Folder bool
+	// AlsoIn lists the other groups of the module whose list also shows this
+	// item, which is one item with one id: a Downloads entry at least as large
+	// as the least size of the scan is also in large-old.
+	AlsoIn []string
 }
 
 // LockedWhy says why an item cannot be moved to the Trash by this user from what

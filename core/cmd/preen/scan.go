@@ -94,6 +94,12 @@ type jsonItem struct {
 	Locked           string     `json:"locked,omitempty"`
 	Frees            *int64     `json:"frees,omitempty"`
 	FreesUnknown     bool       `json:"frees_unknown,omitempty"`
+	// Source, Folder and AlsoIn are the Downloads review's: the app that
+	// downloaded the entry, whether it is a plain folder, and the other groups
+	// whose list shows the same item.
+	Source string   `json:"source,omitempty"`
+	Folder bool     `json:"folder,omitempty"`
+	AlsoIn []string `json:"also_in,omitempty"`
 }
 
 type jsonGroup struct {
@@ -155,6 +161,10 @@ func toJSONItem(it scanner.Item) jsonItem {
 		j.SharesBlocks, j.HardLinks, j.Synced = it.SharesBlocks, it.HardLinks, it.Synced
 		j.Recent, j.OpenBy, j.OpenUnknown, j.Elsewhere = it.Recent, it.OpenBy, it.OpenUnknown, it.Elsewhere
 		j.ElsewhereInside, j.Locked = it.ElsewhereInside, it.Locked
+		j.Source, j.Folder = it.Source, it.Folder
+		if len(it.AlsoIn) > 0 {
+			j.AlsoIn = append([]string{}, it.AlsoIn...)
+		}
 		if it.Recent {
 			j.RecentDays = it.RecentDays
 		}
@@ -401,7 +411,16 @@ func (a *app) printGroups(groups []scanner.GroupSummary, items []scanner.Item) {
 			fmt.Fprintln(a.stdout)
 			continue
 		}
-		for _, it := range byGroup[g.ID] {
+		rows := byGroup[g.ID]
+		if g.ID == scanner.GroupDownloads {
+			rows = downloadsOrder(rows)
+		}
+		lastSource := ""
+		for _, it := range rows {
+			if g.ID == scanner.GroupDownloads && strings.ToLower(it.Source) != lastSource {
+				lastSource = strings.ToLower(it.Source)
+				fmt.Fprintf(a.stdout, "  from %s:\n", visible(it.Source))
+			}
 			sel := "[ ]"
 			switch {
 			case it.Partial || it.Blocked != "" || scanner.IsFiles(it) && filesBlocked(it):
@@ -591,4 +610,34 @@ func (a *app) printAccessHelp(titles []string) {
 	}
 	fmt.Fprintln(a.stdout, "It needs Full Disk Access: System Settings > Privacy & Security > Full Disk Access,")
 	fmt.Fprintln(a.stdout, "switch on the app you run preen from (your terminal), then quit and reopen it.")
+}
+
+// downloadsOrder puts the rows of Downloads in the order of design part 7
+// section 6: grouped by source, the sources by name without case with Other last,
+// and in each source by date added, oldest first, then by path. The JSON keeps
+// the order the engine gave. The source group is the same whatever its case.
+func downloadsOrder(items []scanner.Item) []scanner.Item {
+	out := append([]scanner.Item(nil), items...)
+	key := func(it scanner.Item) (int, string) {
+		k := strings.ToLower(it.Source)
+		if k == strings.ToLower(scanner.SourceOther) {
+			return 1, k
+		}
+		return 0, k
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ai, ak := key(out[i])
+		bi, bk := key(out[j])
+		if ai != bi {
+			return ai < bi
+		}
+		if ak != bk {
+			return ak < bk
+		}
+		if !out[i].Added.Equal(out[j].Added) {
+			return out[i].Added.Before(out[j].Added)
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
 }
