@@ -25,7 +25,7 @@ struct HelperSettingsView: View {
             }
             if let message = helper.message {
                 Text(message)
-                    .font(Typo.caption).foregroundStyle(.red)
+                    .font(Typo.caption).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !row.actions.isEmpty {
@@ -56,6 +56,7 @@ struct HelperSettingsView: View {
         switch action {
         case .install: Task { await helper.installHelper() }
         case .openLoginItems: LoginItemsSettings.openPage()
+        case .reinstall: Task { await helper.reinstallHelper() }
         case .remove: confirmingRemove = true
         }
     }

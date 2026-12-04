@@ -94,6 +94,13 @@ struct SetupScreenTests {
         }
     }
 
+    @Test func aSilentHelperOffersReinstallWithTheNewWords() async throws {
+        let (app, helper) = await setupWindow(access: "granted", service: SetupFakeService(.enabled))
+        #expect(helper.state == .noAnswer)
+        #expect(app.setupRows[1].button == .reinstallHelper && app.setupRows[1].text == HelperText.noAnswer)
+        try await snapshot("setup2-07-no-answer", window(app))
+    }
+
     @Test func aCopyInTheWrongPlaceHasNoInstallButton() async throws {
         let (app, _) = await setupWindow(access: "granted", service: SetupFakeService(.notRegistered), path: "/Users/x/Downloads/Preen.app")
         #expect(app.setupRows[1].button == nil && app.setupRows[1].text == HelperText.wrongPlace)

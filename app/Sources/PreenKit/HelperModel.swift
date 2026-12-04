@@ -36,13 +36,18 @@ public final class HelperModel {
     @ObservationIgnored private let appBuild: String
     @ObservationIgnored private let bundlePath: String
     @ObservationIgnored private let helloTimeout: Duration
+    /// How long `hello` is asked after a press or an update, before the helper counts as not started.
+    @ObservationIgnored private let settle: Duration
+    /// The pause between tries. Tests pass one that returns at once.
+    @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
     @ObservationIgnored private var updateTries = 0
     @ObservationIgnored private var counter = 0
 
     public init(service: HelperService, client: HelperClient, appBuild: String, bundlePath: String,
-                helloTimeout: Duration = .seconds(10)) {
+                helloTimeout: Duration = .seconds(10), settle: Duration = .seconds(20),
+                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.service = service; self.client = client; self.appBuild = appBuild; self.bundlePath = bundlePath
-        self.helloTimeout = helloTimeout
+        self.helloTimeout = helloTimeout; self.settle = settle; self.sleep = sleep
         let status = service.status
         self.serviceStatus = status
         self.state = HelperRules.state(HelperFacts(hasTeam: client.ownTeam() != nil, inPlace: HelperPlace.isApplications(bundlePath),
@@ -90,17 +95,21 @@ public final class HelperModel {
         while !checked, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
-    /// The Install Helper button (7.2): wrong place and unsigned first, then register.
+    /// The Install Helper button (7.2): wrong place and unsigned first, then register. A helper that is
+    /// registered already but silent is reinstalled: one path for both buttons.
     public func installHelper() async {
         guard !busy else { return }
         busy = true; defer { busy = false }
         updatedNote = false
+        message = nil
         let before = facts(.notAsked)
         guard before.hasTeam, before.inPlace else { apply(before); return }
+        if before.status == .enabled { await reinstallSteps(); return }
         updateTries = 0
+        showStarting()
         var failure: String?
         do { try service.register() } catch { failure = HelperText.installFailed(Self.reason(error)) }
-        await reload()
+        await reload(settling: true)
         // "Needs approval" is not a failure: the steps for it are on the screen.
         if let failure, state == .notInstalled { message = failure }
     }
@@ -110,6 +119,7 @@ public final class HelperModel {
         guard !busy else { return }
         busy = true; defer { busy = false }
         updatedNote = false
+        message = nil
         updateTries = 0
         var failure: String?
         do { try await service.unregister() } catch { failure = HelperText.removeFailed(Self.reason(error)) }
@@ -117,22 +127,68 @@ public final class HelperModel {
         if let failure { message = failure }
     }
 
-    /// The Reinstall Helper button of the setup, for a helper that does not answer: the registration is
-    /// removed and made again in one press. A removal that fails stops there, with its reason.
+    /// The Reinstall Helper button, for a helper that does not answer: the registration is removed and made
+    /// again in one press, and `hello` is asked until the helper answers or the settle time is over. A removal
+    /// that fails while the helper is still registered stops there, with its reason.
     public func reinstallHelper() async {
         guard !busy else { return }
         busy = true; defer { busy = false }
         updatedNote = false
+        message = nil
+        let before = facts(.notAsked)
+        guard before.hasTeam, before.inPlace else { apply(before); return }
+        await reinstallSteps()
+    }
+
+    /// The body of a reinstall. The caller holds `busy` for the whole press.
+    private func reinstallSteps() async {
         updateTries = 0
+        showStarting()
         var failure: String?
-        do {
-            try await service.unregister()
+        let status = service.status
+        if status == .notRegistered || status == .notFound {
+            // Nothing to remove: a plain register, as Install Helper does.
             do { try service.register() } catch { failure = HelperText.installFailed(Self.reason(error)) }
-        } catch { failure = HelperText.removeFailed(Self.reason(error)) }
-        await reload()
+        } else if let removeFailure = await unregister() {
+            failure = removeFailure
+        } else {
+            failure = await registerAfterUnregister()
+        }
+        await reload(settling: true)
         // "Needs approval" is not a failure: the steps for it are on the screen.
         if let failure, state != .needsApproval, state != .ready { message = failure }
     }
+
+    /// Unregisters. Returns the failure to show, or nil. An unregister that throws but leaves nothing
+    /// registered did its work.
+    private func unregister() async -> String? {
+        do { try await service.unregister() } catch {
+            let after = service.status
+            if after == .notRegistered || after == .notFound { return nil }
+            return HelperText.removeFailed(Self.reason(error))
+        }
+        return nil
+    }
+
+    /// Registers right after an unregister. launchd can still be dropping the old job, so a throw is tried
+    /// again, up to `registerTries` times, `registerPause` apart. Only the last failure is returned. A throw
+    /// that leaves the helper waiting for approval is not tried again: approval is the person's step.
+    private func registerAfterUnregister() async -> String? {
+        var failure: String?
+        for attempt in 1...Self.registerTries {
+            do { try service.register(); return nil } catch {
+                failure = HelperText.installFailed(Self.reason(error))
+                if service.status == .requiresApproval || attempt == Self.registerTries { break }
+                await sleep(Self.registerPause)
+            }
+        }
+        return failure
+    }
+
+    static let registerTries = 3
+    static let registerPause: Duration = .seconds(1)
+    /// The pause after a try of `hello` that failed at once, while the helper settles.
+    static let settlePause: Duration = .milliseconds(500)
 
     // MARK: Steps
 
@@ -148,6 +204,20 @@ public final class HelperModel {
         serviceStatus = f.status
         state = HelperRules.state(f)
         if case .answered(let h) = f.hello, state == .ready { hello = h } else if state != .ready { hello = nil }
+        // A ready helper has nothing left to say about an earlier press.
+        if state == .ready { message = nil }
+        tell()
+    }
+
+    /// A press has begun: the row shows the spinner and "Starting the helper." until the press ends.
+    private func showStarting() {
+        if state == .ready { return }
+        state = .starting
+        hello = nil
+        tell()
+    }
+
+    private func tell() {
         let now = (state == .ready, state == .ready ? (hello?.build ?? "") : "")
         if told == nil || told! != now {
             told = now
@@ -155,7 +225,8 @@ public final class HelperModel {
         }
     }
 
-    private func reload() async {
+    /// `settling` asks `hello` for the settle time (a press or an update); a plain read gives up after two silences.
+    private func reload(settling: Bool = false) async {
         message = nil
         var f = facts(.notAsked)
         guard f.hasTeam, f.inPlace, f.status == .enabled else {
@@ -165,7 +236,7 @@ public final class HelperModel {
             return
         }
         apply(f, interim: true)
-        f.hello = await askHello()
+        f.hello = await askHello(settling: settling)
         f.updateTries = updateTries
         apply(f)
         if state == .updating {
@@ -186,22 +257,28 @@ public final class HelperModel {
             apply(f)
             return
         }
-        do { try service.register() } catch { message = HelperText.installFailed(Self.reason(error)) }
+        if let failure = await registerAfterUnregister() { message = failure }
         var f = facts(.notAsked)
         guard f.status == .enabled else { apply(f); return }
         apply(f, interim: true)
-        f.hello = await askHello()
+        f.hello = await askHello(settling: true)
         f.updateTries = updateTries
         apply(f)
         if state == .ready { updatedNote = true }
     }
 
-    /// `hello`, tried until it answers or has been silent the allowed number of times.
-    private func askHello() async -> HelloProbe {
+    /// `hello`, tried until it answers or has been silent the allowed number of times. While `settling`
+    /// (after a press or an update) it is tried until it answers or refuses, or the settle time is over,
+    /// with a short pause after a try that failed at once: a new helper is not started yet. The state stays
+    /// `starting` all that time, never `noAnswer`.
+    private func askHello(settling: Bool = false) async -> HelloProbe {
         var silent = 0
+        // Real time of the tries plus the pauses asked for, so a test's instant pause still moves time on.
+        var spent: Duration = .zero
         while true {
             counter += 1
             let request = HelperWire.helloRequest(id: "app-\(counter)")
+            let began = ContinuousClock.now
             switch await client.send(request, timeout: helloTimeout) {
             case .success(let reply):
                 switch HelperWire.decodeHelloReply(reply.reply) {
@@ -211,6 +288,17 @@ public final class HelperModel {
                 }
             case .failure:
                 silent += 1
+            }
+            if settling {
+                let took = ContinuousClock.now - began
+                spent += took
+                if spent >= settle { return .silent(times: max(silent, HelperRules.silentLimit)) }
+                apply(facts(.silent(times: 1)), interim: true)
+                if took < Self.settlePause {
+                    await sleep(Self.settlePause)
+                    spent += Self.settlePause
+                }
+                continue
             }
             if silent >= HelperRules.silentLimit { return .silent(times: silent) }
             // The first silence leaves the state at `starting` while the second try runs.

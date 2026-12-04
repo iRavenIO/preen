@@ -61,6 +61,7 @@ protection: the helper needs Full Disk Access too (section 8).
 | Other users' data | Not cleaned, not listed by name. A note gives the total per account (section 9.3) | Section 9.3 |
 | When it runs | On demand; exits 10 seconds after the last connection | Nothing runs as root while nobody needs it |
 | Where the app must live | `/Applications/Preen.app` | Apple's advice for daemons; a fixed place makes "moved" easy to tell |
+| How long a press waits for the helper | Install Helper, Reinstall Helper and the update ask `hello` for up to 20 seconds; a plain read gives up after two silences | launchd starts a new job a moment after the registration; one press must be enough (W2) |
 
 ## 4. The program that runs as root
 
@@ -1206,3 +1207,30 @@ Files: `Makefile`, `app/Bundle/dev.koushamad.preen.helper.plist`, `app/Bundle/he
 - **Install.** `docs/research/tools/install.sh` exports HEAD, runs `make app` with the identity found at run
   time, runs both checks, then replaces `/Applications/Preen.app` as before.
 - **Not run:** `install.sh`, any registration with launchd, notarization.
+
+## Built: one press installs, 2026-12-04
+
+- **Cause.** Reinstall Helper unregistered, registered, then asked `hello` twice. A new job is not started
+  yet, so both tries failed in milliseconds and the state was `noAnswer` again. A `register()` right after the
+  `unregister()` could also throw while launchd still dropped the old job. Both were proven by failing tests.
+- **Settle time.** After a press of Install Helper or Reinstall Helper, and after the update of 7.3,
+  `HelperModel` asks `hello` until it answers or refuses, or 20 seconds passed, with a pause of 0.5 s after a
+  try that failed in under 0.5 s. The state is `starting` the whole time. A plain `refresh()` keeps the rule
+  of two silent tries. The settle time and the pause are injected, so tests do not wait.
+- **Register again.** A `register()` that throws after an unregister in the same press is tried up to three
+  times, 1 s apart. Only the last failure is shown. A throw that leaves the helper waiting for approval is not
+  tried again.
+- **Nothing to remove.** Reinstall skips the unregister when nothing is registered. An unregister that throws
+  but leaves nothing registered is not a failure.
+- **One press.** The state turns `starting` as the press begins and `busy` stays true until it ends, so the
+  button is disabled and the setup row shows a spinner and "Starting the helper." for the whole press.
+  Install Helper on a registered but silent helper takes the reinstall path.
+- **Words.** A failed register: "macOS did not install the helper. Open Login Items in System Settings,
+  switch Preen on under Allow in the Background, then press the button again. macOS said: <reason>". Still
+  silent after the settle time: "The helper did not start. Press Reinstall Helper. If it still does not
+  start, restart the Mac." A message is cleared when a new press starts and when the helper is ready.
+- **Look.** The message is a quiet line in the primary text colour, in Settings and in the setup: no red,
+  no icon. In `noAnswer` Settings offers Reinstall Helper, then Remove Helper.
+- **Hand test H-W2-1 (built, not run).** On the real Mac with a registered helper that does not answer, open
+  the setup or Settings and press Reinstall Helper once. The row shows the spinner and turns green within 20
+  seconds, with no red line and no second press.
