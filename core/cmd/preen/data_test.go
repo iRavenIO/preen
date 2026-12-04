@@ -5,9 +5,11 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -155,5 +157,124 @@ func TestDataStatusIgnoresPlantedSlotFile(t *testing.T) {
 	r := runCmd(t, opts{}, "data", "status")
 	if r.code != 0 || !strings.Contains(r.stdout, "version 10") || !strings.Contains(r.stdout, "The update file is not signed by Preen.") {
 		t.Fatalf("%d %q", r.code, r.stdout)
+	}
+}
+
+// dataGeoIPBody is a small valid geoip body.
+func dataGeoIPBody() []byte {
+	b := []byte("AVGI\x01" + "2026-12 ")
+	b = binary.BigEndian.AppendUint16(b, 2)
+	b = append(b, "ZZUS"...)
+	b = binary.BigEndian.AppendUint32(b, 1)
+	b = binary.BigEndian.AppendUint32(b, 1)
+	b = binary.BigEndian.AppendUint32(b, 0)
+	b = append(b, 1)
+	b = binary.BigEndian.AppendUint64(b, 0)
+	return append(b, 1)
+}
+
+func (d *dataEnv) geoFile(t *testing.T, path string, version int64, body []byte, key ed25519.PrivateKey) {
+	t.Helper()
+	if key == nil {
+		key = d.priv
+	}
+	h := datafile.Header{Kind: "geoip", Version: version, Created: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), MinPreen: "0.0.0"}
+	raw, err := datafile.EncodeRaw(h, body, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDataStatusGeoPresentShowsBytes(t *testing.T) {
+	d := newDataEnv(t)
+	d.built(t, 10)
+	body := dataGeoIPBody()
+	d.geoFile(t, filepath.Join(d.builtDir, "geoip.pdat"), 20, body, nil)
+	r := runCmd(t, opts{}, "data", "status")
+	want := "malware: version 10, 2026-12-03, 1 entries, built-in\ngeoip: version 20, 2026-12-03, " + strconv.Itoa(len(body)) + " bytes, built-in\n"
+	if r.code != 0 || r.stdout != want {
+		t.Fatalf("%d %q", r.code, r.stdout)
+	}
+	r = runCmd(t, opts{}, "data", "status", "--json")
+	var got []dataStatus
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || len(got) != 2 || got[1].Kind != "geoip" || got[1].Bytes != len(body) || got[1].Count != 0 {
+		t.Fatalf("%q %v", r.stdout, err)
+	}
+}
+
+func TestDataStatusGeoAbsentIsQuiet(t *testing.T) {
+	d := newDataEnv(t)
+	d.built(t, 10)
+	r := runCmd(t, opts{}, "data", "status")
+	if r.code != 0 || strings.Contains(r.stdout, "geo") {
+		t.Fatalf("%d %q", r.code, r.stdout)
+	}
+}
+
+// Security: a geo file that is there but not usable is never hidden.
+func TestDataStatusGeoDamagedIsShown(t *testing.T) {
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	cases := map[string]func(d *dataEnv, t *testing.T){
+		"built-in wrong signature": func(d *dataEnv, t *testing.T) {
+			d.geoFile(t, filepath.Join(d.builtDir, "geoip.pdat"), 20, dataGeoIPBody(), other)
+		},
+		"built-in damaged body": func(d *dataEnv, t *testing.T) {
+			b := dataGeoIPBody()
+			d.geoFile(t, filepath.Join(d.builtDir, "geoip.pdat"), 20, b[:len(b)-1], nil)
+		},
+		"built-in not a data file": func(d *dataEnv, t *testing.T) {
+			if err := os.WriteFile(filepath.Join(d.builtDir, "geoip.pdat"), []byte("junk"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"update damaged": func(d *dataEnv, t *testing.T) {
+			b := dataGeoIPBody()
+			d.geoFile(t, filepath.Join(d.home, "Library/Application Support/Preen/data/geoip.pdat"), 20, b[:len(b)-1], nil)
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := newDataEnv(t)
+			d.built(t, 10)
+			setup(d, t)
+			r := runCmd(t, opts{}, "data", "status")
+			if r.code == 0 || !strings.Contains(r.stdout, "No geoip data. Reinstall Preen.") {
+				t.Fatalf("%d %q", r.code, r.stdout)
+			}
+		})
+	}
+}
+
+func TestDataInstallGeoIP(t *testing.T) {
+	d := newDataEnv(t)
+	d.built(t, 10)
+	src := filepath.Join(t.TempDir(), "geoip.pdat")
+	d.geoFile(t, src, 30, dataGeoIPBody(), nil)
+	r := runCmd(t, opts{}, "data", "install", src)
+	if r.code != 0 || r.stdout != "Installed geoip data version 30.\n" {
+		t.Fatalf("%d %q %q", r.code, r.stdout, r.err)
+	}
+	r = runCmd(t, opts{}, "data", "status")
+	if r.code != 0 || !strings.Contains(r.stdout, "geoip: version 30") || !strings.Contains(r.stdout, "update") {
+		t.Fatalf("%d %q", r.code, r.stdout)
+	}
+	// A damaged or foreign-signed geoip file is refused.
+	b := dataGeoIPBody()
+	bad := filepath.Join(t.TempDir(), "bad.pdat")
+	d.geoFile(t, bad, 31, b[:len(b)-1], nil)
+	if r := runCmd(t, opts{}, "data", "install", bad); r.code == 0 {
+		t.Fatal("a damaged geoip file was installed")
+	}
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	foreign := filepath.Join(t.TempDir(), "foreign.pdat")
+	d.geoFile(t, foreign, 32, dataGeoIPBody(), other)
+	if r := runCmd(t, opts{}, "data", "install", foreign); r.code == 0 {
+		t.Fatal("a geoip file with a foreign signature was installed")
 	}
 }
