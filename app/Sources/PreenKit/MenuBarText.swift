@@ -54,6 +54,11 @@ public enum MenuBarText {
     /// Swap is shown only when it is above zero.
     public static func swap(_ n: UInt64) -> String? { n == 0 ? nil : "Swap: \(memory(n))" }
 
+    // MARK: Alerts
+
+    public static let alertLowDisk = "Your startup disk is low on space."
+    public static let alertMemoryPressure = "Memory is under pressure."
+
     // MARK: Free Up
 
     public static let waits = "Free Up waits until the scan or clean is finished."

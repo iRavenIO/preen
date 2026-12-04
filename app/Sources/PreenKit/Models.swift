@@ -1042,12 +1042,16 @@ public struct VitalsEvent: Codable, Sendable, Equatable {
     /// Nil when the request did not ask for the Trash, or the engine could not read it.
     public var trash: Trash?
     public var network: Network?
+    /// The memory pressure, "normal", "warning" or "critical", read from `memory.pressure`.
+    /// Nil when the engine sent no memory part or no pressure in it. The other memory fields are not read.
+    public var pressure: String?
 
-    enum CodingKeys: String, CodingKey { case requestID = "request_id", disk, cpu, battery, trash, network }
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", disk, cpu, battery, trash, network, memory }
+    enum MemoryKeys: String, CodingKey { case pressure }
     public init(requestID: String, disk: Disk? = nil, cpu: CPU? = nil, battery: Battery? = nil,
-                trash: Trash? = nil, network: Network? = nil) {
+                trash: Trash? = nil, network: Network? = nil, pressure: String? = nil) {
         self.requestID = requestID; self.disk = disk; self.cpu = cpu; self.battery = battery
-        self.trash = trash; self.network = network
+        self.trash = trash; self.network = network; self.pressure = pressure
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1057,6 +1061,25 @@ public struct VitalsEvent: Codable, Sendable, Equatable {
         battery = try c.decodeIfPresent(Battery.self, forKey: .battery)
         trash = try c.decodeIfPresent(Trash.self, forKey: .trash)
         network = try c.decodeIfPresent(Network.self, forKey: .network)
+        if c.contains(.memory), try !c.decodeNil(forKey: .memory) {
+            let m = try c.nestedContainer(keyedBy: MemoryKeys.self, forKey: .memory)
+            pressure = try m.decodeIfPresent(String.self, forKey: .pressure)
+        } else {
+            pressure = nil
+        }
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(requestID, forKey: .requestID)
+        try c.encodeIfPresent(disk, forKey: .disk)
+        try c.encodeIfPresent(cpu, forKey: .cpu)
+        try c.encodeIfPresent(battery, forKey: .battery)
+        try c.encodeIfPresent(trash, forKey: .trash)
+        try c.encodeIfPresent(network, forKey: .network)
+        if let pressure {
+            var m = c.nestedContainer(keyedBy: MemoryKeys.self, forKey: .memory)
+            try m.encode(pressure, forKey: .pressure)
+        }
     }
 }
 

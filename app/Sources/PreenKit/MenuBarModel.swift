@@ -115,6 +115,8 @@ public final class MenuBarModel {
     public private(set) var visible = false
     /// Touched by every reading and every change of the time-bound lines, so a view redraws.
     public private(set) var tick = 0
+    /// The alert watcher, set by the app. The panel's readings are handed to it.
+    public var alerts: AlertWatcher?
     @ObservationIgnored private var clientGone = false
     private var freeing = false
     private var freeResult: MenuFree?
@@ -231,6 +233,17 @@ public final class MenuBarModel {
         _ = tick
         guard let n = vitals?.network else { return nil }
         return MenuNetworkLine(headline: MenuBarText.network(inBps: n.inBps, outBps: n.outBps))
+    }
+
+    // MARK: Alerts
+
+    /// The quiet lines under the header while an alert's condition holds: disk first, then memory.
+    public var alertLines: [String] {
+        guard let on = alerts?.conditionsOn else { return [] }
+        var lines: [String] = []
+        if on.contains(.lowDisk) { lines.append(MenuBarText.alertLowDisk) }
+        if on.contains(.memoryPressure) { lines.append(MenuBarText.alertMemoryPressure) }
+        return lines
     }
 
     // MARK: The last Overview
@@ -410,6 +423,7 @@ public final class MenuBarModel {
                     if !askTrash, v.trash == nil { v.trash = vitals?.trash }
                     vitals = v
                     tick += 1
+                    await alerts?.feed(v)
                 }
             }
         } catch {

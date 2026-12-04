@@ -16,6 +16,12 @@ public enum SettingsText {
         case .dark: "Dark"
         }
     }
+    public static let alerts = "Alerts"
+    public static let lowDisk = "Low disk space"
+    public static let alertBelow = "Alert below"
+    public static func gigabytes(_ n: Int) -> String { "\(n) GB" }
+    public static let memoryPressure = "High memory pressure"
+    public static let alertsOff = "Alerts are off in System Settings"
     public static let about = "About"
     /// "Engine 0.1.0": the version of the program that does the work.
     public static func engineLine(_ version: String) -> String { "Version \(version)" }
@@ -27,14 +33,16 @@ public struct SettingsView: View {
     let app: AppModel?
     let helper: HelperModel?
     let login: LoginLaunchModel?
+    let alerts: AlertWatcher?
     @Environment(\.openWindow) private var openWindow
 
     /// `app` is only read, for the engine version. `helper` adds the section of the
     /// administrator helper; without it the section is not shown. `login` adds the
-    /// switch for opening at login.
+    /// switch for opening at login. `alerts` adds the switches of the alerts.
     public init(preferences: Preferences, app: AppModel? = nil, helper: HelperModel? = nil,
-                login: LoginLaunchModel? = nil) {
+                login: LoginLaunchModel? = nil, alerts: AlertWatcher? = nil) {
         self.preferences = preferences; self.app = app; self.helper = helper; self.login = login
+        self.alerts = alerts
     }
 
     /// The panes as they are, or, on a screen too short for them, the same panes scrolling.
@@ -63,6 +71,10 @@ public struct SettingsView: View {
                 .font(Typo.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, Gap.xs)
+            if let alerts {
+                AlertSettingsView(alerts: alerts)
+                Divider().padding(.vertical, Gap.xs)
+            }
             if let login {
                 LoginLaunchSettings(login: login)
                 Divider().padding(.vertical, Gap.xs)
@@ -100,6 +112,34 @@ public struct SettingsView: View {
         }
         .padding(Gap.l)
         .frame(width: 420, alignment: .leading)
+    }
+}
+
+/// The switches of the alerts the menu bar item can post: Low disk with its threshold, and memory pressure.
+struct AlertSettingsView: View {
+    @Bindable var alerts: AlertWatcher
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            Text(SettingsText.alerts).font(Typo.captionStrong).foregroundStyle(.secondary)
+            Toggle(SettingsText.lowDisk, isOn: $alerts.settings.lowDisk)
+                .accessibilityLabel(SettingsText.lowDisk)
+            if alerts.settings.lowDisk {
+                Picker(SettingsText.alertBelow, selection: $alerts.settings.diskThresholdGB) {
+                    ForEach(AlertSettings.thresholdChoices, id: \.self) { Text(SettingsText.gigabytes($0)).tag($0) }
+                }
+                .accessibilityLabel(SettingsText.alertBelow)
+            }
+            Toggle(SettingsText.memoryPressure, isOn: $alerts.settings.memoryPressure)
+                .accessibilityLabel(SettingsText.memoryPressure)
+            if alerts.notificationsAllowed == false {
+                Text(SettingsText.alertsOff)
+                    .font(Typo.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        // Read again only once Preen has asked: before that, "not allowed" would only mean "not asked yet".
+        .task { if alerts.notificationsAllowed != nil { await alerts.refreshPermission() } }
     }
 }
 

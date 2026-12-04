@@ -35,6 +35,13 @@ private func menuSnapshot(_ name: String, _ view: some View, width: CGFloat = Me
     }
 }
 
+/// A poster that posts nothing and is never allowed, as when the person said no.
+private struct QuietPoster: AlertPoster {
+    func allowed() async -> Bool { false }
+    func ask() async -> Bool { false }
+    func post(_ alert: PostedAlert) async {}
+}
+
 /// Pictures of the panel under the menu bar item, one for each state. They are
 /// off-screen: the item itself in the menu bar cannot be drawn here.
 @Suite(.serialized) @MainActor
@@ -110,6 +117,29 @@ struct MenuBarScreenTests {
         #expect(menu.network?.headline == "1.20 MB/s down, 300 KB/s up")
         #expect(menu.trash == MenuTrashLine(headline: "1.20 GB", canReview: true))
         try await menuSnapshot("menu-03-vitals", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func menuPanelAlerts() async throws {
+        let e = ScreenEngine()
+        let (app, menu) = try await menuBarScene(e, pressure: "critical", scanned: true, age: 240)
+        let watcher = AlertWatcher(app: app, client: e, poster: QuietPoster(), store: MemoryPreferenceStore(), ticker: StillTicker())
+        menu.alerts = watcher
+        let low = VitalsEvent(requestID: "x", disk: VitalsEvent.Disk(total: 500_000_000_000, free: 6_000_000_000), pressure: "critical")
+        await watcher.feed(low)
+        await watcher.feed(low)
+        #expect(menu.alertLines == [MenuBarText.alertLowDisk, MenuBarText.alertMemoryPressure])
+        try await menuSnapshot("menu-04-alerts", menuBarView(menu, MenuActionLog()))
+    }
+
+    @Test func settingsAlerts() async throws {
+        let e = ScreenEngine()
+        let (app, _) = try await menuBarScene(e, start: false)
+        let watcher = AlertWatcher(app: app, client: e, poster: QuietPoster(), store: MemoryPreferenceStore(), ticker: StillTicker())
+        await watcher.askPermission()
+        #expect(watcher.settings.lowDisk && watcher.settings.diskThresholdGB == 10 && watcher.settings.memoryPressure)
+        #expect(watcher.notificationsAllowed == false)
+        let view = SettingsView(preferences: app.preferences, app: app, alerts: watcher).background(Color(white: 0.93))
+        try await menuSnapshot("settings-02-alerts", view, width: 420, scheme: .light)
     }
 
     @Test func theSettingInTheSettingsWindow() async throws {
