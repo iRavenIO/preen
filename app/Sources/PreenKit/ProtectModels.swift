@@ -363,3 +363,141 @@ public struct ProtectIgnoreDoneEvent: Codable, Sendable, Equatable {
         entries = try c.value(.entries, [])
     }
 }
+
+// MARK: Removal with the helper
+
+/// The capability an engine lists when it takes `protect_root_plan` and `protect_root_execute`.
+public let protectRootCapability = "protect-root"
+
+extension KeyedDecodingContainer {
+    /// A text field that an engine may also send as a flag: true becomes `whenTrue`, false and empty become nil.
+    fileprivate func looseText(_ key: Key, whenTrue: String) throws -> String? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        if let s = try? decode(String.self, forKey: key) { return s.isEmpty ? nil : s }
+        if let b = try? decode(Bool.self, forKey: key) { return b ? whenTrue : nil }
+        return nil
+    }
+
+    /// A flag that an engine may also send as text: any non-empty text is true.
+    fileprivate func looseFlag(_ key: Key) throws -> Bool {
+        guard contains(key), try !decodeNil(forKey: key) else { return false }
+        if let b = try? decode(Bool.self, forKey: key) { return b }
+        if let s = try? decode(String.self, forKey: key) { return !s.isEmpty }
+        return false
+    }
+}
+
+/// One finding of a root plan: what the helper would move to the Trash, and what it stops and switches off first.
+public struct ProtectRootPlanItem: Codable, Sendable, Equatable {
+    public var findingID: String
+    public var path: String
+    public var target: String
+    public var size: Int64
+    public var bundle: Bool
+    /// The programs the helper stops before the move.
+    public var stops: [String]
+    /// The background item the helper switches off, if any.
+    public var turnOff: String?
+    /// The reason code when the helper will not act on it. Kept as text: a code this app does not know still counts.
+    public var refused: String?
+    public var line: String
+
+    enum CodingKeys: String, CodingKey {
+        case findingID = "finding_id", path, target, size, bundle, stops, turnOff = "turn_off", refused, line
+    }
+
+    public init(findingID: String, path: String = "", target: String = "", size: Int64 = 0, bundle: Bool = false,
+                stops: [String] = [], turnOff: String? = nil, refused: String? = nil, line: String = "") {
+        self.findingID = findingID; self.path = path; self.target = target; self.size = size; self.bundle = bundle
+        self.stops = stops; self.turnOff = turnOff; self.refused = refused; self.line = line
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        findingID = try c.value(.findingID, ""); path = try c.value(.path, ""); target = try c.value(.target, "")
+        size = (try? c.value(.size, Int64(0))) ?? 0
+        bundle = try c.looseFlag(.bundle)
+        stops = (try? c.value(.stops, [String]())) ?? []
+        turnOff = try c.looseText(.turnOff, whenTrue: "yes")
+        refused = try c.looseText(.refused, whenTrue: "refused")
+        line = (try? c.value(.line, "")) ?? ""
+    }
+}
+
+/// The answer to a protect_root_plan. `plan` is empty when nothing can run.
+public struct ProtectRootPlanDoneEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var plan: String
+    public var expiresIn: Int
+    public var items: [ProtectRootPlanItem]
+
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", plan, expiresIn = "expires_in", items }
+
+    public init(requestID: String = "", plan: String = "", expiresIn: Int = 0, items: [ProtectRootPlanItem] = []) {
+        self.requestID = requestID; self.plan = plan; self.expiresIn = expiresIn; self.items = items
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, ""); plan = try c.value(.plan, "")
+        expiresIn = try c.value(.expiresIn, 0); items = try c.value(.items, [])
+    }
+
+    /// The items the helper will act on.
+    public var runs: [ProtectRootPlanItem] { items.filter { $0.refused == nil } }
+    /// The items the helper will not act on.
+    public var refusedItems: [ProtectRootPlanItem] { items.filter { $0.refused != nil } }
+}
+
+/// How one finding of a root run ended (not terminal).
+public struct ProtectRootResultEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var findingID: String
+    public var path: String
+    /// "done", "refused", "failed" or "dry-run". Kept as text: a state this app does not know still decodes.
+    public var state: String
+    public var reason: String?
+    public var line: String
+    public var steps: [String]
+    public var record: String?
+
+    enum CodingKeys: String, CodingKey {
+        case requestID = "request_id", findingID = "finding_id", path, state, reason, line, steps, record
+    }
+
+    public init(requestID: String = "", findingID: String, path: String = "", state: String = "done",
+                reason: String? = nil, line: String = "", steps: [String] = [], record: String? = nil) {
+        self.requestID = requestID; self.findingID = findingID; self.path = path; self.state = state
+        self.reason = reason; self.line = line; self.steps = steps; self.record = record
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, ""); findingID = try c.value(.findingID, "")
+        path = try c.value(.path, ""); state = try c.value(.state, "")
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        line = try c.value(.line, ""); steps = (try? c.value(.steps, [String]())) ?? []
+        record = try? c.decodeIfPresent(String.self, forKey: .record)
+    }
+}
+
+/// The end of a root run.
+public struct ProtectRootExecuteDoneEvent: Codable, Sendable, Equatable {
+    public var requestID: String
+    public var dryRun: Bool
+    public var done: Int
+    public var refused: Int
+    public var failed: Int
+
+    enum CodingKeys: String, CodingKey { case requestID = "request_id", dryRun = "dry_run", done, refused, failed }
+
+    public init(requestID: String = "", dryRun: Bool = false, done: Int = 0, refused: Int = 0, failed: Int = 0) {
+        self.requestID = requestID; self.dryRun = dryRun; self.done = done; self.refused = refused; self.failed = failed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, ""); dryRun = try c.value(.dryRun, false)
+        done = try c.value(.done, 0); refused = try c.value(.refused, 0); failed = try c.value(.failed, 0)
+    }
+}

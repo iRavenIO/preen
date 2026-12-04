@@ -583,6 +583,18 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 		v = new(hwStartupDone)
 	case "btm_reset_done":
 		v = new(hwBTMResetDone)
+	case "protect_progress":
+		v = new(hwProtectProgress)
+	case "protect_finding":
+		v = new(hwProtectFinding)
+	case "protect_scan_done":
+		v = new(hwProtectScanDone)
+	case "protect_plan":
+		v = new(hwProtectPlan)
+	case "protect_result":
+		v = new(hwProtectResult)
+	case "protect_execute_done":
+		v = new(hwProtectExecuteDone)
 	case "error":
 		v = new(hwError)
 	case "ok":
@@ -631,6 +643,18 @@ func (m helperMsg) id() string {
 	case *hwStartupDone:
 		return v.ID
 	case *hwBTMResetDone:
+		return v.ID
+	case *hwProtectProgress:
+		return v.ID
+	case *hwProtectFinding:
+		return v.ID
+	case *hwProtectScanDone:
+		return v.ID
+	case *hwProtectPlan:
+		return v.ID
+	case *hwProtectResult:
+		return v.ID
+	case *hwProtectExecuteDone:
 		return v.ID
 	case *hwHead:
 		return v.ID

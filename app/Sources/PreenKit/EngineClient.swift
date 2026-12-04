@@ -343,6 +343,19 @@ public actor EngineClient {
         return try open(.protectExecute(plan: plan, dryRun: dryRun, confirmedCount: confirmedCount))
     }
 
+    /// The helper's requests go out only when the hello listed `protect-root` as well.
+    public func protectRootPlan(picks: [String]) async throws -> EngineCall {
+        try require(protectCapability)
+        try require(protectRootCapability)
+        return try open(.protectRootPlan(picks: picks))
+    }
+
+    public func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall {
+        try require(protectCapability)
+        try require(protectRootCapability)
+        return try open(.protectRootExecute(plan: plan, dryRun: dryRun))
+    }
+
     public func protectKeepList() async throws -> EngineCall {
         try require(protectCapability)
         return try open(.protectIgnoreList)

@@ -185,6 +185,8 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
         return open("protect_execute")
     }
     func protectKeepList() async throws -> EngineCall { open("protect_ignore") }
+    func protectRootPlan(picks: [String]) async throws -> EngineCall { open("protect_root_plan") }
+    func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall { open("protect_root_execute") }
     func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { open("protect_ignore") }
     func recentLog() async -> [String] { log }
     func stop() async {}

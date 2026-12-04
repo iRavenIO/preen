@@ -338,6 +338,7 @@ public final class AppModel {
     public func helperReadinessChanged(ready: Bool) async {
         for m in modules { await m.helperReadinessChanged(ready: ready) }
         await overview?.helperReadinessChanged(ready: ready)
+        protection?.helperReady = ready
     }
 
     /// Runs hello, builds the modules and asks for the access state.
@@ -399,6 +400,7 @@ public final class AppModel {
             memory?.onRestart = { [weak self] in await self?.restartEngine() }
             startup?.onRestart = { [weak self] in await self?.restartEngine() }
             protection = h.capabilities.contains(protectCapability) ? ProtectionModel(app: self, client: client) : nil
+            protection?.helperReady = restores.helperReady
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 o.logPath = logPath

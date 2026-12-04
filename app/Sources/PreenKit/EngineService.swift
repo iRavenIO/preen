@@ -54,6 +54,8 @@ public protocol EngineService: Sendable {
     func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall
     func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall
     func protectKeepList() async throws -> EngineCall
+    func protectRootPlan(picks: [String]) async throws -> EngineCall
+    func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall
     func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall
 }
 
@@ -75,6 +77,8 @@ extension EngineService {
     public func protectPlan(scan: String, picks: [String], keeps: [String], deletePermanently: Bool) async throws -> EngineCall { throw unsupported }
     public func protectExecute(plan: String, dryRun: Bool, confirmedCount: Int?) async throws -> EngineCall { throw unsupported }
     public func protectKeepList() async throws -> EngineCall { throw unsupported }
+    public func protectRootPlan(picks: [String]) async throws -> EngineCall { throw unsupported }
+    public func protectRootExecute(plan: String, dryRun: Bool) async throws -> EngineCall { throw unsupported }
     public func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { throw unsupported }
 }
 
