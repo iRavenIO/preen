@@ -139,10 +139,8 @@ struct SetupStepView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let note = row.note {
-                    HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
-                        Image(systemName: "xmark.octagon.fill").font(Typo.icon(.xs, .bold)).foregroundStyle(Palette.bad).accessibilityHidden(true)
-                        Text(note).font(Typo.caption).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
-                    }
+                    // A failed install changed nothing on the Mac: a quiet line, no warning look.
+                    Text(note).font(Typo.caption).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
                 }
                 if let button = row.button {
                     Button(button.title) { press(button) }
@@ -178,6 +176,14 @@ struct SetupStepView: View {
     }
 
     @ViewBuilder private var mark: some View {
+        if row.spinning {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+        } else {
+            markImage
+        }
+    }
+
+    @ViewBuilder private var markImage: some View {
         switch row.mark {
         case .done:
             Image(systemName: "checkmark.circle.fill").font(Typo.icon(.xxl, .regular)).foregroundStyle(Palette.good)

@@ -206,3 +206,10 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   pause of the window, then Stop. Open Network and check that no gap follows the first row.
 - The Network cards show the app's letter, not its icon: the engine sends no app path, and the source check
   allows no NSWorkspace lookup by app ID. Send the app's path in the net snapshot.
+
+## W2
+- The model cannot know developer mode, so the system's reason is always shown as "macOS said: <reason>".
+- `SetupRules.layout` reads only the helper's state, not `busy`: the press shows as `starting` because the
+  model sets that state. Passing `busy` needs a change to `AppModel`.
+- Hand test H-W2-1 (built, not run): see the root helper design, "Built: one press installs".
+

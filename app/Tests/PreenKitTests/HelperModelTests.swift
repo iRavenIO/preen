@@ -9,6 +9,35 @@ struct HelperTestError: Error, LocalizedError {
     var errorDescription: String? { "the fake failed" }
 }
 
+/// An error that names which call failed, to tell the last failure from the earlier ones.
+struct HelperNumberedError: Error, LocalizedError {
+    let number: Int
+    var errorDescription: String? { "fail \(number)" }
+}
+
+/// What the model looked like at each pause of a press.
+@MainActor
+final class PressRecorder {
+    weak var model: HelperModel?
+    var states: [HelperState] = []
+    var busy: [Bool] = []
+    var rows: [SetupStepRow] = []
+    var messages: [String?] = []
+    func pause() {
+        guard let m = model else { return }
+        states.append(m.state); busy.append(m.busy); messages.append(m.message)
+        rows.append(SetupRules.helperRow(m.state, skipped: false))
+    }
+}
+
+/// The pauses the model asked for. The pause itself returns at once.
+final class SleepLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [Duration] = []
+    var pauses: [Duration] { lock.withLock { log } }
+    func add(_ d: Duration) { lock.withLock { log.append(d) } }
+}
+
 /// A registration that records its calls. `registerScript` is read one entry per
 /// call, the last one repeating. Each entry says the status after the call and
 /// whether the call throws.
@@ -19,6 +48,11 @@ final class FakeHelperService: HelperService, @unchecked Sendable {
     private var outcomes: [Outcome] = [Outcome(status: .enabled, throwing: false)]
     private var log: [String] = []
     var unregisterThrows = false
+    /// The unregister throws, but the registration is gone all the same.
+    var unregisterThrowsAfterRemoving = false
+    /// A throwing register throws `HelperNumberedError` with the number of the register call.
+    var numberedErrors = false
+    private var registers = 0
 
     init(_ status: HelperServiceStatus) { current = status }
 
@@ -30,18 +64,22 @@ final class FakeHelperService: HelperService, @unchecked Sendable {
     func register() throws {
         let o = lock.withLock { () -> Outcome in
             log.append("register")
+            registers += 1
             let o = outcomes.count > 1 ? outcomes.removeFirst() : outcomes[0]
             current = o.status
             return o
         }
-        if o.throwing { throw HelperTestError() }
+        if o.throwing {
+            if numberedErrors { throw HelperNumberedError(number: lock.withLock { registers }) }
+            throw HelperTestError()
+        }
     }
 
     func unregister() async throws {
         let fail = lock.withLock { () -> Bool in
             log.append("unregister")
-            if !unregisterThrows { current = .notRegistered }
-            return unregisterThrows
+            if !unregisterThrows || unregisterThrowsAfterRemoving { current = .notRegistered }
+            return unregisterThrows || unregisterThrowsAfterRemoving
         }
         if fail { throw HelperTestError() }
     }
@@ -82,8 +120,14 @@ private func errorReply(_ code: String) -> Result<HelperReply, HelperFailure> {
 }
 
 @MainActor
-private func helperModel(_ service: FakeHelperService, _ client: FakeHelperClient, path: String = "/Applications/Preen.app") -> HelperModel {
-    HelperModel(service: service, client: client, appBuild: "00000042", bundlePath: path, helloTimeout: .seconds(10))
+private func helperModel(_ service: FakeHelperService, _ client: FakeHelperClient, path: String = "/Applications/Preen.app",
+                         settle: Duration = .seconds(20), sleeps: SleepLog = SleepLog(),
+                         onPause: (@MainActor @Sendable (Duration) -> Void)? = nil) -> HelperModel {
+    HelperModel(service: service, client: client, appBuild: "00000042", bundlePath: path, helloTimeout: .seconds(10),
+                settle: settle, sleep: { d in
+                    sleeps.add(d)
+                    if let onPause { await MainActor.run { onPause(d) } }
+                })
 }
 
 @MainActor
@@ -147,7 +191,7 @@ struct HelperModelTests {
         let m = helperModel(s, c)
         await m.installHelper()
         #expect(m.state == .notInstalled)
-        #expect(m.message == "macOS did not install the helper. the fake failed.")
+        #expect(m.message == "macOS did not install the helper. Open Login Items in System Settings, switch Preen on under Allow in the Background, then press the button again. macOS said: the fake failed.")
         await m.refresh()
         #expect(m.message == nil, "the next read clears it")
     }
@@ -235,8 +279,8 @@ struct HelperModelTests {
         await m.refresh()
         #expect(m.state == .noAnswer)
         #expect(s.calls == ["unregister", "register"], "no loop of updates at every read")
-        #expect(m.row.text == "The helper does not answer. Remove it and install it again.")
-        #expect(m.row.actions == [.remove])
+        #expect(m.row.text == "The helper did not start. Press Reinstall Helper. If it still does not start, restart the Mac.")
+        #expect(m.row.actions == [.reinstall, .remove])
     }
 
     @Test func removeAndInstallAgainAfterNoAnswerStartsFresh() async {
@@ -263,6 +307,138 @@ struct HelperModelTests {
         await m.reinstallHelper()
         #expect(Array(s.calls.dropFirst(before)) == ["unregister", "register"])
         #expect(m.state == .ready && m.message == nil)
+    }
+
+    // MARK: One press installs (W2)
+
+    @Test func reinstallWaitsUntilTheHelperAnswers() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient(), sleeps = SleepLog()
+        c.answers(Array(repeating: .failure(.connection("refused")), count: 5) + [helloReply()])
+        let m = helperModel(s, c, sleeps: sleeps)
+        await m.reinstallHelper()
+        #expect(m.state == .ready && m.message == nil)
+        #expect(c.requests.count == 6)
+        #expect(sleeps.pauses == Array(repeating: .milliseconds(500), count: 5), "a pause after each try that failed at once")
+    }
+
+    @Test func reinstallNeverShowsNoAnswerWhileSettling() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        s.script([.init(status: .notRegistered, throwing: true), .init(status: .enabled, throwing: false)])
+        c.answers(Array(repeating: .failure(.timedOut), count: 4) + [helloReply()])
+        let r = PressRecorder()
+        let m = helperModel(s, c, onPause: { _ in r.pause() })
+        r.model = m
+        m.onChange = { _, _ in r.states.append(m.state) }
+        await m.reinstallHelper()
+        #expect(m.state == .ready)
+        #expect(r.states.count >= 5 && !r.states.contains(.noAnswer))
+        #expect(r.states.dropLast().allSatisfy { $0 == .starting }, "starting for the whole press, also while register is tried again")
+        #expect(r.busy.count == 5 && r.busy.allSatisfy { $0 }, "the button stays disabled for the whole press")
+        #expect(r.rows.allSatisfy { $0.spinning && $0.text == SetupText.helperStarting && $0.button == nil })
+    }
+
+    @Test func reinstallGivesUpAfterTheSettleTime() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient(), sleeps = SleepLog()
+        c.answers([.failure(.connection("refused"))])
+        let m = helperModel(s, c, settle: .seconds(2), sleeps: sleeps)
+        await m.reinstallHelper()
+        #expect(m.state == .noAnswer && m.message == nil)
+        #expect(c.requests.count == 5 && sleeps.pauses == Array(repeating: .milliseconds(500), count: 4), "one try after each pause, the last at the end of the settle time")
+        #expect(m.row.text == "The helper did not start. Press Reinstall Helper. If it still does not start, restart the Mac.")
+    }
+
+    @Test func reinstallTriesRegisterAgain() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient(), sleeps = SleepLog()
+        s.script([.init(status: .notRegistered, throwing: true), .init(status: .notRegistered, throwing: true),
+                  .init(status: .enabled, throwing: false)])
+        c.answers([helloReply()])
+        let m = helperModel(s, c, sleeps: sleeps)
+        await m.reinstallHelper()
+        #expect(s.calls == ["unregister", "register", "register", "register"])
+        #expect(sleeps.pauses == [.seconds(1), .seconds(1)])
+        #expect(m.state == .ready && m.message == nil)
+    }
+
+    @Test func reinstallShowsTheLastRegisterFailure() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        s.numberedErrors = true
+        s.script([.init(status: .notRegistered, throwing: true)])
+        let m = helperModel(s, c)
+        await m.reinstallHelper()
+        #expect(s.calls == ["unregister", "register", "register", "register"], "three tries, no more")
+        #expect(m.state == .notInstalled)
+        #expect(m.message == HelperText.installFailed("fail 3."))
+        #expect(m.message?.contains("fail 1") == false && m.message?.contains("fail 2") == false)
+    }
+
+    @Test func reinstallSkipsUnregisterWhenNothingIsRegistered() async {
+        for status in [HelperServiceStatus.notRegistered, .notFound] {
+            let s = FakeHelperService(status), c = FakeHelperClient()
+            c.answers([helloReply()])
+            let m = helperModel(s, c)
+            await m.reinstallHelper()
+            #expect(s.calls == ["register"])
+            #expect(m.state == .ready && m.message == nil)
+        }
+    }
+
+    @Test func reinstallIgnoresAFailedUnregisterWhenNothingIsLeft() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        s.unregisterThrowsAfterRemoving = true
+        c.answers([helloReply()])
+        let m = helperModel(s, c)
+        await m.reinstallHelper()
+        #expect(s.calls == ["unregister", "register"])
+        #expect(m.state == .ready && m.message == nil)
+    }
+
+    @Test func refreshStillGivesUpAfterTwoSilentTries() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient(), sleeps = SleepLog()
+        c.answers([.failure(.connection("refused"))])
+        let m = helperModel(s, c, sleeps: sleeps)
+        await m.refresh()
+        #expect(m.state == .noAnswer && c.requests.count == 2)
+        #expect(sleeps.pauses.isEmpty, "a plain read does not wait")
+        #expect(s.calls.isEmpty)
+    }
+
+    @Test func installOnASilentRegisteredHelperReinstalls() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([.failure(.timedOut), .failure(.timedOut), helloReply()])
+        let m = helperModel(s, c)
+        await m.refresh()
+        #expect(m.state == .noAnswer)
+        await m.installHelper()
+        #expect(s.calls == ["unregister", "register"])
+        #expect(m.state == .ready && m.message == nil)
+    }
+
+    @Test func aNewPressClearsTheOldMessage() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        s.script([.init(status: .notRegistered, throwing: true)])
+        let r = PressRecorder()
+        let m = helperModel(s, c, onPause: { _ in r.pause() })
+        r.model = m
+        await m.reinstallHelper()
+        #expect(m.message != nil && m.state == .notInstalled)
+        // The person pressed again. The first pause comes before any read, while register is tried again.
+        r.messages = []
+        s.set(.enabled)
+        s.script([.init(status: .notRegistered, throwing: true), .init(status: .enabled, throwing: false)])
+        c.answers([helloReply()])
+        await m.reinstallHelper()
+        #expect(!r.messages.isEmpty && r.messages.allSatisfy { $0 == nil }, "the old message is gone as the press starts")
+        #expect(m.state == .ready && m.message == nil)
+    }
+
+    @Test func settingsOffersReinstallWhenTheHelperDoesNotAnswer() async {
+        let s = FakeHelperService(.enabled), c = FakeHelperClient()
+        c.answers([.failure(.timedOut)])
+        let m = helperModel(s, c)
+        await m.refresh()
+        #expect(m.state == .noAnswer)
+        #expect(m.row.actions == [.reinstall, .remove], "Reinstall first, then Remove")
+        #expect(HelperAction.reinstall.title == "Reinstall Helper")
     }
 
     @Test func reinstallWhoseRemovalFailsDoesNotRegister() async {

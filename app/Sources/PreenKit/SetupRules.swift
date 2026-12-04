@@ -58,6 +58,8 @@ public struct SetupStepRow: Equatable, Sendable {
     public var again: SetupButton?
     /// What went wrong, in words, when the last press did not work.
     public var note: String?
+    /// The helper is starting or being updated: a spinner stands in place of the mark.
+    public var spinning = false
 }
 
 /// The whole screen as the rules arrange it.
@@ -144,6 +146,8 @@ public enum SetupRules {
         case .olderThanBefore: row = make(HelperText.olderThanBefore, .todo, nil)
         case .noAnswer: row = make(HelperText.noAnswer, .todo, .reinstallHelper)
         }
+        // A press holds the state at `starting` until it ends, so the spinner shows for the whole press.
+        row.spinning = state == .starting || state == .updating
         // The step is optional. Once skipped it says so, and offers no second skip.
         row.canSkip = !skipped
         if skipped {

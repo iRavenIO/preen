@@ -94,6 +94,7 @@ struct HelperScreenTests {
     @Test func noAnswer() async throws {
         let m = await helperScene(.enabled)
         #expect(m.state == .noAnswer)
+        #expect(m.row.text == HelperText.noAnswer && m.row.actions == [.reinstall, .remove])
         try await helperSnapshot("helper-05-no-answer", m)
     }
 

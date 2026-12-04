@@ -4,12 +4,14 @@ import Foundation
 public enum HelperAction: Equatable, Sendable {
     case install
     case openLoginItems
+    case reinstall
     case remove
 
     public var title: String {
         switch self {
         case .install: return HelperText.installButton
         case .openLoginItems: return HelperText.openLoginItemsButton
+        case .reinstall: return HelperText.reinstallButton
         case .remove: return HelperText.removeButton
         }
     }
@@ -33,13 +35,16 @@ public enum HelperText {
     public static let wrongPlace = "macOS starts the helper only for Preen in the Applications folder. Move Preen there and open it again."
     public static let olderThanBefore = "A newer Preen ran on this Mac before. The helper does not work with an older one. Install the newer version."
     public static let notAdmin = "The helper works only for an administrator of this Mac."
-    public static let noAnswer = "The helper does not answer. Remove it and install it again."
+    public static let noAnswer = "The helper did not start. Press Reinstall Helper. If it still does not start, restart the Mac."
     public static let starting = "Starting the helper."
 
     public static let removeTitle = "Remove Preen's helper?"
     public static let removeMessage = "System caches, system logs and the files apps left in the system Library will no longer be scanned or cleaned until you install it again."
 
-    public static func installFailed(_ reason: String) -> String { "macOS did not install the helper. \(reason)" }
+    /// What to do first, then the system's own reason as a second sentence.
+    public static func installFailed(_ reason: String) -> String {
+        "macOS did not install the helper. Open Login Items in System Settings, switch Preen on under Allow in the Background, then press the button again. macOS said: \(reason)"
+    }
     public static func removeFailed(_ reason: String) -> String { "macOS did not remove the helper. \(reason)" }
 
     /// The text and the buttons of one state. `canRemove` says a registration exists,
@@ -61,7 +66,7 @@ public enum HelperText {
         case .wrongPlace: return Row(text: wrongPlace, actions: canRemove ? [.remove] : [], spinning: false)
         case .olderThanBefore: return Row(text: olderThanBefore, actions: canRemove ? [.remove] : [], spinning: false)
         case .notAdmin: return Row(text: notAdmin, actions: [], spinning: false)
-        case .noAnswer: return Row(text: noAnswer, actions: [.remove], spinning: false)
+        case .noAnswer: return Row(text: noAnswer, actions: [.reinstall, .remove], spinning: false)
         case .starting: return Row(text: starting, actions: [], spinning: true)
         }
     }
