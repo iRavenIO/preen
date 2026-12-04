@@ -19,3 +19,9 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - Duplicate progress has its own throttle next to the scan's. `serve.go`.
 - `dupGroupsOf` works out "share their space" itself; the scanner has its own rule. `files_dupes.go`.
 - Downloads notes (`files.downloads`) still print through the fallback text.
+
+## 13a: folder sizes, the tree
+- A folder's own entry counts 0 bytes; the blocks of the folder itself are not in the totals. `core/sizes`.
+- A dataless folder is not opened (listing it would download it); it is a partial leaf. Say so in design 8.1.
+- The node cap cuts a whole level at once, so it can leave room unused.
+- Not exercised: a real second device, a real dataless file.

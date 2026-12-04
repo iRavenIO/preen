@@ -1,0 +1,353 @@
+// Package sizes walks one folder once, by handle, and builds a tree of sizes
+// on disk (design part 7 section 8.1). It only measures: it removes nothing,
+// reads no file contents and writes nothing.
+//
+// Everything below the folder is measured, hidden entries, ~/Library and
+// packages included, so the sizes add up. Packages are leaves. Per folder the
+// largest children are kept and the rest is folded into one "smaller" node;
+// the whole tree is bounded by a node cap.
+package sizes
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"gitlab.com/koushamad/preen/core/fsx"
+)
+
+// Kinds of node.
+const (
+	KindFolder  = "folder"
+	KindPackage = "package"
+	KindFile    = "file"
+	KindSmaller = "smaller"
+)
+
+// Node is one entry of the tree.
+type Node struct {
+	ID      int    // 1 is the root; ids are given in the order nodes are made
+	Parent  int    // 0 for the root
+	Name    string // one path component; the root carries the folder's base name
+	Kind    string // "folder", "package", "file", "smaller"
+	OnDisk  int64  // size on disk of everything below, the node included
+	Logical int64
+	Cloud   int64 // logical size of dataless files below it; not part of OnDisk
+	Entries int64 // files and folders below it (a file is 1); for "smaller": how many children it stands for
+	Partial bool  // something below could not be read: sizes are "at least"
+}
+
+// Options bound the tree. A zero field takes its default.
+type Options struct {
+	MaxChildren int     // default 200
+	MinShare    float64 // default 0.005
+	MaxNodes    int     // default 250000
+}
+
+// Result is the tree.
+type Result struct {
+	Nodes  []Node // parents before children; children of one parent sorted by OnDisk descending, then Name
+	Capped bool   // MaxNodes was reached
+}
+
+// Source is the file system the walk reads: the root folder and its name.
+type Source interface {
+	// Name is the base name of the root folder.
+	Name() string
+	// Root opens the root folder.
+	Root() (Folder, error)
+}
+
+// Folder is one open folder. Names are single components, never paths.
+type Folder interface {
+	// Identity is the device and inode of the open folder.
+	Identity() (dev, ino uint64, err error)
+	// List lists the folder without following a link, "." and ".." left out.
+	// A file or link with HaveFile false has no known size.
+	List() ([]fsx.Detail, error)
+	// IsPackage says whether the sub-folder called name is a package.
+	IsPackage(name string) bool
+	// OpenDir opens the sub-folder called name. It must not follow a link.
+	OpenDir(name string) (Folder, error)
+	Close() error
+}
+
+const (
+	defMaxChildren = 200
+	defMinShare    = 0.005
+	defMaxNodes    = 250000
+
+	// maxDepth bounds the recursion and with it the open handles.
+	maxDepth = 512
+
+	progressEvery = 250 * time.Millisecond
+)
+
+func (o Options) withDefaults() Options {
+	if o.MaxChildren <= 0 {
+		o.MaxChildren = defMaxChildren
+	}
+	if o.MinShare <= 0 {
+		o.MinShare = defMinShare
+	}
+	if o.MaxNodes <= 0 {
+		o.MaxNodes = defMaxNodes
+	}
+	return o
+}
+
+// tnode is a node of the tree while it is built.
+type tnode struct {
+	name    string
+	kind    string
+	onDisk  int64
+	logical int64
+	cloud   int64
+	entries int64
+	partial bool
+	kids    []*tnode // kept children, sorted, the "smaller" node included
+}
+
+func (t *tnode) add(c *tnode) {
+	t.onDisk += c.onDisk
+	t.logical += c.logical
+	t.cloud += c.cloud
+	t.entries += c.entries
+	if c.partial {
+		t.partial = true
+	}
+}
+
+type walker struct {
+	ctx      context.Context
+	opts     Options
+	dev      uint64
+	links    map[[2]uint64]struct{}
+	progress func(entries, bytes int64)
+	now      func() time.Time
+	last     time.Time
+	entries  int64
+	bytes    int64
+}
+
+// now is the clock; tests may replace it.
+var now = time.Now
+
+// Walk measures the folder src names and returns its tree. A cancelled ctx
+// returns ctx.Err() and no result. progress may be nil; it is called at most
+// every 250 ms with the running entry count and bytes on disk.
+func Walk(ctx context.Context, src Source, opts Options, progress func(entries, bytes int64)) (Result, error) {
+	opts = opts.withDefaults()
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	root, err := src.Root()
+	if err != nil {
+		return Result{}, err
+	}
+	defer root.Close()
+	dev, _, err := root.Identity()
+	if err != nil {
+		return Result{}, err
+	}
+	w := &walker{
+		ctx: ctx, opts: opts, dev: dev, links: map[[2]uint64]struct{}{},
+		progress: progress, now: now,
+	}
+	w.last = w.now()
+	t := &tnode{name: src.Name(), kind: KindFolder, entries: 1}
+	w.entries = 1
+	if err := w.folder(root, t, 1, true); err != nil {
+		return Result{}, err
+	}
+	return emit(t, opts.MaxNodes), nil
+}
+
+func (w *walker) tick() {
+	if w.progress == nil {
+		return
+	}
+	if n := w.now(); n.Sub(w.last) >= progressEvery {
+		w.last = n
+		w.progress(w.entries, w.bytes)
+	}
+}
+
+// folder measures the open folder f into t. keep is false inside a package:
+// the totals are made but no child is kept.
+func (w *walker) folder(f Folder, t *tnode, depth int, keep bool) error {
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
+	w.tick()
+	if depth > maxDepth {
+		t.partial = true
+		return nil
+	}
+	list, err := f.List()
+	if err != nil {
+		t.partial = true
+		return nil
+	}
+	var kids []*tnode
+	for _, d := range list {
+		if d.Unreadable {
+			t.partial = true
+			continue
+		}
+		c := &tnode{name: d.Name, kind: KindFile, entries: 1}
+		w.entries++
+		if d.Type == unix.S_IFDIR {
+			c.kind = KindFolder
+		}
+		switch {
+		case d.Dev != w.dev:
+			// Another device: a leaf of size 0.
+			c.partial = true
+		case d.Type == unix.S_IFDIR:
+			if keep && f.IsPackage(d.Name) {
+				c.kind = KindPackage
+			}
+			if err := w.sub(f, d, c, depth, keep && c.kind == KindFolder); err != nil {
+				return err
+			}
+		default:
+			w.file(c, d)
+		}
+		t.add(c)
+		if keep {
+			kids = append(kids, c)
+		}
+	}
+	if keep {
+		t.kids = fold(kids, t.onDisk, w.opts)
+	}
+	return nil
+}
+
+// sub opens the sub-folder d of f and measures it into c.
+func (w *walker) sub(f Folder, d fsx.Detail, c *tnode, depth int, keep bool) error {
+	if d.Dataless() {
+		// Listing a dataless folder would make the system fetch it.
+		c.partial = true
+		return nil
+	}
+	s, err := f.OpenDir(d.Name)
+	if err != nil {
+		c.partial = true
+		return nil
+	}
+	defer s.Close()
+	dev, ino, err := s.Identity()
+	if err != nil || dev != d.Dev || ino != d.Ino {
+		// The name now leads somewhere else than the listing saw.
+		c.partial = true
+		return nil
+	}
+	return w.folder(s, c, depth+1, keep)
+}
+
+// file measures one entry that is not a folder.
+func (w *walker) file(c *tnode, d fsx.Detail) {
+	if d.Type == unix.S_IFREG && d.Dataless() {
+		c.cloud = d.Size
+		return
+	}
+	if !d.HaveFile {
+		if d.Type == unix.S_IFREG || d.Type == unix.S_IFLNK {
+			c.partial = true
+		}
+		return
+	}
+	if d.Type == unix.S_IFREG && d.Nlink > 1 {
+		key := [2]uint64{d.Dev, d.Ino}
+		if _, ok := w.links[key]; ok {
+			return
+		}
+		w.links[key] = struct{}{}
+	}
+	c.onDisk = d.Alloc
+	c.logical = d.Size
+	w.bytes += d.Alloc
+}
+
+func less(a, b *tnode) bool {
+	if a.onDisk != b.onDisk {
+		return a.onDisk > b.onDisk
+	}
+	return a.name < b.name
+}
+
+// fold keeps the MaxChildren largest children and every child of at least
+// MinShare of total; the rest becomes one "smaller" node. A child of size 0
+// is never kept by its share.
+func fold(kids []*tnode, total int64, o Options) []*tnode {
+	sort.Slice(kids, func(i, j int) bool { return less(kids[i], kids[j]) })
+	n := 0
+	for n < len(kids) {
+		k := kids[n]
+		if n < o.MaxChildren || (k.onDisk > 0 && float64(k.onDisk) >= o.MinShare*float64(total)) {
+			n++
+			continue
+		}
+		break
+	}
+	if n == len(kids) {
+		return kids
+	}
+	s := &tnode{kind: KindSmaller}
+	for _, k := range kids[n:] {
+		s.onDisk += k.onDisk
+		s.logical += k.logical
+		s.cloud += k.cloud
+		s.partial = s.partial || k.partial
+		s.entries++
+	}
+	out := append(kids[:n:n], s)
+	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
+	return out
+}
+
+// emit lays the tree out breadth-first. When the next level does not fit
+// under maxNodes, the folders of the last level become leaves.
+func emit(root *tnode, maxNodes int) Result {
+	nodes := []Node{root.node(1, 0)}
+	level := []*tnode{root}
+	ids := []int{1}
+	capped := false
+	for len(level) > 0 {
+		n := 0
+		for _, t := range level {
+			n += len(t.kids)
+		}
+		if n == 0 {
+			break
+		}
+		if len(nodes)+n > maxNodes {
+			capped = true
+			break
+		}
+		next := make([]*tnode, 0, n)
+		nextIDs := make([]int, 0, n)
+		for i, t := range level {
+			for _, k := range t.kids {
+				id := len(nodes) + 1
+				nodes = append(nodes, k.node(id, ids[i]))
+				next = append(next, k)
+				nextIDs = append(nextIDs, id)
+			}
+		}
+		level, ids = next, nextIDs
+	}
+	return Result{Nodes: nodes, Capped: capped}
+}
+
+func (t *tnode) node(id, parent int) Node {
+	return Node{
+		ID: id, Parent: parent, Name: t.name, Kind: t.kind,
+		OnDisk: t.onDisk, Logical: t.logical, Cloud: t.cloud,
+		Entries: t.entries, Partial: t.partial,
+	}
+}
