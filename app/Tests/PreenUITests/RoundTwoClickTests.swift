@@ -185,7 +185,7 @@ struct RoundTwoClickTests {
         let e = ScreenEngine()
         e.helloResult = Recorded.startupHello
         e.script("startup", [Recorded.startupEvent()])
-        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         let startup = try #require(app.startup)
         await startup.load()
@@ -212,7 +212,7 @@ struct RoundTwoClickTests {
         let e = ScreenEngine()
         e.helloResult = Recorded.startupHello
         e.script("startup", [Recorded.startupEvent()])
-        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         let startup = try #require(app.startup)
         await startup.load()

@@ -27,24 +27,28 @@ struct FilesListView: View {
                     .recordFrame("files-list-notice")
             }
             Scroller {
-                VStack(alignment: .leading, spacing: Gap.xs) {
-                    if rows.isEmpty {
-                        Text(model.items.isEmpty ? FilesText.nothingFound
-                             : (model.query.trimmingCharacters(in: .whitespaces).isEmpty ? FilesText.filterNothing : FilesText.searchNothing))
-                            .font(Typo.body).foregroundStyle(Palette.secondary)
-                            .frame(maxWidth: .infinity).padding(.vertical, Gap.xl)
-                    } else {
-                        LazyVStack(spacing: Gap.xs) {
-                            ForEach(rows, id: \.id) { item in
-                                FilesRow(model: model, item: item)
+                if model.list == .downloads {
+                    downloadsBody
+                } else {
+                    VStack(alignment: .leading, spacing: Gap.xs) {
+                        if rows.isEmpty {
+                            Text(model.largeOldItems.isEmpty ? FilesText.nothingFound
+                                 : (model.query.trimmingCharacters(in: .whitespaces).isEmpty ? FilesText.filterNothing : FilesText.searchNothing))
+                                .font(Typo.body).foregroundStyle(Palette.secondary)
+                                .frame(maxWidth: .infinity).padding(.vertical, Gap.xl)
+                        } else {
+                            LazyVStack(spacing: Gap.xs) {
+                                ForEach(rows, id: \.id) { item in
+                                    FilesRow(model: model, item: item)
+                                }
                             }
+                            .animation(reduceMotion ? Motion.fade : Motion.snappy,
+                                       value: FilesRowOrder(count: rows.count, first: rows.first?.id, last: rows.last?.id))
                         }
-                        .animation(reduceMotion ? Motion.fade : Motion.snappy,
-                                   value: FilesRowOrder(count: rows.count, first: rows.first?.id, last: rows.last?.id))
+                        notesSection.padding(.top, Gap.m)
                     }
-                    notesSection.padding(.top, Gap.m)
+                    .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
                 }
-                .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
             }
             Divider().overlay(Palette.hairline)
             footer
@@ -63,38 +67,94 @@ struct FilesListView: View {
                             .font(Typo.path).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                SizeFigure(bytes: model.items.reduce(0) { $0 + $1.sizeOnDisk }, style: .row).padding(.leading, Gap.xs)
+                SizeFigure(bytes: (model.list == .downloads ? model.downloadItems : model.largeOldItems).reduce(0) { $0 + $1.sizeOnDisk }, style: .row).padding(.leading, Gap.xs)
                 Spacer(minLength: Gap.m)
                 SearchField(prompt: FilesText.searchPrompt, text: Bindable(model).query, focus: $searchFocused)
                     .frame(maxWidth: 260)
                     .recordFrame("files-search")
             }
-            HStack(spacing: Gap.m) {
-                SegmentedGroup {
-                    ForEach(FilesFilter.allCases) { f in
-                        ChipChoice(title: "\(FilesText.filterTitle(f)) \(model.count(for: f))", chosen: model.filter == f) {
-                            model.filter = f
+            SegmentedGroup {
+                ForEach(FilesList.allCases) { l in
+                    ChipChoice(title: "\(FilesText.listTitle(l)) \(l == .downloads ? model.downloadItems.count : model.largeOldItems.count)",
+                               chosen: model.list == l) { model.list = l }
+                        .recordFrame("files-list:\(l.rawValue)")
+                }
+            }
+            .fixedSize()
+            if model.list == .downloads {
+                HStack(spacing: Gap.m) {
+                    Spacer(minLength: 0)
+                    Text("Sort").font(Typo.caption).foregroundStyle(Palette.tertiary)
+                    SegmentedGroup {
+                        ForEach(DownloadsSort.allCases) { s in
+                            ChipChoice(title: FilesText.downloadsSortTitle(s), chosen: model.downloadsSort == s) { model.downloadsSort = s }
+                                .recordFrame("files-dlsort:\(s.rawValue)")
                         }
-                        .recordFrame("files-filter:\(FilesText.filterTitle(f))")
                     }
+                    .fixedSize()
                 }
-                .fixedSize()
-                Spacer(minLength: 0)
-                Text("Sort").font(Typo.caption).foregroundStyle(Palette.tertiary)
-                SegmentedGroup {
-                    ForEach(FilesSort.allCases) { s in
-                        ChipChoice(title: FilesText.sortTitle(s), chosen: model.sort == s) { model.sort = s }
-                            .recordFrame("files-sort:\(FilesText.sortTitle(s))")
+            } else {
+                HStack(spacing: Gap.m) {
+                    SegmentedGroup {
+                        ForEach(FilesFilter.allCases) { f in
+                            ChipChoice(title: "\(FilesText.filterTitle(f)) \(model.count(for: f))", chosen: model.filter == f) {
+                                model.filter = f
+                            }
+                            .recordFrame("files-filter:\(FilesText.filterTitle(f))")
+                        }
                     }
+                    .fixedSize()
+                    Spacer(minLength: 0)
+                    Text("Sort").font(Typo.caption).foregroundStyle(Palette.tertiary)
+                    SegmentedGroup {
+                        ForEach(FilesSort.allCases) { s in
+                            ChipChoice(title: FilesText.sortTitle(s), chosen: model.sort == s) { model.sort = s }
+                                .recordFrame("files-sort:\(FilesText.sortTitle(s))")
+                        }
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
             }
             let q = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            Text(q.isEmpty ? FilesText.filterCaption(model.filter, age: model.age) : FilesText.searchCaption(q))
+            Text(q.isEmpty ? (model.list == .downloads ? FilesText.listCaption(.downloads) : FilesText.filterCaption(model.filter, age: model.age))
+                 : FilesText.searchCaption(q))
                 .font(Typo.caption).foregroundStyle(Palette.tertiary).lineLimit(1)
         }
         .padding(.horizontal, Gap.l).padding(.top, Gap.s).padding(.bottom, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Downloads
+
+    @ViewBuilder private var downloadsBody: some View {
+        let sources = model.downloadSources
+        let noteLines = model.downloadNoteLines
+        VStack(alignment: .leading, spacing: Gap.s) {
+            if !noteLines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(noteLines) { l in
+                        Text(l.text).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .recordFrame("files-dl-notes")
+            }
+            if sources.isEmpty {
+                Text(model.downloadItems.isEmpty ? FilesText.downloadsNothing : FilesText.downloadsNothingSearch)
+                    .font(Typo.body).foregroundStyle(Palette.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, Gap.xl)
+            }
+            ForEach(sources) { source in
+                FilesSourceHeader(model: model, source: source).padding(.top, Gap.xs)
+                LazyVStack(spacing: Gap.xs) {
+                    ForEach(source.items, id: \.id) { item in
+                        FilesRow(model: model, item: item, downloads: true)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Gap.l).padding(.vertical, Gap.s)
     }
 
     // MARK: Not looked at
@@ -172,6 +232,8 @@ struct FilesRow: View {
     @Environment(\.renderNow) private var renderNow
     let model: FilesModel
     let item: ItemBody
+    /// True in the Downloads list: the row says the kind and the date added in place of the path.
+    var downloads = false
 
     var body: some View {
         let can = model.canSelect(item)
@@ -195,8 +257,13 @@ struct FilesRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.shownName).font(Typo.rowTitle).foregroundStyle(Palette.text)
                     .lineLimit(1).truncationMode(.middle)
-                Text(FilesText.homePath(item.path, home: model.home)).font(Typo.small).foregroundStyle(Palette.tertiary)
-                    .lineLimit(1).truncationMode(.middle).help(item.shownPath)
+                if downloads {
+                    Text("\(FilesText.downloadKind(item)), \(FilesText.addedLine(item, now: now))").font(Typo.small)
+                        .foregroundStyle(Palette.tertiary).lineLimit(1).help(item.shownPath)
+                } else {
+                    Text(FilesText.homePath(item.path, home: model.home)).font(Typo.small).foregroundStyle(Palette.tertiary)
+                        .lineLimit(1).truncationMode(.middle).help(item.shownPath)
+                }
                 Text(FilesText.lastOpened(item, now: now)).font(Typo.small).foregroundStyle(Palette.secondary)
                 if !marks.isEmpty {
                     WrapLayout(spacing: Gap.xs, lineSpacing: Gap.xs) {
@@ -236,6 +303,33 @@ struct FilesRow: View {
         case .caution: Palette.secondary
         case .locked: Palette.secondary
         }
+    }
+}
+
+/// The header of one source in the Downloads list, with the one group tick of the module.
+struct FilesSourceHeader: View {
+    let model: FilesModel
+    let source: DownloadSource
+
+    var body: some View {
+        let tick = model.sourceTick(source)
+        HStack(spacing: Gap.m) {
+            if let tick {
+                TickButton(state: tick, enabled: true, label: "All files from \(source.name)",
+                           value: tick == .on ? "All selected" : (tick == .mixed ? "Some selected" : "None selected")) {
+                    model.toggleSource(source.id)
+                }
+                .recordFrame("files-source-tick:\(source.id)")
+            } else {
+                Color.clear.frame(width: TickBox.target, height: TickBox.target)
+            }
+            Text(verbatim: source.name).font(Typo.heading).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.tail)
+            Text("\(FilesText.itemsLine(source.items.count)), \(SizeText.format(source.bytes))").font(Typo.small)
+                .foregroundStyle(Palette.secondary).monospacedDigit()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Gap.m)
+        .recordFrame("files-source:\(source.id)")
     }
 }
 

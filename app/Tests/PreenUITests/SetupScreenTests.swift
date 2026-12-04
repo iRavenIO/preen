@@ -37,7 +37,7 @@ private func setupWindow(access: String, service: SetupFakeService, reply: Resul
     let helper = HelperModel(service: service, client: SetupFakeClient(reply: reply), appBuild: "00000042", bundlePath: path,
                              helloTimeout: .seconds(1))
     await helper.refresh()
-    let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
+    let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
     app.setupAvailable = true
     app.helper = helper
     await app.start()

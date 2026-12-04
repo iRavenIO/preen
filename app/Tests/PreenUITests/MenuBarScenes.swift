@@ -23,7 +23,7 @@ func menuBarScene(_ e: ScreenEngine, pressure: String = "normal", scanned: Bool 
     e.helloResult = Recorded.overviewHello
     e.script("memory", [Recorded.memEvent(pressure: pressure)])
     if scanned { e.script("overview_scan", Recorded.ovScanSteps()) }
-    let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker())
+    let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
     let menu = MenuBarModel(app: app, client: e, ticker: StillTicker(), now: { clock.date })
     if start { await app.start() }
     if scanned { await app.overview?.scan() }

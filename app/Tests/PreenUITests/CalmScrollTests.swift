@@ -78,7 +78,7 @@ struct CalmScrollTests {
         e.script("startup", [.event(.startup(StartupEvent(requestID: "x", snapshot: "RS1", taken: "2026-11-17T10:00:00Z", rows: list,
                                                          notes: StartupNotes(lines: ["The administrator's rows are not complete."]))))])
         if let outcome { e.script("startup_change", [.event(.startupDone(outcome))]) }
-        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.startupID
         await app.startup!.load()
@@ -121,7 +121,7 @@ struct CalmScrollTests {
         e.script("permissions", [.event(.permissions(Recorded.leftoverPermissionsList(.full)))])
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello,
                                    capabilities: Recorded.uninstallCaps + [permissionsLeftoversCapability])
-        let app = AppModel(client: e, now: { TestClock().date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { TestClock().date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         let m = app.selectedModule!
@@ -157,7 +157,7 @@ struct CalmScrollTests {
         let e = ScreenEngine()
         e.helloResult = Recorded.memoryHello
         e.script("memory", [Recorded.memEvent()])
-        let app = AppModel(client: e, now: { TestClock().date }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { TestClock().date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.memoryID
         await app.memory!.fetch()
@@ -167,7 +167,7 @@ struct CalmScrollTests {
     @Test func junkFilesResultsAtTheSmallestSize() async throws {
         let e = ScreenEngine()
         e.script("scan", Recorded.scanSteps())
-        let app = AppModel(client: e, now: { TestClock().date }, preferences: uiDevPrefs())
+        let app = AppModel(client: e, now: { TestClock().date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         let m = app.modules[0]
         await m.scan()
@@ -183,7 +183,7 @@ struct CalmScrollTests {
         let e = ScreenEngine()
         e.script("scan", Recorded.appsScan())
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello, capabilities: Recorded.uninstallCaps)
-        let app = AppModel(client: e, now: { TestClock().date }, preferences: uiDevPrefs())
+        let app = AppModel(client: e, now: { TestClock().date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         let m = app.selectedModule!
@@ -196,7 +196,7 @@ struct CalmScrollTests {
         let e = ScreenEngine()
         e.script("scan", Recorded.filesScan(Recorded.filesMix()))
         e.helloResult = Recorded.filesHello
-        let app = AppModel(client: e, now: { TestClock().date }, preferences: Preferences(store: MemoryPreferenceStore()), home: Recorded.home)
+        let app = AppModel(client: e, now: { TestClock().date }, preferences: Preferences(store: MemoryPreferenceStore()), home: Recorded.home, ownerCheck: UIOwnerCheck())
         await app.start()
         app.chooseScreen("files")
         let m = app.files!
@@ -220,21 +220,21 @@ struct CalmScrollTests {
         let memoryEngine = ScreenEngine()
         memoryEngine.helloResult = Recorded.memoryHello
         memoryEngine.script("memory", [Recorded.memEvent()])
-        let memoryApp = AppModel(client: memoryEngine, now: { TestClock().date }, memoryTicker: StillTicker())
+        let memoryApp = AppModel(client: memoryEngine, now: { TestClock().date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await memoryApp.start()
         memoryApp.selectedModuleID = AppModel.memoryID
         await memoryApp.memory!.fetch()
         screens.append(("memory", memoryApp))
         let junkEngine = ScreenEngine()
         junkEngine.script("scan", Recorded.scanSteps())
-        let junkApp = AppModel(client: junkEngine, now: { TestClock().date }, preferences: uiDevPrefs())
+        let junkApp = AppModel(client: junkEngine, now: { TestClock().date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await junkApp.start()
         await junkApp.modules[0].scan()
         screens.append(("junk results", junkApp))
         let appsEngine = ScreenEngine()
         appsEngine.script("scan", Recorded.appsScan())
         appsEngine.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello, capabilities: Recorded.uninstallCaps)
-        let appsApp = AppModel(client: appsEngine, now: { TestClock().date }, preferences: uiDevPrefs())
+        let appsApp = AppModel(client: appsEngine, now: { TestClock().date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await appsApp.start()
         appsApp.selectedModuleID = "applications"
         let appsModule = appsApp.selectedModule!

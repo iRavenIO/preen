@@ -102,6 +102,10 @@ public final class FilesModel {
     public private(set) var selected: Set<String> = []
     public var filter = FilesFilter.all
     public var sort = FilesSort.size
+    /// Which of the two lists the screen shows after a scan.
+    public var list = FilesList.largeOld
+    /// How the rows inside one Downloads source are ordered.
+    public var downloadsSort = DownloadsSort.added
     /// What the person typed in the search field over the list: a part of a name or of a path.
     public var query = ""
     public private(set) var scanFinishedAt: Date?
@@ -212,7 +216,7 @@ public final class FilesModel {
     }
 
     private func resetResults() {
-        items = []; notes = []; free = FreeBody(); selected = []; scanFinishedAt = nil
+        items = []; notes = []; free = FreeBody(); selected = []; scanFinishedAt = nil; list = .largeOld
         session = ""; currentCallID = nil; cancelRequested = false; executeSent = false
         runOutcomes = []; listNotice = nil; typedCount = ""; confirmShownAt = nil; planningFor = nil; query = ""
         notice = nil; doneNote = ""; lastEventAt = nil; scanLooksStalled = false; cache = nil
@@ -347,6 +351,16 @@ public final class FilesModel {
     public func canSelect(_ item: ItemBody) -> Bool { FilesText.unselectableReason(item) == nil }
     public func unselectableReason(_ item: ItemBody) -> String? { FilesText.unselectableReason(item) }
     public func isSelected(_ item: ItemBody) -> Bool { selected.contains(item.id) }
+    func isSelectedID(_ id: String) -> Bool { selected.contains(id) }
+
+    /// Ticks or unticks the ids that belong to this scan. One id is one tick, whichever list shows it.
+    func setSelected(_ ids: [String], on: Bool) {
+        let known = itemsByID
+        for id in ids where known[id] != nil {
+            if on { selected.insert(id) } else { selected.remove(id) }
+        }
+        listNotice = nil
+    }
 
     /// Ticks or unticks one item. There is no way to tick the whole list.
     public func toggle(_ item: ItemBody) {
@@ -368,7 +382,7 @@ public final class FilesModel {
     /// How many of the items the confirmation names the list behind does not show now (a filter or the search hides them).
     public var confirmedHiddenCount: Int {
         guard case .confirm(let c) = state else { return 0 }
-        let shown = Set(rows.map(\.id))
+        let shown = Set(visibleIDs)
         return c.accepted.filter { !shown.contains($0) }.count
     }
 
@@ -388,18 +402,23 @@ public final class FilesModel {
         let key = "\(f.rawValue)|\(s.rawValue)|\(age.months)|\(itemsVersion)|\(day)|\(q)"
         if let c = cache, c.key == key { return c.rows }
         arrangeRuns += 1
-        let rows = Self.arrange(items, filter: f, sort: s, ageMonths: age.months, now: now(), query: q)
+        let rows = Self.arrange(largeOldItems, filter: f, sort: s, ageMonths: age.months, now: now(), query: q)
         cache = (key, rows)
         return rows
     }
 
     public var rows: [ItemBody] { arranged(filter: filter, sort: sort, query: query) }
 
+    /// The ids of the rows the open list shows.
+    var visibleIDs: [String] {
+        list == .downloads ? downloadSources.flatMap { $0.items.map(\.id) } : rows.map(\.id)
+    }
+
     /// How many items each filter shows, so the chips can say so.
     public func count(for f: FilesFilter) -> Int {
         let cutoff = Self.cutoff(months: age.months, now: now())
         let q = Self.cleanQuery(query)
-        return items.filter { Self.passes($0, f, cutoff: cutoff) && Self.matches($0, q) }.count
+        return largeOldItems.filter { Self.passes($0, f, cutoff: cutoff) && Self.matches($0, q) }.count
     }
 
     static func cutoff(months: Int, now: Date) -> Date {
@@ -461,7 +480,7 @@ public final class FilesModel {
 
     /// The notes of the scan as lines, for the "Not Looked At" section.
     public var noteLines: [FilesText.NoteLine] {
-        notes.enumerated().map { FilesText.noteLine($1, index: $0) }
+        notes.filter { $0.rule != filesDownloadsRule }.enumerated().map { FilesText.noteLine($1, index: $0) }
     }
 
     /// Opens the screen of the module that offers an item. Nothing is removed by it.

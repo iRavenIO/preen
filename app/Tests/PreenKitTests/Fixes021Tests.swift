@@ -140,7 +140,7 @@ private func fixReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .s
         // An older engine sends no reason: it meant the access.
         #expect(line("") == "What it may do: unknown. Give Preen Full Disk Access to see them.")
         for r in ["macos-refuses", "not-found", "wrong-owner", "untested-version", "ambiguous", "moved"] {
-            #expect(!line(r).contains("Full Disk Access"), r)
+            #expect(!line(r).contains("Full Disk Access"), Comment(rawValue: r))
         }
     }
 
@@ -199,7 +199,7 @@ private func fixReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .s
             m.ask(.disable, m.snapshot!.rows[0])
             fixClock.advance(1)
             await m.confirm()
-            #expect(fixReads(e) == 2, state)
+            #expect(fixReads(e) == 2, Comment(rawValue: state))
             let o = try #require(m.outcome)
             #expect(o.state == state)
             if state == "refused" {

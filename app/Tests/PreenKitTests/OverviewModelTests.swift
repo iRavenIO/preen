@@ -598,7 +598,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         #expect(r.startupTotals == StartupTotals(wouldRemove: 2) && r.startupTotals?.removed == 0)
         for o in r.startup { #expect(o.text.hasSuffix("would be moved to your Trash and stopped.") && o.dryRun) }
         let text = OverviewText.doneLines(r).joined(separator: "\n") + r.startup.map(\.text).joined(separator: "\n")
-        #expect(!text.contains("removed"), text)
+        #expect(!text.contains("removed"), Comment(rawValue: text))
         // Two items and four startup rows the plan refused are problems the title counts.
         #expect(r.problemCount == 6 && OverviewText.doneTitle(r) == "Dry run finished, with 6 problems")
         // The plan's refusals are shown with their reasons, not dropped.

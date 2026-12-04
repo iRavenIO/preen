@@ -14,7 +14,7 @@ struct UninstallRootScreenTests {
         e.script("scan", Recorded.rootScan(notes: notes))
         e.script("permissions", [.event(.permissions(Recorded.permissionsList()))])
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello, capabilities: Recorded.rootCaps)
-        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         let m = app.selectedModule!

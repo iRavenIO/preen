@@ -73,7 +73,7 @@ struct UninstallClickTests {
         e.script("permissions", [.event(.permissions(Recorded.permissionsList()))])
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello,
                                    capabilities: Recorded.uninstallCaps)
-        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         let m = app.selectedModule!
@@ -283,7 +283,7 @@ struct UninstallClickTests {
         #expect(m.permissions != nil)
         let e = ScreenEngine()
         e.script("scan", Recorded.appsScan())
-        let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         #expect(app.permissions == nil && app.modules.allSatisfy { $0.permissions == nil && !$0.supportsQuitToUninstall })
     }
@@ -399,7 +399,7 @@ struct UninstallClickTests {
         e.script("execute", [Recorded.stillOpen(), .hold])
         let t = Task { await m.confirmPlan() }
         try await waitUntil("the card") { m.uninstallRun.card != nil }
-        #expect(app.quitAlertText.hasPrefix("Mail Plus is still open and Preen is waiting for your answer."), app.quitAlertText)
+        #expect(app.quitAlertText.hasPrefix("Mail Plus is still open and Preen is waiting for your answer."), Comment(rawValue: app.quitAlertText))
         #expect(app.quitAlertText.hasSuffix(base))
         e.finishHeld(); await t.value
     }

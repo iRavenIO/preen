@@ -15,7 +15,7 @@ struct RootScreenTests {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0",
             modules: [HelloModule(id: "cleanup", title: "Cleanup", summary: "Clear out caches, logs and leftovers that are safe to remove.")],
             capabilities: ["root-helper"])
-        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()))
+        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
         await app.start()
         let m = app.modules[0]
         await m.scan()

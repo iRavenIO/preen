@@ -10,7 +10,7 @@ struct FilesScreenTests {
     /// A window on the Large Files screen. The model asks the clock the test moves.
     private func filesWindow(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, FilesModel) {
         e.helloResult = Recorded.filesHello
-        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), home: Recorded.home)
+        let app = AppModel(client: e, now: { clock.date }, preferences: Preferences(store: MemoryPreferenceStore()), home: Recorded.home, ownerCheck: UIOwnerCheck())
         await app.start()
         app.chooseScreen("files")
         return (app, app.files!)
@@ -49,6 +49,19 @@ struct FilesScreenTests {
         let (_, app, m, _) = await scanned(Recorded.filesMix())
         for id in ["film", "zip", "scans"] { m.toggle(m.items.first { $0.id == id }!) }
         try await snapshot("files-02b-list-ticked", window(app))
+    }
+
+    @Test func theDownloadsListGroupedBySource() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.filesScan(Recorded.downloadsMix(), notes: Recorded.downloadsNotes))
+        let (app, m) = await filesWindow(e)
+        m.chooseFolder("\(Recorded.home)/Movies")
+        await m.scan()
+        m.list = .downloads
+        m.toggleSource("safari")
+        #expect(m.downloadSources.map(\.name) == ["AirDrop", "mail", "Safari", "Other"])
+        #expect(m.selected == ["d1", "d2", "d3"])
+        try await snapshot("files-05-downloads", window(app), tall: true)
     }
 
     @Test func theOldFilterSortedByLastOpened() async throws {

@@ -256,7 +256,7 @@ struct InteractionClickTests {
         let e = ScreenEngine()
         e.helloResult = Recorded.startupHello
         e.script("startup", [Recorded.startupEvent()])
-        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { Recorded.now }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.startupID
         let m = app.startup!
@@ -300,7 +300,7 @@ struct InteractionClickTests {
     // MARK: 2. Focus rings
 
     @Test func theSegmentedButtonsAndTheSidebarRowsDrawTheirKeyboardFocusRing() async throws {
-        let app = AppModel(client: ScreenEngine(), preferences: uiDevPrefs())
+        let app = AppModel(client: ScreenEngine(), preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         let content = VStack {
             HStack { ChipChoice(title: "Size", chosen: true) {}; ChipChoice(title: "Name", chosen: false) {} }
@@ -481,7 +481,7 @@ struct InteractionClickTests {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
         e.script("scan", [.hold])
         e.onCancel([.scanDone(ScanDoneEvent(requestID: "x", state: "cancelled"))])
-        let app = AppModel(client: e, preferences: uiDevPrefs())
+        let app = AppModel(client: e, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         let first = try #require(app.modules.first)
         let t = Task { await first.scan() }

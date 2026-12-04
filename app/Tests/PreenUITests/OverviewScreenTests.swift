@@ -14,7 +14,7 @@ func overviewWindow(_ e: ScreenEngine, clock: TestClock = TestClock(), developer
         e.script("status", [.event(.status(StatusEvent(requestID: "x", version: "0.1.0", fullDiskAccess: "denied", locations: [])))])
     }
     let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(),
-                       preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()))
+                       preferences: developerMode ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()), ownerCheck: UIOwnerCheck())
     await app.start()
     return (app, app.overview!)
 }

@@ -224,6 +224,10 @@ struct FilesConfirmRow: View {
             HStack(spacing: Gap.m) {
                 Text(DisplayText.safe(item.displayName)).font(Typo.bodyMedium).foregroundStyle(Palette.text)
                     .lineLimit(1).truncationMode(.middle)
+                if let source = FilesText.sourceLine(item) {
+                    Text(source).font(Typo.small).foregroundStyle(Palette.secondary).lineLimit(1)
+                        .recordFrame("files-confirm-source:\(item.id)")
+                }
                 Spacer(minLength: Gap.s)
                 Text(SizeText.format(item.sizeOnDisk)).font(Typo.rowFigure).foregroundStyle(Palette.text).monospacedDigit()
             }

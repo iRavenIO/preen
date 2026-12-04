@@ -42,6 +42,33 @@ extension Recorded {
         ]
     }
 
+    /// Downloads entries from three sources, one never-auto and one that Cleanup offers, one of them also in Large and old.
+    static func downloadsMix() -> [ItemBody] {
+        func dl(_ id: String, _ name: String, source: String, mb: Int64, days: Double, kind: String = "archive", risk: String = "review",
+                _ edit: (inout FilesFields) -> Void = { _ in }) -> ItemBody {
+            var it = fileItem(id, name, mb: mb, days: days, kind: kind, risk: risk, dir: "Downloads", source: "modified") {
+                $0.source = source; edit(&$0)
+            }
+            it.group = "downloads"; it.rule = "files.downloads"
+            return it
+        }
+        return [
+            dl("d1", "Invoice March.pdf", source: "Safari", mb: 2, days: 300, kind: "document"),
+            dl("d2", "Setup.zip", source: "Safari", mb: 180, days: 220),
+            dl("d3", "Film.mov", source: "Safari", mb: 2_400, days: 90, kind: "video") { $0.alsoIn = ["large-old"] },
+            dl("d4", "Photos from Anna.zip", source: "AirDrop", mb: 340, days: 40),
+            dl("d5", "Unpacked", source: "mail", mb: 60, days: 130, kind: "other") { $0.folder = true; $0.package = true },
+            dl("d6", "Windows.utm", source: "Safari", mb: 14_000, days: 500, kind: "vm", risk: "never-auto"),
+            dl("d7", "Old installer.dmg", source: "Other", mb: 900, days: 700, kind: "disk-image") { $0.elsewhere = "cleanup" },
+            dl("d8", "notes.txt", source: "Other", mb: 1, days: 20, kind: "document"),
+        ]
+    }
+
+    static let downloadsNotes: [NoteBody] = [
+        NoteBody(rule: "files.downloads", path: "Downloads", reason: "hidden", detail: "2 hidden entries skipped"),
+        NoteBody(rule: "files.downloads", path: "Downloads", reason: "unreadable", detail: "1 entry could not be read"),
+    ]
+
     static let filesNotes: [NoteBody] = [
         NoteBody(rule: "files.large-old", path: "\(home)", reason: "hidden", detail: "14 hidden entries skipped"),
         NoteBody(rule: "files.large-old", path: "\(home)/Documents", reason: "cloud-only-files",

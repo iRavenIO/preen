@@ -74,7 +74,7 @@ struct Fixes021ScreenTests {
     private func startupWindow(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, StartupModel) {
         e.helloResult = Recorded.startupHello
         e.script("startup", [Recorded.startupEvent(rows: Recorded.fixRows)])
-        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.startupID
         let m = app.startup!
@@ -117,7 +117,7 @@ struct Fixes021ScreenTests {
     private func appsWindow(_ e: ScreenEngine, clock: TestClock = TestClock()) async -> (AppModel, ModuleModel) {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello,
                                    capabilities: ["uninstall-root", "quit-to-uninstall", "permissions"])
-        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs())
+        let app = AppModel(client: e, now: { clock.date }, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         return (app, app.selectedModule!)

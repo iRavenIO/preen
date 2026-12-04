@@ -73,7 +73,7 @@ struct MemoryScreenTests {
         async -> (AppModel, MemoryModel) {
         e.helloResult = Recorded.memoryHello
         e.script("memory", [first])
-        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker())
+        let app = AppModel(client: e, now: { clock.date }, memoryTicker: StillTicker(), ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = AppModel.memoryID
         let m = app.memory!
@@ -84,7 +84,7 @@ struct MemoryScreenTests {
     @Test func theEntryIsInTheSidebarOnlyWhenTheEngineOffersMemory() async throws {
         let (app, m) = await memoryWindow(ScreenEngine())
         #expect(app.hasMemory && app.memorySelected && m.snapshot?.rows.count == 7)
-        let plain = AppModel(client: ScreenEngine())
+        let plain = AppModel(client: ScreenEngine(), ownerCheck: UIOwnerCheck())
         await plain.start()
         #expect(!plain.hasMemory)
         try await snapshot("60-memory-normal", window(app), tall: true)

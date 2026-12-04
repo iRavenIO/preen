@@ -55,7 +55,7 @@ struct FilesClickTests {
     private func model(_ e: ScreenEngine, clock: TestClock = TestClock(), developer: Bool = false) async -> FilesModel {
         e.helloResult = Recorded.filesHello
         let app = AppModel(client: e, now: { clock.date },
-                           preferences: developer ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()), home: Recorded.home)
+                           preferences: developer ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore()), home: Recorded.home, ownerCheck: UIOwnerCheck())
         await app.start()
         return app.files!
     }
@@ -74,6 +74,29 @@ struct FilesClickTests {
         Issue.record("timed out waiting for \(what)")
     }
 
+    @Test func theDownloadsListIsOpenedAndASourceTickIsClicked() async throws {
+        let e = ScreenEngine()
+        e.script("scan", Recorded.filesScan(Recorded.downloadsMix(), notes: Recorded.downloadsNotes))
+        let m = await model(e)
+        m.chooseFolder("\(Recorded.home)/Movies")
+        await m.scan()
+        let w = try await host(FilesView(model: m)); defer { w.close() }
+        #expect(m.list == .largeOld)
+        try await clickFrame(w, "files-list:downloads")
+        #expect(m.list == .downloads && m.selected.isEmpty)
+        try await clickFrame(w, "files-source-tick:airdrop")
+        #expect(m.selected == ["d4"])
+        try await clickFrame(w, "files-source-tick:airdrop")
+        #expect(m.selected.isEmpty)
+        // A row is ticked by its own tick; the source tick then shows some.
+        try await clickFrame(w, "files-tick:d1")
+        #expect(m.selected == ["d1"] && m.sourceTick(m.downloadSources.first { $0.id == "safari" }!) == .mixed)
+        try await clickFrame(w, "files-source-tick:safari")
+        #expect(m.selected == ["d1", "d2", "d3"], "never-auto d6 stays unticked")
+        try await clickFrame(w, "files-list:largeOld")
+        #expect(m.list == .largeOld && m.selected == ["d1", "d2", "d3"])
+    }
+
     // MARK: The start screen
 
     @Test func aQuickFolderIsChosenByAClickAndStillNeedsTheScanButton() async throws {
@@ -89,7 +112,7 @@ struct FilesClickTests {
         #expect(m.folder == "\(Recorded.home)/Downloads")
         for name in ["Desktop", "Music", "Pictures", "Documents"] {
             try await clickFrame(w, "files-quick:\(name)")
-            #expect(m.folder == "\(Recorded.home)/\(name)", name)
+            #expect(m.folder == "\(Recorded.home)/\(name)", Comment(rawValue: name))
         }
     }
 
@@ -98,7 +121,7 @@ struct FilesClickTests {
         let w = try await host(FilesView(model: m)); defer { w.close() }
         for (title, floor) in [("10 MB", FilesText.SizeFloor.mb10), ("5 GB", .gb5), ("100 MB", .mb100)] {
             try await clickFrame(w, "files-size:\(title)")
-            #expect(m.sizeFloor == floor, title)
+            #expect(m.sizeFloor == floor, Comment(rawValue: title))
         }
     }
 

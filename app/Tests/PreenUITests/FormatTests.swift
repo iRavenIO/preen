@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import PreenKit
+@testable import PreenKit
 @testable import PreenUI
 
 @Test func sizesUseTheFileStyle() {
@@ -84,22 +84,20 @@ private func it(_ path: String, _ size: Int64, _ used: String?) -> ItemBody {
     #expect(ReviewList.arrange([a, b], query: "AAA", sort: .size).map(\.id) == ["b"])
 }
 
-@Test func confirmationCardTextForACommandItem() {
-    // Real run, with and without the command list.
-    #expect(ConfirmationText.title(dryRun: false, remove: "command", toTrash: true) == "Remove this item with its tool?")
-    #expect(ConfirmationText.detail(dryRun: false, remove: "command", toTrash: true, hasCommand: true)
-            == "It will be removed by running this command, not moved to the Trash. It cannot be put back.")
-    #expect(ConfirmationText.detail(dryRun: false, remove: "command", toTrash: true, hasCommand: false)
-            == "It will be removed by running the command of its tool, not moved to the Trash. It cannot be put back.")
-    // Dry run: the existing question, and nothing is removed.
-    #expect(ConfirmationText.title(dryRun: true, remove: "command", toTrash: true) == "Include this item in the dry run?")
-    #expect(ConfirmationText.detail(dryRun: true, remove: "command", toTrash: true, hasCommand: true)
-            == "Nothing will be removed. A real clean would run this command, only if you say yes.")
-    #expect(ConfirmationText.detail(dryRun: true, remove: "command", toTrash: true, hasCommand: false)
-            == "Nothing will be removed. A real clean would run the command of its tool, only if you say yes.")
+@Test func askLineForACommandItem() {
+    // The confirmation card became the ask switch; AskText says what a yes does.
+    let cmd = Confirmation(itemID: "c", title: "t", path: "/p", size: 1, remove: "command")
+    #expect(AskText.goes(cmd, dryRun: false, permanent: false) == "Removed by its own tool. It cannot be put back.")
+    // Dry run: nothing is removed.
+    #expect(AskText.goes(cmd, dryRun: true, permanent: false) == "Nothing is removed in a dry run.")
     // A file item keeps its wording.
-    #expect(ConfirmationText.title(dryRun: false, remove: "trash", toTrash: true) == "Move this item to the Trash?")
-    #expect(ConfirmationText.detail(dryRun: false, remove: "delete", toTrash: false, hasCommand: false) == "It will be deleted and cannot be put back.")
+    let trash = Confirmation(itemID: "t", title: "t", path: "/p", size: 1, remove: "trash")
+    #expect(AskText.goes(trash, dryRun: false, permanent: false) == "Goes to the Trash. You can put it back.")
+    #expect(AskText.goes(trash, dryRun: false, permanent: true) == "It goes to the Trash even though Delete Permanently is on.")
+    let del = Confirmation(itemID: "d", title: "t", path: "/p", size: 1, remove: "delete")
+    #expect(AskText.goes(del, dryRun: false, permanent: false) == "Deleted. It cannot be put back.")
+    let finder = Confirmation(itemID: "f", title: "t", path: "/p", size: 1, remove: "trash", viaFinder: true)
+    #expect(AskText.goes(finder, dryRun: false, permanent: false) == "macOS asks for an administrator password. It goes to the Trash.")
 }
 
 @Test func partialCommandRowSaysTheSizeMayBeIncomplete() {

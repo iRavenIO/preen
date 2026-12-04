@@ -12,7 +12,7 @@ struct UninstallScreenTests {
                         dev: Bool = false) async -> (AppModel, ModuleModel) {
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.appsHello, capabilities: caps)
         let prefs = dev ? uiDevPrefs() : Preferences(store: MemoryPreferenceStore())
-        let app = AppModel(client: e, now: { clock.date }, preferences: prefs)
+        let app = AppModel(client: e, now: { clock.date }, preferences: prefs, ownerCheck: UIOwnerCheck())
         await app.start()
         app.selectedModuleID = "applications"
         return (app, app.selectedModule!)
