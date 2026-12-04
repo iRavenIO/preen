@@ -163,3 +163,10 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - Names are probably not learned over a VPN (utun): check the link type and family byte order by hand.
 - No test reaches `core/netmon/bpf_darwin.go` (the real `/dev/bpf` device); hand test H-P3-1 covers it.
 - A neighbour that forges the Mac's own MAC as the source of a frame can still plant a name; the BPF direction flag (extended header) would close it.
+
+## 4a: firewall rules
+- Under pf the software update service and the helper are not exempted by name; only the network filter can do that.
+- The pf text (`on ! lo0`, negated table entries) is not checked by the real `pfctl` until hand test H-P4-1.
+- An allow port rule cancels only the same block port rule; a narrower allow port inside a blocked range does nothing under pf.
+- When a table is cut at 200,000 entries, the window is not yet told which rules lost addresses.
+- The helper must fill `Inputs.Keep` (DNS servers, gateway) when it calls `Generate` (step 4c).

@@ -109,3 +109,30 @@ Command line: `preen firewall status|list|add|remove|on|off`.
 
 Per-app bandwidth, blocking inside a VPN tunnel that bypasses the filter, an Apple-approved Endpoint
 Security path.
+
+## 9. Built in step 4a: rules, store and rule set
+
+Package `core/firewall`, pure Go. It runs no program, opens no socket and needs no root.
+
+- **Rules.** `Rule.Normalized` checks every field and gives the canonical form: names in lower case, addresses
+  and ranges in their short form, ports as `tcp 25` or `udp 1900-1910`. A loopback or unspecified address,
+  and a range that holds one, is refused for both block and allow.
+- **Store.** `Load` and `Save` read and write the rule file. `Load` refuses a link, a file that is not
+  regular, a file over 4 MiB, and, as root, a file not owned by root or writable by others. It also refuses
+  unknown fields, a bad rule, a repeated id and an unknown list. A refused file is an error, never an empty
+  rule list. `Save` writes a new 0600 file next to the old one and renames it into place.
+- **Rule set.** `Generate` makes the anchor text and two tables, `preen_block_out` and `preen_block_in`.
+  pf has no allow table here: an allow rule puts its addresses in the block table as negated entries
+  (`!203.0.113.7`). pf matches the most specific entry, so a narrower allow wins over a wider block, and an
+  entry both blocked and allowed is kept only as the negated one. An allow port rule only cancels the same
+  block port rule.
+- The anchor never holds a `pass` line, and no note, app name or other free text reaches it.
+- Country ranges and list entries never hold a local or loopback address. Rules that name an app wait for the
+  network filter and add nothing to pf.
+- **Caps.** 2,000 rules, 4 MiB rule file, 200,000 entries per table; past that the table is cut (allows kept
+  first) and the output says so.
+
+A block made from a DNS answer (a `domain` or `host` block rule, a built-in list) never takes an address of
+the local network, nor an address the helper names as kept: the Mac's DNS servers and its gateway. Whoever
+runs a blocked name chooses its answers, so an answer may not point the block at the router or the resolver.
+An allow rule may name a local address, because it only opens.
