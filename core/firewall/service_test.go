@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -460,5 +461,320 @@ func TestServiceRefusesALinkAsTheFolderOfTheRuleFile(t *testing.T) {
 	}
 	if len(r.keys()) != 0 {
 		t.Errorf("pfctl ran: %v", r.keys())
+	}
+}
+
+// liveSet is the reader's names in a test; a test changes them.
+type liveSet struct {
+	mu   sync.Mutex
+	seen []Seen
+}
+
+func (l *liveSet) set(pairs ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seen = nil
+	for i := 0; i+1 < len(pairs); i += 2 {
+		l.seen = append(l.seen, Seen{Name: pairs[i], Addr: netip.MustParseAddr(pairs[i+1])})
+	}
+}
+
+func (l *liveSet) get() []Seen {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]Seen(nil), l.seen...)
+}
+
+// namesService is a service with learned addresses in its firewall folder.
+func namesService(t *testing.T) (*Service, *svcRunner, *liveSet) {
+	t.Helper()
+	s, r := newService(t)
+	live := &liveSet{}
+	s.Live = live.get
+	s.Learned = &Learned{Path: filepath.Join(s.PF.Dir, "learned.json")}
+	return s, r, live
+}
+
+func domainRule(kind Kind, v string) Rule {
+	return Rule{ID: NewID(), Action: Block, Kind: kind, Value: v, Direction: Out}
+}
+
+func tableOut(t *testing.T, s *Service) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(s.PF.Dir, TableOut+".table"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestServiceBlocksLearnedAddressAfterRestartOfTheHelper(t *testing.T) {
+	s, _, live := namesService(t)
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+	live.set("www.example.com", "93.184.216.34")
+	// View resolves names but writes nothing.
+	if _, err := s.View(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(s.Learned.Path); !os.IsNotExist(err) {
+		t.Fatalf("View wrote the learned addresses: %v", err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tableOut(t, s), "93.184.216.34") {
+		t.Fatalf("table %q", tableOut(t, s))
+	}
+	s.Close()
+
+	// The helper left; a new one starts with the same folder and no names.
+	r2 := &svcRunner{t: t, fail: map[string]answer{}}
+	s2 := &Service{Path: s.Path, PF: PF{Runner: r2, Dir: s.PF.Dir}, Learned: &Learned{Path: s.Learned.Path},
+		Live: func() []Seen { return nil }}
+	if err := s2.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tableOut(t, s2), "93.184.216.34") {
+		t.Fatalf("the learned address was lost: %q", tableOut(t, s2))
+	}
+	v, err := s2.View()
+	if err != nil || len(v.Status) != 1 || !v.Status[0].Enforced {
+		t.Fatalf("view %+v %v", v, err)
+	}
+}
+
+func TestServiceSubdomainIndex(t *testing.T) {
+	x := indexLive([]Seen{
+		{"a.b.example.com", netip.MustParseAddr("93.184.216.34")},
+		{"example.com", netip.MustParseAddr("93.184.216.35")},
+		{"notexample.com", netip.MustParseAddr("93.184.216.36")},
+		{"B.Example.com.", netip.MustParseAddr("93.184.216.37")},
+		{"bad name", netip.MustParseAddr("93.184.216.38")},
+		{"x.example.com", netip.Addr{}},
+	})
+	cases := []struct {
+		name string
+		sub  bool
+		want string
+	}{
+		{"example.com", true, "[93.184.216.34 93.184.216.35 93.184.216.37]"},
+		{"example.com", false, "[93.184.216.35]"},
+		{"b.example.com", true, "[93.184.216.34 93.184.216.37]"},
+		{"b.example.com", false, "[93.184.216.37]"},
+		{"a.b.example.com", true, "[93.184.216.34]"},
+		{"notexample.com", false, "[93.184.216.36]"},
+		{"ample.com", true, "[]"},
+	}
+	for _, c := range cases {
+		if got := fmt.Sprint(x.find(c.name, c.sub)); got != c.want {
+			t.Errorf("%s %v: got %s, want %s", c.name, c.sub, got, c.want)
+		}
+	}
+
+	// Through the service: a domain rule takes its subdomains, a host rule
+	// only the name.
+	s, _, live := namesService(t)
+	live.set("a.b.example.com", "93.184.216.34", "example.com", "93.184.216.35", "b.example.com", "93.184.216.37",
+		"other.example.org", "93.184.216.39")
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "b.example.com"),
+		domainRule(KindHost, "example.org")}})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := tableOut(t, s); got != "93.184.216.34\n93.184.216.37\n" {
+		t.Fatalf("table %q", got)
+	}
+}
+
+func TestServiceKeptAddressNeverBlockedByAName(t *testing.T) {
+	s, _, live := namesService(t)
+	s.Keep = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("9.9.9.9")} }
+	// Whoever runs the blocked name answers with the DNS server's address.
+	live.set("example.com", "9.9.9.9", "example.com", "93.184.216.34")
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := tableOut(t, s)
+	if strings.Contains(got, "9.9.9.9") || !strings.Contains(got, "93.184.216.34") {
+		t.Fatalf("table %q", got)
+	}
+	// Nor by a refresh, which also reads the learned file that holds it.
+	live.set("example.com", "9.9.9.9", "www.example.com", "93.184.216.40")
+	if _, err := s.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := tableOut(t, s); strings.Contains(got, "9.9.9.9") || !strings.Contains(got, "93.184.216.40") {
+		t.Fatalf("refresh table %q", got)
+	}
+}
+
+func TestServiceRefreshAppliesOnlyOnChange(t *testing.T) {
+	s, r, live := namesService(t)
+	live.set("example.com", "93.184.216.34")
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := len(r.keys())
+	applied, err := s.Refresh(context.Background())
+	if applied || err != nil || len(r.keys()) != n {
+		t.Fatalf("same set: applied %v, err %v, calls %v", applied, err, r.keys()[n:])
+	}
+	live.set("example.com", "93.184.216.34", "www.example.com", "93.184.216.35")
+	applied, err = s.Refresh(context.Background())
+	if !applied || err != nil || len(r.keys()) == n {
+		t.Fatalf("new address: applied %v, err %v", applied, err)
+	}
+	if got := tableOut(t, s); got != "93.184.216.34\n93.184.216.35\n" {
+		t.Fatalf("table %q", got)
+	}
+	n = len(r.keys())
+	if applied, _ := s.Refresh(context.Background()); applied || len(r.keys()) != n {
+		t.Fatal("applied again without a change")
+	}
+	// A failed apply is kept in the view and tried again at the next refresh.
+	live.set("example.com", "93.184.216.36")
+	r.mu.Lock()
+	r.fail["-a -t"] = answer{exit: 1, stderr: "pfctl: table failed"}
+	r.mu.Unlock()
+	if applied, err := s.Refresh(context.Background()); !applied || err == nil {
+		t.Fatalf("failing apply: %v %v", applied, err)
+	}
+	if v, _ := s.View(); v.ApplyError == "" {
+		t.Fatal("the failed refresh is not in the view")
+	}
+	r.mu.Lock()
+	delete(r.fail, "-a -t")
+	r.mu.Unlock()
+	if applied, err := s.Refresh(context.Background()); !applied || err != nil {
+		t.Fatalf("retry: %v %v", applied, err)
+	}
+	if v, _ := s.View(); v.ApplyError != "" {
+		t.Fatalf("view after retry %q", v.ApplyError)
+	}
+}
+
+func TestServiceRefreshIdleWhenOffOrNoNameRule(t *testing.T) {
+	cases := []struct {
+		name string
+		st   State
+	}{
+		{"off with a name rule", State{Version: 1, Enabled: false, Rules: []Rule{domainRule(KindDomain, "example.com")}}},
+		{"on without a name rule", State{Version: 1, Enabled: true, Rules: []Rule{withID(blockIP("93.184.216.34"))}}},
+		{"on, a list that is off", State{Version: 1, Enabled: true, Lists: map[string]bool{"trackers": false}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, r, live := namesService(t)
+			live.set("example.com", "93.184.216.34")
+			saveState(t, s, c.st)
+			applied, err := s.Refresh(context.Background())
+			if applied || err != nil || len(r.keys()) != 0 {
+				t.Fatalf("applied %v, err %v, calls %v", applied, err, r.keys())
+			}
+			if _, err := os.Lstat(s.Learned.Path); !os.IsNotExist(err) {
+				t.Fatalf("learned file written: %v", err)
+			}
+		})
+	}
+	t.Run("closed", func(t *testing.T) {
+		s, r, live := namesService(t)
+		live.set("example.com", "93.184.216.34")
+		saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+		s.Close()
+		if applied, err := s.Refresh(context.Background()); applied || err != nil || len(r.keys()) != 0 {
+			t.Fatalf("applied %v, err %v", applied, err)
+		}
+	})
+}
+
+func TestServiceWantNamesFollowsRules(t *testing.T) {
+	s, _, _ := namesService(t)
+	var told []bool
+	s.WantNames = func(need bool) { told = append(told, need) }
+	saveState(t, s, State{Version: 1, Enabled: true})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	v, err := s.Add(ctx, Rule{Action: Block, Kind: KindDomain, Value: "example.com", Direction: Out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.NeedsNames() {
+		t.Error("a domain rule does not need names")
+	}
+	s.Enable(ctx, false)
+	s.Enable(ctx, true)
+	s.Remove(ctx, v.State.Rules[0].ID)
+	s.SetList(ctx, "trackers", true)
+	s.SetList(ctx, "trackers", false)
+	s.Add(ctx, Rule{Action: Allow, Kind: KindHost, Value: "www.example.com", Direction: Out})
+	if got := fmt.Sprint(told); got != "[false true false true false true false true]" {
+		t.Fatalf("told %s", got)
+	}
+	// A refused change tells nothing.
+	if _, err := s.SetList(ctx, "nope", true); err == nil {
+		t.Fatal("unknown list taken")
+	}
+	if len(told) != 8 || !s.NeedsNames() {
+		t.Fatalf("told %v", told)
+	}
+	// A start with the firewall off says no.
+	s2, _, _ := namesService(t)
+	s2.WantNames = func(need bool) { told = append(told, need) }
+	saveState(t, s2, State{Version: 1, Enabled: false, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+	if err := s2.Start(ctx); err != nil || s2.NeedsNames() || told[len(told)-1] {
+		t.Fatalf("off start: %v %v", err, told)
+	}
+}
+
+func withID(r Rule) Rule {
+	r.ID = NewID()
+	return r
+}
+
+func TestServiceOffKeepsTheLearnedAddresses(t *testing.T) {
+	s, _, live := namesService(t)
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+	live.set("www.example.com", "93.184.216.34")
+	ctx := context.Background()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Off, the name map forgets, on again: the address is still blocked.
+	if _, err := s.Enable(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	live.set()
+	if _, err := s.Enable(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tableOut(t, s), "93.184.216.34") {
+		t.Fatalf("turning the firewall off lost the learned address: %q", tableOut(t, s))
+	}
+}
+
+func TestServiceRefreshAsksForNamesAgain(t *testing.T) {
+	s, _, _ := namesService(t)
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{domainRule(KindDomain, "example.com")}})
+	ctx := context.Background()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var told []bool
+	s.WantNames = func(need bool) { told = append(told, need) }
+	if _, err := s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(told) != "[true]" {
+		t.Fatalf("told %v", told)
+	}
+	// Off: a refresh says nothing.
+	s.Enable(ctx, false)
+	told = nil
+	if _, err := s.Refresh(ctx); err != nil || len(told) != 0 {
+		t.Fatalf("told %v, err %v", told, err)
 	}
 }

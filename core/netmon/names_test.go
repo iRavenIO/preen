@@ -218,3 +218,37 @@ func TestNameMapRefusesInvalidNames(t *testing.T) {
 		t.Fatal("a valid name refused")
 	}
 }
+
+func TestNameMapSnapshotSortedAndLive(t *testing.T) {
+	var m NameMap
+	t0 := time.Unix(1000, 0)
+	m.Add("b.example", netip.MustParseAddr("192.0.2.2"), t0)
+	m.Add("a.example", netip.MustParseAddr("2001:db8::1"), t0)
+	m.Add("a.example", netip.MustParseAddr("192.0.2.9"), t0)
+	m.Add("a.example", netip.MustParseAddr("::ffff:192.0.2.3"), t0)
+	m.Add("old.example", netip.MustParseAddr("192.0.2.4"), t0.Add(-nameMapTTL))
+	got := fmt.Sprint(m.Snapshot(t0.Add(time.Minute)))
+	want := "[{a.example 192.0.2.3 0} {a.example 192.0.2.9 0} {a.example 2001:db8::1 0} {b.example 192.0.2.2 0}]"
+	if got != want {
+		t.Fatalf("got %s", got)
+	}
+	// Past the hour nothing is live, and nothing is given.
+	if got := m.Snapshot(t0.Add(nameMapTTL)); len(got) != 0 {
+		t.Fatalf("expired: %v", got)
+	}
+	// Many entries come out in order.
+	var big NameMap
+	rng := rand.New(rand.NewSource(7))
+	for i := 0; i < 1000; i++ {
+		big.Add(fmt.Sprintf("h%d.example", rng.Intn(50)), addrN(rng.Intn(5000)), t0)
+	}
+	all := big.Snapshot(t0)
+	if len(all) != big.Len() {
+		t.Fatalf("%d of %d", len(all), big.Len())
+	}
+	for i := 1; i < len(all); i++ {
+		if !nameAddrLess(all[i-1], all[i]) {
+			t.Fatalf("out of order at %d: %v %v", i, all[i-1], all[i])
+		}
+	}
+}

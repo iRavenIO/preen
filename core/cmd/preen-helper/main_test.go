@@ -493,6 +493,9 @@ func (f *fakeNames) Stop()  { f.mu.Lock(); f.stops++; f.mu.Unlock() }
 func (f *fakeNames) Lookup([]netip.Addr) map[netip.Addr]string {
 	return map[netip.Addr]string{}
 }
+func (f *fakeNames) Snapshot() []netmon.NameAddr {
+	return []netmon.NameAddr{{Name: "www.example.com", Addr: netip.MustParseAddr("93.184.216.34")}}
+}
 
 func (f *fakeNames) counts() (int, int) {
 	f.mu.Lock()
@@ -578,15 +581,38 @@ func TestRealDepsGiveTheBPFReader(t *testing.T) {
 // fakeFW is the helper's firewall in a test: it records, in one list with
 // the listener's start and end, what run does with it.
 type fakeFW struct {
-	mu       sync.Mutex
-	events   *[]string
-	startErr error
+	mu         sync.Mutex
+	events     *[]string
+	startErr   error
+	refreshes  int
+	refreshErr error
+	closed     bool
 }
 
 func (f *fakeFW) log(s string) { f.mu.Lock(); *f.events = append(*f.events, s); f.mu.Unlock() }
 
 func (f *fakeFW) Start(context.Context) error { f.log("fw start"); return f.startErr }
-func (f *fakeFW) Close()                      { f.log("fw close") }
+func (f *fakeFW) Close() {
+	f.log("fw close")
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
+}
+func (f *fakeFW) NeedsNames() bool { return false }
+func (f *fakeFW) Refresh(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		f.refreshes = -1000 // a refresh after Close
+	}
+	f.refreshes++
+	return false, f.refreshErr
+}
+func (f *fakeFW) refreshCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshes
+}
 func (f *fakeFW) View() (firewall.View, error) {
 	f.log("fw view")
 	return firewall.View{}, nil
@@ -628,7 +654,7 @@ func (l loggedListener) Serve(ctx context.Context) error {
 func fwRig(t *testing.T, build string) (*rig, *fakeFW) {
 	r := newRig(t, build)
 	f := &fakeFW{events: &[]string{}}
-	r.d.firewall = func() fwService { return f }
+	r.d.firewall = func(nameReader) fwService { return f }
 	listen := r.d.listen
 	r.d.listen = func(c helper.ListenConfig) (helper.Listener, error) {
 		f.log("listen")
@@ -724,11 +750,100 @@ func TestRealDepsGiveTheFirewallService(t *testing.T) {
 	if d.firewall == nil {
 		t.Fatal("no firewall")
 	}
-	s, ok := d.firewall().(*firewall.Service)
-	if !ok || s.Path != "/Library/Application Support/Preen/firewall.json" || s.PF.Dir != "/Library/Application Support/Preen/firewall" || s.Inputs == nil {
+	s, ok := d.firewall(nil).(*firewall.Service)
+	if !ok || s.Path != "/Library/Application Support/Preen/firewall.json" || s.PF.Dir != "/Library/Application Support/Preen/firewall" || s.Inputs == nil ||
+		s.Learned == nil || s.Learned.Path != "/Library/Application Support/Preen/firewall/learned.json" || s.Keep == nil || s.Live != nil || s.WantNames != nil {
 		t.Fatalf("%+v", s)
 	}
 	if _, ok := s.PF.Runner.(root.Pfctl); !ok {
 		t.Errorf("runner %T", s.PF.Runner)
+	}
+}
+
+func TestRunRefreshesUntilTheListenerStops(t *testing.T) {
+	r, f := fwRig(t, "00000100")
+	r.d.refresh = 2 * time.Millisecond
+	f.refreshErr = errors.New("the same failure each time")
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	r.dial(100).Close()
+	for i := 0; f.refreshCount() < 3; i++ {
+		if i > 500 {
+			t.Fatal("the firewall was not refreshed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Fatal(err)
+	}
+	n := f.refreshCount()
+	if n < 3 {
+		t.Fatalf("a refresh ran after Close: %d", n)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if f.refreshCount() != n {
+		t.Fatal("refreshed after run returned")
+	}
+	got := f.got()
+	if len(got) != 4 || got[2] != "listener stopped" || got[3] != "fw close" {
+		t.Errorf("events %v", got)
+	}
+}
+
+// pfStandIn answers for pfctl in a test; it never runs a program.
+type pfStandIn struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *pfStandIn) Run(_ context.Context, args []string) (string, string, int, error) {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if len(args) == 1 && args[0] == "-E" {
+		return "", "Token : 42\n", 0, nil
+	}
+	return "", "", 0, nil
+}
+
+func TestRunStartsReaderWhenFirewallNeedsNames(t *testing.T) {
+	r := newRig(t, "00000100")
+	fn := &fakeNames{}
+	r.d.names = func() nameReader { return fn }
+	dir := t.TempDir()
+	file, fwDir := filepath.Join(dir, "firewall.json"), filepath.Join(dir, "firewall")
+	rule := firewall.Rule{ID: firewall.NewID(), Action: firewall.Block, Kind: firewall.KindDomain, Value: "example.com", Direction: firewall.Out}
+	if err := firewall.Save(file, firewall.State{Version: 1, Enabled: true, Rules: []firewall.Rule{rule}}); err != nil {
+		t.Fatal(err)
+	}
+	pf := &pfStandIn{}
+	r.d.firewall = func(nr nameReader) fwService {
+		s := newFirewall(nr, pf, file, fwDir, filepath.Join(fwDir, "learned.json"), "00000100")
+		s.Keep = nil // the Mac's own DNS servers are not part of this test
+		return s
+	}
+	r.start(context.Background())
+	c := r.dial(100)
+	if s, _ := fn.counts(); s != 1 {
+		t.Fatalf("the reader was started %d times", s)
+	}
+	// The reader's names reached the rule set.
+	b, err := os.ReadFile(filepath.Join(fwDir, firewall.TableOut+".table"))
+	if err != nil || !strings.Contains(string(b), "93.184.216.34") {
+		t.Fatalf("table %q %v", b, err)
+	}
+	// "Show host names" off does not stop the reader the firewall needs.
+	m, _, err := c.Call([]byte(`{"op":"net_snapshot"}`))
+	if err != nil || strings.Contains(string(m), `"host"`) {
+		t.Fatalf("%s %v", m, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, st := fn.counts(); st != 0 {
+		t.Fatal("the reader was stopped while the firewall needs names")
+	}
+	r.exit(c)
+	if _, st := fn.counts(); st != 1 {
+		t.Errorf("stops %d", st)
 	}
 }

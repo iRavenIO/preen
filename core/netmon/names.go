@@ -116,6 +116,59 @@ func (n *NameMap) Lookup(addrs []netip.Addr, now time.Time) map[netip.Addr]strin
 	return out
 }
 
+// Snapshot gives every live entry (the age rule of Lookup), sorted by name,
+// then by address. TTL is left zero: the map keeps its own hour.
+func (n *NameMap) Snapshot(now time.Time) []NameAddr {
+	n.mu.Lock()
+	n.trim(now)
+	out := make([]NameAddr, 0, len(n.m))
+	for a, e := range n.m {
+		if now.Sub(e.at) >= nameMapTTL {
+			continue
+		}
+		out = append(out, NameAddr{Name: e.name, Addr: a})
+	}
+	n.mu.Unlock()
+	return sortNameAddrs(out)
+}
+
+// nameAddrLess orders by name, then by address.
+func nameAddrLess(a, b NameAddr) bool {
+	if a.Name != b.Name {
+		return a.Name < b.Name
+	}
+	return a.Addr.Less(b.Addr)
+}
+
+// sortNameAddrs is a merge sort, so that the package needs no import beyond
+// the short list of its release guard.
+func sortNameAddrs(s []NameAddr) []NameAddr {
+	if len(s) < 2 {
+		return s
+	}
+	buf := make([]NameAddr, len(s))
+	for width := 1; width < len(s); width *= 2 {
+		for lo := 0; lo < len(s); lo += 2 * width {
+			mid, hi := min(lo+width, len(s)), min(lo+2*width, len(s))
+			i, j, k := lo, mid, lo
+			for i < mid && j < hi {
+				if nameAddrLess(s[j], s[i]) {
+					buf[k] = s[j]
+					j++
+				} else {
+					buf[k] = s[i]
+					i++
+				}
+				k++
+			}
+			k += copy(buf[k:], s[i:mid])
+			copy(buf[k:], s[j:hi])
+		}
+		s, buf = buf, s
+	}
+	return s
+}
+
 // Len is the number of entries held, expired ones not yet swept included.
 func (n *NameMap) Len() int {
 	n.mu.Lock()
