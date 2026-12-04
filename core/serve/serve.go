@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"gitlab.com/koushamad/preen/core/access"
 	"gitlab.com/koushamad/preen/core/catalogue"
@@ -32,6 +33,7 @@ import (
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/records"
 	"gitlab.com/koushamad/preen/core/scanner"
+	"gitlab.com/koushamad/preen/core/sizes"
 	"gitlab.com/koushamad/preen/core/startup"
 )
 
@@ -451,7 +453,7 @@ func (s *server) scan(req request) {
 		_, can := s.eng.(optionsEngine)
 		switch {
 		case req.Overview || !containsString(req.Modules, scanner.FilesModule):
-			s.sendError(req.RequestID, codeBadRequest, "folder, min_size, recent_days and duplicates are options of a scan of the files module")
+			s.sendError(req.RequestID, codeBadRequest, "folder, min_size, recent_days, duplicates and sizes are options of a scan of the files module")
 			return
 		case !can:
 			s.sendError(req.RequestID, codeBadRequest, "this engine takes no scan options")
@@ -581,6 +583,27 @@ func (s *server) doScan(ctx context.Context, req request) {
 			cancelled = true
 		}
 	}
+	// The tree of folder sizes comes after the items, while the scan can still
+	// be cancelled.
+	var sizeNotes []noteBody
+	if req.Sizes && err == nil && !cancelled && sess != nil {
+		prog := func(entries, b int64) {
+			mu.Lock()
+			due := lastProg.IsZero() || s.now().Sub(lastProg) >= progressEvery
+			if due {
+				lastProg = s.now()
+			}
+			mu.Unlock()
+			if due {
+				s.send(progressEvent{Type: "progress", RequestID: id, Items: int(entries), Bytes: b, Stage: "sizes"})
+			}
+		}
+		var stoppedSizes bool
+		sizeNotes, stoppedSizes = s.sendSizes(ctx, id, req.Folder, sess, prog)
+		if stoppedSizes {
+			cancelled = true
+		}
+	}
 	stopped := cancelled || ctx.Err() != nil
 	s.finish(id)
 	switch {
@@ -608,6 +631,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 		for _, n := range sess.Notes() {
 			done.Notes = append(done.Notes, noteBody{Rule: n.RuleID, Path: n.Path, Reason: n.Reason, Detail: n.Detail, Bytes: n.Bytes})
 		}
+		done.Notes = append(done.Notes, sizeNotes...)
 		for _, g := range sess.Groups() {
 			done.Groups = append(done.Groups, groupBody{ID: g.ID, Title: s.eng.Catalogue().GroupTitle(g.ID), Rules: g.Rules, Items: g.Items, Size: g.Size,
 				Selected: g.Selected, SelectedSize: g.SelectedSize, State: g.State})
@@ -690,7 +714,7 @@ func (s *server) filesFields(b *itemBody, it scanner.Item) {
 
 // hasFilesOptions says whether the request carries an option of the files scan.
 func (r request) hasFilesOptions() bool {
-	return r.Folder != "" || r.MinSize != 0 || r.RecentDays != 0 || r.Duplicates
+	return r.Folder != "" || r.MinSize != 0 || r.RecentDays != 0 || r.Duplicates || r.Sizes
 }
 
 func containsString(list []string, v string) bool {
@@ -1119,4 +1143,84 @@ func (s *server) dupSelection(req request) ([]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// The notes of the tree of folder sizes.
+const (
+	ruleSizes         = "files.sizes"
+	reasonSizeCap     = "size-cap"
+	reasonSizeFailed  = "size-failed"
+	maxSizeNoteDetail = 200
+)
+
+// sendSizes walks the folder of a files scan that asked for sizes and sends its
+// tree as node events (design part 7 section 8.1). The folder is the one the
+// scan was given, already vetted by the engine (section 3.1), or the home; it
+// is opened below the resolved home, as the scan opens it, and a link on the
+// way is refused when the root is opened. A folder the scan itself refused is
+// not walked. It returns the notes for scan_done, and true when the walk was
+// cancelled. A walk that fails sends no node; the scan still ends.
+func (s *server) sendSizes(ctx context.Context, id, folder string, sess *scanner.Session, progress func(entries, bytes int64)) ([]noteBody, bool) {
+	failed := func(where, why string) ([]noteBody, bool) {
+		if len(why) > maxSizeNoteDetail {
+			why = why[:maxSizeNoteDetail] + "..."
+		}
+		return []noteBody{{Rule: ruleSizes, Path: where, Reason: reasonSizeFailed, Detail: why}}, false
+	}
+	home, err := s.home()
+	if err != nil {
+		return failed(folder, "the home folder is unknown")
+	}
+	if folder == "" {
+		folder = home
+	}
+	for _, n := range sess.Notes() {
+		if n.RuleID == scanner.RuleLargeOld && n.Reason == scanner.ReasonSkippedFolder && n.Path == folder {
+			return failed(folder, "the scan did not enter the folder")
+		}
+	}
+	rel := ""
+	switch {
+	case folder == home:
+	case strings.HasPrefix(folder, home+"/"):
+		rel = folder[len(home)+1:]
+	default:
+		return failed(folder, "the folder is not inside the home folder")
+	}
+	resolvedHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return failed(folder, "the home folder cannot be read")
+	}
+	root := resolvedHome
+	if rel != "" {
+		root = filepath.Join(resolvedHome, rel)
+	}
+	res, err := sizes.Walk(ctx, sizes.NewSource(root, s.eng.Catalogue()), sizes.Options{}, progress)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return nil, true
+		}
+		return failed(folder, strings.Join(strings.Fields(err.Error()), " "))
+	}
+	for _, n := range res.Nodes {
+		s.send(nodeEvent{Type: "node", RequestID: id, ID: n.ID, Parent: n.Parent, Name: plainNodeName(n.Name), Kind: n.Kind,
+			SizeOnDisk: n.OnDisk, Size: n.Logical, Cloud: n.Cloud, Entries: n.Entries, Partial: n.Partial})
+	}
+	if res.Capped {
+		return []noteBody{{Rule: ruleSizes, Path: folder, Reason: reasonSizeCap,
+			Detail: "the folder has more levels than Preen lists; deeper folders are one node each"}}, false
+	}
+	return nil, false
+}
+
+// plainNodeName makes a name read from disk safe to show: a control character,
+// a format character (bidirectional overrides and isolates, zero-width marks)
+// and a line or paragraph separator become a question mark.
+func plainNodeName(n string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return '?'
+		}
+		return r
+	}, n)
 }

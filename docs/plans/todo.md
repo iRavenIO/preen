@@ -40,3 +40,9 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - The click test checks the footer line, not the button's own label.
 - Flaky, not from this step: `WaitingStateTests.stopTwiceSendsOneCancelAndSaysStopping` failed once in a full
   run (`m.isStopping`, InteractionModelTests.swift:289) and passed 3 of 3 reruns. A timing wait to make firm.
+
+## 13b: folder sizes on the protocol and the command line
+- Not exercised through serve or the command: cloud-only sizes, the node cap, a cancel during the walk.
+- `preen sizes` runs while the Files module is not marked ready.
+- Hand test: `preen sizes` on the real home (macOS may ask for access to protected folders).
+- The window's volume bar (used, free, purgeable) of design 8.1 is not built; it can read the vitals request.

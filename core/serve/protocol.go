@@ -139,6 +139,10 @@ type request struct {
 	// Duplicates asks a scan of the files module to look for files of equal
 	// content too. It reads file contents and is never part of an overview.
 	Duplicates bool `json:"duplicates"`
+	// Sizes asks a scan of the files module for the tree of folder sizes of the
+	// scan's folder (design part 7 section 8.1). It measures only; no node can be
+	// selected.
+	Sizes bool `json:"sizes"`
 	// DupGroup and Keep select the other copies of one group of equal files
 	// in a plan request: DupGroup is the group id of an item's dup_group, Keep
 	// the copy that stays, by item id or exact path. Both are needed. The engine
@@ -348,6 +352,24 @@ type itemBody struct {
 	// stay. Both are left out of an item that is in no group.
 	DupGroup string `json:"dup_group,omitempty"`
 	DupKeep  bool   `json:"dup_keep,omitempty"`
+}
+
+// nodeEvent is one node of the tree of folder sizes, sent after the items of a
+// scan that asked for sizes and before its scan_done, parents before children.
+// Parent is left out for the root, Cloud when no file below is cloud only, and
+// Partial when everything below could be read.
+type nodeEvent struct {
+	Type       string `json:"type"`
+	RequestID  string `json:"request_id"`
+	ID         int    `json:"id"`
+	Parent     int    `json:"parent,omitempty"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	SizeOnDisk int64  `json:"size_on_disk"`
+	Size       int64  `json:"size"`
+	Cloud      int64  `json:"cloud,omitempty"`
+	Entries    int64  `json:"entries"`
+	Partial    bool   `json:"partial,omitempty"`
 }
 
 type itemEvent struct {
