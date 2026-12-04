@@ -144,7 +144,16 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 
 ## 3b-2a: the network requests
 - `net_map` loads the geo data on the request loop the first time; a slow disk delays other requests once.
-- `helper` is always false; the helper's `net_snapshot` and `net_names` are not built yet.
+- The helper's `net_names` (BPF) is not built yet.
 
 ## Gate
 - The gate script goes on after a failed Go stage and ends with exit 0. Read its output for "FAIL".
+
+## 3b-2b: the Network screen
+
+- A group shows the app's letter, not its icon: the engine sends no app path in a `net_snapshot` row, and the
+  window may not look an app up by bundle id (the source check allows `NSWorkspace` only for known calls).
+  Add `app_path` to the row and pass it to `AppIcon`.
+- A fading point on the map keeps the count of its last list.
+- Without map data the title sits lower than on the other pictures (`network-02-no-helper-no-map`).
+- The menu bar panel's Network row does not open the Network screen yet.

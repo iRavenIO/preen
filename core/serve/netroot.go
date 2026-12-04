@@ -1,0 +1,182 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"gitlab.com/koushamad/preen/core/netview"
+)
+
+// The helper's net_snapshot (phase 3, section 9): the connections of every
+// process. The helper says no country and no host name; the engine looks the
+// countries up itself. Any failure of the helper falls back to the person's own
+// connections, never to an error.
+
+// netRelayWait is how long the helper has to answer. Tests shorten it.
+var netRelayWait = 5 * time.Second
+
+const (
+	opNetSnapshot = "net_snapshot"
+	// The bounds of the helper's reply, as the helper keeps them.
+	maxNetReply     = 1 << 20
+	maxNetRows      = 4000
+	maxNetNameBytes = 256
+	maxNetShort     = 32
+)
+
+func init() { replyTypes[opNetSnapshot] = []string{"net_snapshot"} }
+
+// netRelaying holds the servers that wait for a net_snapshot of the helper:
+// one relayed call at a time per server.
+var netRelaying sync.Map // *server -> struct{}
+
+type hwNetRow struct {
+	App       string `json:"app"`
+	BundleID  string `json:"bundle_id"`
+	PID       int    `json:"pid"`
+	IP        string `json:"ip"`
+	Port      uint16 `json:"port"`
+	Service   string `json:"service"`
+	Proto     string `json:"proto"`
+	Direction string `json:"direction"`
+	State     string `json:"state"`
+}
+
+type hwNetSnapshot struct {
+	hwHead
+	Rows      []hwNetRow `json:"rows"`
+	Unread    int        `json:"unread"`
+	Partial   int        `json:"partial"`
+	Truncated bool       `json:"truncated"`
+}
+
+func (m *hwNetSnapshot) check() error {
+	if err := firstErr(m.hwHead.check(), nonNeg("unread", int64(m.Unread)), nonNeg("partial", int64(m.Partial))); err != nil {
+		return err
+	}
+	if m.Rows == nil {
+		return errors.New("rows is missing")
+	}
+	if len(m.Rows) > maxNetRows {
+		return fmt.Errorf("rows holds more than %d entries", maxNetRows)
+	}
+	for i := range m.Rows {
+		if err := m.Rows[i].check(); err != nil {
+			return fmt.Errorf("row %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (r *hwNetRow) check() error {
+	if _, err := netip.ParseAddr(r.IP); err != nil {
+		return errors.New("ip is not an address")
+	}
+	if r.Proto != "TCP" && r.Proto != "UDP" {
+		return errors.New("proto is not TCP or UDP")
+	}
+	switch r.Direction {
+	case "outgoing", "incoming", "listening":
+	default:
+		return errors.New("direction is not one of outgoing, incoming, listening")
+	}
+	if len(r.State) > maxNetShort {
+		return fmt.Errorf("state is over %d bytes", maxNetShort)
+	}
+	for _, c := range r.State {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return errors.New("state has a character a state does not have")
+		}
+	}
+	if r.PID <= 0 {
+		return errors.New("pid is not above 0")
+	}
+	if r.App == "" {
+		return errors.New("app is missing")
+	}
+	return firstErr(netText("app", r.App, maxNetNameBytes), netText("bundle_id", r.BundleID, maxNetNameBytes),
+		netText("service", r.Service, maxNetShort))
+}
+
+// netText refuses a string over max bytes, of invalid text or with a control
+// character.
+func netText(name, s string, max int) error {
+	if len(s) > max {
+		return fmt.Errorf("%s is over %d bytes", name, max)
+	}
+	if !utf8.ValidString(s) {
+		return fmt.Errorf("%s is not valid text", name)
+	}
+	for _, c := range s {
+		if unicode.IsControl(c) {
+			return fmt.Errorf("%s has a control character", name)
+		}
+	}
+	return nil
+}
+
+// helperNet asks the helper for every process's connections. ok is false when
+// the helper is not ready, another relayed snapshot waits, or the call failed;
+// the caller then reads the person's own. A failure of a call that was tried
+// writes one line to the diagnostics.
+func (s *server) helperNet(ctx context.Context, id string) (rep netview.Report, ok bool) {
+	if !s.relay.ready() {
+		return netview.Report{}, false
+	}
+	if _, busy := netRelaying.LoadOrStore(s, struct{}{}); busy {
+		return netview.Report{}, false
+	}
+	defer netRelaying.Delete(s)
+	call := s.relayBegin(opNetSnapshot, id, rootCallEvent{}, netRelayWait, nil, nil)
+	// The wait is its own: after a cancel relayAwait would give a silent helper
+	// 30 more seconds, and the read holds no job at the helper to stop.
+	var end callEnd
+	select {
+	case end = <-call.done:
+	case <-ctx.Done():
+		s.relayCancel(call)
+		s.relayFinish(call, callEnd{code: codeCancelled, msg: "the request was cancelled"})
+		return netview.Report{}, false
+	case <-s.ctx.Done():
+		end = s.relayAwait(ctx, call)
+	}
+	if ctx.Err() != nil {
+		return netview.Report{}, false
+	}
+	if end.failed() {
+		s.diag("net_snapshot: the helper did not give the connections (%s), showing your own", end.code)
+		return netview.Report{}, false
+	}
+	m, good := end.reply.v.(*hwNetSnapshot)
+	if !good {
+		s.diag("net_snapshot: the helper's reply was not a net_snapshot, showing your own")
+		return netview.Report{}, false
+	}
+	return s.netReportOf(m), true
+}
+
+// netReportOf makes the window's report of a checked reply. The countries are
+// the engine's own lookup; the notes say what the geo data is and never ask
+// for the helper.
+func (s *server) netReportOf(m *hwNetSnapshot) netview.Report {
+	g := s.net.Geo()
+	rep := netview.Report{Rows: make([]netview.Row, 0, len(m.Rows)), GeoData: g.Table != nil, Helper: true,
+		Unread: m.Unread, Partial: m.Partial, Truncated: m.Truncated, Notes: []string{}}
+	for _, r := range m.Rows {
+		rep.Rows = append(rep.Rows, netview.Row{App: r.App, BundleID: r.BundleID, PID: r.PID, IP: r.IP, Port: r.Port,
+			Service: r.Service, Proto: r.Proto, Direction: r.Direction, State: r.State})
+	}
+	netview.FillGeo(rep.Rows, g)
+	if g.Table != nil {
+		rep.Notes = append(rep.Notes, netview.LicenceLine)
+	} else {
+		rep.Notes = append(rep.Notes, netview.NoGeoLine)
+	}
+	return rep
+}

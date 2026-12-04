@@ -152,3 +152,30 @@ which both use; `preen net` prints the same as before.
 - The engine loads the country table and the map once, on the first of these requests, and both share it.
 - The window asks for the map once and for a snapshot every 2 seconds while the Network screen is open.
 - `helper` is always false and rows have no `host` until the helper step.
+
+## 9. Built in step 3b-3: every process through the helper
+
+- Helper op `net_snapshot` takes no field but `id`; any other field is `bad-request`. It passes the gate of every
+  op (floor, person, administrator) and takes no job slot, so it answers during a scan or a run. It reads every
+  process with `netview.TakeAll` and changes nothing.
+- The reply has `rows`, `unread`, `partial` and `truncated`. Each row has `app`, `bundle_id`, `pid`, `ip`,
+  `port`, `service`, `proto`, `direction` and `state`. The helper never sends a country or a host name.
+- Caps: at most 4000 rows; a reply over 512 KiB keeps half its rows until it fits. Either sets `truncated`;
+  size is never an error. The helper clips `app` and `bundle_id` to 256 bytes and `service` and `state` to
+  32, turns control characters into spaces, names an app with no name "process N", and leaves out a row
+  whose address does not parse.
+- A failed read is `failed` with "the connections could not be read"; the raw error goes to the helper's log.
+- When the helper is ready the engine relays `net_snapshot` with a 5-second limit, one call at a time; a
+  second request meanwhile reads the person's own. The engine checks the reply: at most 4000 rows, `ip`
+  parses, `proto` is TCP or UDP, `direction` is outgoing, incoming or listening, `state` is at most 32
+  lower-case letters, `_` or `-`, `app` is 1 to 256 bytes, `bundle_id` at most 256 and `service` at most 32,
+  none with a control character, `pid` above 0, `unread` and `partial` not negative. An unknown field, such
+  as `country`, refuses the reply too. One bad row refuses the whole reply.
+- The engine looks up each country itself, sets `helper` true and gives the licence or no-geo note, not the
+  "Install the helper" note.
+- Any failure (not ready, timeout, error, refused reply) falls back to the person's own connections with
+  `helper` false and one diagnostics line; the window never gets an error for it. A cancel of the window's
+  request relays a cancel and answers `cancelled`.
+- The window passes the op on without knowing its name. It carries at most 512 KiB per helper message, which
+  is why the helper cuts its reply at that size. A state may hold digits (`fin-wait-1`). After a cancel the
+  engine answers at once and does not wait for the helper.

@@ -6,6 +6,7 @@ import (
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/netview"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/protect/act"
 	"gitlab.com/koushamad/preen/core/protect/scan"
@@ -47,6 +48,9 @@ type Engine interface {
 	ProtectScan(ctx context.Context, p root.Person, progress func(scan.Progress)) (string, scan.Result, error)
 	ProtectPlan(ctx context.Context, p root.Person, session string, items []string) (*act.Plan, error)
 	ProtectExecute(ctx context.Context, p root.Person, planID string, dryRun bool, digest string) ([]act.Result, error)
+	// NetSnapshot reads the connections of every process (netview.TakeAll):
+	// no country, no host name, no notes. It changes nothing.
+	NetSnapshot(ctx context.Context, p root.Person) (netview.Report, error)
 	// Prune drops the sessions and plans that are past their time.
 	Prune()
 }
@@ -125,6 +129,10 @@ func (a adapter) ProtectPlan(ctx context.Context, p root.Person, session string,
 
 func (a adapter) ProtectExecute(ctx context.Context, p root.Person, planID string, dryRun bool, digest string) ([]act.Result, error) {
 	return a.e.ProtectExecute(ctx, p, planID, dryRun, digest)
+}
+
+func (a adapter) NetSnapshot(ctx context.Context, p root.Person) (netview.Report, error) {
+	return a.e.NetSnapshot(ctx, p)
 }
 
 func (a adapter) Prune() { a.e.Prune() }

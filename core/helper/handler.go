@@ -86,6 +86,9 @@ type Config struct {
 	// ScanTimeout and MaxScanItems bound one scan.
 	ScanTimeout  time.Duration
 	MaxScanItems int
+	// Log takes a line for the helper's own log (an error the reply does not
+	// carry); standard error when nil.
+	Log func(string)
 }
 
 // Handler is the request handler of the helper. It is safe for concurrent use:
@@ -276,6 +279,8 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.protectPlan(c, p, req)
 	case OpProtectExecute:
 		return h.protectExecute(c, p, req, send)
+	case OpNetSnapshot:
+		return h.netSnapshot(c, p, req)
 	case OpRead:
 		// The root engine has no system reads yet (docs/plans/todo.md, Root
 		// helper). The request is decoded and checked like any other, so the

@@ -183,3 +183,66 @@ func TestSortNetRowsAndCompareIP(t *testing.T) {
 		t.Error("compareIP")
 	}
 }
+
+func TestTakeAllKeepsEveryUID(t *testing.T) {
+	own := testRow("Mine", 501, 10)
+	other := testRow("Theirs", 0, 20)
+	third := testRow("Guest", 502, 30)
+	conns := []netmon.Conn{testConn(10, "8.8.8.8", 443), testConn(20, "9.9.9.9", 443), testConn(30, "1.1.1.1", 80)}
+	var asked []int
+	rep, err := TakeAll(context.Background(), testSource([]memory.Row{own, other, third}, conns, &asked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Rows) != 3 || !reflect.DeepEqual(asked, []int{10, 20, 30}) {
+		t.Fatalf("rows %+v asked %v", rep.Rows, asked)
+	}
+}
+
+func TestTakeAllHasNoGeoAndNoNotes(t *testing.T) {
+	src := testSource([]memory.Row{testRow("A", 0, 10)}, []netmon.Conn{testConn(10, "8.8.8.8", 443)}, nil)
+	rep, err := TakeAll(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.GeoData || rep.Helper || rep.Notes == nil || len(rep.Notes) != 0 || rep.Rows == nil {
+		t.Fatalf("%+v", rep)
+	}
+	if r := rep.Rows[0]; r.Country != "" || r.CountryName != "" || r.IP != "8.8.8.8" {
+		t.Fatalf("row %+v", r)
+	}
+}
+
+func TestFillGeoSkipsListening(t *testing.T) {
+	rows := []Row{
+		{App: "A", IP: "8.8.8.8", Direction: "outgoing"},
+		{App: "A", IP: "8.8.8.8", Direction: "listening"},
+		{App: "A", IP: "192.168.1.9", Direction: "incoming"},
+		{App: "A", IP: "2a00::1", Direction: "outgoing"},
+		{App: "A", IP: "", Direction: "outgoing"},
+		{App: "A", IP: "10.0.0.1", Direction: "outgoing", Country: "XX", CountryName: "Planted"},
+	}
+	FillGeo(rows, testGeo(t))
+	want := []string{"US/United States", "/", "/", "SE/Sweden", "/", "/"}
+	for i, r := range rows {
+		if got := r.Country + "/" + r.CountryName; got != want[i] {
+			t.Errorf("row %d: %q, want %q", i, got, want[i])
+		}
+	}
+	FillGeo(rows, Geo{})
+	if rows[0].Country != "" {
+		t.Error("a country without a table")
+	}
+}
+
+func TestTakeStillFiltersByUID(t *testing.T) {
+	rows := []memory.Row{testRow("Mine", 501, 10), testRow("Root", 0, 20)}
+	conns := []netmon.Conn{testConn(10, "8.8.8.8", 443), testConn(20, "8.8.8.8", 443)}
+	rep, err := Take(context.Background(), testSource(rows, conns, nil), testGeo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Rows) != 1 || rep.Rows[0].App != "Mine" || rep.Rows[0].Country != "US" {
+		t.Fatalf("%+v", rep.Rows)
+	}
+}
