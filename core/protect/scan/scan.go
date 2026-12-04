@@ -96,6 +96,10 @@ type Finding struct {
 	Parent    string   `json:"parent,omitempty"`
 	Signature string   `json:"signature,omitempty"`
 	Reasons   []string `json:"reasons,omitempty"`
+	// NoFile is set when the scan found the thing (a Firefox extension that a
+	// rule matched) but no file or folder of it: Path is empty and nothing can
+	// be moved.
+	NoFile bool `json:"no_file,omitempty"`
 }
 
 // Counts says how much was looked at.
@@ -110,6 +114,8 @@ type Counts struct {
 	PartlyRead  int   `json:"partly_read"`
 	Signatures  int   `json:"signature_checks"`
 	Dataless    int   `json:"cloud_only_files"`
+	Extensions  int   `json:"extensions"`
+	LoginItems  int   `json:"login_items"`
 }
 
 // Progress is what the callback gets.
@@ -158,6 +164,8 @@ type seams struct {
 	// SkipProcesses and SkipPersistence leave those parts out.
 	SkipProcesses   bool
 	SkipPersistence bool
+	// LoginItems lists the person's login items. Nil means the real reader.
+	LoginItems loginSource
 }
 
 // Result is the whole answer.
@@ -217,6 +225,8 @@ func run(ctx context.Context, o Options, sm seams) (Result, error) {
 func (s *scanner) run() {
 	if !s.sm.SkipPersistence {
 		s.scanPersistence()
+		s.scanExtensions()
+		s.scanLoginItems()
 	}
 	if !s.sm.SkipProcesses {
 		s.scanProcesses()

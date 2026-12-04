@@ -89,6 +89,48 @@ with `sfltool dumpbtm` in the helper, vetted as in the phase 1 design), configur
 Edge, Brave, Firefox (read from their profile folders). Each item names the program it starts, and that
 program is scanned.
 
+**Browser extensions and login items (step 2b-3, the person's engine).** For each browser profile of the
+person:
+- Chrome, Edge and Brave: every `Extensions/<id>/<version>/manifest.json` under the profile folders in
+  `~/Library/Application Support` (`Google/Chrome`, `Microsoft Edge`, `BraveSoftware/Brave-Browser`). A
+  profile is any folder of the browser's folder that holds an `Extensions` folder (at most 64 per browser;
+  `Default`, `Profile N`, `Guest Profile` and `System Profile` are also listed when they are links). The
+  id is the folder name (32 letters `a` to `p`); the shown name is the manifest's `name`, or the id when
+  the name is a `__MSG_` key. A Chrome finding's path is the extension's folder; its size and SHA-256 are
+  those of one `manifest.json`, so they are not the size to move: step 2c measures the folder.
+- Firefox: each profile in `~/Library/Application Support/Firefox/Profiles`, read from its
+  `extensions.json` (id, `location`, name). An id that is empty, is `.` or `..`, starts with a dot,
+  holds a `/` or is not plain text is refused and listed as not read. The file of an extension is the
+  `.xpi` named `<id>.xpi` in the profile's `extensions` folder (hashed, not opened), else an unpacked
+  `extensions/<id>` folder; each is found by handle with no link followed, and the path of a finding is
+  given only for a file or folder that is really there. An entry whose `location` is not one of the add-ons
+  that Firefox ships itself (`app-system-defaults`, `app-builtin`, `app-system-addons`, `app-system-share`,
+  `app-global`, which stay quiet) and whose file is not there is listed as not read. A finding with no
+  file has an empty path and the flag "no file": step 2c offers it no quarantine, only Keep, with the line
+  "Remove it in Firefox's Add-ons page". Preen never edits Firefox's `extensions.json`.
+- Safari: the app extensions that Safari loads live inside apps (`Contents/PlugIns/*.appex`). Every
+  `.appex` of an app in `/Applications` and `~/Applications` whose `Info.plist` says
+  `NSExtensionPointIdentifier` `com.apple.Safari.web-extension` or `com.apple.Safari.extension` is an
+  extension; its bundle id and main program are read, the program with its signature (so XProtect's
+  blocked extension list, bundle id plus Team ID, can match). The path of the finding is the `.appex`
+  folder, whether or not the program could be read. A program name that cannot be opened is listed with
+  the `.appex` path and the name as written, quoted.
+
+A `name` rule matches an extension id or a Safari extension's bundle id. A finding names the browser and
+profile under "what starts it". Extensions are never Suspicious (they hold no program of their own except
+Safari's). Every read is no-follow and size capped (a manifest or `extensions.json` over 1 MiB is listed
+as not read); a profile folder that cannot be read is listed by name.
+
+The person's login items (Login Items in System Settings and the helpers apps register) come from the
+same reader as the Startup screen; each one names its program, and that program is scanned like a launch
+item's. The program is taken as the item writes it, never as the reader resolved it: a link is listed as
+not read and is not read through. The item "starts at login" only when it is not switched off. App
+services are labelled "App service", the others "Login item". A row with no program is listed as not read,
+with two quiet exceptions: a row whose app is not installed (nothing can start; a note gives the count)
+and a row that runs now (the process part reads its program). A row whose program the reader would not
+name is always listed. The background item database (`sfltool dumpbtm`) and configuration profiles need root: they are
+read by the helper in step 2d.
+
 **Suspicious, not malware.** A finding with no rule match but at least two of: no valid signature, starts
 at login, lives in a hidden folder or `/tmp`, its file is gone while it runs, its name imitates an Apple
 name. At least one of the two must be a strong reason (starts at login, file gone while it runs, imitates
@@ -108,6 +150,10 @@ are kept in iCloud only are counted in a note; a program that persistence or a p
 in iCloud only makes the scan incomplete. Walked loose files are not matched against Team ID or code
 directory hash rules (too many to check one by one); items, processes and the main programs of apps are.
 The person's ignore list can be written by malware running as that person; the root helper keeps its own.
+Safari extensions are looked for only in the apps at the top level of `/Applications` and `~/Applications`:
+apps in subfolders, host apps kept elsewhere (for example in `~/Library/Application Support`) and an `.app`
+that is a link are not reached, and a link is skipped without a line. The `pluginkit` read in step 2d
+closes this gap.
 
 **Running often.** Until Apple grants Endpoint Security, the window repeats the process part every 10
 seconds while Protection is open, and the menu bar does it every 5 minutes (phase 7 shows its alerts).
@@ -116,6 +162,10 @@ seconds while Protection is open, and the menu bar does it every 5 minutes (phas
 
 The list shows each finding: icon, name, family, severity, path, size, what starts it, whether it runs.
 Groups: Malware, Adware and unwanted, Suspicious. Malware and Adware are ticked; Suspicious is not.
+
+A finding inside an `.app` (an app's main program, a Safari extension) is acted on as the outermost
+`.app`, the host app: moving a part would break the app's seal. The confirmation names that app. This
+holds for the app main programs found by the walk as well.
 
 For each finding (and for the ticked ones together) the person picks one:
 

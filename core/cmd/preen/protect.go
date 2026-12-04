@@ -104,7 +104,13 @@ func printScan(w io.Writer, r scan.Result) {
 		}
 		fmt.Fprintf(w, "\n%s (%d)\n", g, len(list))
 		for _, f := range list {
-			fmt.Fprintf(w, "  %s\n", plain(f.Path))
+			if f.NoFile {
+				// An extension that a rule matched but that has no file or folder
+				// Preen can name: nothing can be moved.
+				fmt.Fprintf(w, "  (no file found)\n")
+			} else {
+				fmt.Fprintf(w, "  %s\n", plain(f.Path))
+			}
 			var facts []string
 			if f.Family != "" {
 				facts = append(facts, plain(f.Family))
@@ -149,7 +155,7 @@ func printScan(w io.Writer, r scan.Result) {
 		}
 	}
 	c := r.Counts
-	fmt.Fprintf(w, "\nLooked at %d files (%d read), %d running programs, %d launch items.\n", c.Files, c.Read, c.Processes, c.LaunchItems)
+	fmt.Fprintf(w, "\nLooked at %d files (%d read), %d running programs, %d launch items, %d browser extensions, %d login items.\n", c.Files, c.Read, c.Processes, c.LaunchItems, c.Extensions, c.LoginItems)
 }
 
 func openIgnore() (*ignore.Store, error) {

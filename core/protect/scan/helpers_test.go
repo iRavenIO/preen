@@ -99,7 +99,9 @@ func (x *fx) opts(entries ...rules.PreenEntry) topts {
 		Options: Options{Home: testHome, Version: "1.0.0"},
 		seams: seams{Root: x.root, PreenEntries: entries, XProtectDir: xpDir(x.t),
 			Processes: func() ([]Proc, int, error) { return nil, 0, nil },
-			Signer:    signs{}.signer()},
+			Signer:    signs{}.signer(),
+			// No test reads the real login items.
+			LoginItems: func(context.Context) ([]loginItem, int, error) { return nil, 0, nil }},
 	}
 }
 

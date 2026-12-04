@@ -16,7 +16,7 @@ import (
 
 var guardRules = relguard.Rules{
 	AllowedImports: map[string]bool{
-		"bytes": true, "context": true, "crypto/sha1": true, "crypto/sha256": true, "encoding/hex": true, "errors": true,
+		"bytes": true, "context": true, "crypto/sha1": true, "crypto/sha256": true, "encoding/hex": true, "encoding/json": true, "errors": true,
 		"hash": true, "io": true, "os": true, "os/user": true, "path/filepath": true, "sort": true,
 		"strconv": true, "strings": true, "sync": true, "time": true, "unicode": true, "unicode/utf8": true,
 		relguard.UnixPkg:                                true,
@@ -24,6 +24,7 @@ var guardRules = relguard.Rules{
 		"gitlab.com/koushamad/preen/core/codesig":       true,
 		"gitlab.com/koushamad/preen/core/datafile":      true,
 		"gitlab.com/koushamad/preen/core/fsx":           true,
+		"gitlab.com/koushamad/preen/core/plistx":        true,
 		"gitlab.com/koushamad/preen/core/procs":         true,
 		"gitlab.com/koushamad/preen/core/protect/rules": true,
 		"gitlab.com/koushamad/preen/core/startup":       true,
@@ -61,7 +62,7 @@ func TestReleaseFilesOnlyRead(t *testing.T) {
 		for _, p := range relguard.Problems(name, src, guardRules) {
 			t.Errorf("%s: %s", name, p)
 		}
-		if strings.Contains(string(src), "core/plistx") || strings.Contains(string(src), "core/agentcheck") {
+		if strings.Contains(string(src), "core/agentcheck") {
 			t.Errorf("%s imports a package that is not committed", name)
 		}
 	}
