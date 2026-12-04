@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -142,5 +144,161 @@ func TestBuildRefusals(t *testing.T) {
 				t.Fatal("a file was written")
 			}
 		})
+	}
+}
+
+// geoIPSource is a small valid geoip table; geoMapSource a small valid map.
+func geoIPSource() []byte {
+	b := []byte("AVGI\x01" + "2026-12 ")
+	b = binary.BigEndian.AppendUint16(b, 2)
+	b = append(b, "ZZUS"...)
+	b = binary.BigEndian.AppendUint32(b, 2)
+	b = binary.BigEndian.AppendUint32(b, 1)
+	b = binary.BigEndian.AppendUint32(b, 0)
+	b = binary.BigEndian.AppendUint32(b, 0x08080000)
+	b = append(b, 0, 1)
+	b = binary.BigEndian.AppendUint64(b, 0)
+	return append(b, 0)
+}
+
+func geoMapSource() []byte {
+	b := []byte("AVGM\x01")
+	b = binary.BigEndian.AppendUint16(b, 1)
+	b = append(b, "US"...)
+	b = append(b, 3)
+	b = append(b, "USA"...)
+	b = binary.BigEndian.AppendUint16(b, 0)
+	b = binary.BigEndian.AppendUint16(b, 0)
+	b = binary.BigEndian.AppendUint32(b, 1)
+	b = binary.BigEndian.AppendUint16(b, 3)
+	for _, v := range []uint16{0, 0, 100, 0, 100, 100} {
+		b = binary.BigEndian.AppendUint16(b, v)
+	}
+	return b
+}
+
+func (e *env) bytesFile(name string, b []byte) string {
+	return e.file(name, string(b))
+}
+
+func TestBuildGeoRoundTrip(t *testing.T) {
+	e := newEnv(t)
+	for kind, src := range map[string][]byte{"geoip": geoIPSource(), "geomap": geoMapSource()} {
+		in := e.bytesFile(kind+".bin", src)
+		out := filepath.Join(e.dir, "o", kind+".pdat")
+		code, stdout, stderr := e.run(e.seed, "build", "--kind", kind, "--version", "7", "--min-preen", "0.3.0", "--source", in, "--out", out)
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s", kind, code, stderr)
+		}
+		if strings.Contains(stdout+stderr, strings.TrimSpace(e.seed)) {
+			t.Fatal("the seed was printed")
+		}
+		raw, err := datafile.ReadSource(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, body, err := datafile.DecodeRaw(raw, kind, e.pub, "v0.3.0")
+		if err != nil || h.Version != 7 || h.Kind != kind || !bytes.Equal(body, src) {
+			t.Fatalf("%s: %+v %v", kind, h, err)
+		}
+		if spec, _ := datafile.SpecOf(kind); spec.Raw(body) != nil {
+			t.Fatalf("%s: the body does not pass its check", kind)
+		}
+		if code, so, se := e.run("", "verify", out, "--kind", kind); code != 0 || !strings.Contains(so, "version: 7") {
+			t.Fatalf("verify %s: %d %q %q", kind, code, so, se)
+		}
+		other := "geomap"
+		if kind == "geomap" {
+			other = "geoip"
+		}
+		if code, _, _ := e.run("", "verify", out, "--kind", other); code == 0 {
+			t.Fatal("verified under the other kind")
+		}
+	}
+}
+
+func TestBuildGeoRefusals(t *testing.T) {
+	e := newEnv(t)
+	ip, mp := geoIPSource(), geoMapSource()
+	out := filepath.Join(e.dir, "o.pdat")
+	other := newEnv(t)
+	cases := map[string]struct {
+		stdin string
+		kind  string
+		src   []byte
+		extra []string
+	}{
+		"geoip truncated":     {e.seed, "geoip", ip[:len(ip)-1], nil},
+		"geoip trailing":      {e.seed, "geoip", append(append([]byte{}, ip...), 1), nil},
+		"geoip bad magic":     {e.seed, "geoip", append([]byte("XXXX"), ip[4:]...), nil},
+		"geoip empty":         {e.seed, "geoip", nil, nil},
+		"geomap truncated":    {e.seed, "geomap", mp[:len(mp)-1], nil},
+		"geomap trailing":     {e.seed, "geomap", append(append([]byte{}, mp...), 1), nil},
+		"geomap as geoip":     {e.seed, "geoip", mp, nil},
+		"geoip as geomap":     {e.seed, "geomap", ip, nil},
+		"seed of another key": {other.seed, "geoip", ip, nil},
+		"no seed":             {"", "geoip", ip, nil},
+		"rules with geoip":    {e.seed, "geoip", ip, []string{"--rules", "x.json"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := e.bytesFile("src.bin", tc.src)
+			out := filepath.Join(e.dir, strings.ReplaceAll(name, " ", "-")+".pdat")
+			args := append([]string{"build", "--kind", tc.kind, "--version", "1", "--min-preen", "0.3.0", "--source", in, "--out", out}, tc.extra...)
+			code, _, stderr := e.run(tc.stdin, args...)
+			if code == 0 {
+				t.Fatal("accepted")
+			}
+			if strings.Contains(stderr, strings.TrimSpace(e.seed)) {
+				t.Fatal("seed printed")
+			}
+			if _, err := os.Stat(out); err == nil {
+				t.Fatal("a file was written")
+			}
+		})
+	}
+	// Missing source and a source that is not there.
+	args := []string{"build", "--kind", "geoip", "--version", "1", "--min-preen", "0.3.0", "--out", out}
+	if code, _, _ := e.run(e.seed, args...); code == 0 {
+		t.Fatal("no --source accepted")
+	}
+	if code, _, _ := e.run(e.seed, append(args, "--source", filepath.Join(e.dir, "none.bin"))...); code == 0 {
+		t.Fatal("missing source accepted")
+	}
+	// --source with the malware kind.
+	if code, _, _ := e.run(e.seed, "build", "--kind", "malware", "--version", "1", "--min-preen", "0.3.0",
+		"--rules", e.file("r.json", rulesJSON), "--source", e.bytesFile("s.bin", ip), "--out", out); code == 0 {
+		t.Fatal("--source accepted for malware")
+	}
+}
+
+func TestBuildGeoRefusesNonRegularSource(t *testing.T) {
+	e := newEnv(t)
+	out := filepath.Join(e.dir, "o.pdat")
+	args := func(src string) []string {
+		return []string{"build", "--kind", "geoip", "--version", "1", "--min-preen", "0.3.0", "--source", src, "--out", out}
+	}
+	if code, _, _ := e.run(e.seed, args(e.dir)...); code == 0 {
+		t.Fatal("a folder was accepted as source")
+	}
+	fifo := filepath.Join(e.dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		code, _, _ := e.run(e.seed, args(fifo)...)
+		done <- code
+	}()
+	select {
+	case code := <-done:
+		if code == 0 {
+			t.Fatal("a FIFO was accepted as source")
+		}
+	case <-time.After(3 * time.Second):
+		if f, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("a FIFO blocked the build")
 	}
 }

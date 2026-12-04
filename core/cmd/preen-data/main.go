@@ -17,10 +17,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
 	"gitlab.com/koushamad/preen/core/datafile"
+	"gitlab.com/koushamad/preen/core/geo"
 )
 
 type tool struct {
@@ -73,11 +75,12 @@ func readSeed(r io.Reader) (ed25519.PrivateKey, error) {
 func (t *tool) build(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(t.stderr)
-	kind := fs.String("kind", "", "kind of data (malware)")
+	kind := fs.String("kind", "", "kind of data (malware, geoip or geomap)")
 	version := fs.Int64("version", 0, "version number, above zero")
 	minPreen := fs.String("min-preen", "", "oldest Preen that may read the file, X.Y.Z")
 	rules := fs.String("rules", "", "Preen's rule file (JSON array)")
 	bazaar := fs.String("bazaar", "", "MalwareBazaar CSV export")
+	source := fs.String("source", "", "geoip.bin or geomap.bin (kinds geoip and geomap)")
 	out := fs.String("out", "", "file to write")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -85,8 +88,14 @@ func (t *tool) build(args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("unexpected argument " + fs.Arg(0))
 	}
+	if *kind == datafile.GeoIPKind || *kind == datafile.GeoMapKind {
+		return t.buildGeo(*kind, *version, *minPreen, *source, *rules, *bazaar, *out)
+	}
 	if *kind != datafile.MalwareKind {
-		return errors.New("--kind must be malware")
+		return errors.New("--kind must be malware, geoip or geomap")
+	}
+	if *source != "" {
+		return errors.New("--source is for the geoip and geomap kinds")
 	}
 	if *version <= 0 || *minPreen == "" || *rules == "" || *out == "" {
 		return errors.New("--version, --min-preen, --rules and --out are required")
@@ -153,6 +162,72 @@ func (t *tool) build(args []string) error {
 	}
 	fmt.Fprintf(t.stdout, "Wrote %s: %s version %d, %d entries.\n", *out, *kind, *version, len(raws))
 	return nil
+}
+
+// buildGeo signs Aviary's geoip.bin or geomap.bin as a data file. The source
+// must parse with package geo first, so a damaged table is never signed.
+func (t *tool) buildGeo(kind string, version int64, minPreen, source, rules, bazaar, out string) error {
+	if rules != "" || bazaar != "" {
+		return errors.New("--rules and --bazaar are for the malware kind")
+	}
+	if version <= 0 || minPreen == "" || source == "" || out == "" {
+		return errors.New("--version, --min-preen, --source and --out are required")
+	}
+	spec, _ := datafile.SpecOf(kind)
+	key, err := readSeed(t.stdin)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(key.Public().(ed25519.PublicKey), t.pub) {
+		return errors.New("the seed does not belong to Preen's built-in public key")
+	}
+	body, err := readSourceFile(source, geoBodyLimit(kind))
+	if err != nil {
+		return err
+	}
+	if err := spec.Raw(body); err != nil {
+		return fmt.Errorf("%s: %w", source, err)
+	}
+	h := datafile.Header{Kind: kind, Version: version, Created: t.now().UTC().Truncate(time.Second), MinPreen: minPreen}
+	file, err := datafile.EncodeRaw(h, body, key)
+	if err != nil {
+		return err
+	}
+	if _, body2, err := datafile.DecodeRaw(file, kind, t.pub, "dev"); err != nil || !bytes.Equal(body, body2) {
+		return fmt.Errorf("the new file does not verify: %v", err)
+	}
+	if err := writeFile(out, file); err != nil {
+		return err
+	}
+	fmt.Fprintf(t.stdout, "Wrote %s: %s version %d, %d bytes.\n", out, kind, version, len(body))
+	return nil
+}
+
+func geoBodyLimit(kind string) int64 {
+	if kind == datafile.GeoIPKind {
+		return geo.MaxGeoIPBody
+	}
+	return geo.MaxGeoMapBody
+}
+
+// readSourceFile reads a regular file of at most max bytes.
+func readSourceFile(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	}
+	return b, nil
 }
 
 // writeFile writes through a new temporary file in the target folder, then
@@ -281,6 +356,18 @@ func (t *tool) verify(args []string) error {
 	raw, err := datafile.ReadSource(file)
 	if err != nil {
 		return err
+	}
+	if *kind == datafile.GeoIPKind || *kind == datafile.GeoMapKind {
+		spec, _ := datafile.SpecOf(*kind)
+		h, body, err := datafile.DecodeRaw(raw, *kind, t.pub, "dev")
+		if err != nil {
+			return err
+		}
+		if err := spec.Raw(body); err != nil {
+			return err
+		}
+		fmt.Fprintf(t.stdout, "kind: %s\nversion: %d\ncreated: %s\ncount: %d\n", h.Kind, h.Version, h.Created.Format(time.RFC3339), h.Count)
+		return nil
 	}
 	h, entries, err := datafile.Decode(raw, *kind, t.pub, "dev")
 	if err != nil {

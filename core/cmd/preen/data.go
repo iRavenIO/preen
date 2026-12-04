@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -13,7 +16,7 @@ import (
 func init() { commands = append(commands, newDataCmd) }
 
 // dataKinds are the kinds of data files this version knows.
-var dataKinds = []string{datafile.MalwareKind}
+var dataKinds = datafile.Kinds()
 
 func newDataCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
@@ -34,6 +37,8 @@ type dataStatus struct {
 	Version int64  `json:"version,omitempty"`
 	Date    string `json:"date,omitempty"`
 	Count   int    `json:"count,omitempty"`
+	// Bytes is the size of the body of a binary kind, which has no entry count.
+	Bytes   int    `json:"bytes,omitempty"`
 	Source  string `json:"source,omitempty"`
 	Ignored string `json:"ignored,omitempty"`
 	Missing bool   `json:"missing,omitempty"`
@@ -49,17 +54,27 @@ func newDataStatusCmd(a *app) *cobra.Command {
 			var all []dataStatus
 			missing := false
 			for _, kind := range dataKinds {
-				l, err := datafile.Load(datafile.DefaultPlaces(kind, false), kind, a.version, datafile.MalwareValidator)
+				l, err := datafile.LoadSpec(datafile.DefaultPlaces(kind, false), kind, a.version)
 				if err != nil {
 					if !errors.Is(err, datafile.ErrNoData) {
 						return err
+					}
+					if kind != datafile.MalwareKind && l.Ignored == "" && noDataFiles(datafile.DefaultPlaces(kind, false), kind) {
+						// The network data is optional: when no file of the kind
+						// exists at all, status stays quiet. A file that is
+						// there but not usable is always shown.
+						continue
 					}
 					missing = true
 					all = append(all, dataStatus{Kind: kind, Missing: true, Ignored: l.Ignored})
 					continue
 				}
-				all = append(all, dataStatus{Kind: kind, Version: l.Header.Version, Date: l.Header.Created.Format("2006-01-02"),
-					Count: l.Header.Count, Source: l.Source, Ignored: l.Ignored})
+				st := dataStatus{Kind: kind, Version: l.Header.Version, Date: l.Header.Created.Format("2006-01-02"),
+					Count: l.Header.Count, Source: l.Source, Ignored: l.Ignored}
+				if l.Header.Encoding == datafile.EncodingBinary {
+					st.Count, st.Bytes = 0, l.Header.Count
+				}
+				all = append(all, st)
 			}
 			if asJSON {
 				enc := json.NewEncoder(a.stdout)
@@ -72,7 +87,11 @@ func newDataStatusCmd(a *app) *cobra.Command {
 					if s.Missing {
 						fmt.Fprintf(a.stdout, "No %s data. Reinstall Preen.\n", s.Kind)
 					} else {
-						fmt.Fprintf(a.stdout, "%s: version %d, %s, %d entries, %s\n", s.Kind, s.Version, s.Date, s.Count, s.Source)
+						size := fmt.Sprintf("%d entries", s.Count)
+						if s.Bytes > 0 {
+							size = fmt.Sprintf("%d bytes", s.Bytes)
+						}
+						fmt.Fprintf(a.stdout, "%s: version %d, %s, %s, %s\n", s.Kind, s.Version, s.Date, size, s.Source)
 					}
 					if s.Ignored != "" {
 						fmt.Fprintln(a.stdout, s.Ignored)
@@ -97,7 +116,8 @@ func newDataInstallCmd(a *app) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var last error
 			for _, kind := range dataKinds {
-				h, err := datafile.Install(datafile.DefaultPlaces(kind, false), kind, a.version, args[0], datafile.MalwareSpec)
+				spec, _ := datafile.SpecOf(kind)
+				h, err := datafile.Install(datafile.DefaultPlaces(kind, false), kind, a.version, args[0], spec)
 				if err == nil {
 					fmt.Fprintf(a.stdout, "Installed %s data version %d.\n", kind, h.Version)
 					return nil
@@ -130,4 +150,25 @@ func installReason(err error) string {
 		return "The file is damaged or not a Preen data file. Nothing was installed."
 	}
 	return "The file could not be installed: " + err.Error()
+}
+
+// noDataFiles reports whether neither the built-in file nor an update file of
+// a kind exists. Anything else, even an unusable file, is not "absent".
+func noDataFiles(p datafile.Places, kind string) bool {
+	for _, f := range []string{p.BuiltIn, slotFile(p.Slot, kind)} {
+		if f == "" {
+			continue
+		}
+		if _, err := os.Lstat(f); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+func slotFile(slot, kind string) string {
+	if slot == "" {
+		return ""
+	}
+	return filepath.Join(slot, kind+".pdat")
 }

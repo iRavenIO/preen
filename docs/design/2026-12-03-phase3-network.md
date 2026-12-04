@@ -37,8 +37,7 @@ converted from the table Kousha's own Aviary already holds (`geoip.bin`, made fr
 layout. Lookup is a binary search over sorted starts, as in Aviary.
 
 **Map shapes.** Natural Earth 110m land and countries (public domain), data kind `geomap`, binary body,
-converted from Aviary's `geomap.bin`. Each country also has a point for its dots (the centre of its
-largest shape).
+converted from Aviary's `geomap.bin`. Each country also has a point for its dots (see section 7: the label point stored in the file).
 
 ## 3. Host names (helper only, answer 4)
 
@@ -93,3 +92,43 @@ Command line: `preen net [--json] [--watch]` prints the list once, or every 2 se
 ## 6. Not in this phase
 
 Bytes per connection (needs the Network Extension), blocking (phase 4), history over time.
+
+## 7. Built in step 3b-1: layouts and decisions
+
+Package `core/geo` reads two bodies, both from Aviary's tables, all numbers big endian. Data kinds `geoip` and
+`geomap` carry them as `encoding: binary`; `preen-data build --kind geoip|geomap --source FILE` checks the source
+with `core/geo` before it signs.
+
+- `geoip`: `AVGI`, version 1, 8 ASCII bytes with the month (space padded), u16 country count N (1 to 256), N
+  two-letter codes (code 0 is `ZZ`, unknown), u32 IPv4 count, u32 IPv6 count (each 1 to 2,000,000), the IPv4
+  starts (u32), their country indexes (1 byte each), the IPv6 starts (top 64 bits, u64) and their indexes. Starts
+  rise strictly and the first is 0; an index must be below N; the body has exactly the size the header gives.
+  Index 0 is "no country".
+- `geomap`: `AVGM`, version 1, u16 country count (1 to 512), per country the code, a name length byte, the name
+  and the label point (two i16, hundredths of a degree); then u32 ring count (at most 4096) and per ring a u16
+  point count (at least 3) and the points. At most 400,000 points. Codes rise strictly; nothing may follow.
+- Lookup: loopback, private, link-local, multicast, unspecified, carrier-grade NAT, benchmarking, reserved, unique
+  local, NAT64 and documentation ranges never get a country, whatever the table says.
+
+Decisions:
+- The map file does not tie a ring to a country (the rings are the land outline). The dot of a country is
+  therefore the label point stored in the file (Natural Earth's own label point for the country's main shape),
+  not a point worked out here.
+- `preen data status` lists `geoip` and `geomap` when present. When absent they are left out and do not change the
+  exit code, because the network data is optional; the malware kind keeps its "Reinstall Preen" line.
+- `preen net` prints the DB-IP licence line only when a geoip table is loaded. Without one it says so.
+- Direction. A listening TCP socket is "listening" and shows its local address and port, never a country. An
+  established TCP row is "incoming" when the same process listens on its local port (on the same local address
+  or a wildcard one); it shows the visitor's address and country and the local port with its service name.
+  Every other row is "outgoing". UDP rows are "outgoing".
+- Only the processes of the user the command runs as are shown. Under `sudo` that user is root, so root's own
+  processes are shown, not the person's; the whole-Mac view comes from the root helper. Processes of other users are neither listed nor
+  counted as unread; `unread` counts only own processes whose sockets could not be read.
+- A process with more open files than netmon reads (4096) sets "partial": its sockets beyond that may be
+  missing, and `preen net` says so. This, not the 20,000-socket cap, is why a short list can be flagged as cut.
+- Teredo (2001::/32) and 6to4 (2002::/16) addresses get the table's country for the tunnel prefix, not the
+  country of the IPv4 address inside. Accepted for now.
+- `preen data status` shows "N bytes" for the binary kinds. A geo kind is left out only when neither its
+  built-in file nor an update file exists; a file that is there but unusable is shown.
+- A connection has no time yet, so rows sort by app, address, port and protocol; "most recent first" waits for
+  the helper's data. A listening row shows its local address and port.
