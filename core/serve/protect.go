@@ -2,10 +2,13 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
 
+	"gitlab.com/koushamad/preen/core/plan"
+	"gitlab.com/koushamad/preen/core/protect/act"
 	"gitlab.com/koushamad/preen/core/protect/ignore"
 	"gitlab.com/koushamad/preen/core/protect/scan"
 )
@@ -20,7 +23,23 @@ type protectState struct {
 	protID      string
 	protRes     scan.Result
 	protSeq     int
+
+	// protPlans are the plans made from protRes, by plan id, oldest first in
+	// protOrder. A client names a plan by its id; the engine runs its own copy.
+	protPlans map[string]*act.Plan
+	protOrder []string
+	// protExecuting is set while a protect_execute runs.
+	protExecuting bool
+	// protIsRoot says whether the server runs as root; nil means
+	// plan.RunsAsRoot.
+	protIsRoot func() bool
 }
+
+// Limits of the Protection plans.
+const (
+	maxProtectPlans = 8
+	maxProtectIDs   = 10_000
+)
 
 // protectProgressEvent tells how far a Protection scan has come.
 type protectProgressEvent struct {
@@ -58,6 +77,61 @@ type protectIgnoreDoneEvent struct {
 	Entries   []protectEntryBody `json:"entries"`
 }
 
+// protectItemBody is one item of a Protection plan as the client sees it.
+// The idents, the digest, the programs and the home stay in the engine.
+type protectItemBody struct {
+	FindingID string       `json:"finding_id"`
+	Path      string       `json:"path"`
+	Group     string       `json:"group"`
+	Family    string       `json:"family,omitempty"`
+	Choice    act.Choice   `json:"choice"`
+	Offers    []act.Choice `json:"offers"`
+	Refused   act.Reason   `json:"refused,omitempty"`
+	Line      string       `json:"line,omitempty"`
+	Target    string       `json:"target,omitempty"`
+	Size      int64        `json:"size"`
+	Note      string       `json:"note,omitempty"`
+}
+
+// protectPlanDoneEvent answers a protect_plan.
+type protectPlanDoneEvent struct {
+	Type              string            `json:"type"`
+	RequestID         string            `json:"request_id"`
+	Plan              string            `json:"plan"`
+	ExpiresIn         int64             `json:"expires_in"`
+	DeletePermanently bool              `json:"delete_permanently"`
+	DeleteCount       int               `json:"delete_count"`
+	DeleteSize        int64             `json:"delete_size"`
+	Items             []protectItemBody `json:"items"`
+}
+
+// protectResultEvent is what became of one finding of a protect_execute.
+type protectResultEvent struct {
+	Type       string     `json:"type"`
+	RequestID  string     `json:"request_id"`
+	FindingID  string     `json:"finding_id"`
+	Path       string     `json:"path"`
+	Choice     act.Choice `json:"choice"`
+	State      string     `json:"state"`
+	Reason     act.Reason `json:"reason,omitempty"`
+	Line       string     `json:"line"`
+	Steps      []string   `json:"steps,omitempty"`
+	Quarantine string     `json:"quarantine_id,omitempty"`
+	Bytes      int64      `json:"bytes,omitempty"`
+}
+
+// protectExecuteDoneEvent ends a protect_execute. Bytes is the sum of the
+// findings that were done.
+type protectExecuteDoneEvent struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	DryRun    bool   `json:"dry_run"`
+	Done      int    `json:"done"`
+	Refused   int    `json:"refused"`
+	Failed    int    `json:"failed"`
+	Bytes     int64  `json:"bytes"`
+}
+
 // The fixed texts of the Protection requests. The raw error goes to the
 // diagnostics only: it can hold a path.
 const (
@@ -68,6 +142,14 @@ const (
 	protectListWriteText  = "the list of findings you keep could not be written"
 	protectBadEntryText   = "the entry is not well formed"
 	protectBadOpText      = "op is list or remove"
+	protectRunBusyText    = "a Protection run is going on"
+	protectStaleText      = "the Protection scan is not the last one; scan again"
+	protectNotInScanText  = "a finding is not in the scan"
+	protectBothText       = "a finding is both picked and kept"
+	protectTooManyText    = "too many findings"
+	protectPlanFailedText = "the plan could not be made"
+	protectRunFailedText  = "the run could not start"
+	protectNoLogText      = "the run log could not be opened"
 )
 
 // protectScan runs one Protection scan of the person's home. It reads only;
@@ -77,6 +159,11 @@ func (s *server) protectScan(req request) {
 	if s.protRunning {
 		s.protMu.Unlock()
 		s.sendError(req.RequestID, codeBusy, protectBusyText)
+		return
+	}
+	if s.protExecuting {
+		s.protMu.Unlock()
+		s.sendError(req.RequestID, codeBusy, protectRunBusyText)
 		return
 	}
 	s.protRunning = true
@@ -152,6 +239,7 @@ func (s *server) protectScan(req request) {
 		s.protSeq++
 		sid := "p" + strconv.Itoa(s.protSeq)
 		s.protID, s.protRes = sid, res
+		s.protPlans, s.protOrder = nil, nil
 		s.protRunning = false
 		s.protMu.Unlock()
 		s.finish(id)
@@ -208,4 +296,237 @@ func (s *server) protectIgnore(req request) {
 		ev.Entries = append(ev.Entries, protectEntryBody{SHA256: x.SHA256, Path: x.Path, Key: x.Key})
 	}
 	s.send(ev)
+}
+
+// protectPlan makes a plan from the last Protection scan. The client names the
+// scan and the findings by id; the engine plans from its own copy of the
+// result and keeps the plan. Nothing is moved or changed here.
+func (s *server) protectPlan(req request) {
+	id := req.RequestID
+	if len(req.Picks)+len(req.Keeps) > maxProtectIDs {
+		s.sendError(id, codeBadRequest, protectTooManyText)
+		return
+	}
+	s.protMu.Lock()
+	if s.protRunning {
+		s.protMu.Unlock()
+		s.sendError(id, codeBusy, protectBusyText)
+		return
+	}
+	if req.Scan == "" || req.Scan != s.protID {
+		s.protMu.Unlock()
+		s.sendError(id, codeUnknownSession, protectStaleText)
+		return
+	}
+	res := s.protRes
+	s.protMu.Unlock()
+	known := make(map[string]bool, len(res.Findings))
+	for _, f := range res.Findings {
+		known[f.ID] = true
+	}
+	picked := make(map[string]bool, len(req.Picks))
+	for _, x := range req.Picks {
+		if !known[x] {
+			s.sendError(id, codeBadRequest, protectNotInScanText)
+			return
+		}
+		picked[x] = true
+	}
+	for _, x := range req.Keeps {
+		if !known[x] {
+			s.sendError(id, codeBadRequest, protectNotInScanText)
+			return
+		}
+		if picked[x] {
+			s.sendError(id, codeBadRequest, protectBothText)
+			return
+		}
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		home, err := s.home()
+		var p *act.Plan
+		if err == nil {
+			p, err = act.BuildPlan(res, act.Options{Home: home, Picks: req.Picks, Keeps: req.Keeps, Delete: req.DeletePermanently})
+		}
+		if err != nil {
+			s.diag("protect_plan: %v", err)
+			s.sendError(id, codeProtectPlanFailed, protectPlanFailedText)
+			return
+		}
+		s.protMu.Lock()
+		if s.protID != req.Scan {
+			// A newer scan or an applied run came in while the plan was made.
+			s.protMu.Unlock()
+			s.sendError(id, codeUnknownSession, protectStaleText)
+			return
+		}
+		if s.protPlans == nil {
+			s.protPlans = map[string]*act.Plan{}
+		}
+		s.protPlans[p.ID] = p
+		s.protOrder = append(s.protOrder, p.ID)
+		for len(s.protOrder) > maxProtectPlans {
+			delete(s.protPlans, s.protOrder[0])
+			s.protOrder = s.protOrder[1:]
+		}
+		s.protMu.Unlock()
+		n, size := p.DeleteCount()
+		left := p.Expires.Sub(s.now()) / time.Second
+		if left < 0 {
+			left = 0
+		}
+		ev := protectPlanDoneEvent{Type: "protect_plan_done", RequestID: id, Plan: p.ID, ExpiresIn: int64(left),
+			DeletePermanently: p.Delete, DeleteCount: n, DeleteSize: size, Items: make([]protectItemBody, 0, len(p.Items))}
+		for _, it := range p.Items {
+			ev.Items = append(ev.Items, protectItemBody{FindingID: it.FindingID, Path: plainNodeName(it.Path),
+				Group: it.Group, Family: plainNodeName(it.Family), Choice: it.Choice, Offers: it.Offers,
+				Refused: it.Refused, Line: plainNodeName(it.Line), Target: plainNodeName(it.Target),
+				Size: it.Size, Note: plainNodeName(it.Note)})
+		}
+		s.send(ev)
+	}()
+}
+
+// takeProtectPlan drops a plan from the kept ones. protMu must be held.
+func (s *server) takeProtectPlan(pid string) {
+	delete(s.protPlans, pid)
+	for i, x := range s.protOrder {
+		if x == pid {
+			s.protOrder = append(s.protOrder[:i:i], s.protOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+// protectRunError maps an error of a whole run to its code and words. The
+// words of act's errors hold no path.
+func protectRunError(err error) (string, string) {
+	switch {
+	case errors.Is(err, act.ErrExpired):
+		return codePlanExpired, err.Error()
+	case errors.Is(err, act.ErrUsed):
+		return codePlanUsed, err.Error()
+	case errors.Is(err, act.ErrDigest):
+		return codePlanFailed, err.Error()
+	case errors.Is(err, act.ErrAsRoot):
+		return codePermanentAsRoot, err.Error()
+	case errors.Is(err, act.ErrNoCount), errors.Is(err, act.ErrBadCount):
+		return codeCountMismatch, err.Error()
+	}
+	return codeProtectRunFailed, protectRunFailedText
+}
+
+// protectExecute runs a kept Protection plan. Without "dry_run":false it is a
+// dry run and changes nothing. A real run takes the plan, so it runs once, and
+// leaves the scan stale: the client must scan again.
+func (s *server) protectExecute(req request) {
+	id := req.RequestID
+	apply := req.DryRun != nil && !*req.DryRun
+	ctx, ok := s.start(id, "protect_execute")
+	if !ok {
+		return
+	}
+	refuse := func(code, msg string) {
+		s.protMu.Unlock()
+		s.finish(id)
+		s.wg.Done()
+		s.sendError(id, code, msg)
+	}
+	s.protMu.Lock()
+	if s.protRunning {
+		refuse(codeBusy, protectBusyText)
+		return
+	}
+	if s.protExecuting {
+		refuse(codeBusy, protectRunBusyText)
+		return
+	}
+	p := s.protPlans[req.Plan]
+	if req.Plan == "" || p == nil {
+		refuse(codeUnknownPlan, plan.ErrUnknownPlan.Error())
+		return
+	}
+	isRoot := s.protIsRoot
+	if isRoot == nil {
+		isRoot = plan.RunsAsRoot
+	}
+	if p.Delete && isRoot() {
+		refuse(codePermanentAsRoot, plan.ErrPermanentAsRoot.Error())
+		return
+	}
+	ro := act.RunOptions{Apply: apply, ConfirmedCount: req.ConfirmedCount}
+	if apply {
+		// The count is checked here too, so that a wrong count leaves the plan
+		// to be run with the right one. act.Execute checks it again.
+		if n, _ := p.DeleteCount(); n > 0 {
+			switch {
+			case req.ConfirmedCount == nil:
+				refuse(codeCountMismatch, act.ErrNoCount.Error())
+				return
+			case *req.ConfirmedCount != n:
+				refuse(codeCountMismatch, act.ErrBadCount.Error())
+				return
+			}
+		}
+		st := s.eng.Records()
+		if st == nil {
+			refuse(codeProtectRunFailed, protectNoLogText)
+			return
+		}
+		ro.Log = st
+		s.takeProtectPlan(p.ID)
+	}
+	s.protExecuting = true
+	s.protMu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		results, err := act.Execute(ctx, p, ro)
+		stopped := ctx.Err() != nil
+		s.protMu.Lock()
+		s.protExecuting = false
+		if apply && err == nil {
+			s.protID, s.protRes = "", scan.Result{}
+			s.protPlans, s.protOrder = nil, nil
+		}
+		s.protMu.Unlock()
+		if err != nil {
+			code, msg := protectRunError(err)
+			if code == codeProtectRunFailed {
+				s.diag("protect_execute: %v", err)
+			}
+			s.finish(id)
+			s.sendError(id, code, msg)
+			return
+		}
+		done := protectExecuteDoneEvent{Type: "protect_execute_done", RequestID: id, DryRun: !apply}
+		for _, r := range results {
+			steps := make([]string, 0, len(r.Steps))
+			for _, x := range r.Steps {
+				steps = append(steps, plainNodeName(x))
+			}
+			if len(steps) == 0 {
+				steps = nil
+			}
+			s.send(protectResultEvent{Type: "protect_result", RequestID: id, FindingID: r.FindingID,
+				Path: plainNodeName(r.Path), Choice: r.Choice, State: r.State, Reason: r.Reason,
+				Line: plainNodeName(r.Line), Steps: steps, Quarantine: r.Quarantine, Bytes: r.Bytes})
+			switch r.State {
+			case act.StateDone:
+				done.Done++
+				done.Bytes += r.Bytes
+			case act.StateRefused:
+				done.Refused++
+			case act.StateFailed:
+				done.Failed++
+			}
+		}
+		s.finish(id)
+		if stopped {
+			s.sendError(id, codeCancelled, "the request was cancelled")
+			return
+		}
+		s.send(done)
+	}()
 }

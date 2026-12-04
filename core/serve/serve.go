@@ -309,6 +309,10 @@ func (s *server) handle(line []byte) {
 		s.protectScan(req)
 	case "protect_ignore":
 		s.protectIgnore(req)
+	case "protect_plan":
+		s.protectPlan(req)
+	case "protect_execute":
+		s.protectExecute(req)
 	case "quit":
 		s.memoryQuit(req)
 	case "free":
