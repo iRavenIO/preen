@@ -1,0 +1,228 @@
+// Package netview builds the list of network connections of the person's own
+// apps: one row per connection, with the app, the address, the country, the
+// port and its service, the protocol and the direction. `preen net` and
+// `preen serve` share it. It reads only and changes nothing on the Mac.
+package netview
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"os"
+	"sort"
+	"strings"
+
+	"gitlab.com/koushamad/preen/core/datafile"
+	"gitlab.com/koushamad/preen/core/geo"
+	"gitlab.com/koushamad/preen/core/memory"
+	"gitlab.com/koushamad/preen/core/netmon"
+)
+
+const (
+	LicenceLine = "IP geolocation by DB-IP (db-ip.com), CC BY 4.0."
+	HelperLine  = "Install the helper to see every app and the names of the hosts."
+	NoGeoLine   = "No IP geolocation data is installed, so countries are not shown."
+)
+
+// Geo is the country table and the map; either may be nil.
+type Geo struct {
+	Table *geo.Table
+	World *geo.Map
+}
+
+// LoadGeo loads the country table and the map from the installed data files.
+// A file that is missing or unusable leaves its field nil.
+func LoadGeo(version string) Geo {
+	var g Geo
+	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoIPKind, false), datafile.GeoIPKind, version); err == nil {
+		g.Table, _ = geo.ParseGeoIP(l.Raw)
+	}
+	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoMapKind, false), datafile.GeoMapKind, version); err == nil {
+		g.World, _ = geo.ParseGeoMap(l.Raw)
+	}
+	return g
+}
+
+// Row is one connection of one app.
+type Row struct {
+	App      string `json:"app"`
+	BundleID string `json:"bundle_id,omitempty"`
+	PID      int    `json:"pid"`
+	// Host is empty until the helper supplies names.
+	Host        string `json:"host,omitempty"`
+	IP          string `json:"ip"`
+	Country     string `json:"country,omitempty"`
+	CountryName string `json:"country_name,omitempty"`
+	Port        uint16 `json:"port"`
+	Service     string `json:"service,omitempty"`
+	Proto       string `json:"proto"`
+	Direction   string `json:"direction"`
+	State       string `json:"state,omitempty"`
+}
+
+// Report is the connections now, with what limits the list.
+type Report struct {
+	Rows      []Row `json:"rows"`
+	GeoData   bool  `json:"geo_data"`
+	Helper    bool  `json:"helper"`
+	Unread    int   `json:"unread"`
+	Truncated bool  `json:"truncated,omitempty"`
+	// Partial counts processes that hold more open files than are read.
+	Partial int      `json:"partial,omitempty"`
+	Notes   []string `json:"notes"`
+}
+
+// Source is where the facts come from. Tests replace the fields.
+type Source struct {
+	// Processes names the person's processes and their apps, as the Memory
+	// screen does.
+	Processes func(ctx context.Context) (*memory.Snapshot, error)
+	// Sockets lists the sockets of the given processes.
+	Sockets func(pids []int) (netmon.Result, error)
+	// UID is the user whose processes are shown.
+	UID func() uint32
+}
+
+// DefaultSource reads the real process list and sockets of the user the
+// program runs as.
+func DefaultSource() Source {
+	return Source{
+		Processes: func(ctx context.Context) (*memory.Snapshot, error) { return memory.Take(ctx) },
+		Sockets:   netmon.SnapshotInfo,
+		UID:       func() uint32 { return uint32(os.Getuid()) },
+	}
+}
+
+// Take reads the processes and their sockets and builds the report.
+func Take(ctx context.Context, src Source, g Geo) (Report, error) {
+	snap, err := src.Processes(ctx)
+	if err != nil {
+		return Report{}, fmt.Errorf("cannot read the process list: %w", err)
+	}
+	byPID := map[int]*memory.Row{}
+	var pids []int
+	uid := src.UID()
+	for i := range snap.Rows {
+		for _, p := range snap.Rows[i].PIDs {
+			if p.UID != uid {
+				continue // only the caller's own processes, also under sudo
+			}
+			if _, dup := byPID[p.PID]; !dup {
+				byPID[p.PID] = &snap.Rows[i]
+				pids = append(pids, p.PID)
+			}
+		}
+	}
+	res, err := src.Sockets(pids)
+	if err != nil {
+		return Report{}, fmt.Errorf("cannot read the connections: %w", err)
+	}
+	rep := Report{Rows: []Row{}, GeoData: g.Table != nil, Unread: res.Unread, Truncated: res.Truncated, Partial: res.PartialPIDs, Notes: []string{}}
+	listeners := map[int][]netmon.Conn{}
+	for _, c := range res.Conns {
+		if c.Proto == "tcp" && c.State == "listen" {
+			listeners[c.PID] = append(listeners[c.PID], c)
+		}
+	}
+	for _, c := range res.Conns {
+		row, ok := byPID[c.PID]
+		if !ok {
+			continue
+		}
+		rep.Rows = append(rep.Rows, makeNetRow(c, row, g, isIncoming(c, listeners[c.PID])))
+	}
+	sortNetRows(rep.Rows)
+	if g.Table != nil {
+		rep.Notes = append(rep.Notes, LicenceLine)
+	} else {
+		rep.Notes = append(rep.Notes, NoGeoLine)
+	}
+	rep.Notes = append(rep.Notes, HelperLine)
+	return rep, nil
+}
+
+// isIncoming reports whether a TCP connection was accepted by a listener of
+// the same process: it is not listening itself and shares a local port with a
+// listener on the same local address or a wildcard one.
+func isIncoming(c netmon.Conn, listeners []netmon.Conn) bool {
+	if c.Proto != "tcp" || c.State == "listen" || c.State == "" {
+		return false
+	}
+	for _, l := range listeners {
+		if l.LocalPort == c.LocalPort && (l.LocalIP.IsUnspecified() || l.LocalIP.Unmap() == c.LocalIP.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+func makeNetRow(c netmon.Conn, owner *memory.Row, g Geo, incoming bool) Row {
+	r := Row{App: owner.Name, BundleID: owner.BundleID, PID: c.PID, Proto: strings.ToUpper(c.Proto), State: c.State}
+	ip, port := c.RemoteIP, c.RemotePort
+	switch {
+	case c.State == "listen":
+		r.Direction = "listening"
+		ip, port = c.LocalIP, c.LocalPort
+	case incoming:
+		// The visitor's address, and the port of the service it reached.
+		r.Direction = "incoming"
+		port = c.LocalPort
+	default:
+		r.Direction = "outgoing"
+	}
+	if ip.IsValid() {
+		r.IP = ip.Unmap().String()
+	}
+	r.Port = port
+	r.Service = netmon.ServiceName(c.Proto, port)
+	if r.Direction != "listening" && g.Table != nil {
+		if code, ok := g.Table.Lookup(ip); ok {
+			r.Country = code
+			if g.World != nil {
+				if country, ok := g.World.Country(code); ok {
+					r.CountryName = country.Name
+				}
+			}
+		}
+	}
+	return r
+}
+
+// sortNetRows orders by app, then address, port, protocol and process. No time
+// is known for a connection, so "most recent" cannot apply yet.
+func sortNetRows(rows []Row) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if x, y := strings.ToLower(a.App), strings.ToLower(b.App); x != y {
+			return x < y
+		}
+		if a.App != b.App {
+			return a.App < b.App
+		}
+		if a.BundleID != b.BundleID {
+			return a.BundleID < b.BundleID
+		}
+		if c := compareIP(a.IP, b.IP); c != 0 {
+			return c < 0
+		}
+		if a.Port != b.Port {
+			return a.Port < b.Port
+		}
+		if a.Proto != b.Proto {
+			return a.Proto < b.Proto
+		}
+		if a.Direction != b.Direction {
+			return a.Direction < b.Direction
+		}
+		return a.PID < b.PID
+	})
+}
+
+func compareIP(a, b string) int {
+	x, ex := netip.ParseAddr(a)
+	y, ey := netip.ParseAddr(b)
+	if ex != nil || ey != nil {
+		return strings.Compare(a, b)
+	}
+	return x.Compare(y)
+}

@@ -132,3 +132,23 @@ Decisions:
   built-in file nor an update file exists; a file that is there but unusable is shown.
 - A connection has no time yet, so rows sort by app, address, port and protocol; "most recent first" waits for
   the helper's data. A listening row shows its local address and port.
+
+## 8. Built in step 3b-2a: the protocol
+
+`preen serve` offers the list and the map. The row logic moved from `preen net` to the package `core/netview`,
+which both use; `preen net` prints the same as before.
+
+- Capability `network` in the hello answer, after the others.
+- `net_snapshot` (`{"type":"net_snapshot","request_id":"…"}`) answers an event of type `net_snapshot` with the
+  fields of `preen net --json`: `rows`, `geo_data`, `helper`, `unread`, `truncated`, `partial` and `notes`.
+  Each row has `app`, `bundle_id`, `pid`, `host`, `ip`, `country`, `country_name`, `port`, `service`, `proto`,
+  `direction` and `state`; empty optional fields are left out. `rows` and `notes` are always arrays. The request
+  can be cancelled (`cancelled`).
+- If the connections cannot be read, the answer is the error `net-failed`, "the connections could not be
+  read". The raw error goes only to the engine's diagnostics, because it can hold a path.
+- `net_map` (`{"type":"net_map","request_id":"…"}`) answers `available` (false when no map data is
+  installed), `countries` (each with `code`, `name`, and its label point `lon` and `lat`) and `land` (rings of
+  `[lon, lat]`). All are in degrees. Both arrays are empty, never null, without map data.
+- The engine loads the country table and the map once, on the first of these requests, and both share it.
+- The window asks for the map once and for a snapshot every 2 seconds while the Network screen is open.
+- `helper` is always false and rows have no `host` until the helper step.

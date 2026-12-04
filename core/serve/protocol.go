@@ -42,6 +42,7 @@ const (
 	codeUnknownRow       = "unknown-row"
 	codeMemoryFailed     = "memory-failed"
 	codeVitalsFailed     = "vitals-failed"
+	codeNetFailed        = "net-failed"
 	codeProtectFailed    = "protect-failed"
 	codeQuitFailed       = "quit-failed"
 	codeFreeFailed       = "free-failed"
@@ -218,7 +219,7 @@ type helloEvent struct {
 	// Capabilities lists what the engine offers besides the catalogue's
 	// modules. "memory" means the requests memory, quit and free, and
 	// "startup" the requests startup and startup_change, "vitals" the request
-	// vitals, "protect" the requests protect_scan and protect_ignore,
+	// vitals, "network" the requests net_snapshot and net_map, "protect" the requests protect_scan and protect_ignore,
 	// "protect-root" the requests protect_root_plan and protect_root_execute.
 	Capabilities []string `json:"capabilities"`
 }
