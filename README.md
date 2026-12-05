@@ -4,8 +4,21 @@ Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choos
 reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
 that pile up there. It hides no finding.
 
-Preen is a preview (version 0.2.2). It is free to install and use, and its source can be read; the
+Preen is a preview (version 0.3.2). It is free to install and use, and its source can be read; the
 terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
+
+New in 0.3.2 (see `CHANGELOG.md` for the whole list):
+
+- Protection: a scan for malware and adware, with quarantine and scans on a schedule.
+- Firewall: known malware, phishing and cryptomining sites are blocked from the first start, and so are
+  connections to North Korea and Iran until you turn those two lists off. You choose what else to block: ads and
+  trackers, kinds of content, a country or a city, or a list of your own. A blocked site can be allowed for a set
+  time after Touch ID or your password. For a site of a Content list, a panel at the menu bar asks first.
+- Network: a live world map of where the Mac connects, a card for each app, and the history of past requests.
+- Overview: one scan that also covers malware, large files and the network.
+- Files: the Downloads folder, duplicate files and folder sizes.
+
+The firewall needs the administrator helper. It blocks by site, list and place, not by app.
 
 New in 0.2.0:
 
@@ -103,7 +116,12 @@ What works in the window and on the command line:
 - Startup: login items, launch agents and launch daemons; switch off, on, or move to the Trash.
   With the helper: the same for the items of the whole Mac, with who signed each and what it may do.
 - Memory: the figures, the biggest consumers, Quit for one app, and emptying the file cache.
-- The menu bar item.
+- The menu bar item, with CPU, battery, network and Trash.
+- Files: large and old files, the Downloads folder, duplicate files and folder sizes.
+- Protection: the malware and adware scan, quarantine and scheduled scans.
+- Firewall (with the helper): lists by category, own lists, rules for a domain, an address, a country or a
+  city, the log of blocked requests, the timed allow and the panel that asks before a site stays blocked.
+- Network (with the helper): the live map, a card per app and the history of requests.
 - The administrator helper, with system caches, system logs and system crash reports, apps and
   startup items of the whole Mac.
 
@@ -118,7 +136,8 @@ What was run on a real Mac:
 - The Overview scan and the Apps list with the helper on: apps that root owns are offered for removal as
   administrator, and the helper stays ready while the window comes and goes.
 
-Everything else is tested, not yet run on a real Mac. That includes a real clean, a real uninstall
+Everything else is tested, not yet run on a real Mac. All of 0.3.2 is in that list: Protection, the Firewall
+(never run against the real pf), the Network screen, the new Files and menu bar parts. That includes a real clean, a real uninstall
 and reset, Quit, `purge`, Startup changes, a clean from the Overview, Permissions reset, the menu bar
 item, and every clean and restore through the helper. Most of what is new in 0.2.0 is in that list: the
 leftover permissions, the changes to the startup items of the whole Mac, the uninstall
@@ -130,7 +149,10 @@ in `docs/design/2026-11-20-fixes-0.2.1.md` section 9. Treat these features as ne
 
 What is coming:
 
-- Files: large and old files, duplicates and folder sizes. The module is partly built and not switched on yet.
+- Blocking by app: a network filter, and a mode that asks about each new connection. It needs an entitlement
+  from Apple. Today the "Internet" switch of an app is saved and blocks nothing.
+- A check of the instruction and memory files of AI coding assistants.
+- Updates inside the app and newer block lists without a new release.
 - Resetting the leftover permissions of apps that are gone, once a hand test shows macOS allows it.
 - The background items as macOS lists them, read only.
 - Stopping the background jobs an app registers from inside itself, so such apps can be uninstalled

@@ -26,6 +26,12 @@ phases are those of `2026-12-03-whole-system.md`; the small items are in `todo.m
 | 8. Updates and server | Not built until the update server exists (owner's decision, 2026-12-05) |
 | Real-time protection | Starts when Apple grants Endpoint Security |
 
+## Built after the stable point, in 0.3.2
+
+City points and place rules, geography lists on by default, the timed allow, the ask before a site stays
+blocked, the names of a list, and long lists that load in pages (firewall design, sections 18 to 23). Their
+open items are in `todo.md`.
+
 ## Before the next phase
 
 - Run the open hand tests listed in the newest handover file in `docs/research/`.

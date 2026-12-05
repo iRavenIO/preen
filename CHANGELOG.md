@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.2
+
+The first version with Protection, the Firewall and the Network screen. 0.3.0 and 0.3.1 were not published.
+The rules are in `docs/design/2026-12-03-phase2-protection.md`, `-phase3-network.md`, `-phase4-firewall.md`,
+`-phase6-parity.md`, `-phase7-menubar.md` and `docs/design/2026-12-05-page-standard.md`.
+
+- Protection: a scan for malware and adware in startup items, running programs, login items, browser
+  extensions and the folders where such files land. A finding can be put in quarantine, removed or kept. A scan
+  can run on a schedule. A login item that is a bundle is judged by the bundle's signature.
+- Firewall: on by default once the helper runs, with the security lists (malware, phishing, cryptomining) and
+  the geography lists (North Korea, Iran). Other lists by category (ads and trackers, content), own lists to
+  block or allow with import and export, rules for a domain, an address, a country or a city, and a switch per
+  rule. Every blocked request is recorded and shown with the list or rule that blocked it.
+- Timed allow: a blocked site can be allowed for 30 minutes to 24 hours after Touch ID or the password. The
+  rule ends by itself.
+- Ask before a site stays blocked: when a browser is blocked from a site of a Content list, a panel opens under
+  Preen's menu bar item with Deny and Allow. The Ask choice can be set for a category, a list, a rule or a name.
+- The names of a list can be opened and searched, and one name can be let through.
+- Network: a live world map with city points, a card per app with destinations and sizes, the history of past
+  requests, "Clear History…", and the "Internet" switch. Blocked places and requests are red.
+- Overview: it also runs the malware scan and the large files scan, ends only when every step has ended, and
+  has a Network card.
+- Files: the Downloads review, duplicate files and folder sizes. More to clean: Mail attachments, unused
+  language files, broken preference files and Photos caches.
+- Menu bar: CPU, battery, network and Trash tiles, and a notice when the disk is nearly full or memory is short.
+- Every page opens one way: a page that needs a scan shows its start page, a page that reads by itself shows
+  "Loading" first.
+- Long lists load in pages of 200 as you scroll: the names of a list (up to 2,000, then search), the firewall
+  log and the recorded requests of an app. The first read shows a loading state, not an empty list.
+
+Limits: pf blocks an address, so a name on shared hosting can block every site at that address. An `app` rule
+and the "Internet" switch are saved and say "Needs the network filter"; nothing is blocked for them yet.
+Not yet run on a real Mac: the firewall against real pf and the hand tests listed in the newest handover.
+
 ## 0.2.2
 
 - Preen opens at login. The first time it runs from Applications it turns on "Open Preen at login" once;
