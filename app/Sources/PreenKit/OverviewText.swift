@@ -29,6 +29,17 @@ public enum OverviewText {
     }
 
     /// The name of a step: a module's shown name, Memory or Startup.
+    /// The Large Files card of the summary: "<n> large files, <size>".
+    public static func largeFilesFound(count n: Int, bytes: Int64) -> String {
+        "\(count(n, "large file")), \(size(bytes))"
+    }
+    public static let largeFilesTitle = "Large Files"
+    public static let largeFilesScanning = "Looking for large files\u{2026}"
+    public static let largeFilesNone = "No large files found."
+    public static let largeFilesNeedAccess = "Preen needs Full Disk Access to look for large files."
+    public static let largeFilesNote = "Not part of the clean. Review them one by one on their own screen."
+    public static let reviewButton = "Review"
+
     public static func stepName(_ id: String, fallback: String) -> String {
         ModuleNames.name(for: id, fallback: fallback)
     }
@@ -81,6 +92,27 @@ public enum OverviewText {
         case .busy: return "Busy: a clean of this module is running"
         case .cancelled: return "Cancelled"
         case .unrecognised: return "Preen's helper reported a state this version of Preen does not know. What it found is kept."
+        }
+    }
+
+    /// The line of a step the window runs itself: Malware (`protection`) or Large Files (`files`).
+    @MainActor public static func windowStepLine(_ row: OverviewStepRow, threats: Int, files: OverviewLargeFiles.Phase?) -> String {
+        switch row.state {
+        case .waiting: return "Waiting"
+        case .running: return "Looking"
+        case .skipped: return "Skipped"
+        case .failed:
+            let why = row.errorMessage.isEmpty ? "" : ": \(StartupText.visible(row.errorMessage))"
+            return "Could not finish\(why)."
+        case .done where row.id == "protection":
+            return threats == 0 ? "Nothing harmful was found." : "Found \(count(threats, "threat"))"
+        case .done:
+            switch files {
+            case .found(let n, let bytes)?: return n == 0 ? largeFilesNone : largeFilesFound(count: n, bytes: bytes)
+            case .needsAccess(let words)?: return words
+            default: return "Done"
+            }
+        default: return stepLine(row)
         }
     }
 

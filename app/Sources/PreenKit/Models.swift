@@ -1518,6 +1518,9 @@ public enum EngineEvent: Sendable, Equatable {
     case netHistory(NetHistoryEvent)
     /// The one answer of each of the four firewall requests.
     case fwState(FwState)
+    /// One page of the firewall's log (`fw_log`) and the answer to `fw_list_export` (`fw_exported`).
+    case fwLog(FwLogPage)
+    case fwExported(FwExported)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1567,6 +1570,8 @@ public enum EngineEvent: Sendable, Equatable {
         case .netLive(let e): e.requestID
         case .netHistory(let e): e.requestID
         case .fwState(let e): e.requestID
+        case .fwLog(let e): e.requestID
+        case .fwExported(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1579,7 +1584,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
         case .protectRootPlanDone, .protectRootExecuteDone: true
         case .protectRootResult: false
-        case .netSnapshot, .netMap, .fwState, .netLive, .netHistory: true
+        case .netSnapshot, .netMap, .fwState, .netLive, .netHistory, .fwLog, .fwExported: true
         case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1635,6 +1640,8 @@ public enum EngineEvent: Sendable, Equatable {
         case "net_live": return .netLive(try decoder.decode(NetLiveEvent.self, from: line))
         case "net_history": return .netHistory(try decoder.decode(NetHistoryEvent.self, from: line))
         case "fw_state": return .fwState(try decoder.decode(FwState.self, from: line))
+        case "fw_log": return .fwLog(try decoder.decode(FwLogPage.self, from: line))
+        case "fw_exported": return .fwExported(try decoder.decode(FwExported.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1770,6 +1777,18 @@ public enum EngineRequest: Sendable, Equatable {
     case fwEnable(on: Bool)
     /// Turns one built-in list on or off.
     case fwLists(list: String, on: Bool)
+    /// Adds the person's own list from a file: the absolute path, a name of 1 to 60 characters, "block" or "allow".
+    /// Only for an engine that lists `firewall-lists`; the engine reads the file as the person.
+    case fwListImport(path: String, name: String, action: String)
+    /// Removes one of the person's own lists (a `u-` id).
+    case fwListRemove(id: String)
+    /// Writes one list as a hosts file to the absolute path of the save panel.
+    case fwListExport(id: String, path: String)
+    /// Turns every list of one category on or off.
+    case fwCategory(category: String, on: Bool)
+    /// One page of the firewall's log: `filter` is "", "rules", "cat:<category>" or "list:<id>", `before` the
+    /// cursor (empty at first), `limit` 1 to 200. Reads only.
+    case fwLog(filter: String, before: String, limit: Int)
 
     public var type: String {
         switch self {
@@ -1819,6 +1838,11 @@ public enum EngineRequest: Sendable, Equatable {
         case .fwChange: "fw_change"
         case .fwEnable: "fw_enable"
         case .fwLists: "fw_lists"
+        case .fwListImport: "fw_list_import"
+        case .fwListRemove: "fw_list_remove"
+        case .fwListExport: "fw_list_export"
+        case .fwCategory: "fw_category"
+        case .fwLog: "fw_log"
         }
     }
 
@@ -1943,6 +1967,16 @@ public enum EngineRequest: Sendable, Equatable {
             o["on"] = on
         case .fwLists(let list, let on):
             o["list"] = list; o["on"] = on
+        case .fwListImport(let path, let name, let action):
+            o["path"] = path; o["name"] = name; o["action"] = action
+        case .fwListRemove(let id):
+            o["id"] = id
+        case .fwListExport(let id, let path):
+            o["id"] = id; o["path"] = path
+        case .fwCategory(let category, let on):
+            o["category"] = category; o["on"] = on
+        case .fwLog(let filter, let before, let limit):
+            o["filter"] = filter; o["before"] = before; o["limit"] = min(200, max(1, limit))
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

@@ -203,6 +203,19 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func firewallRemove(id: String) async throws -> FwState { try await FirewallReply.state(of: open("fw_change")) }
     func firewallEnable(_ on: Bool) async throws -> FwState { try await FirewallReply.state(of: open("fw_enable")) }
     func firewallList(_ list: String, on: Bool) async throws -> FwState { try await FirewallReply.state(of: open("fw_lists")) }
+    func firewallListImport(path: String, name: String, action: String) async throws -> FwState {
+        try await FirewallReply.state(of: open("fw_list_import"))
+    }
+    func firewallListRemove(id: String) async throws -> FwState { try await FirewallReply.state(of: open("fw_list_remove")) }
+    func firewallListExport(id: String, path: String) async throws -> FwExported {
+        try await FirewallReply.exported(of: open("fw_list_export"))
+    }
+    func firewallCategory(_ category: String, on: Bool) async throws -> FwState {
+        try await FirewallReply.state(of: open("fw_category"))
+    }
+    func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage {
+        try await FirewallReply.log(of: open("fw_log"))
+    }
     func recentLog() async -> [String] { log }
     func stop() async {}
     func restart() async {}

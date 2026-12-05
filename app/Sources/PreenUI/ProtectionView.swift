@@ -8,10 +8,6 @@ struct ProtectionView: View {
     let model: ProtectionModel
     /// Set by the window when the Overview exists.
     var backToOverview: (() -> Void)? = nil
-    /// The firewall, when the engine offers it: the page then has its quiet row.
-    var firewall: FirewallModel? = nil
-    /// Opens the Firewall screen.
-    var openFirewall: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -23,22 +19,14 @@ struct ProtectionView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            // The Firewall row says whether it is on.
-            if let firewall, firewall.current == nil { await firewall.screenAppeared() }
-        }
     }
 
-    /// The quiet Firewall row, when the engine offers the firewall.
-    @ViewBuilder private var firewallRow: some View {
-        if let firewall, let openFirewall {
-            ProtectionFirewallRow(firewall: firewall, open: openFirewall)
-        }
-    }
+    /// The page's title: the module's name in the sidebar, "Malware".
+    static var title: String { ModuleNames.name(for: AppModel.protectionID, fallback: ProtectText.title) }
 
     @ViewBuilder private var screen: some View {
         switch model.phase {
-        case .idle: ProtectionStartView(model: model) { firewallRow.frame(maxWidth: 480) }
+        case .idle: ProtectionStartView(model: model)
         case .scanning: ProtectionScanningView(model: model)
         default: page
         }
@@ -61,7 +49,6 @@ struct ProtectionView: View {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     header
                     content
-                    firewallRow
                 }
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
@@ -75,7 +62,9 @@ struct ProtectionView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: Gap.xs) {
-                Text(ProtectText.title).font(Typo.title).foregroundStyle(Palette.text)
+                Text(Self.title).font(Typo.title).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .testMark("protection-title", Self.title)
                 if let line = verdictLine {
                     Text(line).font(Typo.lead).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -127,92 +116,24 @@ struct ProtectionView: View {
     }
 }
 
-// MARK: The Firewall row
-
-/// One quiet row of the Protection page: "Firewall" and its state. It opens the Firewall screen.
-struct ProtectionFirewallRow: View {
-    let firewall: FirewallModel
-    let open: () -> Void
-
-    var body: some View {
-        let state = FirewallText.rowState(firewall.state)
-        Button(action: open) {
-            HStack(spacing: Gap.m) {
-                Text(FirewallText.title).font(Typo.rowTitle).foregroundStyle(Palette.text).lineLimit(1)
-                Spacer(minLength: Gap.m)
-                Text(state).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .lineLimit(2).multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.right").font(Typo.caption).foregroundStyle(Palette.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .rowCard(interactive: true)
-        .accessibilityLabel(FirewallText.title)
-        .accessibilityValue(state)
-        .testMark("protection-firewall", state)
-        .recordFrame("protection-firewall")
-    }
-}
-
 // MARK: The start page
 
-/// As a module's start page: the picture, the title, one sentence, the round Scan button, and the last scan.
-struct ProtectionStartView<Extra: View>: View {
+/// The start state of the page: `StartView` with the round Scan button, and the last scan under it.
+struct ProtectionStartView: View {
     let model: ProtectionModel
-    /// Drawn under the last scan: the Firewall row.
-    @ViewBuilder var extra: () -> Extra
 
     var body: some View {
-        VStack(spacing: Gap.l) {
-            Spacer(minLength: 0)
-            ProtectionArt()
-            VStack(spacing: Gap.s) {
-                Text(ProtectText.title).font(Typo.display).foregroundStyle(Palette.text)
-                Text(ProtectText.startLine).font(Typo.lead).foregroundStyle(Palette.secondary)
-                    .multilineTextAlignment(.center).frame(maxWidth: 460)
-            }
-            Button { Task { await model.scan() } } label: {
-                Text(ProtectText.scan).font(Typo.scan)
-                    .foregroundStyle(Palette.onAccent)
-                    .frame(width: Metrics.scanButton, height: Metrics.scanButton)
-            }
-            .buttonStyle(ScanButtonStyle())
-            .keyboardShortcut(.defaultAction)
-            .accessibilityLabel(ProtectText.scan)
-            .recordFrame("protection-scan")
-            if let at = model.scannedAt, let verdict = model.lastVerdict {
-                Text(ProtectText.lastScan(verdict, at: at)).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .accessibilityIdentifier("protection-last-scan")
-            }
-            if let f = model.keepFailure { Banner(kind: .note, text: f).frame(maxWidth: 480) }
-            extra()
-            Spacer(minLength: 0)
-        }
-        .padding(Gap.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scrolling()
+        StartView(moduleID: AppModel.protectionID, title: ProtectionView.title, summary: ProtectText.startLine,
+                  buttonTitle: ProtectText.scan, buttonLabel: ProtectText.scan, buttonFrame: "protection-scan",
+                  titleMark: "protection-title", footer: AnyView(VStack(spacing: Gap.m) { footer }), start: { Task { await model.scan() } })
     }
-}
 
-/// The picture of the start page: the shield on the accent tile, in the style of a module's picture.
-struct ProtectionArt: View {
-    var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [Palette.glow, .clear], center: .center, startRadius: 4, endRadius: 120))
-            RoundedRectangle(cornerRadius: 34, style: .continuous).fill(Palette.accent)
-                .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.5))
-                .overlay(Image(systemName: "shield.fill").font(Typo.art(56)).foregroundStyle(Palette.onAccent)
-                    .shadow(color: Color.black.opacity(0.25), radius: 3, y: 2))
-                .frame(width: 124, height: 124)
-                .shadow(color: Palette.accentShadow, radius: 26, y: 12)
+    @ViewBuilder private var footer: some View {
+        if let at = model.scannedAt, let verdict = model.lastVerdict {
+            Text(ProtectText.lastScan(verdict, at: at)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                .accessibilityIdentifier("protection-last-scan")
         }
-        .frame(width: 260, height: 200)
-        .accessibilityHidden(true)
+        if let f = model.keepFailure { Banner(kind: .note, text: f).frame(maxWidth: 480) }
     }
 }
 

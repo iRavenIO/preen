@@ -18,8 +18,11 @@ public struct OverviewStepRow: Identifiable, Equatable, Sendable {
     /// The engine's plain message when the step failed.
     public var errorMessage = ""
 
-    /// True while Skip applies: the step has not ended.
-    public var canSkip: Bool { state == .waiting || state == .running }
+    /// True for a step the window runs itself (Malware, Large Files): the engine cannot skip it.
+    public var windowStep = false
+
+    /// True while Skip applies: an engine step that has not ended.
+    public var canSkip: Bool { !windowStep && (state == .waiting || state == .running) }
 
     public init(id: String, title: String, index: Int, state: OverviewStepState = .waiting) {
         self.id = id; self.title = title; self.index = index; self.state = state
@@ -289,6 +292,14 @@ public final class OverviewModel {
     public private(set) var startupList: OverviewStartupList?
     /// The Protection group of the summary. Set by the window's model only when Protection is on offer.
     public internal(set) var threats: OverviewThreats?
+    /// The Large Files step: run by the window after the scan, shown as a card, never ticked and never planned.
+    /// Set by the window's model only when Large Files is on offer.
+    public internal(set) var largeFiles: OverviewLargeFiles?
+    /// The window's own steps (`protection`, `files`) that began in this scan. Until one begins, its row waits,
+    /// whatever its phase says from an earlier scan.
+    public private(set) var windowStepsBegun: Set<String> = []
+    /// The window's own steps that ended in this scan.
+    public private(set) var windowStepsEnded: Set<String> = []
     /// The broken startup rows with their ticks.
     public private(set) var startupRows: [OverviewStartupRow] = []
     /// True once a clean has taken items out of the figures.
@@ -325,8 +336,16 @@ public final class OverviewModel {
     public private(set) var armingTick = 0
     public private(set) var planShownAt: Date?
     public internal(set) var logPath: String?
-    /// The steps the Start screen lists.
+    /// The steps the engine runs, in order.
     public let startSteps: [OverviewStartStep]
+    /// The chips of the Start screen: every step in the order it runs. The engine's steps first, then the two the
+    /// window runs after them: Malware, then Large Files.
+    public var startChips: [OverviewStartStep] {
+        var list = startSteps
+        if threats != nil { list.append(OverviewStartStep(id: "protection", name: OverviewText.stepName("protection", fallback: "Malware"))) }
+        if largeFiles != nil { list.append(OverviewStartStep(id: "files", name: OverviewText.stepName("files", fallback: "Large Files"))) }
+        return list
+    }
     public let preferences: Preferences
 
     /// Called when the Overview's scan stops being the one to show (a new scan,
@@ -454,7 +473,45 @@ public final class OverviewModel {
 
     /// The line of a step.
     public func line(for step: OverviewStepRow) -> String {
-        OverviewText.stepLine(step, rules: summary?.rules ?? OverviewRules())
+        if step.windowStep {
+            return OverviewText.windowStepLine(step, threats: threats?.findings.count ?? 0, files: largeFiles?.phase)
+        }
+        return OverviewText.stepLine(step, rules: summary?.rules ?? OverviewRules())
+    }
+
+    /// The rows of the scanning screen: the engine's steps, then the two the window runs after them, Malware and
+    /// then Large Files, each with its own state. "<n> of <m> steps finished" counts them all.
+    public var scanRows: [OverviewStepRow] {
+        var rows = steps
+        if let t = threats {
+            var r = OverviewStepRow(id: "protection", title: OverviewText.stepName("protection", fallback: "Malware"),
+                                    index: rows.count + 1, state: .waiting)
+            r.windowStep = true
+            if windowStepsBegun.contains("protection") {
+                switch t.phase {
+                case .none: r.state = windowStepsEnded.contains("protection") ? .skipped : .running
+                case .scanning: r.state = .running
+                case .found: r.state = .done
+                case .failed(let m): r.state = .failed; r.errorMessage = m
+                }
+            }
+            rows.append(r)
+        }
+        if let f = largeFiles {
+            var r = OverviewStepRow(id: "files", title: OverviewText.stepName("files", fallback: "Large Files"),
+                                    index: rows.count + 1, state: .waiting)
+            r.windowStep = true
+            if windowStepsBegun.contains("files") {
+                switch f.phase {
+                case .none: r.state = windowStepsEnded.contains("files") ? .skipped : .running
+                case .scanning: r.state = .running
+                case .found, .needsAccess: r.state = .done
+                case .failed(let m): r.state = .failed; r.errorMessage = m
+                }
+            }
+            rows.append(r)
+        }
+        return rows
     }
 
     /// Seconds without a scan event before the screen mentions a system prompt.
@@ -491,6 +548,8 @@ public final class OverviewModel {
         selection.changedGroups = []
         state = .scanning
         steps = startSteps.enumerated().map { OverviewStepRow(id: $1.id, title: $1.name, index: $0 + 1) }
+        windowStepsBegun = []
+        windowStepsEnded = []
         noteScanEvent()
         do {
             let call = try await client.scanOverview(skip: skipping)
@@ -529,7 +588,16 @@ public final class OverviewModel {
             else {
                 // The summary shows at once; the Threats card says it is still checking.
                 if case .summary = state, let t = threats {
+                    windowStepsBegun.insert("protection")
                     await t.scan()
+                    windowStepsEnded.insert("protection")
+                    guard g == generation else { return }
+                }
+                // Then Large Files: a card only, never in the plan.
+                if case .summary = state, let f = largeFiles {
+                    windowStepsBegun.insert("files")
+                    await f.scan()
+                    windowStepsEnded.insert("files")
                     guard g == generation else { return }
                 }
             }
@@ -669,6 +737,7 @@ public final class OverviewModel {
         stopPartScan(requeue: false)
         partNotChecked = []
         threats?.reset()
+        largeFiles?.reset()
     }
 
     // MARK: What the screen shows

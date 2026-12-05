@@ -350,4 +350,40 @@ private func protectRuns(_ e: ScriptedEngine) -> [(String, Bool, Int?)] {
         #expect(m.threats?.phase == .found && m.threats?.findings.count == 3)
         #expect(e.requests.filter { $0 == .protectScan }.count == 1)
     }
+
+    @Test func testOverviewScanRowsIncludeMalwareAndLargeFiles() async throws {
+        let e = ScriptedEngine()
+        let (a, m) = try await tApp(e, scan: .hold, scanOverview: false)
+        let ov = Task { await m.scan() }
+        await waitUntil("Malware runs") { m.threats?.phase == .scanning }
+        let engine = m.steps.map(\.id)
+        var rows = m.scanRows
+        let extra = (a.files != nil) ? ["protection", "files"] : ["protection"]
+        #expect(rows.map(\.id) == engine + extra, "the window's steps come after the engine's")
+        #expect(rows.map(\.index) == Array(1...rows.count))
+        let mal = try #require(rows.first { $0.id == "protection" })
+        #expect(mal.state == .running && mal.windowStep && !mal.canSkip, "the engine cannot skip a window step")
+        #expect(m.line(for: mal) == "Looking")
+        if let files = rows.first(where: { $0.id == "files" }) {
+            #expect(files.state == .waiting && m.line(for: files) == "Waiting")
+        }
+        e.push(.protectScanDone(ProtectScanDoneEvent(requestID: "x", scan: "p1", verdict: "found", findings: [tMal, tAd, tSus])))
+        e.finishHeld()
+        await ov.value
+        rows = m.scanRows
+        let done = try #require(rows.first { $0.id == "protection" })
+        #expect(done.state == .done && m.line(for: done) == "Found 3 threats")
+        if let files = rows.first(where: { $0.id == "files" }) { #expect(files.state.isEnded) }
+        #expect(rows.filter { $0.state.isEnded }.count == rows.count, "every step counts as finished")
+        // A new scan: the window's rows wait again, whatever the last scan left.
+        e.script("protect_scan", [.hold])
+        let again = Task { await m.scan() }
+        await waitUntil("the new scan") { m.state == .scanning || m.threats?.phase == .scanning }
+        if m.state == .scanning {
+            #expect(m.scanRows.first { $0.id == "protection" }?.state == .waiting)
+        }
+        await m.cancel()
+        e.finishHeld()
+        await again.value
+    }
 }

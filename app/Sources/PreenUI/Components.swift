@@ -716,13 +716,18 @@ enum ModuleSymbol {
         case AppModel.memoryID: ("memorychip.fill", "speedometer", "arrow.triangle.2.circlepath")
         case AppModel.startupID: ("power", "clock", "bolt")
         case filesModuleID: ("scalemass.fill", "film", "archivebox")
+        case AppModel.overviewID: ("gauge.with.dots.needle.67percent", "internaldrive", "sparkles")
+        case AppModel.protectionID: ("shield.fill", "ladybug", "lock")
+        case AppModel.networkID: ("network", "globe", "antenna.radiowaves.left.and.right")
+        case AppModel.firewallID: ("lock.shield.fill", "network", "hand.raised.fill")
         default: ("sparkles", "trash", "doc.text")
         }
     }
 
     /// Small differences of tilt, so the pictures do not look stamped.
     static func variant(_ id: String) -> Int {
-        ["cleanup", "developer", "virtual-machines", "ai-models", "applications", AppModel.memoryID, AppModel.startupID, filesModuleID]
+        ["cleanup", "developer", "virtual-machines", "ai-models", "applications", AppModel.memoryID, AppModel.startupID, filesModuleID,
+         AppModel.overviewID, AppModel.protectionID, AppModel.networkID, AppModel.firewallID]
             .firstIndex(of: id) ?? 0
     }
 }

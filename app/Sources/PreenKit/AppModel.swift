@@ -284,8 +284,15 @@ public final class AppModel {
 
     /// True when any module is scanning, running or asking a question.
     public var anyBusy: Bool {
-        modules.contains { $0.isBusy } || overview?.isBusy == true || startup?.isRemovingBroken == true || files?.isBusy == true
+        modules.contains { $0.isBusy } || overview?.isBusy == true || startup?.isRemovingBroken == true || filesBusy
             || protectionBusy
+    }
+
+    /// True while Large Files scans, asks or cleans. Its scan as a step of the Overview does not count: the
+    /// person did not start it, and it only looks.
+    var filesBusy: Bool {
+        guard files?.isBusy == true else { return false }
+        return overview?.largeFiles?.phase != .scanning
     }
 
     /// True when the sidebar shows Large Files: only when the engine lists the module.
@@ -432,10 +439,11 @@ public final class AppModel {
             protection?.helperReady = restores.helperReady
             network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences,
                                          history: h.capabilities.contains(networkHistoryCapability)) : nil
-            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck) : nil
+            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck, lists: h.capabilities.contains(firewallListsCapability)) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }
+                if let f = files { o.largeFiles = OverviewLargeFiles(files: f) }
                 o.logPath = logPath
                 o.restores = restores
                 o.ownerCheck = ownerCheck

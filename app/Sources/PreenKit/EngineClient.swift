@@ -444,6 +444,32 @@ public actor EngineClient {
         return try await FirewallReply.state(of: open(.fwLists(list: list, on: on)))
     }
 
+    /// The list requests go out only when the engine's hello listed `firewall-lists`.
+    public func firewallListImport(path: String, name: String, action: String) async throws -> FwState {
+        try require(firewallListsCapability)
+        return try await FirewallReply.state(of: open(.fwListImport(path: path, name: name, action: action)))
+    }
+
+    public func firewallListRemove(id: String) async throws -> FwState {
+        try require(firewallListsCapability)
+        return try await FirewallReply.state(of: open(.fwListRemove(id: id)))
+    }
+
+    public func firewallListExport(id: String, path: String) async throws -> FwExported {
+        try require(firewallListsCapability)
+        return try await FirewallReply.exported(of: open(.fwListExport(id: id, path: path)))
+    }
+
+    public func firewallCategory(_ category: String, on: Bool) async throws -> FwState {
+        try require(firewallListsCapability)
+        return try await FirewallReply.state(of: open(.fwCategory(category: category, on: on)))
+    }
+
+    public func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage {
+        try require(firewallListsCapability)
+        return try await FirewallReply.log(of: open(.fwLog(filter: filter, before: before, limit: limit)))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

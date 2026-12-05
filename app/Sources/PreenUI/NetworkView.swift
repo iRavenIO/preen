@@ -15,13 +15,15 @@ struct NetworkView: View {
 
     var body: some View {
         ZStack {
-            Scroller {
-                VStack(alignment: .leading, spacing: Gap.l) {
-                    header
-                    content
+            PageLoad(moduleID: AppModel.networkID, status: NetworkText.reading, answered: model.firstAnswerCame) {
+                Scroller {
+                    VStack(alignment: .leading, spacing: Gap.l) {
+                        header
+                        content
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
             .disabled(blocking != nil || model.sheet != nil || model.clearAsked)
             if let sheet = model.sheet {

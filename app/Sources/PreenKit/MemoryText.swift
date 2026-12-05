@@ -19,6 +19,8 @@ public enum MemoryText {
     public static func freeCommand(enginePath: String? = nil) -> String { EngineCommand.sudo("memory free", enginePath: enginePath) }
 
     /// The tooltip of Free up.
+    /// The status line of the loading state on the first open.
+    public static let reading = "Reading the memory…"
     public static let freeHelp = "Empties the file cache. It needs an administrator, so Preen shows the command to run."
 
     /// The line under the waiting title of a quit.

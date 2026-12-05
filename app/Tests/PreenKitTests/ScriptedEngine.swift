@@ -313,6 +313,19 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func firewallList(_ list: String, on: Bool) async throws -> FwState {
         try await FirewallReply.state(of: open(.fwLists(list: list, on: on)))
     }
+    func firewallListImport(path: String, name: String, action: String) async throws -> FwState {
+        try await FirewallReply.state(of: open(.fwListImport(path: path, name: name, action: action)))
+    }
+    func firewallListRemove(id: String) async throws -> FwState { try await FirewallReply.state(of: open(.fwListRemove(id: id))) }
+    func firewallListExport(id: String, path: String) async throws -> FwExported {
+        try await FirewallReply.exported(of: open(.fwListExport(id: id, path: path)))
+    }
+    func firewallCategory(_ category: String, on: Bool) async throws -> FwState {
+        try await FirewallReply.state(of: open(.fwCategory(category: category, on: on)))
+    }
+    func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage {
+        try await FirewallReply.log(of: open(.fwLog(filter: filter, before: before, limit: limit)))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }
