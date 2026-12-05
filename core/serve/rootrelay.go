@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gitlab.com/koushamad/preen/core/firewall"
 )
 
 // The relay (root helper design 10.1). The person's engine never talks to the
@@ -75,6 +77,13 @@ type rootCallEvent struct {
 	Row       string          `json:"row,omitempty"`
 	Action    string          `json:"action,omitempty"`
 	Names     bool            `json:"names,omitempty"`
+	// The fields of the firewall ops: the change of fw_change and its rule or
+	// rule id, the list of fw_lists, and the new state of fw_enable and fw_lists.
+	Change string         `json:"change,omitempty"`
+	Rule   *firewall.Rule `json:"rule,omitempty"`
+	RuleID string         `json:"rule_id,omitempty"`
+	List   string         `json:"list,omitempty"`
+	On     *bool          `json:"on,omitempty"`
 }
 
 // helperStateEvent answers helper_state.

@@ -597,6 +597,8 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 		v = new(hwProtectExecuteDone)
 	case "net_snapshot":
 		v = new(hwNetSnapshot)
+	case fwStateMsgType:
+		v = new(hwFwState)
 	case "error":
 		v = new(hwError)
 	case "ok":
@@ -610,6 +612,9 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 	}
 	if typ == "net_snapshot" {
 		limit = maxNetReply
+	}
+	if typ == fwStateMsgType {
+		limit = maxFwReply
 	}
 	if err := strictDecode(raw, v, limit); err != nil {
 		return helperMsg{}, err
@@ -662,6 +667,8 @@ func (m helperMsg) id() string {
 	case *hwProtectExecuteDone:
 		return v.ID
 	case *hwNetSnapshot:
+		return v.ID
+	case *hwFwState:
 		return v.ID
 	case *hwHead:
 		return v.ID

@@ -669,6 +669,13 @@ func TestServiceRefreshIdleWhenOffOrNoNameRule(t *testing.T) {
 			s, r, live := namesService(t)
 			live.set("example.com", "93.184.216.34")
 			saveState(t, s, c.st)
+			// The service knows this file (as after its Start), so the refresh
+			// is not a change saved beside it.
+			known, err := Load(s.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.seen = known.sum()
 			applied, err := s.Refresh(context.Background())
 			if applied || err != nil || len(r.keys()) != 0 {
 				t.Fatalf("applied %v, err %v, calls %v", applied, err, r.keys())

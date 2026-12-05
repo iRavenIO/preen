@@ -353,6 +353,8 @@ func (s *server) handle(line []byte) {
 		s.protectRootPlan(req)
 	case "protect_root_execute":
 		s.protectRootExecute(req)
+	case opFwList, opFwChange, opFwEnable, opFwLists:
+		s.firewall(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -388,7 +390,7 @@ func (s *server) hello(req request) {
 	if _, ok := s.eng.(permissionsEngine); ok {
 		caps = append(caps, "permissions", "permissions-leftovers")
 	}
-	caps = append(caps, "network")
+	caps = append(caps, "firewall", "network")
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 

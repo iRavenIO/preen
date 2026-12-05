@@ -194,6 +194,13 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - When `/etc/resolv.conf` cannot be read for a moment, the kept list is empty for that refresh; keep the last
   good list instead.
 
+## 4d
+- Hand test H-P4-3 (built, not run): `sudo preen firewall status`, then
+  `sudo preen firewall add --action block --kind domain --value example.org --apply`; the window's list shows
+  the rule within 15 seconds; then `sudo preen firewall remove ID --apply` with the id it printed.
+- A rule saved by the command line while the helper is off is enforced only when the helper starts.
+- The rule file's lock (`firewall.json.lock`) stays next to the rule file for good.
+
 ## W1
 - The engine still marks rows "local" by its own rule; the window now decides it from the address. Make the
   engine use the same rule (private, loopback, link-local) or drop the field.
@@ -213,3 +220,8 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   model sets that state. Passing `busy` needs a change to `AppModel`.
 - Hand test H-W2-1 (built, not run): see the root helper design, "Built: one press installs".
 
+## W3a
+- A module's own Scan Again on a screen that shows the Overview's scan leaves the Overview's figures as they were
+  (step W3b replaces that module's part of the summary).
+- `ModuleModel.personChangedTick` and `OverviewSelection.changedByPerson` decide nothing any more; remove them.
+- Startup's "Show in Applications" sets the screen directly and does not take the Overview's result.

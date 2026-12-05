@@ -67,6 +67,9 @@ mark the feature "built, not run", and go on with the next step. Kousha runs the
 - Fix the important findings (data loss, a wrong removal, a broken rule, a wrong line shown to the person)
   before the commit. Write every other finding to `docs/plans/todo.md` and go on to the next step.
 - Spend as few tokens as give an acceptable result: short briefs to read, short replies, no second review.
+- Waiting costs no tokens: a builder runs its builds and tests in the foreground and replies once, when it is
+  done. The lead writes nothing to Kousha while it waits for a builder or a gate.
+- Phase 8 (Updates) is not built until the update server exists (owner's decision, 2026-12-05).
 - One owner per file. Work on the same package runs one after another.
 - A brief names the step, the design lines, the files it may and may not touch, the commands that prove it is
   done, and what it must not do (real home, removal, sudo, commit, push).

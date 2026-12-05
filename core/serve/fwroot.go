@@ -1,0 +1,358 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+
+	"gitlab.com/koushamad/preen/core/firewall"
+)
+
+// The firewall (phase 4, sections 6 and 13). The window's four requests have
+// the names of the helper's ops. The engine checks each request, relays it, and
+// checks the helper's fw_state strictly before the window sees it. A change is
+// never cancelled half way: pf is the helper's, and the helper sets it to its
+// end.
+
+const (
+	opFwList   = "fw_list"
+	opFwChange = "fw_change"
+	opFwEnable = "fw_enable"
+	opFwLists  = "fw_lists"
+
+	// maxFwReply is the most bytes of the helper's fw_state.
+	maxFwReply = 512 << 10
+	// The bounds of the helper's fw_state, as the store keeps them.
+	maxFwRules     = firewall.MaxRules
+	maxFwLists     = 64
+	maxFwValue     = 512
+	maxFwNote      = 256
+	maxFwReason    = 256
+	maxFwError     = 512
+	fwEngine       = "pf"
+	fwStateMsgType = "fw_state"
+)
+
+// Codes of the firewall requests.
+const (
+	codeFwNoHelper = "fw-no-helper"
+	codeFwFailed   = "fw-failed"
+)
+
+// The sentences of the firewall requests.
+const (
+	fwNoHelperText = "The firewall needs Preen's helper. Switch it on in Settings."
+	fwBusyText     = "Preen's helper is busy. Try again in a moment."
+	fwFailedText   = "The firewall did not answer: "
+	fwNotHereText  = "a field does not belong to this request"
+)
+
+// fwPlaceholderID stands in for the id of a new rule while it is normalized:
+// Normalized wants an id, and the helper gives a new rule its own.
+const fwPlaceholderID = "0000000000000000"
+
+func init() {
+	for _, op := range []string{opFwList, opFwChange, opFwEnable, opFwLists} {
+		replyTypes[op] = []string{fwStateMsgType}
+	}
+}
+
+// hwFwRule is one rule of the helper's fw_state.
+type hwFwRule struct {
+	ID        string        `json:"id"`
+	Action    string        `json:"action"`
+	Kind      string        `json:"kind"`
+	Value     string        `json:"value"`
+	Direction string        `json:"direction"`
+	App       *firewall.App `json:"app"`
+	Note      string        `json:"note"`
+	Enforced  bool          `json:"enforced"`
+	Reason    string        `json:"reason"`
+}
+
+type hwFwList struct {
+	ID string `json:"id"`
+	On bool   `json:"on"`
+}
+
+// hwFwState is the one reply of the four firewall ops.
+type hwFwState struct {
+	hwHead
+	Enabled   bool       `json:"enabled"`
+	Engine    string     `json:"engine"`
+	Active    bool       `json:"active"`
+	Rules     []hwFwRule `json:"rules"`
+	Lists     []hwFwList `json:"lists"`
+	Cut       bool       `json:"cut"`
+	Truncated bool       `json:"truncated"`
+	Error     string     `json:"error"`
+}
+
+func (m *hwFwState) check() error {
+	if err := m.hwHead.check(); err != nil {
+		return err
+	}
+	if m.Engine != fwEngine {
+		return errors.New("engine is not pf")
+	}
+	if m.Rules == nil {
+		return errors.New("rules is missing")
+	}
+	if m.Lists == nil {
+		return errors.New("lists is missing")
+	}
+	if len(m.Rules) > maxFwRules {
+		return fmt.Errorf("rules holds more than %d entries", maxFwRules)
+	}
+	if len(m.Lists) > maxFwLists {
+		return fmt.Errorf("lists holds more than %d entries", maxFwLists)
+	}
+	ids := make(map[string]bool, len(m.Rules))
+	for i := range m.Rules {
+		if err := m.Rules[i].check(); err != nil {
+			return fmt.Errorf("rule %d: %w", i, err)
+		}
+		if ids[m.Rules[i].ID] {
+			return fmt.Errorf("rule %d: the id is given twice", i)
+		}
+		ids[m.Rules[i].ID] = true
+	}
+	known := map[string]bool{}
+	for _, id := range firewall.ListIDs() {
+		known[id] = true
+	}
+	seen := map[string]bool{}
+	for i, l := range m.Lists {
+		if !known[l.ID] {
+			return fmt.Errorf("list %d: not a built-in list", i)
+		}
+		if seen[l.ID] {
+			return fmt.Errorf("list %d: the id is given twice", i)
+		}
+		seen[l.ID] = true
+	}
+	return netText("error", m.Error, maxFwError)
+}
+
+func (r *hwFwRule) check() error {
+	if err := plainID("id", r.ID, true); err != nil {
+		return err
+	}
+	switch firewall.Action(r.Action) {
+	case firewall.Block, firewall.Allow:
+	default:
+		return errors.New("action is not one the firewall knows")
+	}
+	switch firewall.Kind(r.Kind) {
+	case firewall.KindDomain, firewall.KindHost, firewall.KindIP, firewall.KindRange, firewall.KindPort,
+		firewall.KindCountry, firewall.KindApp:
+	default:
+		return errors.New("kind is not one the firewall knows")
+	}
+	switch firewall.Direction(r.Direction) {
+	case firewall.Out, firewall.In, firewall.Both:
+	default:
+		return errors.New("direction is not one the firewall knows")
+	}
+	if err := firstErr(netText("value", r.Value, maxFwValue), netText("note", r.Note, maxFwNote),
+		netText("reason", r.Reason, maxFwReason)); err != nil {
+		return err
+	}
+	rule := r.rule()
+	n, err := rule.Normalized()
+	if err != nil {
+		return errors.New("the rule is not one the firewall keeps")
+	}
+	if !reflect.DeepEqual(n, rule) {
+		return errors.New("the rule is not in its normalized form")
+	}
+	return nil
+}
+
+// rule is the rule without what the rule set made of it.
+func (r *hwFwRule) rule() firewall.Rule {
+	return firewall.Rule{ID: r.ID, Action: firewall.Action(r.Action), Kind: firewall.Kind(r.Kind), Value: r.Value,
+		Direction: firewall.Direction(r.Direction), App: r.App, Note: r.Note}
+}
+
+// fwRuleBody is one rule the window shows.
+type fwRuleBody struct {
+	ID        string        `json:"id"`
+	Action    string        `json:"action"`
+	Kind      string        `json:"kind"`
+	Value     string        `json:"value"`
+	Direction string        `json:"direction"`
+	App       *firewall.App `json:"app,omitempty"`
+	Note      string        `json:"note,omitempty"`
+	Enforced  bool          `json:"enforced"`
+	Reason    string        `json:"reason,omitempty"`
+}
+
+type fwListBody struct {
+	ID string `json:"id"`
+	On bool   `json:"on"`
+}
+
+// fwStateEvent answers each of the four firewall requests.
+type fwStateEvent struct {
+	Type      string       `json:"type"`
+	RequestID string       `json:"request_id"`
+	Enabled   bool         `json:"enabled"`
+	Engine    string       `json:"engine"`
+	Active    bool         `json:"active"`
+	Rules     []fwRuleBody `json:"rules"`
+	Lists     []fwListBody `json:"lists"`
+	Cut       bool         `json:"cut"`
+	Truncated bool         `json:"truncated"`
+	Error     string       `json:"error,omitempty"`
+}
+
+// fwCheck checks a firewall request before any relay and gives the fields of
+// the call, or the words of a bad request.
+func fwCheck(req request) (rootCallEvent, string) {
+	has := map[string]bool{"change": req.Change != "", "rule": req.Rule != nil, "rule_id": req.RuleID != "",
+		"list": req.List != "", "on": req.On != nil}
+	allowed := map[string][]string{
+		opFwList:   {},
+		opFwChange: {"change", "rule", "rule_id"},
+		opFwEnable: {"on"},
+		opFwLists:  {"list", "on"},
+	}[req.Type]
+	for f, given := range has {
+		if given && !containsString(allowed, f) {
+			return rootCallEvent{}, fwNotHereText
+		}
+	}
+	switch req.Type {
+	case opFwEnable:
+		if req.On == nil {
+			return rootCallEvent{}, "on is missing"
+		}
+		on := *req.On
+		return rootCallEvent{On: &on}, ""
+	case opFwLists:
+		if req.List == "" || req.On == nil {
+			return rootCallEvent{}, "a list and on are needed"
+		}
+		on := *req.On
+		return rootCallEvent{List: req.List, On: &on}, ""
+	case opFwChange:
+		switch req.Change {
+		case "add", "replace":
+			if req.RuleID != "" {
+				return rootCallEvent{}, fwNotHereText
+			}
+			if req.Rule == nil {
+				return rootCallEvent{}, "a rule is missing"
+			}
+			r := *req.Rule
+			add := req.Change == "add"
+			if add {
+				if r.ID != "" {
+					return rootCallEvent{}, "a new rule has no id"
+				}
+				r.ID = fwPlaceholderID
+			}
+			n, err := r.Normalized()
+			if err != nil {
+				return rootCallEvent{}, strings.TrimPrefix(err.Error(), "firewall: ")
+			}
+			if add {
+				n.ID = ""
+			}
+			return rootCallEvent{Change: req.Change, Rule: &n}, ""
+		case "remove":
+			if req.Rule != nil {
+				return rootCallEvent{}, fwNotHereText
+			}
+			if req.RuleID == "" {
+				return rootCallEvent{}, "a rule id is missing"
+			}
+			return rootCallEvent{Change: req.Change, RuleID: req.RuleID}, ""
+		}
+		return rootCallEvent{}, "change is add, replace or remove"
+	}
+	return rootCallEvent{}, ""
+}
+
+// firewall answers fw_list, fw_change, fw_enable and fw_lists through the
+// helper. fw_list follows a cancel; a change, once relayed, does not: the
+// engine waits for the helper's reply up to the limit and sends it.
+func (s *server) firewall(req request) {
+	id := req.RequestID
+	ctx, ok := s.start(id, req.Type)
+	if !ok {
+		return
+	}
+	ev, bad := fwCheck(req)
+	if bad != "" {
+		s.finish(id)
+		s.sendError(id, codeBadRequest, bad)
+		s.wg.Done()
+		return
+	}
+	if !s.relay.ready() {
+		s.finish(id)
+		s.sendError(id, codeFwNoHelper, fwNoHelperText)
+		s.wg.Done()
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		var end callEnd
+		if req.Type == opFwList {
+			call := s.relayBegin(req.Type, id, ev, s.relay.shortWait, nil, nil)
+			end = s.relayAwait(ctx, call)
+		} else {
+			call := s.relayBegin(req.Type, id, ev, s.relay.changeWait, nil, nil)
+			// No cancel reaches the helper: only the end of the app ends the wait.
+			end = s.relayAwait(context.Background(), call)
+		}
+		stopped := req.Type == opFwList && ctx.Err() != nil
+		s.finish(id)
+		if end.failed() {
+			s.fwFailure(id, end, stopped)
+			return
+		}
+		m, good := end.reply.v.(*hwFwState)
+		if !good {
+			s.sendError(id, codeFwFailed, fwFailedText+reasonText(rcBadReply, ""))
+			return
+		}
+		s.send(fwStateEventOf(id, m))
+	}()
+}
+
+// fwFailure sends the error of a firewall request that did not end with a
+// reply.
+func (s *server) fwFailure(id string, end callEnd, stopped bool) {
+	switch {
+	case stopped:
+		s.sendError(id, codeCancelled, "the request was cancelled")
+	case end.code == rcNoHelper || end.code == "unsupported":
+		s.sendError(id, codeFwNoHelper, fwNoHelperText)
+	case end.code == "busy":
+		s.sendError(id, codeBusy, fwBusyText)
+	case end.code == codeBadRequest && end.msg != "":
+		// The helper refused the person's rule: its words are about the rule.
+		s.sendError(id, codeBadRequest, end.msg)
+	default:
+		s.sendError(id, codeFwFailed, fwFailedText+reasonText(end.code, end.msg))
+	}
+}
+
+func fwStateEventOf(id string, m *hwFwState) fwStateEvent {
+	ev := fwStateEvent{Type: fwStateMsgType, RequestID: id, Enabled: m.Enabled, Engine: m.Engine, Active: m.Active,
+		Rules: make([]fwRuleBody, 0, len(m.Rules)), Lists: make([]fwListBody, 0, len(m.Lists)), Cut: m.Cut,
+		Truncated: m.Truncated, Error: m.Error}
+	for _, r := range m.Rules {
+		ev.Rules = append(ev.Rules, fwRuleBody{ID: r.ID, Action: r.Action, Kind: r.Kind, Value: r.Value,
+			Direction: r.Direction, App: r.App, Note: r.Note, Enforced: r.Enforced, Reason: r.Reason})
+	}
+	for _, l := range m.Lists {
+		ev.Lists = append(ev.Lists, fwListBody{ID: l.ID, On: l.On})
+	}
+	return ev
+}
