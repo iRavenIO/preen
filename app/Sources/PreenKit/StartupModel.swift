@@ -150,12 +150,30 @@ public final class StartupModel {
 
     // MARK: Showing and reading
 
-    /// The screen came into view: read the list.
+    /// The screen came into view: read the list, unless it shows the list of the Overview's present summary. Refresh
+    /// still reads.
     public func screenAppeared() async {
         visible = true
-        // A list handed over by the Overview is shown as it is, once, with no new read.
+        // A list handed over by the Overview is shown as it is, with no new read.
         if skipNextRead { skipNextRead = false; return }
+        if fromOverviewAt != nil && overviewListCurrent { return }
         await load()
+    }
+
+    /// True while the list on screen is the one of the Overview's present summary. It ends when the Overview's
+    /// summary stops being the one to show (a new scan, a run, Start Over, a failure).
+    @ObservationIgnored private var overviewListCurrent = false
+
+    /// The Overview's summary stopped being the one to show: the next appearance reads the list again.
+    func overviewListReleased() { overviewListCurrent = false }
+
+    /// True when a sidebar choice may hand this screen the Overview's list taken at `scannedAt`: nothing is going or
+    /// asked, and the screen has no list of its own read (none at all, or an older list of the Overview).
+    func canTakeOverviewList(scannedAt: Date) -> Bool {
+        guard activity == .idle, pending == nil, batchPending == nil, !resetPending, engineGone == nil else { return false }
+        guard snapshot != nil else { return true }
+        guard let at = fromOverviewAt else { return false }
+        return !overviewListCurrent || at < scannedAt
     }
 
     /// Shows the startup list the Overview took, with no new read. The screen
@@ -169,18 +187,16 @@ public final class StartupModel {
         outcome = nil; notice = nil; batchOutcomes = []
         filter = openOnBroken ? .broken : .all
         fromOverviewAt = at
+        overviewListCurrent = true
         // A screen that is already showing is not going to appear again: nothing is left to skip.
         skipNextRead = !visible
         return true
     }
 
-    /// The screen was left. A confirmation does not wait for the person to
-    /// come back.
+    /// The screen was left. A read that is going stops with the screen's task; nothing else is cancelled. A batch or
+    /// a question blocks the sidebar, so leaving never meets one.
     public func screenLeft() {
         visible = false
-        cancelPending()
-        cancelBatch()
-        cancelReset()
     }
 
     public var busy: Bool { activity != .idle }

@@ -303,17 +303,6 @@ private func fixAppsModel(_ e: ScriptedEngine, helperReady: Bool, notes: [NoteBo
         #expect(m.uninstallTick(row).reason == "Preen's helper took no part in this scan.")
     }
 
-    @Test func aHelperThatBecomesReadyWithNothingTickedScansAgainByItself() async throws {
-        let e = ScriptedEngine()
-        let m = fixAppsModel(e, helperReady: false)
-        await m.scan()
-        #expect(m.scanHadNoRootPart && !m.rootPartMissing)
-        await m.helperReadinessChanged(ready: true)
-        #expect(e.requests.filter { if case .scan = $0 { true } else { false } }.count == 2)
-        // That scan began with the helper ready: there is nothing to say any more.
-        #expect(!m.scanHadNoRootPart && !m.rootPartMissing)
-    }
-
     @Test func withSomethingTickedTheModuleSaysSoQuietlyAndWaits() async throws {
         let e = ScriptedEngine()
         let m = fixAppsModel(e, helperReady: false)
@@ -522,77 +511,38 @@ private func fixScanSteps(notes: [NoteBody] = []) -> [Step] {
 private let noRootNote = NoteBody(rule: "apps.bundle", reason: AppRootText.noRootPartReason)
 
 @MainActor
-@Suite(.timeLimit(.minutes(2))) struct FixScanAgainByItselfTests {
-    @Test func aHelperThatBecomesReadyBeforeTheScanEndsMakesOneMoreScanAtItsEnd() async throws {
-        let e = ScriptedEngine()
-        let m = fixAppsModel(e, helperReady: false)
-        e.scriptEach("scan", [fixScanSteps().dropLast() + [.hold], fixScanSteps()])
-        let first = Task { await m.scan() }
-        try await fixWait("the first scan") { scanCount(e) == 1 }
-        // The helper is ready while the scan runs: nothing happens yet.
-        await m.helperReadinessChanged(ready: true)
-        #expect(scanCount(e) == 1)
-        e.push(.scanDone(ScanDoneEvent(requestID: "x", session: "s1", notes: [],
-                                       groups: [GroupBody(id: "installed-apps", title: "Installed apps", items: 2, size: 402_000_000)])))
-        e.finishHeld()
-        await first.value
-        #expect(scanCount(e) == 2)
-        #expect(!m.scanHadNoRootPart && !m.rootPartMissing)
-    }
-
-    @Test func aHelperThatBecomesReadyAfterTheScanMakesOneMoreScan() async throws {
+@Suite(.timeLimit(.minutes(2))) struct FixNoScanByItselfTests {
+    @Test func applicationsDoesNotScanWhenTheHelperBecomesReady() async throws {
         let e = ScriptedEngine()
         let m = fixAppsModel(e, helperReady: false)
         await m.scan()
-        await m.helperReadinessChanged(ready: true)
-        #expect(scanCount(e) == 2)
-    }
-
-    @Test func aTickThePersonChangedHoldsTheScanBackAndTheLineShows() async throws {
-        let e = ScriptedEngine()
-        let m = fixAppsModel(e, helperReady: false)
-        await m.scan()
-        let p1 = try #require(m.items.first { $0.id == "p1" })
-        m.toggle(p1)
-        m.toggle(p1)   // Back to nothing ticked, but the person changed it.
-        #expect(m.selected.isEmpty)
+        #expect(m.scanHadNoRootPart && !m.rootPartMissing)
+        // Nothing is ticked and nothing is open: still no scan. The quiet line with its Scan Again is the only sign.
         await m.helperReadinessChanged(ready: true)
         #expect(scanCount(e) == 1 && m.rootPartMissing)
+        await m.helperReadinessChanged(ready: false)
+        await m.helperReadinessChanged(ready: true)
+        #expect(scanCount(e) == 1 && m.rootPartMissing)
+        // A scan that ends after the helper became ready starts no other.
+        e.scriptEach("scan", [fixScanSteps(notes: [noRootNote])])
+        await m.scan()
+        #expect(scanCount(e) == 2 && m.rootPartMissing)
     }
 
-    @Test func theTicksTheScanSetItselfAreNoChange() async throws {
+    @Test func overviewDoesNotScanWhenTheHelperBecomesReady() async throws {
+        let rec = try ovRecording("with-rows")
         let e = ScriptedEngine()
-        var part = fixApp()[1]
-        part.preselected = true
-        e.script("scan", [.event(.item(ItemEvent(requestID: "x", item: fixApp()[0]))),
-                          .event(.item(ItemEvent(requestID: "x", item: part))),
-                          .event(.scanDone(ScanDoneEvent(requestID: "x", session: "s1", notes: [],
-                                                         groups: [GroupBody(id: "installed-apps", title: "Installed apps", items: 2, size: 402_000_000)])))])
-        let m = ModuleModel(id: "applications", title: "Applications", summary: "s",
-                            groups: [HelloModuleGroup(id: "installed-apps", title: "Installed apps")], client: e,
-                            now: { fixClock.date }, preferences: kitDevPrefs())
-        m.supportsRootUninstall = true
-        await m.scan()
-        #expect(!m.selected.isEmpty)
-        await m.helperReadinessChanged(ready: true)
-        #expect(scanCount(e) == 2)
-    }
-
-    @Test func aScanThatStillHasNoRootPartIsNotRepeatedUntilTheHelperChangesAgain() async throws {
-        let e = ScriptedEngine()
-        let m = fixAppsModel(e, helperReady: false)
-        e.script("scan", fixScanSteps(notes: [noRootNote]))
-        await m.scan()
-        await m.helperReadinessChanged(ready: true)
-        #expect(scanCount(e) == 2)
-        // The scan made by itself still has no root part: the line shows and no third scan comes.
-        #expect(m.rootPartMissing)
-        await m.helperReadinessChanged(ready: true)
-        #expect(scanCount(e) == 3)   // The state was reported again: a new moment, one more scan.
-        #expect(m.rootPartMissing)
-        // Without a change of state, a scan that ends with the line showing does not start another.
-        await m.scan()
-        #expect(scanCount(e) == 4 && m.rootPartMissing)
+        ovScript(e, rec)
+        let o = ovModel(e, rec: rec)
+        o.supportsRootUninstall = true
+        await o.scan()
+        func scans() -> Int { e.requests.filter { $0.type == "scan" }.count }
+        #expect(scans() == 1 && o.scanHadNoRootPart)
+        await o.helperReadinessChanged(ready: true)
+        #expect(scans() == 1 && o.rootPartMissing)
+        await o.helperReadinessChanged(ready: false)
+        await o.helperReadinessChanged(ready: true)
+        #expect(scans() == 1 && o.rootPartMissing)
     }
 
     @Test func aModuleThatShowsTheOverviewsScanNeverScansByItself() async throws {
@@ -621,39 +571,6 @@ private let noRootNote = NoteBody(rule: "apps.bundle", reason: AppRootText.noRoo
         o.helperReady = true
         await o.scan()
         #expect(o.moduleSession?.scanHadNoRootPart == false)
-    }
-
-    @Test func theOverviewScansAgainByItselfOnlyWhileItsSummaryIsShown() async throws {
-        let rec = try ovRecording("with-rows")
-        let e = ScriptedEngine()
-        ovScript(e, rec)
-        let o = ovModel(e, rec: rec)
-        o.supportsRootUninstall = true
-        await o.scan()
-        #expect(!o.selection.selected.isEmpty)   // The scan set default ticks: they are no change.
-        func scans() -> Int { e.requests.filter { $0.type == "scan" }.count }
-        #expect(scans() == 1)
-        // Another screen is shown: the line waits.
-        await o.helperReadinessChanged(ready: true)
-        #expect(scans() == 1 && o.rootPartMissing)
-        // Its own summary is shown, and the helper's state is reported again.
-        o.summaryIsShown = { true }
-        await o.helperReadinessChanged(ready: false)
-        await o.helperReadinessChanged(ready: true)
-        #expect(scans() == 2 && !o.scanHadNoRootPart)
-    }
-
-    @Test func aTickOfThePersonHoldsTheOverviewBack() async throws {
-        let rec = try ovRecording("with-rows")
-        let e = ScriptedEngine()
-        ovScript(e, rec)
-        let o = ovModel(e, rec: rec)
-        o.supportsRootUninstall = true
-        o.summaryIsShown = { true }
-        await o.scan()
-        o.toggleReady()
-        await o.helperReadinessChanged(ready: true)
-        #expect(e.requests.filter { $0.type == "scan" }.count == 1 && o.rootPartMissing)
     }
 }
 

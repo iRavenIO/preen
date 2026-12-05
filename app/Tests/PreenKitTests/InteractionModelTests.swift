@@ -360,7 +360,7 @@ private func scannedBig(_ n: Int, _ e: ScriptedEngine = ScriptedEngine()) async 
         #expect(app.screenName("cleanup") == "Junk Files" && app.screenName("developer") == "Code and Builds")
     }
 
-    @Test func switchingIsBlockedWithAReasonWhileAScanRunsAndOpenAfterIt() async {
+    @Test func sidebarSwitchesWhileAModuleScans() async {
         let e = ScriptedEngine()
         let app = await ready(e)
         #expect(app.switchBlockedReason == nil && app.canSwitchScreen)
@@ -369,16 +369,15 @@ private func scannedBig(_ n: Int, _ e: ScriptedEngine = ScriptedEngine()) async 
         let m = app.modules[0]
         let t = Task { await m.scan() }
         await waitUntil { m.state == .scanning(items: 1, bytes: 100) }
-        let why = app.switchBlockedReason
-        #expect(why?.hasPrefix("A scan is running") == true)
-        #expect(!app.canSwitchScreen)
-        #expect(!app.chooseScreen("developer"), "refused while blocked")
-        #expect(app.selectedModuleID != "developer")
-        await app.stopCurrent()
-        await finish(t)
-        #expect(app.switchBlockedReason == nil)
+        #expect(app.switchBlockedReason == nil && app.canSwitchScreen && app.screenIsScanning(m.id))
         #expect(app.chooseScreen("developer"))
         #expect(app.selectedModuleID == "developer")
+        // The scan goes on while its screen is hidden; Stop acts on the screen shown, which has nothing to stop.
+        #expect(m.state == .scanning(items: 1, bytes: 100) && !app.canStop)
+        #expect(app.chooseScreen(m.id) && app.canStop)
+        await app.stopCurrent()
+        await finish(t)
+        #expect(!app.screenIsScanning(m.id))
     }
 
     @Test func aQuestionAndARunGiveTheirOwnReasons() async {

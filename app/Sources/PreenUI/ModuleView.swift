@@ -44,7 +44,8 @@ struct ModuleView: View {
     var body: some View {
         ZStack {
             screen
-                .fromOverviewLine(model.fromOverviewLine, show: showsFromLine, back: backToOverview)
+                .fromOverviewLine(model.fromOverviewLine, show: showsFromLine, back: backToOverview,
+                                  scanAgain: model.isBusy ? nil : { Task { await model.scan() } })
                 .id(phase)
                 .transition(screenTransition)
                 .disabled(model.cleanPrompt != nil)
@@ -171,6 +172,13 @@ struct StartView: View {
             .buttonStyle(ScanButtonStyle())
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel("Scan")
+            // While the Overview scans the whole Mac, this module's own scan waits: its result comes from there.
+            .disabled(model.fullScanRuns)
+            .testMark("module-scan", model.fullScanRuns ? "off" : "on")
+            if model.fullScanRuns {
+                Text(OverviewText.fullScanRunning).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
+            }
             VStack(spacing: Gap.xs) {
                 DryRunSwitch(model: model)
                 if model.dryRun {

@@ -680,6 +680,13 @@ public enum OverviewText {
         return "From the Overview scan at \(f.string(from: date))"
     }
 
+    /// Under a module's Scan button while the Overview's full scan runs: the button is off.
+    public static let fullScanRunning = "The full scan is running. Its result will show here."
+    /// The button on the line over a module screen that shows the Overview's scan: it scans this module alone.
+    public static let scanAgain = "Scan Again"
+    /// The sidebar row of a screen that scans, for VoiceOver.
+    public static func scanningRow(_ name: String) -> String { "\(name), scanning" }
+
     /// Shown when the Dry run setting changed while the plan was being made.
     public static let settingChanged = "The Dry run setting changed while the plan was made, so the plan was dropped and nothing was changed. Press the button again."
     public static let tooOld = EngineText.scanTooOld

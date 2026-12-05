@@ -88,7 +88,7 @@ struct Sidebar: View {
                     }
                     ForEach(section.ids, id: \.self) { id in
                         SidebarRow(id: id, title: title(id), chosen: isChosen(id), selection: selection,
-                                   blockedReason: app.switchBlockedReason) {
+                                   blockedReason: app.switchBlockedReason, scanning: app.screenIsScanning(id)) {
                             app.chooseScreen(id)
                         }
                     }
@@ -161,6 +161,8 @@ struct SidebarRow: View {
     var selection: Namespace.ID
     /// Why switching is blocked, or nil.
     var blockedReason: String? = nil
+    /// True while the row's screen scans: a small spinner at the right edge says so.
+    var scanning: Bool = false
     let choose: () -> Void
 
     var body: some View {
@@ -171,6 +173,11 @@ struct SidebarRow: View {
                     .foregroundStyle(chosen ? Palette.text : Palette.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if scanning {
+                    ProgressView().controlSize(.small)
+                        .accessibilityHidden(true)
+                        .testMark("sidebar-scanning:\(id)", "shown")
+                }
             }
             .padding(.horizontal, Gap.cozy)
             .frame(height: Metrics.sidebarRow)
@@ -181,6 +188,7 @@ struct SidebarRow: View {
         .help(blockedReason ?? "")
         .recordFrame("sidebar:\(id)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityLabel(scanning ? OverviewText.scanningRow(title) : title)
         .accessibilityHint(blockedReason ?? "")
     }
 }

@@ -384,11 +384,11 @@ private func reads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .star
         #expect(changes(e).isEmpty && e.requests == [.startup])
     }
 
-    @Test func leavingTheScreenClosesTheConfirmation() async {
+    @Test func leavingTheScreenKeepsTheConfirmation() async {
         let m = await suShown(ScriptedEngine())
         m.ask(.disable, suAlpha)
         m.screenLeft()
-        #expect(m.pending == nil && !m.visible)
+        #expect(m.pending != nil && !m.visible)
     }
 
     @Test func aListReadWaitsWhileAConfirmationIsOpen() async {

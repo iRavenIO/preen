@@ -784,14 +784,14 @@ struct FilesWindowTests {
         #expect(without.files == nil && !without.sidebarOrder.contains("files"))
     }
 
-    @Test func theSidebarIsBlockedWhileALargeFilesScanRuns() async {
+    @Test func theSidebarStaysFreeWhileALargeFilesScanRuns() async {
         let (app, e) = await start([HelloModule(id: "cleanup", title: "Cleanup"), HelloModule(id: "files", title: "Files")])
         e.script("scan", [.hold])
         let f = app.files!
         f.chooseFolder("/Users/t/Movies")
         let t = Task { await f.scan() }
         await waitUntil("scanning") { if case .scanning = f.state { true } else { false } }
-        #expect(app.anyBusy && !app.canSwitchScreen && app.switchBlockedReason == "A scan is running. Stop it or wait until it ends to switch screens.")
+        #expect(app.anyBusy && app.canSwitchScreen && app.switchBlockedReason == nil && app.screenIsScanning(AppModel.filesID))
         e.finishHeld()
         await finish(t)
     }

@@ -86,9 +86,9 @@ private func bReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .sta
         #expect(bChanges(e).isEmpty && !m.canConfirmBatch && !m.canAsk)
         await m.confirmRemoveBroken()
         #expect(bChanges(e).isEmpty && m.batchPending != nil)
-        // Leaving the screen closes it.
+        // Leaving the screen does not close it: the question blocks the sidebar, so leaving never meets it.
         m.screenLeft()
-        #expect(m.batchPending == nil && bChanges(e).isEmpty)
+        #expect(m.batchPending != nil && bChanges(e).isEmpty)
     }
 
     @Test func confirmingSendsOneRemovePerRowAndNothingForTheOthers() async throws {
@@ -242,10 +242,12 @@ private func bReads(_ e: ScriptedEngine) -> Int { e.requests.filter { $0 == .sta
         #expect(bReads(e) == 1)
         let list = OverviewStartupList(snapshot: "ov-snap", taken: "2026-11-15T10:00:00Z", rows: [bRemovable1])
         #expect(m.adopt(snapshot: list, at: Date()) && m.snapshot?.id == "ov-snap")
-        // The screen is left and comes back: it reads, as it always does.
+        // The screen is left and comes back: the Overview's list stays, with no read. Refresh reads.
         m.screenLeft()
         e.script("startup", [bList([bRemovable1, bRemovable2])])
         await m.screenAppeared()
+        #expect(bReads(e) == 1 && m.snapshot?.id == "ov-snap")
+        await m.load()
         #expect(bReads(e) == 2 && m.snapshot?.id == "snap1" && m.total == 2 && m.fromOverviewAt == nil)
     }
 
