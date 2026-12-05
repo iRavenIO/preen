@@ -40,6 +40,27 @@ struct BrandScreenTests {
         #expect(image.representations.first.map { $0.pixelsHigh >= 36 } == true)
     }
 
+    /// The glyph is Aviary's picture with left and right swapped: each pixel's alpha is the source's at the
+    /// mirrored column.
+    @Test func theMenuBarGlyphIsAviarysPictureMirrored() throws {
+        let source = try #require(MenuBarGlyph.sources.first)
+        let data = try #require(Data(base64Encoded: source, options: .ignoreUnknownCharacters))
+        let plain = try #require(NSBitmapImageRep(data: data))
+        let flipped = try #require(MenuBarGlyph.mirrored(source))
+        #expect(flipped.pixelsWide == plain.pixelsWide && flipped.pixelsHigh == plain.pixelsHigh)
+        var inked = 0
+        for y in 0..<plain.pixelsHigh {
+            for x in 0..<plain.pixelsWide {
+                let a = plain.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                let b = flipped.colorAt(x: plain.pixelsWide - 1 - x, y: y)?.alphaComponent ?? 0
+                #expect(abs(a - b) < 0.02)
+                if a > 0.5 { inked += 1 }
+            }
+        }
+        #expect(inked > 20)
+        #expect(MenuBarGlyph.image.representations.count == 2)
+    }
+
     @Test func theMenuBarGlyphOnALightAndADarkStrip() throws {
         func strip(_ tint: Color, _ back: Color) -> some View {
             HStack(spacing: 14) {

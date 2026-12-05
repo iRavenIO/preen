@@ -38,6 +38,11 @@ public enum OwnerText {
     public static let restoreItem = "put a file back as administrator"
     public static let freeMemory = "free memory as administrator"
     public static let resetBackgroundItems = "reset the background items list"
+    public static let firewallOn = "turn the firewall on"
+    public static let firewallOff = "turn the firewall off"
+    public static let firewallAdd = "add a firewall rule"
+    public static let firewallRemove = "remove a firewall rule"
+    public static let firewallList = "change a firewall list"
 }
 
 /// Asks the person to prove they own this Mac. The window asks it after the

@@ -14,6 +14,7 @@ extension AppModel {
         if hasStartup { ids.append(Self.startupID) }
         if hasProtection { ids.append(Self.protectionID) }
         if hasNetwork { ids.append(Self.networkID) }
+        if hasFirewall { ids.append(Self.firewallID) }
         if hasFiles { ids.append(Self.filesID) }
         return ModuleNames.layout(available: ids).flatMap(\.ids)
     }
@@ -81,7 +82,7 @@ extension AppModel {
             if let o = overview, !o.partScanning.isEmpty { return true }
         case Self.filesID: if let f = files, case .scanning = f.state { return true }
         case Self.protectionID: return protection?.phase == .scanning && protection?.inBackground != true
-        case Self.memoryID, Self.startupID, Self.networkID: return false
+        case Self.memoryID, Self.startupID, Self.networkID, Self.firewallID: return false
         default: if let m = modules.first(where: { $0.id == id }), case .scanning = m.state { return true }
         }
         return false
@@ -165,7 +166,8 @@ extension AppModel {
 
     /// The module the sidebar shows, when it is a module of the engine.
     private var shownModule: ModuleModel? {
-        (memorySelected || startupSelected || protectionSelected || networkSelected || overviewSelected) ? nil : selectedModule
+        (memorySelected || startupSelected || protectionSelected || networkSelected || firewallSelected
+         || overviewSelected) ? nil : selectedModule
     }
 
     /// True when Scan Again can act on the screen that is shown.

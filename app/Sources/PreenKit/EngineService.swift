@@ -63,6 +63,13 @@ public protocol EngineService: Sendable {
     /// `names` asks the helper to read the names of the sites apps connect to (the "Show host names" setting).
     func netSnapshot(names: Bool) async throws -> EngineCall
     func netMap() async throws -> EngineCall
+    /// The firewall's requests. Only an engine that lists `firewall` takes them; a stand-in that does not refuses.
+    /// Each answers with the firewall's whole state, or throws the engine's error.
+    func firewallState() async throws -> FwState
+    func firewallAdd(_ rule: FwNewRule) async throws -> FwState
+    func firewallRemove(id: String) async throws -> FwState
+    func firewallEnable(_ on: Bool) async throws -> FwState
+    func firewallList(_ list: String, on: Bool) async throws -> FwState
 }
 
 extension EngineService {
@@ -88,6 +95,11 @@ extension EngineService {
     public func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { throw unsupported }
     public func netSnapshot(names: Bool) async throws -> EngineCall { throw unsupported }
     public func netMap() async throws -> EngineCall { throw unsupported }
+    public func firewallState() async throws -> FwState { throw unsupported }
+    public func firewallAdd(_ rule: FwNewRule) async throws -> FwState { throw unsupported }
+    public func firewallRemove(id: String) async throws -> FwState { throw unsupported }
+    public func firewallEnable(_ on: Bool) async throws -> FwState { throw unsupported }
+    public func firewallList(_ list: String, on: Bool) async throws -> FwState { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

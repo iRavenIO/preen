@@ -1,0 +1,167 @@
+import Foundation
+
+/// The capability an engine lists when it answers `fw_list`, `fw_change`, `fw_enable` and `fw_lists`.
+public let firewallCapability = "firewall"
+
+private extension KeyedDecodingContainer {
+    func value<T: Decodable>(_ key: Key, _ fallback: T) throws -> T {
+        try decodeIfPresent(T.self, forKey: key) ?? fallback
+    }
+}
+
+/// The app a rule is for: its bundle id, its Team ID when it has one, and its name.
+public struct FwApp: Codable, Equatable, Sendable {
+    public var bundleID: String
+    public var teamID: String?
+    public var name: String
+
+    enum CodingKeys: String, CodingKey { case name, bundleID = "bundle_id", teamID = "team_id" }
+
+    public init(bundleID: String, teamID: String? = nil, name: String) {
+        self.bundleID = bundleID; self.teamID = teamID; self.name = name
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try c.value(.bundleID, "")
+        teamID = try c.decodeIfPresent(String.self, forKey: .teamID)
+        name = try c.value(.name, "")
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(bundleID, forKey: .bundleID)
+        if let teamID, !teamID.isEmpty { try c.encode(teamID, forKey: .teamID) }
+        try c.encode(name, forKey: .name)
+    }
+}
+
+/// One rule as the engine sends it: what pf made of it is in `enforced` and `reason`.
+public struct FwRule: Decodable, Equatable, Sendable, Identifiable {
+    public var id: String
+    /// "block" or "allow".
+    public var action: String
+    /// "domain", "host", "ip", "range", "port", "country" or "app".
+    public var kind: String
+    public var value: String
+    /// "out", "in" or "both".
+    public var direction: String
+    public var app: FwApp?
+    public var note: String?
+    public var enforced: Bool
+    /// Why pf does not carry the rule out, in the engine's words.
+    public var reason: String?
+
+    enum CodingKeys: String, CodingKey { case id, action, kind, value, direction, app, note, enforced, reason }
+
+    public init(id: String, action: String = "block", kind: String, value: String, direction: String = "out",
+                app: FwApp? = nil, note: String? = nil, enforced: Bool = true, reason: String? = nil) {
+        self.id = id; self.action = action; self.kind = kind; self.value = value; self.direction = direction
+        self.app = app; self.note = note; self.enforced = enforced; self.reason = reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.value(.id, "")
+        action = try c.value(.action, "")
+        kind = try c.value(.kind, "")
+        value = try c.value(.value, "")
+        direction = try c.value(.direction, "")
+        app = try c.decodeIfPresent(FwApp.self, forKey: .app)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        enforced = try c.value(.enforced, false)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+    }
+}
+
+/// One built-in list and whether it is on.
+public struct FwList: Decodable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var on: Bool
+
+    public init(id: String, on: Bool) { self.id = id; self.on = on }
+}
+
+/// The answer to each of the four firewall requests.
+public struct FwState: Decodable, Equatable, Sendable {
+    public var requestID: String
+    public var enabled: Bool
+    public var engine: String
+    /// True when Preen holds pf on.
+    public var active: Bool
+    public var rules: [FwRule]
+    public var lists: [FwList]
+    /// True when a pf table reached its limit, so some addresses of the rules are not blocked.
+    public var cut: Bool
+    /// True when the reply was too large and only part of the rules came.
+    public var truncated: Bool
+    /// The last failure to apply the rules; nil or empty when there is none.
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, engine, active, rules, lists, cut, truncated, error
+        case requestID = "request_id"
+    }
+
+    public init(requestID: String = "", enabled: Bool = false, engine: String = "pf", active: Bool = false,
+                rules: [FwRule] = [], lists: [FwList] = [], cut: Bool = false, truncated: Bool = false,
+                error: String? = nil) {
+        self.requestID = requestID; self.enabled = enabled; self.engine = engine; self.active = active
+        self.rules = rules; self.lists = lists; self.cut = cut; self.truncated = truncated; self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        enabled = try c.value(.enabled, false)
+        engine = try c.value(.engine, "")
+        active = try c.value(.active, false)
+        rules = try c.value(.rules, [])
+        lists = try c.value(.lists, [])
+        cut = try c.value(.cut, false)
+        truncated = try c.value(.truncated, false)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+/// A new rule as the window sends it. It has no id: the helper gives it one.
+public struct FwNewRule: Encodable, Equatable, Sendable {
+    public var action: String
+    public var kind: String
+    public var value: String
+    public var direction: String
+    public var app: FwApp?
+    public var note: String?
+
+    enum CodingKeys: String, CodingKey { case action, kind, value, direction, app, note }
+
+    public init(action: String = "block", kind: String, value: String, direction: String = "out", app: FwApp? = nil,
+                note: String? = nil) {
+        self.action = action; self.kind = kind; self.value = value; self.direction = direction
+        self.app = app; self.note = note
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(action, forKey: .action)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(value, forKey: .value)
+        try c.encode(direction, forKey: .direction)
+        if let app { try c.encode(app, forKey: .app) }
+        if let note, !note.isEmpty { try c.encode(note, forKey: .note) }
+    }
+}
+
+/// Reads the one answer of a firewall request: its `fw_state`, or the engine's error.
+public enum FirewallReply {
+    public static func state(of call: EngineCall) async throws -> FwState {
+        for try await ev in call.events {
+            switch ev {
+            case .fwState(let s): return s
+            case .error(let e): throw EngineError.engine(code: e.code, message: e.message)
+            default: continue
+            }
+        }
+        throw EngineError.engine(code: "no-answer", message: FirewallText.noAnswer)
+    }
+}

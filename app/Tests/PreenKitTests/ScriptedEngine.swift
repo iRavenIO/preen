@@ -293,6 +293,19 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         return try open(.netSnapshot)
     }
     func netMap() async throws -> EngineCall { try open(.netMap) }
+    // The firewall: recorded like the others, one script per request type ("fw_list", "fw_change", "fw_enable",
+    // "fw_lists"). The answer is read as the client reads it.
+    func firewallState() async throws -> FwState { try await FirewallReply.state(of: open(.fwList)) }
+    func firewallAdd(_ rule: FwNewRule) async throws -> FwState {
+        try await FirewallReply.state(of: open(.fwChange(change: "add", rule: rule, ruleID: nil)))
+    }
+    func firewallRemove(id: String) async throws -> FwState {
+        try await FirewallReply.state(of: open(.fwChange(change: "remove", rule: nil, ruleID: id)))
+    }
+    func firewallEnable(_ on: Bool) async throws -> FwState { try await FirewallReply.state(of: open(.fwEnable(on: on))) }
+    func firewallList(_ list: String, on: Bool) async throws -> FwState {
+        try await FirewallReply.state(of: open(.fwLists(list: list, on: on)))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }

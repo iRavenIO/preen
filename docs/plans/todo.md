@@ -258,3 +258,25 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   differ on the order (rule 9 of section 22 against the window brief).
 - Not run (W3b-app): a part scan against the real engine (only scripted streams), and a hand test of the
   spinner and the quiet line.
+
+## 4f
+- The helper reads and checks each list file (signature and body) at every refresh while names are needed,
+  every 15 seconds. The body is parsed twice, once by the kind's check and once by `DecodeBlocklist`. Cache by
+  file size and time, or parse once.
+- The pf guards are loopback, the local network, the kept addresses and `on ! lo0`. There is no separate guard
+  for the helper's own or the update service's addresses; a list that names the update host blocks it.
+- `make data` needs `TRACKERS_SOURCE` and `MALWARE_SOURCE` as well as the names and licences, because
+  `--source-name` is required.
+- `preen firewall status` keeps its "Lists on:" line and adds one line per list below it.
+- Not run: `make data` with `BLOCK_SRC` (it signs with the key in Vault); the helper with real list files.
+
+## 4e
+- `FirewallMath.domain` takes the last two labels of a host. It does not know public suffixes, so for
+  `www.example.co.uk` the Block sheet offers `co.uk`. Use a public suffix list, or leave out the domain choice
+  when the last label is a two-letter country code and the label before it is short.
+- After a change the window shows the helper's reply and does not send `fw_list` again. If the reply and a
+  fresh read could differ (a refresh between them), read again after each change.
+- The Block sheet's app choice is always offered when the group has a bundle id. pf cannot carry it out; the
+  note says so. Hide it, or keep it, once the network filter exists.
+- The Add Rule dialog has no app field: an app rule is made only from the Network screen.
+- Not run: the Firewall screen against a real helper and pf.

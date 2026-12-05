@@ -1513,6 +1513,8 @@ public enum EngineEvent: Sendable, Equatable {
     /// The Network screen's answers.
     case netSnapshot(NetSnapshotEvent)
     case netMap(NetMapEvent)
+    /// The one answer of each of the four firewall requests.
+    case fwState(FwState)
     /// A type this app does not know yet (a later additive engine).
     case unknown(type: String, requestID: String)
 
@@ -1559,6 +1561,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectRootExecuteDone(let e): e.requestID
         case .netSnapshot(let e): e.requestID
         case .netMap(let e): e.requestID
+        case .fwState(let e): e.requestID
         case .unknown(_, let id): id
         }
     }
@@ -1571,7 +1574,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
         case .protectRootPlanDone, .protectRootExecuteDone: true
         case .protectRootResult: false
-        case .netSnapshot, .netMap: true
+        case .netSnapshot, .netMap, .fwState: true
         case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1624,6 +1627,7 @@ public enum EngineEvent: Sendable, Equatable {
             return .protectRootExecuteDone(try decoder.decode(ProtectRootExecuteDoneEvent.self, from: line))
         case "net_snapshot": return .netSnapshot(try decoder.decode(NetSnapshotEvent.self, from: line))
         case "net_map": return .netMap(try decoder.decode(NetMapEvent.self, from: line))
+        case "fw_state": return .fwState(try decoder.decode(FwState.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
     }
@@ -1743,6 +1747,14 @@ public enum EngineRequest: Sendable, Equatable {
     case netSnapshot
     /// The world map and the country table, asked once. Reads only.
     case netMap
+    /// The firewall's rules, lists and state. Reads only. Only for an engine that lists `firewall`.
+    case fwList
+    /// Adds (`change` "add", with `rule`) or removes (`change` "remove", with `ruleID`) one rule.
+    case fwChange(change: String, rule: FwNewRule?, ruleID: String?)
+    /// Turns the firewall on or off.
+    case fwEnable(on: Bool)
+    /// Turns one built-in list on or off.
+    case fwLists(list: String, on: Bool)
 
     public var type: String {
         switch self {
@@ -1785,6 +1797,10 @@ public enum EngineRequest: Sendable, Equatable {
         case .protectIgnoreList, .protectIgnoreRemove: "protect_ignore"
         case .netSnapshot: "net_snapshot"
         case .netMap: "net_map"
+        case .fwList: "fw_list"
+        case .fwChange: "fw_change"
+        case .fwEnable: "fw_enable"
+        case .fwLists: "fw_lists"
         }
     }
 
@@ -1896,6 +1912,15 @@ public enum EngineRequest: Sendable, Equatable {
             if !entry.path.isEmpty { e["path"] = entry.path }
             if !entry.key.isEmpty { e["key"] = entry.key }
             o["entry"] = e
+        case .fwList: break
+        case .fwChange(let change, let rule, let ruleID):
+            o["change"] = change
+            if let rule { o["rule"] = try Self.object(JSONEncoder().encode(rule)) }
+            if let ruleID { o["rule_id"] = ruleID }
+        case .fwEnable(let on):
+            o["on"] = on
+        case .fwLists(let list, let on):
+            o["list"] = list; o["on"] = on
         }
         return try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])
     }

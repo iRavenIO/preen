@@ -1,0 +1,325 @@
+import SwiftUI
+import PreenKit
+
+/// The Firewall screen: the switch and its quiet status line, the rules by kind, the built-in lists. The only
+/// warning look on the page is for rules the helper could not apply: then the Mac is not protected as set.
+struct FirewallView: View {
+    let model: FirewallModel
+    @State private var adding = false
+
+    var body: some View {
+        ZStack {
+            Scroller {
+                VStack(alignment: .leading, spacing: Gap.l) {
+                    header
+                    content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
+            }
+            .disabled(adding)
+            if adding {
+                FirewallAddSheet(model: model) { adding = false }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await model.screenAppeared() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            HStack(alignment: .center) {
+                Text(FirewallText.title).font(Typo.title).foregroundStyle(Palette.text)
+                Spacer(minLength: Gap.m)
+                if let s = model.current {
+                    FirewallSwitch(on: s.enabled, enabled: !model.busy) { on in Task { await model.setOn(on) } }
+                }
+            }
+            if let s = model.current, let status = FirewallText.status(s) {
+                Text(status).font(Typo.lead).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firewall-status")
+            }
+            if let line = model.line {
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .frame(maxWidth: Metrics.readable, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Gap.xs)
+                    .accessibilityIdentifier("firewall-line")
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.state {
+        case .loading:
+            HStack(spacing: Gap.m) {
+                Spinner().scaleEffect(0.5).frame(width: 24, height: 24)
+                Text(FirewallText.loading).font(Typo.caption).foregroundStyle(Palette.secondary)
+            }
+        case .noHelper:
+            FirewallNoHelper()
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: Gap.m) {
+                Text(message).font(Typo.body).foregroundStyle(Palette.secondary)
+                Button { Task { await model.screenAppeared() } } label: { Text(FirewallText.tryAgain) }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .recordFrame("firewall-try-again")
+            }
+        case .ready(let s):
+            FirewallStateView(model: model, state: s) { adding = true }
+        }
+    }
+}
+
+/// The page once the state is read.
+struct FirewallStateView: View {
+    let model: FirewallModel
+    let state: FwState
+    let add: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.l) {
+            if let e = state.error?.trimmingCharacters(in: .whitespaces), !e.isEmpty {
+                // The one warning look: the firewall failed and the Mac is not protected as set.
+                Banner(kind: .warning, text: FirewallText.errorLine(DisplayText.safe(e)))
+                    .frame(maxWidth: Metrics.readable, alignment: .leading)
+                    .testMark("fw-error", "warning")
+            }
+            if state.truncated || state.cut {
+                VStack(alignment: .leading, spacing: Gap.xxs) {
+                    if state.truncated { Text(FirewallText.truncated) }
+                    if state.cut { Text(FirewallText.cut) }
+                }
+                .font(Typo.caption).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .testMark("fw-limits", "quiet")
+            }
+            rules
+            if !state.lists.isEmpty { lists }
+        }
+    }
+
+    private var rules: some View {
+        let groups = FirewallText.groups(state.rules)
+        return VStack(alignment: .leading, spacing: Gap.m) {
+            HStack {
+                SectionTitle(title: FirewallText.rulesSection, count: state.rules.isEmpty ? nil : state.rules.count)
+                Spacer(minLength: Gap.m)
+                Button(action: add) { Text(FirewallText.addRule) }
+                    .buttonStyle(ChipButtonStyle())
+                    .disabled(model.busy)
+                    .recordFrame("firewall-add")
+            }
+            if groups.isEmpty {
+                Text(FirewallText.noRules).font(Typo.body).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .testMark("fw-no-rules", "shown")
+            }
+            ForEach(groups) { g in
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    Text(g.heading).font(Typo.heading).foregroundStyle(Palette.text)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(g.rules) { r in FirewallRuleRow(model: model, rule: r) }
+                }
+            }
+        }
+        .testMark("fw-groups", groups.map(\.heading).joined(separator: "|"))
+    }
+
+    private var lists: some View {
+        VStack(alignment: .leading, spacing: Gap.s) {
+            SectionTitle(title: FirewallText.listsSection)
+            ForEach(state.lists) { l in
+                HStack(spacing: Gap.m) {
+                    Text(FirewallText.listName(l.id)).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                        .lineLimit(1)
+                    Spacer(minLength: Gap.m)
+                    FirewallSwitch(on: l.on, enabled: !model.busy, label: FirewallText.listName(l.id)) { on in
+                        Task { await model.setList(l.id, on: on) }
+                    }
+                    .recordFrame("firewall-list:\(l.id)")
+                }
+                .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .rowCard(interactive: false)
+            }
+        }
+    }
+}
+
+/// One rule: the action, the target, the direction, the app it is limited to, the note, and Remove. Under it,
+/// quiet, why pf does not carry it out.
+struct FirewallRuleRow: View {
+    let model: FirewallModel
+    let rule: FwRule
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Gap.m) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: Gap.s) {
+                    Text(FirewallText.action(rule.action)).font(Typo.tag).foregroundStyle(Palette.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.chip))
+                        .fixedSize()
+                    Text(FirewallText.value(rule)).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(FirewallText.direction(rule.direction)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .lineLimit(1).fixedSize()
+                }
+                let extra = [FirewallText.onlyFor(rule), rule.note.flatMap { $0.isEmpty ? nil : DisplayText.safe($0) }]
+                    .compactMap { $0 }
+                if !extra.isEmpty {
+                    Text(extra.joined(separator: " · ")).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+                if let reason = FirewallText.reason(rule) {
+                    Text(reason).font(Typo.caption).foregroundStyle(Palette.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .testMark("fw-reason:\(rule.id)", "quiet")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { Task { await model.remove(id: rule.id) } } label: { Text(FirewallText.remove) }
+                .buttonStyle(ChipButtonStyle())
+                .disabled(model.busy)
+                .accessibilityLabel("\(FirewallText.remove) \(FirewallText.value(rule))")
+                .recordFrame("firewall-remove:\(rule.id)")
+        }
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .rowCard(interactive: false)
+    }
+}
+
+/// The page without the helper: one quiet line and the way to Settings.
+struct FirewallNoHelper: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.m) {
+            Text(FirewallText.noHelper).font(Typo.body).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { openSettings() } label: { Text(FirewallText.openSettings) }
+                .buttonStyle(PillButtonStyle(prominent: false))
+                .recordFrame("firewall-open-settings")
+        }
+        .testMark("fw-no-helper", "shown")
+    }
+}
+
+/// A switch drawn as the window's other switches are.
+struct FirewallSwitch: View {
+    let on: Bool
+    var enabled = true
+    var label = FirewallText.switchLabel
+    let set: (Bool) -> Void
+
+    var body: some View {
+        Button { set(!on) } label: {
+            HStack(spacing: Gap.s) {
+                if label == FirewallText.switchLabel {
+                    Text(label).font(Typo.buttonSmall).foregroundStyle(Palette.text)
+                }
+                ToggleCapsule(on: on)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(label)
+        .accessibilityValue(on ? "On" : "Off")
+        .recordFrame(label == FirewallText.switchLabel ? "firewall-switch" : "firewall-switch:\(label)")
+    }
+}
+
+/// The Add Rule sheet: action, kind, value, direction. Add is off while the value is empty. A rule the engine
+/// refuses keeps the sheet open with the engine's words.
+struct FirewallAddSheet: View {
+    let model: FirewallModel
+    let close: () -> Void
+    @Environment(\.staticRender) private var staticRender
+    @State private var action = "block"
+    @State private var kind = "domain"
+    @State private var value = ""
+    @State private var direction = "out"
+    @State private var refusal: String?
+
+    private var trimmed: String { value.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        DialogOverlay(width: 560) {
+            VStack(alignment: .leading, spacing: Gap.m) {
+                Text(FirewallText.addTitle).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                row(FirewallText.actionLabel) {
+                    ChipChoice(title: FirewallText.block, chosen: action == "block") { action = "block" }
+                    ChipChoice(title: FirewallText.allow, chosen: action == "allow") { action = "allow" }
+                }
+                row(FirewallText.kindLabel) {
+                    ForEach(FirewallText.addKinds, id: \.kind) { k in
+                        ChipChoice(title: k.name, chosen: kind == k.kind) { kind = k.kind }
+                    }
+                }
+                row(FirewallText.valueLabel) { field }
+                row(FirewallText.directionLabel) {
+                    ForEach(FirewallText.directions, id: \.value) { d in
+                        ChipChoice(title: d.name, chosen: direction == d.value) { direction = d.value }
+                    }
+                }
+                if let refusal {
+                    Text(refusal).font(Typo.body).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("firewall-add-refusal")
+                }
+                HStack(spacing: Gap.s) {
+                    Spacer()
+                    Button(FirewallText.cancel) { close() }
+                        .buttonStyle(PillButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                        .dialogFirstFocus()
+                        .recordFrame("firewall-add-cancel")
+                    Button { Task { await submit() } } label: { Text(FirewallText.add) }
+                        .buttonStyle(PillButtonStyle())
+                        .disabled(trimmed.isEmpty || model.busy)
+                        .recordFrame("firewall-add-confirm")
+                }
+            }
+        }
+    }
+
+    private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            Text(title).font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+            HStack(spacing: Gap.xs) { content() }
+        }
+    }
+
+    @ViewBuilder private var field: some View {
+        let prompt = FirewallText.placeholder(kind)
+        Group {
+            if staticRender {
+                Text(value.isEmpty ? prompt : value).font(Typo.body)
+                    .foregroundStyle(value.isEmpty ? Palette.tertiary : Palette.text)
+            } else {
+                TextField(prompt, text: $value).textFieldStyle(.plain).font(Typo.body)
+                    .foregroundStyle(Palette.text)
+                    .accessibilityLabel(FirewallText.valueLabel)
+                    .onSubmit { if !trimmed.isEmpty { Task { await submit() } } }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+        .background(RoundedRectangle(cornerRadius: Radius.small, style: .continuous).fill(Palette.chip))
+    }
+
+    private func submit() async {
+        guard !trimmed.isEmpty else { return }
+        let rule = FwNewRule(action: action, kind: kind, value: trimmed, direction: direction)
+        switch await model.add(rule) {
+        case .done: close()
+        case .badRequest(let words), .notApproved(let words): refusal = words
+        case .busy: break
+        case .failed: close()
+        }
+    }
+}

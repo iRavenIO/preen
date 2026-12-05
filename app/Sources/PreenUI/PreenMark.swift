@@ -223,18 +223,73 @@ struct BrandRaven: View {
     }
 }
 
-/// The glyph for the menu bar, as a template image: macOS tints it like every
-/// other item, so it is drawn in black and carries only its shape.
+/// The glyph for the menu bar: the menu bar picture of Aviary, mirrored, so the two birds face each other.
+/// It is a template image: macOS tints it like every other item, and it carries only its shape.
 @MainActor
 public enum MenuBarGlyph {
     /// The height of the item in points.
     static let height: CGFloat = 18
-    /// Thicker than in the icon, so the line holds at this size.
+    /// Thicker than in the icon, so the line holds at this size. Only for the drawn form.
     static let weight: CGFloat = 2.0
 
     public static let image: NSImage = make()
 
+    /// Aviary's `MenuBarIcon` at 36 and 18 pixels, as PNG in base64, beak as Aviary has it.
+    static let sources: [String] = [
+        """
+        iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAADeUlEQVRYw+3YSYxVRRSA4a/pR9OggkNQjEmLrcZ2iC7ciC7QlSaa
+        yIpEd0aJysIFaeNKtkYWGo1KHCAOiS6gHYhKNM5G2TggiWIUjGPTQnCIOESR56JOpasrrx+vXz9dGE5yU+fWrbrnr1Onzq26HJH/
+        XuYU+nr8jj/wG+5u068f+noM04dm6G9iCVbjC5yFewL4vQD9Ma7X8O6/wKMR5SjGp2nzdUDX19pewzA5XR/h5tAHY+SDcX9jAPxq
+        cir/irpVvYTJ7l6M/RipIPujXDmNh5rY3+jIVOfe+RuX4Sd8GvWHKuClUX6Gr7ATn0S5q5dA2eBVeCf0Bg5W7S7ABtww3ah6Jdnw
+        JXg+9GbxPOvD4RmYF9ANaUp7tsrywEbwA06svMZkDK3C3qJPz5c6zI3yJnxQQZaSjX+MdVXfnsmcwtAO3Bl6q/jMXrpYmsJT2sDP
+        GmYTvsHRlTdaeQiewJY28LOG+R4L2ow4t12Cq6X00MQVlfe6hsmyOWByJm4cps/ZAbIX27G8zSBmDDOGiQ5gVM8fx7Zp3tk1zNPY
+        U8DU0t/CUHk/IU1dbjsrmGdawCyqYOp+ue5SvCp9Usa6BaphxqUsm+VBvBz6QJSjuK4wmPPNBuzClTgu6maUHEuYZ/FdBXOvtNka
+        LupGpcC9qIUHvsXlxX3XMM+1gFkv7WlOLupuDZjzCpgczCul1dWndYx1DLNFCsIFRd06KY6OL+puq2DmVh7Yh1tCn1EyrKfpy+r5
+        fWF4dbQ9FQ+3gCm9MIYPQ+96mjaHkd1S7rg/4Hbi9tD3STvEbTgt+g2a+tHciJ+xsIWNjmFekPYtR0lp/hE8KX3R8wgHcA6Gpnnf
+        EN6XYm9x1HW8xEuYFwOmv03b6WLgWCzDo9KW9rHi2WHjJjeYY3LvuzVGPRwvHMCfVb9DcS3FGThX+iadifk4Xco1I/i88MxBHUjp
+        ma1SXNSeWYgLcT0ewFvS+Wo8wJp4CCvwujRFx0TfAV3uCl+RpqkMxrUxwj1xbcdT0vJeHp5sYk20vzbuT4j7ed3CbApjpWzEL7gG
+        55uag0q5QzoOD0mbsx3hra7ljRjVCimfLAtvTZia9JgM5nxKyNN9lxRvb4eXm9K5a7eUKuhwqTekHwFNKbEtCv0lKVgPhNvzUTcH
+        c5a+uNZI8XeS9F07EN6aH+9n6pHoiPx/5B8ZB8ZOKhLnpQAAAABJRU5ErkJggg==
+        """,
+        """
+        iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAABfUlEQVQ4y63TO2iUQRQF4G83u6JJBFksfEAUFVYFwUKwCNjZ+Cgi
+        YiHYWIiFCaiIlQ+QYGFhYaEkXUpLW9FKBbUwIKJNINhaWCgiaHZT7FkzrpJsIAP/P4eZO2fOPXMvazQqq4y/iyFswHvMYR4f+jk8
+        kPkUxoPXh6Sd7051FWoO4EnwT7wNfodmrQ+CBQwmnc+Foi9o4CuspKi7vysH2qhH0Y8QQb1fojNFKu3MD3Guq3o5ohp+4zK+4XmM
+        b2V/B45gH1rVFUguxY97WVuwVDLb8QkfUakuQ3IRG3VqZ0/WNhVxDawLrvyPBC7gVvAMtuAobmRtM6ZC8A9JPfNpXC1I9mMU00XM
+        NRwLHvjzS8AvnMAkXuC8Tv1sxW5cidFnsROP8qqtXiVjuB98qEizodNfB2P6zSKLSi84GQ8mMIJt2Itm1MzjePafFWe7NaWWgMMJ
+        um2pIecwi+t4mRRfYxjfS5Iu6xu8ivyneNzzCE2drh+KHw9ywV/+rNlYBLlBSURIfS1bAAAAAElFTkSuQmCC
+        """,
+    ]
+
     private static func make() -> NSImage {
+        let size = NSSize(width: height, height: height)
+        let image = NSImage(size: size)
+        for source in sources {
+            guard let rep = mirrored(source) else { continue }
+            rep.size = size
+            image.addRepresentation(rep)
+        }
+        guard !image.representations.isEmpty else { return drawn() }
+        image.isTemplate = true
+        return image
+    }
+
+    /// The picture of `base64`, left and right swapped, pixel for pixel.
+    static func mirrored(_ base64: String) -> NSBitmapImageRep? {
+        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
+              let cg = NSBitmapImageRep(data: data)?.cgImage,
+              let ctx = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .none
+        ctx.translateBy(x: CGFloat(cg.width), y: 0)
+        ctx.scaleBy(x: -1, y: 1)
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return ctx.makeImage().map { NSBitmapImageRep(cgImage: $0) }
+    }
+
+    /// The raven drawn from its outline: used only if the pictures above cannot be read.
+    private static func drawn() -> NSImage {
         let side = height
         let view = RavenMark(glyph: PreenGlyph(fitted: true, weight: weight), style: Color.black)
             .frame(width: side, height: side)
