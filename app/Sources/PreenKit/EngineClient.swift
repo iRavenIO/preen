@@ -398,6 +398,24 @@ public actor EngineClient {
         return try open(.netMap)
     }
 
+    // MARK: Network history
+
+    /// The history requests go out only when the engine's hello listed `network-history`. Each waits for its answer.
+    public func netLive(after: Int) async throws -> NetLiveEvent {
+        try require(networkHistoryCapability)
+        return try await NetHistoryReply.live(of: open(.netLive(after: after)))
+    }
+
+    public func netHistory(app: String, before: String, limit: Int) async throws -> NetHistoryEvent {
+        try require(networkHistoryCapability)
+        return try await NetHistoryReply.history(of: open(.netHistory(app: app, before: before, limit: limit)))
+    }
+
+    public func netHistoryClear() async throws -> NetLiveEvent {
+        try require(networkHistoryCapability)
+        return try await NetHistoryReply.live(of: open(.netHistoryClear))
+    }
+
     // MARK: Firewall
 
     /// The firewall requests go out only when the engine's hello listed `firewall`. Each waits for its one answer.

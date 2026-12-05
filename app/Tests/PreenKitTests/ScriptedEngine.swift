@@ -293,6 +293,13 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         return try open(.netSnapshot)
     }
     func netMap() async throws -> EngineCall { try open(.netMap) }
+    // The network history: one script per request type ("net_live", "net_history", "net_history_clear"). The answer
+    // is read as the client reads it.
+    func netLive(after: Int) async throws -> NetLiveEvent { try await NetHistoryReply.live(of: open(.netLive(after: after))) }
+    func netHistory(app: String, before: String, limit: Int) async throws -> NetHistoryEvent {
+        try await NetHistoryReply.history(of: open(.netHistory(app: app, before: before, limit: limit)))
+    }
+    func netHistoryClear() async throws -> NetLiveEvent { try await NetHistoryReply.live(of: open(.netHistoryClear)) }
     // The firewall: recorded like the others, one script per request type ("fw_list", "fw_change", "fw_enable",
     // "fw_lists"). The answer is read as the client reads it.
     func firewallState() async throws -> FwState { try await FirewallReply.state(of: open(.fwList)) }

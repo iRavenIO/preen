@@ -63,6 +63,11 @@ public protocol EngineService: Sendable {
     /// `names` asks the helper to read the names of the sites apps connect to (the "Show host names" setting).
     func netSnapshot(names: Bool) async throws -> EngineCall
     func netMap() async throws -> EngineCall
+    /// The network history's requests. Only an engine that lists `network-history` takes them; a stand-in that does
+    /// not refuses. Each answers with its one event, or throws the engine's error.
+    func netLive(after: Int) async throws -> NetLiveEvent
+    func netHistory(app: String, before: String, limit: Int) async throws -> NetHistoryEvent
+    func netHistoryClear() async throws -> NetLiveEvent
     /// The firewall's requests. Only an engine that lists `firewall` takes them; a stand-in that does not refuses.
     /// Each answers with the firewall's whole state, or throws the engine's error.
     func firewallState() async throws -> FwState
@@ -95,6 +100,9 @@ extension EngineService {
     public func protectKeepRemove(_ entry: ProtectKeepEntry) async throws -> EngineCall { throw unsupported }
     public func netSnapshot(names: Bool) async throws -> EngineCall { throw unsupported }
     public func netMap() async throws -> EngineCall { throw unsupported }
+    public func netLive(after: Int) async throws -> NetLiveEvent { throw unsupported }
+    public func netHistory(app: String, before: String, limit: Int) async throws -> NetHistoryEvent { throw unsupported }
+    public func netHistoryClear() async throws -> NetLiveEvent { throw unsupported }
     public func firewallState() async throws -> FwState { throw unsupported }
     public func firewallAdd(_ rule: FwNewRule) async throws -> FwState { throw unsupported }
     public func firewallRemove(id: String) async throws -> FwState { throw unsupported }

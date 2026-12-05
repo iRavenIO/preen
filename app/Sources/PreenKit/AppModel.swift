@@ -430,7 +430,8 @@ public final class AppModel {
             startup?.onRestart = { [weak self] in await self?.restartEngine() }
             protection = h.capabilities.contains(protectCapability) ? ProtectionModel(app: self, client: client) : nil
             protection?.helperReady = restores.helperReady
-            network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences) : nil
+            network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences,
+                                         history: h.capabilities.contains(networkHistoryCapability)) : nil
             firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)

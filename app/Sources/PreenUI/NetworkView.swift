@@ -2,7 +2,8 @@ import SwiftUI
 import PreenKit
 
 /// The Network screen: the header with its one quiet line, the map when it is installed, then one card per app.
-/// It only reads.
+/// With the history the map shows its places and the list one card per app since recording began; Clear History
+/// is the one change, after a confirmation.
 struct NetworkView: View {
     let model: NetworkModel
     /// The firewall, when the engine offers it: each remote line then has Block.
@@ -22,7 +23,13 @@ struct NetworkView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
-            .disabled(blocking != nil)
+            .disabled(blocking != nil || model.sheet != nil || model.clearAsked)
+            if let sheet = model.sheet {
+                NetworkHistorySheet(model: model, sheet: sheet)
+            }
+            if model.clearAsked {
+                NetworkClearSheet(model: model)
+            }
             if let firewall, let choices = blocking {
                 FirewallBlockSheet(model: firewall, choices: choices) { done in
                     blocking = nil
@@ -33,6 +40,10 @@ struct NetworkView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { model.start() }
         .onDisappear { model.stop() }
+        .task {
+            // The Internet switches need the firewall's state.
+            if model.history, let firewall, firewall.current == nil { await firewall.load() }
+        }
     }
 
     private var header: some View {
@@ -45,6 +56,12 @@ struct NetworkView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Gap.xs)
                     .accessibilityIdentifier("network-notes")
+            }
+            if model.phase == .shown, let line = model.recordingLine {
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .frame(maxWidth: Metrics.readable, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .testMark("network-recording", line)
             }
             if let blockedLine {
                 Text(blockedLine).font(Typo.caption).foregroundStyle(Palette.secondary)
@@ -72,9 +89,27 @@ struct NetworkView: View {
         case .shown:
             // The map takes space only when it is drawn.
             if let map = model.map, map.available {
-                NetworkMapView(map: map, points: model.points)
+                NetworkMapView(map: map, points: model.points, places: model.history ? model.places : nil)
             }
-            if model.groups.isEmpty {
+            if model.history {
+                NetworkLiveList(model: model, firewall: firewall, block: firewall == nil ? nil : { line, group in
+                    blockedLine = nil
+                    blocking = FirewallMath.choices(for: line, in: group)
+                })
+                if model.live != nil {
+                    HStack {
+                        Spacer()
+                        Button { model.askClear() } label: { Text(NetworkText.clearHistory) }
+                            .buttonStyle(ChipButtonStyle())
+                            .fixedSize()
+                            .disabled(model.clearing)
+                            .recordFrame("network-clear")
+                    }
+                    if let line = model.clearLine {
+                        Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    }
+                }
+            } else if model.groups.isEmpty {
                 Text(NetworkText.empty).font(Typo.body).foregroundStyle(Palette.secondary)
             } else {
                 VStack(alignment: .leading, spacing: Gap.m) {

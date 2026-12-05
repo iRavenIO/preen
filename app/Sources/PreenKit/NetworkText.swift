@@ -97,6 +97,132 @@ public enum NetworkText {
     /// The map's accessibility label.
     public static func mapLabel(_ countries: Int) -> String { "World map, \(countries) countries" }
 
+    // MARK: The history (design section 12)
+
+    public static let noAnswer = "Preen got no answer from the engine."
+    public static let sizesNotAvailable = "Sizes are not available on this Mac."
+    public static let installHelperToRecord = "Install the helper to record every app, also while Preen is closed."
+    public static let openHistory = "Open…"
+    public static let nothingRecorded = "Nothing recorded yet."
+    public static let done = "Done"
+    public static let internet = "Internet"
+    public static let cutOff = "Cut off from the internet."
+    public static let clearHistory = "Clear History…"
+    public static let cancel = "Cancel"
+    public static let clear = "Clear"
+    public static let columnTime = "Time"
+    public static let columnHost = "Host"
+    public static let columnAddress = "Address"
+    public static let columnPort = "Port"
+    public static let columnCountry = "Country"
+    public static let columnReceived = "Received"
+    public static let columnSent = "Sent"
+    public static let historyColumns = [columnTime, columnHost, columnAddress, columnPort, columnCountry, columnReceived,
+                                        columnSent]
+
+    /// A date in the system's short style.
+    public static func date(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .short; f.timeStyle = .none
+        return f.string(from: d)
+    }
+
+    /// A time of day in the system's short style.
+    public static func time(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .none; f.timeStyle = .short
+        return f.string(from: d)
+    }
+
+    /// A date and a time in the system's short styles.
+    public static func dateTime(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .short; f.timeStyle = .short
+        return f.string(from: d)
+    }
+
+    /// A size in the format the other screens use.
+    public static func size(_ bytes: Int64) -> String { SizeText.format(max(0, bytes)) }
+
+    /// How long ago: "just now", "5 min ago", "3 h ago", "2 days ago".
+    public static func ago(_ d: Date, now: Date) -> String {
+        let s = max(0, now.timeIntervalSince(d))
+        if s < 60 { return "just now" }
+        if s < 3600 { return "\(Int(s / 60)) min ago" }
+        if s < 86_400 { return "\(Int(s / 3600)) h ago" }
+        let days = Int(s / 86_400)
+        return days == 1 ? "1 day ago" : "\(days) days ago"
+    }
+
+    /// "since <date>", the caption over the totals.
+    public static func since(_ d: Date) -> String { "since \(date(d))" }
+
+    /// The host name of a request, else its address.
+    public static func hostOrAddress(_ r: NetRequest) -> String {
+        if let h = r.host?.trimmingCharacters(in: .whitespaces), !h.isEmpty { return DisplayText.safe(h) }
+        return DisplayText.safe(r.ip)
+    }
+
+    /// The place of a request, else its country's name, else its code; "" when none is known.
+    public static func placeOrCountry(_ r: NetRequest) -> String {
+        for v in [r.place, r.countryName, r.country] {
+            if let t = v?.trimmingCharacters(in: .whitespaces), !t.isEmpty { return DisplayText.safe(t) }
+        }
+        return ""
+    }
+
+    /// The country column of the history: the country's name, else its code.
+    public static func country(_ r: NetRequest) -> String {
+        for v in [r.countryName, r.country] {
+            if let t = v?.trimmingCharacters(in: .whitespaces), !t.isEmpty { return DisplayText.safe(t) }
+        }
+        return ""
+    }
+
+    /// A closed card's last request: "<host or address> · <place or country> · <time ago>", without the parts that
+    /// are not known.
+    public static func lastRequest(_ r: NetRequest, now: Date) -> String {
+        [hostOrAddress(r), placeOrCountry(r), ago(r.at, now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// "1 request in the last hour" or "N requests in the last hour".
+    public static func requestsLastHour(_ n: Int) -> String {
+        n == 1 ? "1 request in the last hour" : "\(n) requests in the last hour"
+    }
+
+    /// "1 record could not be read." or "N records could not be read."
+    public static func unreadable(_ n: Int) -> String {
+        n == 1 ? "1 record could not be read." : "\(n) records could not be read."
+    }
+
+    /// The history header's quiet line (design 12.5): the recording, its size, and the notes that apply.
+    public static func recordingLine(_ live: NetLiveEvent, helper: Bool) -> String {
+        var parts: [String] = []
+        let total = size(live.total)
+        if let since = live.since {
+            parts.append(live.recording ? "Recording since \(date(since)). \(total) in total."
+                                        : "Recording is off. \(total) recorded since \(date(since)).")
+        } else {
+            parts.append(live.recording ? "Recording. \(total) in total." : "Recording is off. \(total) recorded.")
+        }
+        if !live.sizes { parts.append(sizesNotAvailable) }
+        if live.unreadable > 0 { parts.append(unreadable(live.unreadable)) }
+        if !helper { parts.append(installHelperToRecord) }
+        return parts.joined(separator: " ")
+    }
+
+    /// "<app>: all recorded requests", the title of the history sheet.
+    public static func historyTitle(_ app: String) -> String { "\(DisplayText.safe(app)): all recorded requests" }
+
+    /// The last quiet line of the history sheet when older details were dropped.
+    public static func droppedBefore(_ d: Date) -> String { "Details before \(date(d)) were dropped to save space." }
+
+    /// The confirmation of Clear History.
+    public static func clearQuestion(since: Date?, size bytes: Int64) -> String {
+        let when = since.map { " since \(date($0))" } ?? ""
+        return "Clear the network history? This removes the recorded requests\(when) (\(size(bytes))). It cannot be undone."
+    }
+
     /// The flag emoji of a two-letter country code, or "" for anything else.
     public static func flag(_ code: String) -> String {
         let upper = code.uppercased()
