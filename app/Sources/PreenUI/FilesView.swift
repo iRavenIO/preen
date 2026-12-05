@@ -90,42 +90,33 @@ struct FilesStartView: View {
     }
 
     var body: some View {
-        Scroller(centered: true) {
-            VStack(spacing: Gap.m) {
-                ModuleArt(moduleID: model.id).scaleEffect(0.6).frame(width: 156, height: 120)
+        StartView(moduleID: model.id, title: ModuleNames.name(for: model.id, fallback: model.title), summary: model.summary,
+                  canStart: model.canScan, buttonFrame: "files-scan", card: AnyView(card), footer: AnyView(VStack(spacing: Gap.m) { footer }),
+                  start: { Task { await model.scan() } })
+    }
+
+    /// The card of choices: a line about the last folder, then the folder and the limits.
+    private var card: some View {
+        VStack(spacing: Gap.m) {
+            if let m = model.startMessage {
                 VStack(spacing: Gap.s) {
-                    Text(ModuleNames.name(for: model.id, fallback: model.title)).font(Typo.display).foregroundStyle(Palette.text)
-                    Text(model.summary).font(Typo.lead).foregroundStyle(Palette.secondary)
-                        .multilineTextAlignment(.center).frame(maxWidth: 480)
-                }
-                if let m = model.startMessage {
-                    VStack(spacing: Gap.s) {
-                        Banner(kind: .note, text: m).recordFrame("files-start-message")
-                        if model.startNeedsAccess {
-                            Button(FilesText.allowAccess) { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
-                                .recordFrame("files-start-allow-access")
-                        }
+                    Banner(kind: .note, text: m).recordFrame("files-start-message")
+                    if model.startNeedsAccess {
+                        Button(FilesText.allowAccess) { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
+                            .recordFrame("files-start-allow-access")
                     }
-                    .frame(maxWidth: 600)
                 }
-                settings
-                Button { Task { await model.scan() } } label: {
-                    Text("Scan").font(Typo.scan).foregroundStyle(Palette.onAccent)
-                        .frame(width: Metrics.scanButton, height: Metrics.scanButton)
-                }
-                .buttonStyle(ScanButtonStyle())
-                .disabled(!model.canScan)
-                .keyboardShortcut(.defaultAction)
-                .accessibilityLabel("Scan")
-                .recordFrame("files-scan")
-                if model.folder == nil {
-                    Text(FilesText.scanNeedsFolder).font(Typo.caption).foregroundStyle(Palette.secondary)
-                }
-                if model.showsDryRunSwitch { FilesDryRunSwitch(model: model) }
+                .frame(maxWidth: 600)
             }
-            .padding(Gap.l)
-            .frame(maxWidth: .infinity)
+            settings
         }
+    }
+
+    @ViewBuilder private var footer: some View {
+        if model.folder == nil {
+            Text(FilesText.scanNeedsFolder).font(Typo.caption).foregroundStyle(Palette.secondary)
+        }
+        if model.showsDryRunSwitch { FilesDryRunSwitch(model: model) }
     }
 
     private var settings: some View {

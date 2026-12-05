@@ -30,7 +30,7 @@ enum HelpText {
               text: "Shows which apps are connected, and to where: each connection with its host, address, country and port, and a world map of the countries. It only reads."),
         Entry(id: "firewall", name: "Firewall",
               text: "Blocks connections by your rules: a domain, a host, an address, a range, a port or a country. The packet filter of macOS applies them through Preen's helper. Each change asks you to confirm it is you."),
-        Entry(id: "protection", name: "Protection",
+        Entry(id: "protection", name: "Malware",
               text: "Looks for malware, adware and suspicious programs. What you pick goes to Preen's quarantine, where you can restore it, or you keep it and Preen does not raise it again."),
         Entry(id: "developer", name: "Code and Builds",
               text: "Finds build folders and the caches of developer tools, so you can free the space they take."),

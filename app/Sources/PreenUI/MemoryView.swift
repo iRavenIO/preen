@@ -8,7 +8,10 @@ struct MemoryView: View {
 
     var body: some View {
         ZStack {
-            screen.disabled(model.dialog != nil)
+            PageLoad(moduleID: AppModel.memoryID, status: MemoryText.reading, answered: model.firstAnswerCame) {
+                screen
+            }
+            .disabled(model.dialog != nil)
             if let d = model.dialog {
                 MemoryDialog(model: model, dialog: d).id("\(d.row.id) \(d.isForce)")
             }
@@ -26,12 +29,6 @@ struct MemoryView: View {
                 if let s = model.snapshot {
                     MemoryFigures(stats: s.stats)
                     MemoryList(model: model, snapshot: s)
-                } else if model.readFailure == nil && model.engineGone == nil {
-                    HStack(spacing: Gap.m) {
-                        Spinner()
-                        Text("Reading memory").font(Typo.lead).foregroundStyle(Palette.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)

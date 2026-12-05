@@ -11,6 +11,8 @@ public enum NetworkText {
     public static let noMapNoGeo = "No map or country data is installed."
     public static let empty = "No connections right now."
     public static let loading = "Reading connections…"
+    /// The status line of the loading state on the first open.
+    public static let reading = "Reading the connections…"
     public static let failed = "Preen could not read the connections."
     public static let tryAgain = "Try again"
     public static let refreshFailed = "The list could not be refreshed."
@@ -185,9 +187,12 @@ public enum NetworkText {
         [hostOrAddress(r), placeOrCountry(r), ago(r.at, now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// "1 request in the last hour" or "N requests in the last hour".
-    public static func requestsLastHour(_ n: Int) -> String {
-        n == 1 ? "1 request in the last hour" : "\(n) requests in the last hour"
+    /// The popover's count of the requests within the map's window `W` (seconds): "<n> requests in the last <W in
+    /// minutes> min", and "in the last minute" when `W` is under 2 minutes.
+    public static func requestsWithin(_ n: Int, window: TimeInterval) -> String {
+        let what = n == 1 ? "1 request" : "\(n) requests"
+        guard window >= 120 else { return what + " in the last minute" }
+        return what + " in the last \(Int((window / 60).rounded())) min"
     }
 
     /// "1 record could not be read." or "N records could not be read."

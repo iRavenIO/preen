@@ -14,9 +14,11 @@ struct StartupView: View {
 
     var body: some View {
         ZStack {
-            screen
-                .fromOverviewLine(model.fromOverviewAt.map(OverviewText.fromOverview(at:)), back: backToOverview)
-                .disabled(model.pending != nil || model.batchPending != nil || model.resetPending || model.restores?.question != nil)
+            PageLoad(moduleID: AppModel.startupID, status: StartupText.reading, answered: model.firstAnswerCame) {
+                screen
+            }
+            .fromOverviewLine(model.fromOverviewAt.map(OverviewText.fromOverview(at:)), back: backToOverview)
+            .disabled(model.pending != nil || model.batchPending != nil || model.resetPending || model.restores?.question != nil)
             if let p = model.pending {
                 StartupDialog(model: model, pending: p).id("\(p.row.id) \(p.action.rawValue)")
             }
@@ -45,12 +47,6 @@ struct StartupView: View {
                     StartupResetBar(model: model)
                     StartupList(model: model, showInApps: showInApps)
                     StartupNotesView(notes: s.notes)
-                } else if model.readFailure == nil && model.engineGone == nil {
-                    HStack(spacing: Gap.m) {
-                        Spinner()
-                        Text(StartupText.reading).font(Typo.lead).foregroundStyle(Palette.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
             .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)

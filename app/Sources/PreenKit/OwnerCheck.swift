@@ -43,6 +43,9 @@ public enum OwnerText {
     public static let firewallAdd = "add a firewall rule"
     public static let firewallRemove = "remove a firewall rule"
     public static let firewallList = "change a firewall list"
+    public static let firewallListAdd = "add a firewall list"
+    public static let firewallListRemove = "remove a firewall list"
+    public static let firewallCategory = "change the firewall lists of a category"
 }
 
 /// Asks the person to prove they own this Mac. The window asks it after the

@@ -11,7 +11,8 @@ public enum StartupText {
 
     public static let title = "Startup"
     public static let subtitle = "What starts when this Mac starts or when you log in."
-    public static let reading = "Reading the startup items"
+    /// The status line of the loading state on the first open.
+    public static let reading = "Reading the startup items…"
     public static let empty = "No startup items match."
     public static let searchPrompt = "Search by name, app or program"
     public static let refresh = "Refresh"

@@ -47,6 +47,10 @@ public struct NetRequest: Decodable, Equatable, Sendable, Identifiable {
     /// What blocked it, as the engine words it: "<host> (<list>)" for a list, the domain of a domain rule, else
     /// the rule's address, range or country code.
     public var blockedBy: String?
+    /// The id of the list that blocked it; nil or empty for a rule.
+    public var blockedList: String?
+    /// The id of the rule that blocked it; nil or empty for a list.
+    public var blockedRule: String?
     /// The app's name, in the list of blocked requests of `net_live`.
     public var name: String?
     /// The key of the app, as `NetLiveApp.key`, in the list of blocked requests of `net_live`.
@@ -57,16 +61,19 @@ public struct NetRequest: Decodable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case seq, at, ended, host, ip, port, proto, direction, country, place, lon, lat, blocked, name, app
         case countryName = "country_name", bytesIn = "bytes_in", bytesOut = "bytes_out", blockedBy = "blocked_by"
+        case blockedList = "blocked_list", blockedRule = "blocked_rule"
     }
 
     public init(seq: Int, at: Date, ended: Date? = nil, host: String? = nil, ip: String, port: Int = 443,
                 proto: String = "TCP", direction: String = "outgoing", country: String? = nil, countryName: String? = nil,
                 place: String? = nil, lon: Double? = nil, lat: Double? = nil, bytesIn: Int64 = 0, bytesOut: Int64 = 0,
-                blocked: Bool = false, blockedBy: String? = nil, name: String? = nil, app: String? = nil) {
+                blocked: Bool = false, blockedBy: String? = nil, name: String? = nil, app: String? = nil,
+                blockedList: String? = nil, blockedRule: String? = nil) {
         self.seq = seq; self.at = at; self.ended = ended; self.host = host; self.ip = ip; self.port = port
         self.proto = proto; self.direction = direction; self.country = country; self.countryName = countryName
         self.place = place; self.lon = lon; self.lat = lat; self.bytesIn = bytesIn; self.bytesOut = bytesOut
         self.blocked = blocked; self.blockedBy = blockedBy; self.name = name; self.app = app
+        self.blockedList = blockedList; self.blockedRule = blockedRule
     }
 
     public init(from decoder: Decoder) throws {
@@ -88,6 +95,8 @@ public struct NetRequest: Decodable, Equatable, Sendable, Identifiable {
         bytesOut = max(0, try c.value(.bytesOut, 0))
         blocked = (try? c.decodeIfPresent(Bool.self, forKey: .blocked)) ?? false
         blockedBy = try? c.decodeIfPresent(String.self, forKey: .blockedBy)
+        blockedList = try? c.decodeIfPresent(String.self, forKey: .blockedList)
+        blockedRule = try? c.decodeIfPresent(String.self, forKey: .blockedRule)
         name = try? c.decodeIfPresent(String.self, forKey: .name)
         app = try? c.decodeIfPresent(String.self, forKey: .app)
     }

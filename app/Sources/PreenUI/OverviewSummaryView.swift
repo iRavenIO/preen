@@ -19,6 +19,10 @@ struct OverviewSummaryView: View {
                             OverviewCardView(app: app, model: model, card: card)
                                 .risesIn(index: index)
                         }
+                        if let large = model.largeFiles, large.phase != .none {
+                            OverviewLargeFilesCard(app: app, large: large)
+                                .risesIn(index: model.cards.count)
+                        }
                     }
                 }
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
@@ -248,6 +252,74 @@ struct OverviewCardView: View {
 
     private func toggleTick() {
         if card.kind == .ready { model.toggleReady() } else { model.toggleStartup() }
+    }
+}
+
+/// The Large Files card: what the window's Large Files scan found, with Review, which opens the Large Files screen
+/// holding that scan. It has no tick: nothing of it is ever in the Overview's plan.
+struct OverviewLargeFilesCard: View {
+    let app: AppModel
+    let large: OverviewLargeFiles
+
+    private var headline: String {
+        switch large.phase {
+        case .found(let n, let bytes): n == 0 ? OverviewText.largeFilesNone : OverviewText.largeFilesFound(count: n, bytes: bytes)
+        case .scanning: OverviewText.largeFilesScanning
+        default: OverviewText.largeFilesTitle
+        }
+    }
+
+    /// The quiet line of a scan that needs a permission or did not end well.
+    private var quiet: String? {
+        switch large.phase {
+        case .needsAccess(let m), .failed(let m): m
+        default: nil
+        }
+    }
+
+    private var canReview: Bool {
+        if case .found(let n, _) = large.phase { return n > 0 }
+        return false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.sm) {
+            HStack(spacing: Gap.sm) {
+                CategoryTile(CategorySymbol.module(AppModel.filesID), size: TileSide.row)
+                Text(OverviewText.largeFilesTitle).font(Typo.captionStrong).textCase(.uppercase).tracking(0.5)
+                    .foregroundStyle(Palette.secondary)
+                Spacer(minLength: Gap.s)
+                if canReview {
+                    Button { _ = app.chooseScreen(AppModel.filesID) } label: {
+                        HStack(spacing: Gap.xs) {
+                            Text(OverviewText.reviewButton)
+                            Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold)).accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(ChipButtonStyle())
+                    .accessibilityLabel("Review \(OverviewText.largeFilesTitle)")
+                    .recordFrame("overview-review:large-files")
+                }
+            }
+            HStack(spacing: Gap.s) {
+                Text(headline).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if large.phase == .scanning { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            }
+            if let quiet {
+                Text(quiet).font(Typo.body).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .testMark("overview-large-files-quiet", quiet)
+            }
+            Text(OverviewText.largeFilesNote).font(Typo.small).foregroundStyle(Palette.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Gap.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tile()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(OverviewText.largeFilesTitle). \(headline)")
+        .testMark("overview-large-files", headline)
     }
 }
 

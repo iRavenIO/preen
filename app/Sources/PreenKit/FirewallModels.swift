@@ -74,12 +74,96 @@ public struct FwRule: Decodable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// One built-in list and whether it is on.
+/// The capability an engine lists when it answers the list requests: `fw_list_import`, `fw_list_remove`,
+/// `fw_list_export`, `fw_category` and `fw_log`.
+public let firewallListsCapability = "firewall-lists"
+
+/// One list, built in or the person's own, and whether it is on. An older engine sends only `id` and `on`: the rest
+/// falls back to a built-in block list that is there.
 public struct FwList: Decodable, Equatable, Sendable, Identifiable {
     public var id: String
     public var on: Bool
+    /// False for a built-in list whose data is not in this build.
+    public var available: Bool
+    public var name: String
+    public var source: String
+    public var licence: String
+    /// How many names the list holds.
+    public var domains: Int
+    /// "security", "ads", "content" or "custom"; empty from an older engine.
+    public var category: String
+    /// "block" or "allow".
+    public var action: String
+    public var builtin: Bool
+    /// True when a built-in list is on unless the person turned it off.
+    public var isDefault: Bool
 
-    public init(id: String, on: Bool) { self.id = id; self.on = on }
+    enum CodingKeys: String, CodingKey {
+        case id, on, available, name, source, licence, domains, category, action, builtin
+        case isDefault = "default"
+    }
+
+    public init(id: String, on: Bool, available: Bool = true, name: String = "", source: String = "",
+                licence: String = "", domains: Int = 0, category: String = "", action: String = "block",
+                builtin: Bool = true, isDefault: Bool = false) {
+        self.id = id; self.on = on; self.available = available; self.name = name; self.source = source
+        self.licence = licence; self.domains = domains; self.category = category; self.action = action
+        self.builtin = builtin; self.isDefault = isDefault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.value(.id, "")
+        on = try c.value(.on, false)
+        available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? true
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? ""
+        licence = (try? c.decodeIfPresent(String.self, forKey: .licence)) ?? ""
+        domains = max(0, (try? c.decodeIfPresent(Int.self, forKey: .domains)) ?? 0)
+        category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? ""
+        action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? "block"
+        builtin = (try? c.decodeIfPresent(Bool.self, forKey: .builtin)) ?? true
+        isDefault = (try? c.decodeIfPresent(Bool.self, forKey: .isDefault)) ?? false
+    }
+
+    /// True for a list that lets its names through instead of blocking them.
+    public var allows: Bool { action == "allow" }
+}
+
+/// One page of the firewall's log: blocked requests, newest first, and the cursor of the next page ("" at the end).
+public struct FwLogPage: Decodable, Equatable, Sendable {
+    public var requestID: String
+    public var requests: [NetRequest]
+    public var next: String
+
+    enum CodingKeys: String, CodingKey { case requests, next, requestID = "request_id" }
+
+    public init(requestID: String = "", requests: [NetRequest] = [], next: String = "") {
+        self.requestID = requestID; self.requests = requests; self.next = next
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        requests = try c.value(.requests, [])
+        next = try c.value(.next, "")
+    }
+}
+
+/// The answer to `fw_list_export`: how many names were written.
+public struct FwExported: Decodable, Equatable, Sendable {
+    public var requestID: String
+    public var count: Int
+
+    enum CodingKeys: String, CodingKey { case count, requestID = "request_id" }
+
+    public init(requestID: String = "", count: Int) { self.requestID = requestID; self.count = count }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        count = try c.value(.count, 0)
+    }
 }
 
 /// The answer to each of the four firewall requests.
@@ -97,17 +181,21 @@ public struct FwState: Decodable, Equatable, Sendable {
     public var truncated: Bool
     /// The last failure to apply the rules; nil or empty when there is none.
     public var error: String?
+    /// The answer to `fw_list_import`: the names kept and the lines that were not names.
+    public var kept: Int?
+    public var skipped: Int?
 
     enum CodingKeys: String, CodingKey {
-        case enabled, engine, active, rules, lists, cut, truncated, error
+        case enabled, engine, active, rules, lists, cut, truncated, error, kept, skipped
         case requestID = "request_id"
     }
 
     public init(requestID: String = "", enabled: Bool = false, engine: String = "pf", active: Bool = false,
                 rules: [FwRule] = [], lists: [FwList] = [], cut: Bool = false, truncated: Bool = false,
-                error: String? = nil) {
+                error: String? = nil, kept: Int? = nil, skipped: Int? = nil) {
         self.requestID = requestID; self.enabled = enabled; self.engine = engine; self.active = active
         self.rules = rules; self.lists = lists; self.cut = cut; self.truncated = truncated; self.error = error
+        self.kept = kept; self.skipped = skipped
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,6 +209,8 @@ public struct FwState: Decodable, Equatable, Sendable {
         cut = try c.value(.cut, false)
         truncated = try c.value(.truncated, false)
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        kept = try? c.decodeIfPresent(Int.self, forKey: .kept)
+        skipped = try? c.decodeIfPresent(Int.self, forKey: .skipped)
     }
 }
 
@@ -158,6 +248,30 @@ public enum FirewallReply {
         for try await ev in call.events {
             switch ev {
             case .fwState(let s): return s
+            case .error(let e): throw EngineError.engine(code: e.code, message: e.message)
+            default: continue
+            }
+        }
+        throw EngineError.engine(code: "no-answer", message: FirewallText.noAnswer)
+    }
+
+    /// The one answer of `fw_log`.
+    public static func log(of call: EngineCall) async throws -> FwLogPage {
+        for try await ev in call.events {
+            switch ev {
+            case .fwLog(let p): return p
+            case .error(let e): throw EngineError.engine(code: e.code, message: e.message)
+            default: continue
+            }
+        }
+        throw EngineError.engine(code: "no-answer", message: FirewallText.noAnswer)
+    }
+
+    /// The one answer of `fw_list_export`.
+    public static func exported(of call: EngineCall) async throws -> FwExported {
+        for try await ev in call.events {
+            switch ev {
+            case .fwExported(let x): return x
             case .error(let e): throw EngineError.engine(code: e.code, message: e.message)
             default: continue
             }

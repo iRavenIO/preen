@@ -17,11 +17,16 @@ public enum FirewallText {
     public static let statusWaiting = "On. Waiting for the helper to apply the rules."
     public static func errorLine(_ error: String) -> String { "The firewall could not apply its rules: \(error)" }
     public static let loading = "Reading the firewall…"
+    /// The status line of the loading state on the first open.
+    public static let reading = "Reading the firewall's rules…"
     public static let failed = "Preen could not read the firewall."
     public static let noAnswer = "The firewall did not answer."
     public static let tryAgain = "Try again"
     public static let noHelper = "The firewall needs Preen's helper. Switch it on in Settings."
     public static let openSettings = "Open Settings"
+    /// The line and the button without the helper, when this screen can turn the helper on itself.
+    public static let noHelperHere = "The firewall needs Preen's helper."
+    public static let turnOnHelper = "Turn On Helper"
 
     // The rule list.
     public static let rulesSection = "Rules"
@@ -112,6 +117,12 @@ public enum FirewallText {
     public static let listNames: [String: String] = [
         "trackers": "Trackers and ads",
         "malware": "Known malware hosts",
+        "phishing": "Phishing",
+        "cryptomining": "Cryptomining",
+        "social": "Social networks",
+        "gambling": "Gambling",
+        "adult": "Adult sites",
+        "fakenews": "Fake news",
     ]
     public static func listName(_ id: String) -> String { listNames[id] ?? DisplayText.safe(id) }
 
@@ -154,16 +165,72 @@ public enum FirewallText {
     public static let nothingBlocked = "Nothing was blocked yet."
     /// The last column of a blocked request: what blocked it.
     public static func blockedBy(_ by: String) -> String { "by \(by)" }
-    /// The state on the Firewall row of the Protection page: the status line of the Firewall screen's header, the
-    /// apply error line when pf is not carrying out the rules, or the line the screen shows instead of its state.
-    public static func rowState(_ state: FirewallModel.State) -> String {
-        switch state {
-        case .ready(let s):
-            if let line = status(s) { return line }
-            return errorLine(DisplayText.safe((s.error ?? "").trimmingCharacters(in: .whitespaces)))
-        case .noHelper: return noHelper
-        case .loading: return loading
-        case .failed(let words): return words
-        }
+
+    // MARK: Lists by category, own lists and the log (design section 17)
+
+    public static let categorySecurity = "Security"
+    public static let categoryAds = "Ads and trackers"
+    public static let categoryContent = "Content"
+    public static let categoryCustom = "Your lists"
+    /// The heading of lists the window cannot place in a category.
+    public static let categoryOther = "Other lists"
+    /// The count next to a category's heading.
+    public static func ofOn(_ on: Int, _ of: Int) -> String { "\(on) of \(of) on" }
+    /// The quiet line of a built-in list whose data is not there.
+    public static let noData = "No data yet."
+    public static func names(_ n: Int) -> String { count(n, "name", "names") }
+    public static let blocks = "Blocks"
+    public static let allows = "Allows"
+    /// The menu of a list.
+    public static let export = "Export…"
+    public static let removeList = "Remove…"
+    public static func listMenu(_ name: String) -> String { "More for \(name)" }
+    /// The quiet line of a section with no own list yet.
+    public static let noOwnLists = "No lists of your own yet."
+
+    // The Add List sheet.
+    public static let addList = "Add List…"
+    public static let addListTitle = "Add a List"
+    public static let listNameLabel = "Name"
+    public static let listNamePrompt = "My list"
+    public static let blockThese = "Block these names"
+    public static let allowThese = "Allow these names"
+    public static let fileLabel = "File"
+    public static let chooseFile = "Choose File…"
+    public static let noFile = "No file chosen."
+    public static let formats = "A hosts file, a list of names, or an ad-block list. Up to 100,000 names."
+    /// The quiet line after a list was added.
+    public static func added(kept: Int, skipped: Int) -> String {
+        let first = "Added \(names(kept))."
+        guard skipped > 0 else { return first }
+        return first + " " + (skipped == 1 ? "1 line was skipped." : "\(skipped.formatted()) lines were skipped.")
+    }
+    /// The quiet line after an export.
+    public static func saved(_ n: Int) -> String { "Saved \(names(n))." }
+
+    // Removing an own list.
+    public static func removeTitle(_ name: String) -> String { "Remove the list \u{201C}\(name)\u{201D}?" }
+    public static func removeText(count: Int, allows: Bool) -> String {
+        "Its \(names(count)) stop being \(allows ? "allowed" : "blocked")."
+    }
+    public static let removeButton = "Remove"
+
+    // The log.
+    public static let openLog = "Open Log…"
+    public static let logTitle = "Firewall Log"
+    public static let filterLabel = "Show"
+    public static let filterAll = "All"
+    public static let filterRules = "Your rules"
+    public static let showMore = "Show more"
+    public static let done = "Done"
+    public static let readingLog = "Reading the log…"
+    /// The log with nothing in it, without and with a filter.
+    public static func logEmpty(filtered: Bool) -> String { filtered ? "Nothing was blocked by this." : nothingBlocked }
+    /// What blocked a request, when a list that is gone did.
+    public static let removedList = "a removed list"
+    public static func byRule(_ id: String) -> String { "rule \(id)" }
+
+    private static func count(_ n: Int, _ one: String, _ many: String) -> String {
+        n == 1 ? "1 \(one)" : "\(n.formatted()) \(many)"
     }
 }

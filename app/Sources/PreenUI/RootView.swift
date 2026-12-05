@@ -89,8 +89,7 @@ struct Sidebar: View {
                     }
                     ForEach(section.ids, id: \.self) { id in
                         SidebarRow(id: id, title: title(id), chosen: isChosen(id), selection: selection,
-                                   blockedReason: app.switchBlockedReason, scanning: app.screenIsScanning(id),
-                                   subItem: ModuleNames.isSubItem(id, in: section)) {
+                                   blockedReason: app.switchBlockedReason, scanning: app.screenIsScanning(id)) {
                             app.chooseScreen(id)
                         }
                     }
@@ -165,12 +164,7 @@ struct SidebarRow: View {
     var blockedReason: String? = nil
     /// True while the row's screen scans: a small spinner at the right edge says so.
     var scanning: Bool = false
-    /// True for a row drawn under another one (the Firewall under Protection): it is indented.
-    var subItem: Bool = false
     let choose: () -> Void
-
-    /// How far a sub-item is indented.
-    static let subIndent: CGFloat = 20
 
     var body: some View {
         Button(action: choose) {
@@ -192,8 +186,6 @@ struct SidebarRow: View {
         }
         .buttonStyle(SidebarRowStyle(id: id, chosen: chosen, selection: selection))
         .focusEffectDisabled()
-        .padding(.leading, subItem ? Self.subIndent : 0)
-        .testMark("sidebar-sub:\(id)", subItem ? "indented" : "level")
         .help(blockedReason ?? "")
         .recordFrame("sidebar:\(id)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -274,12 +266,11 @@ struct ModuleHost: View {
             StartupView(model: startup, backToOverview: app.hasOverview ? { app.backToOverview() } : nil,
                         showInApps: app.modules.contains { $0.id == "applications" } ? { app.selectedModuleID = "applications" } : nil)
         } else if app.protectionSelected, let protection = app.protection {
-            ProtectionView(model: protection, backToOverview: app.hasOverview ? { app.backToOverview() } : nil,
-                           firewall: app.firewall, openFirewall: app.hasFirewall ? { _ = app.selectFirewall() } : nil)
+            ProtectionView(model: protection, backToOverview: app.hasOverview ? { app.backToOverview() } : nil)
         } else if app.networkSelected, let network = app.network {
             NetworkView(model: network, firewall: app.firewall)
         } else if app.firewallSelected, let firewall = app.firewall {
-            FirewallView(model: firewall, network: app.network)
+            FirewallView(model: firewall, network: app.network, helper: app.helper)
         } else if app.filesSelected, let files = app.files {
             FilesView(model: files)
         } else if let m = app.selectedModule {

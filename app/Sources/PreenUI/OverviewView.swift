@@ -70,67 +70,37 @@ struct OverviewView: View {
 
 // MARK: Start
 
-/// The opening moment: a round Scan button, one line about what is looked at,
-/// and the steps as small tiles.
+/// The start state: `StartView` with the Overview's tile and the round Scan button, then "What it looks at" with
+/// one chip per step, in the order the steps run.
 struct OverviewStartView: View {
     let app: AppModel
     let model: OverviewModel
-    @Environment(\.staticRender) private var staticRender
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var breathe = false
 
     var body: some View {
-        Scroller(centered: true) {
-            VStack(spacing: Gap.l) {
-                VStack(spacing: Gap.s) {
-                    Text(OverviewText.title).font(Typo.display).foregroundStyle(Palette.text)
-                    Text(OverviewText.subtitle).font(Typo.lead).foregroundStyle(Palette.secondary)
-                        .multilineTextAlignment(.center).frame(maxWidth: 460)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                scanButton
-                steps
-                if app.access == .denied { access }
-                if model.showsDryRunSwitch {
-                    VStack(spacing: Gap.xs) {
-                        OverviewDryRunSwitch(model: model)
-                        if model.dryRun {
-                            Text("Dry run is on. Nothing is removed until you turn it off.")
-                                .font(Typo.caption).foregroundStyle(Palette.secondary)
-                        }
+        StartView(moduleID: AppModel.overviewID, title: OverviewText.title, summary: OverviewText.subtitle,
+                  buttonTitle: OverviewText.scanButton, buttonLabel: "Scan the whole Mac", buttonFrame: "overview-scan",
+                  footer: AnyView(footer), start: { Task { await model.scan() } })
+    }
+
+    private var footer: some View {
+        VStack(spacing: Gap.l) {
+            steps
+            if app.access == .denied { access }
+            if model.showsDryRunSwitch {
+                VStack(spacing: Gap.xs) {
+                    OverviewDryRunSwitch(model: model)
+                    if model.dryRun {
+                        Text("Dry run is on. Nothing is removed until you turn it off.")
+                            .font(Typo.caption).foregroundStyle(Palette.secondary)
                     }
                 }
             }
-            .padding(Gap.xl)
-            .frame(maxWidth: .infinity)
         }
-    }
-
-    private var scanButton: some View {
-        let moves = !staticRender && !reduceMotion
-        return ZStack {
-            Circle().strokeBorder(Palette.lilac.opacity(0.10), lineWidth: 1)
-                .frame(width: 214, height: 214).scaleEffect(moves && breathe ? 1.06 : 1)
-            Circle().strokeBorder(Palette.lilac.opacity(0.06), lineWidth: 1)
-                .frame(width: 270, height: 270).scaleEffect(moves && breathe ? 1.04 : 1)
-            Button { Task { await model.scan() } } label: {
-                Text(OverviewText.scanButton).font(Typo.scan)
-                    .foregroundStyle(Palette.onAccent)
-                    .frame(width: Metrics.scanButton, height: Metrics.scanButton)
-            }
-            .buttonStyle(ScanButtonStyle())
-            .keyboardShortcut(.defaultAction)
-            .accessibilityLabel("Scan the whole Mac")
-            .recordFrame("overview-scan")
-        }
-        .frame(width: 270, height: 236)
-        .animation(moves ? Motion.breathe : nil, value: breathe)
-        .onAppear { if moves { breathe = true } }
     }
 
     /// The steps, in the order they run, as small tiles in rows of four.
     private var steps: some View {
-        let list = model.startSteps
+        let list = model.startChips
         let rows = stride(from: 0, to: list.count, by: 4).map { Array(list[$0..<min($0 + 4, list.count)]) }
         return VStack(spacing: Gap.s) {
             Text("What it looks at").font(Typo.section).textCase(.uppercase).tracking(0.6)
@@ -153,6 +123,7 @@ struct OverviewStartView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("The scan looks at " + list.map(\.name).joined(separator: ", "))
+        .testMark("overview-chips", list.map(\.name).joined(separator: "|"))
     }
 
     private var access: some View {
@@ -211,7 +182,7 @@ struct OverviewScanningView: View {
                         Banner(kind: .note, text: OverviewText.stalled)
                     }
                     VStack(spacing: Gap.tight) {
-                        ForEach(model.steps) { step in
+                        ForEach(model.scanRows) { step in
                             OverviewStepRowView(model: model, step: step)
                         }
                     }
@@ -257,9 +228,10 @@ struct OverviewScanningView: View {
     }
 
     private var bar: some View {
-        let ended = model.steps.filter { $0.state.isEnded }.count
+        let rows = model.scanRows
+        let ended = rows.filter { $0.state.isEnded }.count
         return HStack(spacing: Gap.m) {
-            Text("\(ended) of \(model.steps.count) steps finished").font(Typo.body)
+            Text("\(ended) of \(rows.count) steps finished").font(Typo.body)
                 .foregroundStyle(Palette.secondary).monospacedDigit()
             Spacer()
             StopButton(title: OverviewText.stopButton, stopping: model.isStopping) { Task { await model.cancel() } }

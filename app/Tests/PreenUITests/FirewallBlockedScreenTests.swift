@@ -155,39 +155,34 @@ struct FirewallBlockedScreenTests {
         try await snapshot("f2-network-red", window(app), tall: true)
     }
 
-    @Test func protectionPageHasFirewallRow() async throws {
+    @Test func testFirewallIsNotIndented() async throws {
+        // Design 17.1: "Malware" and "Firewall" are rows of the same rank under the section "Protection".
+        let (app, net, _) = await FirewallBlockedScenes.shown(protect: true)
+        defer { net.stop() }
+        let w = try await host(RootView(app: app, autoStart: false, plainSidebar: true))
+        defer { w.close() }
+        try await waitFor("both rows") { recorder.frames["sidebar:firewall"] != nil && recorder.frames["sidebar:protection"] != nil }
+        let firewall = try #require(recorder.frames["sidebar:firewall"])
+        let malware = try #require(recorder.frames["sidebar:protection"])
+        #expect(firewall.minX == malware.minX && firewall.width == malware.width, "\(firewall) \(malware)")
+        #expect(recorder.frames["sidebar:network"]?.minX == firewall.minX)
+        let order = app.sidebarOrder
+        #expect(order.firstIndex(of: AppModel.firewallID) == order.firstIndex(of: AppModel.protectionID).map { $0 + 1 })
+        #expect(app.screenName(AppModel.protectionID) == "Malware")
+        try await snapshot("g2-sidebar-malware", window(app))
+    }
+
+    @Test func testMalwarePageHasNoFirewallRow() async throws {
         let (app, net, _) = await FirewallBlockedScenes.shown(protect: true)
         defer { net.stop() }
         app.selectedModuleID = AppModel.protectionID
         #expect(app.protectionSelected)
         let w = try await host(RootView(app: app, autoStart: false, plainSidebar: true))
         defer { w.close() }
-        try await waitFor("the Firewall row") { recorder.marks["protection-firewall"] != nil }
-        #expect(recorder.marks["protection-firewall"] == FirewallText.status(FwState(enabled: true, active: true)))
-        #expect(recorder.frames["protection-firewall"] != nil)
-        #expect(recorder.marks["sidebar-sub:firewall"] == "indented")
-        #expect(recorder.marks["sidebar-sub:protection"] == "level")
-        let order = app.sidebarOrder
-        #expect(order.firstIndex(of: AppModel.firewallID) == order.firstIndex(of: AppModel.protectionID).map { $0 + 1 })
-        try await snapshot("f2-sidebar-protection", window(app))
-        #expect(app.selectFirewall() && app.firewallSelected, "the row opens the Firewall screen")
-    }
-
-    @Test func protectionRowSaysWhatTheScreenSays() {
-        let on = FwState(requestID: "x", enabled: true, active: true)
-        let off = FwState(requestID: "x", enabled: false)
-        let waiting = FwState(requestID: "x", enabled: true, active: false)
-        let failed = FwState(requestID: "x", enabled: true, active: false, error: "pfctl: syntax error")
-        for s in [on, off, waiting] {
-            #expect(FirewallText.rowState(.ready(s)) == FirewallText.status(s), "the header's status line")
-        }
-        #expect(FirewallText.rowState(.ready(on)) == FirewallText.statusOn)
-        #expect(FirewallText.rowState(.ready(off)) == FirewallText.statusOff)
-        #expect(FirewallText.rowState(.ready(waiting)) == FirewallText.statusWaiting)
-        #expect(FirewallText.rowState(.ready(failed)) == FirewallText.errorLine("pfctl: syntax error"),
-                "pf is not carrying out the rules: the apply error line")
-        #expect(FirewallText.rowState(.noHelper) == FirewallText.noHelper)
-        #expect(FirewallText.rowState(.loading) == FirewallText.loading)
+        try await waitFor("the page title") { recorder.marks["protection-title"] != nil }
+        #expect(recorder.marks["protection-title"] == "Malware", "the page is named as its row")
+        #expect(recorder.marks["protection-firewall"] == nil && recorder.frames["protection-firewall"] == nil)
+        #expect(app.selectFirewall() && app.firewallSelected, "the Firewall is reached from its own row")
     }
 
     @Test func pageNeverScrollsSideways() async throws {

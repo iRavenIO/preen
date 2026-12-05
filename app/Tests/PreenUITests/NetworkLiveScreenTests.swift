@@ -218,9 +218,10 @@ struct NetworkLiveScreenTests {
         places.take(NetworkLiveScenes.live(), countries: countries, now: Recorded.now, random: { 0.5 })
         let fresh = (31...34).map { i in
             NetworkLiveScenes.request(i, host: "h\(i).example", ip: "93.184.216.\(i)", country: "US",
-                                      name: "United States", place: "Los Angeles", lon: -118.2, lat: 34.1, ago: 0,
-                                      bytes: 100)
+                                      name: "United States", place: "Los Angeles", lon: -118.2 + Double(i - 31) * 10,
+                                      lat: 34.1, ago: 0, bytes: 100)
         }
+        // Four places: one ring each (a place sends at most one ring every 4 seconds).
         places.take(NetworkLiveScenes.live(seq: 34, events: fresh), countries: countries, now: Recorded.now,
                     random: { 0.5 })
         #expect(places.rings.count == 4)

@@ -66,12 +66,14 @@ import Testing
         #expect(us?.isRed == true && us?.blocked.count == 1)
         #expect(de?.isRed == false && de?.blocked.isEmpty == true)
         #expect(p.onlyBlocked.places.keys.sorted() == [NetworkPlaces.key(lon: -98, lat: 39)])
-        // An hour later the place is no longer red: the blocked time fell out of the last hour.
+        // A later request keeps the place on the map. An hour after the blocked one it is no longer red: the blocked
+        // time fell out of the last hour.
+        p.add(NetLiveEvent(epoch: "e1", seq: 3, events: [req(3, at: t0.addingTimeInterval(3000))]),
+              countries: countries, first: false, now: t0.addingTimeInterval(3000), random: { 0.5 })
         p.prune(now: t0.addingTimeInterval(3599))
         #expect(p.places[NetworkPlaces.key(lon: -98, lat: 39)]?.isRed == true)
         var later = p
-        later.add(NetLiveEvent(epoch: "e1", seq: 3, events: [req(3, at: t0.addingTimeInterval(3000))]),
-                  countries: countries, first: false, now: t0.addingTimeInterval(3601), random: { 0.5 })
+        later.prune(now: t0.addingTimeInterval(3601))
         #expect(later.places[NetworkPlaces.key(lon: -98, lat: 39)]?.isRed == false)
     }
 
@@ -116,9 +118,9 @@ import Testing
     @Test func blockedItemsOlderThanAnHourArePruned() {
         var p = NetworkPlaces()
         p.take(NetLiveEvent(epoch: "e1", seq: 2, blocked: [
-            req(2, at: t0.addingTimeInterval(1_000), blocked: true, host: "new.example", name: "A"),
+            req(2, at: t0.addingTimeInterval(2_000), blocked: true, host: "new.example", name: "A"),
             req(1, at: t0, blocked: true, host: "old.example", name: "A"),
-        ]), countries: countries, now: t0.addingTimeInterval(1_100), random: { 0.5 })
+        ]), countries: countries, now: t0.addingTimeInterval(2_100), random: { 0.5 })
         let key = NetworkPlaces.key(lon: -98, lat: 39)
         #expect(p.places[key]?.blockedItems.map(\.what) == ["new.example", "old.example"])
         p.prune(now: t0.addingTimeInterval(3_700))
@@ -126,34 +128,19 @@ import Testing
         #expect(p.places[key]?.blocked.count == 1)
     }
 
-    @Test func strengthFadesToZeroAtOneHour() {
-        #expect(NetworkPlaces.strength(since: 0) == 1)
-        #expect(NetworkPlaces.strength(since: -5) == 1)
-        #expect(abs(NetworkPlaces.strength(since: 300) - 0.575) < 1e-9)
-        #expect(abs(NetworkPlaces.strength(since: 600) - 0.15) < 1e-9)
-        #expect(abs(NetworkPlaces.strength(since: 2100) - 0.075) < 1e-9)
-        #expect(NetworkPlaces.strength(since: 3600) == 0)
-        #expect(NetworkPlaces.strength(since: 99_999) == 0)
-        var last = 1.0
-        for s in stride(from: 0.0, through: 4000, by: 50) {
-            let v = NetworkPlaces.strength(since: s)
-            #expect(v <= last && v >= 0)
-            last = v
-        }
-    }
-
     @Test func placeAtZeroIsPruned() {
+        // A quiet map: W is 30 minutes (design 17.6).
         var p = NetworkPlaces()
         p.take(NetLiveEvent(epoch: "e1", seq: 2, events: [req(1, at: t0), req(2, at: t0, country: "DE")]),
                countries: countries, now: t0, random: { 0.5 })
-        #expect(p.places.count == 2 && p.placeAlive(at: t0.addingTimeInterval(3599)))
-        p.add(NetLiveEvent(epoch: "e1", seq: 3, events: [req(3, at: t0.addingTimeInterval(1800), country: "DE")]),
-              countries: countries, first: false, now: t0.addingTimeInterval(1800), random: { 0.5 })
-        p.prune(now: t0.addingTimeInterval(3600))
+        #expect(p.places.count == 2 && p.placeAlive(at: t0.addingTimeInterval(1799)))
+        p.add(NetLiveEvent(epoch: "e1", seq: 3, events: [req(3, at: t0.addingTimeInterval(900), country: "DE")]),
+              countries: countries, first: false, now: t0.addingTimeInterval(900), random: { 0.5 })
+        p.prune(now: t0.addingTimeInterval(1800))
         #expect(p.places.keys.sorted() == [NetworkPlaces.key(lon: 10.4, lat: 51.1)], "the US place reached 0")
-        p.prune(now: t0.addingTimeInterval(5400))
-        #expect(p.places.isEmpty && !p.placeAlive(at: t0.addingTimeInterval(5400)))
-        // A first answer with only requests older than an hour leaves no place.
+        p.prune(now: t0.addingTimeInterval(2700))
+        #expect(p.places.isEmpty && !p.placeAlive(at: t0.addingTimeInterval(2700)))
+        // A first answer with only requests older than the window leaves no place.
         var old = NetworkPlaces()
         old.take(NetLiveEvent(epoch: "e1", seq: 1, events: [req(1, at: t0.addingTimeInterval(-4000))]),
                  countries: countries, now: t0, random: { 0.5 })
@@ -206,22 +193,17 @@ import Testing
 
     // MARK: The sidebar
 
-    @Test func firewallIsUnderProtectionInSidebar() throws {
+    @Test func testProtectionRowIsNamedMalware() throws {
+        // Design 17.1: the row of module `protection` is "Malware"; the section stays "Protection".
+        #expect(ModuleNames.name(for: "protection", fallback: "Protection") == "Malware")
+        #expect(ModuleNames.name(for: "firewall", fallback: "") == "Firewall")
         let all = ["overview", "cleanup", "memory", "startup", "network", "firewall", "protection", "developer"]
         let layout = ModuleNames.layout(available: all)
         let protection = try #require(layout.first { $0.title == "Protection" })
         #expect(protection.ids == ["protection", "firewall"])
-        #expect(ModuleNames.isSubItem("firewall", in: protection))
-        #expect(!ModuleNames.isSubItem("protection", in: protection))
-        #expect(ModuleNames.parent(of: "firewall") == "protection")
         let speed = try #require(layout.first { $0.title == "Speed" })
-        #expect(speed.ids == ["memory", "startup", "network"], "no Firewall of its own level")
-        let order = layout.flatMap(\.ids)
-        #expect(order.firstIndex(of: "firewall") == order.firstIndex(of: "protection").map { $0 + 1 })
-        // Without Protection it is still shown, at the level of the section, not indented.
-        let alone = ModuleNames.layout(available: ["network", "firewall"])
-        let section = try #require(alone.first { $0.ids.contains("firewall") })
-        #expect(!ModuleNames.isSubItem("firewall", in: section))
+        #expect(speed.ids == ["memory", "startup", "network"], "no Firewall in Speed")
+        #expect(!layout.contains { $0.title == "Malware" })
     }
 }
 

@@ -8,31 +8,75 @@ struct FirewallView: View {
     let model: FirewallModel
     /// The Network screen's model: its `net_live` answers give the blocked requests. Nil without `network`.
     var network: NetworkModel? = nil
+    /// The helper of Settings: without the helper, the page turns it on from here. Nil sends the person to Settings.
+    var helper: HelperModel? = nil
     @State private var adding = false
+    /// The Add List sheet is open; `listPath` is the file the person chose.
+    @State private var addingList = false
+    @State private var listPath: String?
+    @State private var removing: FwList?
+    @State private var log: FirewallLogModel?
+    @Environment(\.staticRender) private var staticRender
+
+    private var sheetOpen: Bool { adding || addingList || removing != nil || log != nil }
 
     /// The history is there: the map and the list of blocked requests are shown.
     private var history: NetworkModel? { network?.history == true ? network : nil }
 
     var body: some View {
         ZStack {
-            Scroller {
-                VStack(alignment: .leading, spacing: Gap.l) {
-                    header
-                    if let history { FirewallBlockedPart(network: history) }
-                    content
+            PageLoad(moduleID: AppModel.firewallID, status: FirewallText.reading, answered: model.firstAnswerCame) {
+                Scroller {
+                    VStack(alignment: .leading, spacing: Gap.l) {
+                        header
+                        blocked
+                        content
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
-            .disabled(adding)
-            if adding {
-                FirewallAddSheet(model: model) { adding = false }
-            }
+            .disabled(sheetOpen)
+            sheets
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { await model.screenAppeared() }
+        // A still picture is not "coming into view": it reads nothing, as the Startup screen does.
+        .task { if !staticRender { await model.screenAppeared() } }
         .onAppear { history?.start(for: NetworkModel.firewallScreen) }
         .onDisappear { history?.stop(for: NetworkModel.firewallScreen) }
+    }
+
+    @ViewBuilder private var blocked: some View {
+        if let history {
+            let canLog = model.hasLists && model.current != nil
+            FirewallBlockedPart(network: history, openLog: canLog ? { openLog() } : nil)
+        }
+    }
+
+    @ViewBuilder private var sheets: some View {
+        if adding {
+            FirewallAddSheet(model: model) { adding = false }
+        }
+        if addingList {
+            FirewallListSheet(model: model, path: listPath) { addingList = false; listPath = nil }
+        }
+        if let removing {
+            FirewallRemoveListSheet(model: model, list: removing) { self.removing = nil }
+        }
+        if let log {
+            FirewallLogSheet(log: log, network: network) { self.log = nil }
+        }
+    }
+
+    private func openLog() {
+        log = model.makeLog()
+    }
+
+    /// The file panel first, then the sheet with the file's name as the list's name (design 17.5).
+    private func addList() {
+        guard let p = FirewallListFilePanel.choose() else { return }
+        listPath = p
+        addingList = true
     }
 
     private var header: some View {
@@ -67,7 +111,7 @@ struct FirewallView: View {
                 Text(FirewallText.loading).font(Typo.caption).foregroundStyle(Palette.secondary)
             }
         case .noHelper:
-            FirewallNoHelper()
+            FirewallNoHelper(model: model, helper: helper)
         case .failed(let message):
             VStack(alignment: .leading, spacing: Gap.m) {
                 Text(message).font(Typo.body).foregroundStyle(Palette.secondary)
@@ -76,7 +120,8 @@ struct FirewallView: View {
                     .recordFrame("firewall-try-again")
             }
         case .ready(let s):
-            FirewallStateView(model: model, state: s) { adding = true }
+            FirewallStateView(model: model, state: s, add: { adding = true }, addList: addList,
+                              askRemove: { removing = $0 })
         }
     }
 }
@@ -85,14 +130,24 @@ struct FirewallView: View {
 /// then the list "Blocked", newest first.
 struct FirewallBlockedPart: View {
     let network: NetworkModel
+    /// Opens the log; nil without `firewall-lists`.
+    var openLog: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.m) {
             if let map = network.map, map.available {
                 NetworkMapView(map: map, places: network.places, onlyBlocked: true)
             }
-            SectionTitle(title: FirewallText.blockedSection,
-                         count: network.blocked.isEmpty ? nil : network.blocked.count)
+            HStack {
+                SectionTitle(title: FirewallText.blockedSection,
+                             count: network.blocked.isEmpty ? nil : network.blocked.count)
+                Spacer(minLength: Gap.m)
+                if let openLog {
+                    Button(action: openLog) { Text(FirewallText.openLog) }
+                        .buttonStyle(ChipButtonStyle())
+                        .recordFrame("firewall-open-log")
+                }
+            }
             if network.blocked.isEmpty {
                 Text(FirewallText.nothingBlocked).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -151,6 +206,8 @@ struct FirewallStateView: View {
     let model: FirewallModel
     let state: FwState
     let add: () -> Void
+    var addList: () -> Void = {}
+    var askRemove: (FwList) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.l) {
@@ -169,8 +226,10 @@ struct FirewallStateView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .testMark("fw-limits", "quiet")
             }
+            if !state.lists.isEmpty || model.hasLists {
+                FirewallListsView(model: model, state: state, addList: addList, askRemove: askRemove)
+            }
             rules
-            if !state.lists.isEmpty { lists }
         }
     }
 
@@ -199,26 +258,6 @@ struct FirewallStateView: View {
             }
         }
         .testMark("fw-groups", groups.map(\.heading).joined(separator: "|"))
-    }
-
-    private var lists: some View {
-        VStack(alignment: .leading, spacing: Gap.s) {
-            SectionTitle(title: FirewallText.listsSection)
-            ForEach(state.lists) { l in
-                HStack(spacing: Gap.m) {
-                    Text(FirewallText.listName(l.id)).font(Typo.rowTitle).foregroundStyle(Palette.text)
-                        .lineLimit(1)
-                    Spacer(minLength: Gap.m)
-                    FirewallSwitch(on: l.on, enabled: !model.busy, label: FirewallText.listName(l.id)) { on in
-                        Task { await model.setList(l.id, on: on) }
-                    }
-                    .recordFrame("firewall-list:\(l.id)")
-                }
-                .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .rowCard(interactive: false)
-            }
-        }
     }
 }
 
@@ -266,19 +305,40 @@ struct FirewallRuleRow: View {
     }
 }
 
-/// The page without the helper: one quiet line and the way to Settings.
+/// The page without the helper: one quiet line and its button. With the helper of Settings at hand, the button turns
+/// the helper on from here with the same action as Settings (the system asks for the administrator), then reads the
+/// firewall again. Without it, the button opens Settings.
 struct FirewallNoHelper: View {
+    var model: FirewallModel? = nil
+    var helper: HelperModel? = nil
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.m) {
-            Text(FirewallText.noHelper).font(Typo.body).foregroundStyle(Palette.secondary)
+            Text(helper == nil ? FirewallText.noHelper : FirewallText.noHelperHere).font(Typo.body)
+                .foregroundStyle(Palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button { openSettings() } label: { Text(FirewallText.openSettings) }
-                .buttonStyle(PillButtonStyle(prominent: false))
-                .recordFrame("firewall-open-settings")
+            if let helper {
+                if let message = helper.message {
+                    Text(message).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    Task {
+                        await helper.installHelper()
+                        await model?.screenAppeared()
+                    }
+                } label: { Text(FirewallText.turnOnHelper) }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .disabled(helper.busy)
+                    .recordFrame("firewall-turn-on-helper")
+            } else {
+                Button { openSettings() } label: { Text(FirewallText.openSettings) }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .recordFrame("firewall-open-settings")
+            }
         }
-        .testMark("fw-no-helper", "shown")
+        .testMark("fw-no-helper", helper == nil ? "shown" : "turn-on")
     }
 }
 

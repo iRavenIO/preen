@@ -27,7 +27,7 @@ private func protectionApp(_ e: ScriptedEngine, caps: [String]) async -> AppMode
         #expect(b.protection != nil && b.hasProtection)
         #expect(b.chooseScreen(AppModel.protectionID))
         #expect(b.protectionSelected && !b.startupSelected && b.selectedModule == nil)
-        #expect(b.screenName(AppModel.protectionID) == "Protection")
+        #expect(b.screenName(AppModel.protectionID) == "Malware")
         // Choosing the screen asks nothing of the engine by itself.
         #expect(!with.requests.contains(.protectScan))
     }

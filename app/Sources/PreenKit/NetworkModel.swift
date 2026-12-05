@@ -32,6 +32,8 @@ public final class NetworkModel {
     public let history: Bool
     /// The last `net_live` answer; nil before the first.
     public private(set) var live: NetLiveEvent?
+    /// True once a `net_live` was asked and ended, with an answer or without one.
+    public private(set) var liveTried = false
     /// The places and rings of the map, and the cursor of the next `net_live`.
     public private(set) var places = NetworkPlaces()
     /// The history sheet, while it is open.
@@ -259,7 +261,9 @@ public final class NetworkModel {
         guard history, !liveInFlight, !Task.isCancelled else { return }
         liveInFlight = true
         defer { liveInFlight = false }
-        guard let answer = try? await client.netLive(after: places.after) else { return }
+        let answer = try? await client.netLive(after: places.after)
+        if !liveTried { liveTried = true }
+        guard let answer else { return }
         take(answer)
     }
 

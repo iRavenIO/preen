@@ -77,6 +77,25 @@ struct OverviewScreenTests {
         await t.value
     }
 
+    /// The window's own steps, Malware and Large Files, wait in their rows after the engine's steps.
+    @Test func scanningListsTheWindowSteps() async throws {
+        let e = ScreenEngine()
+        e.script("overview_scan", Recorded.ovScanningSteps())
+        let (app, m) = await overviewWindow(e, hello: Recorded.overviewThreatsHello)
+        #expect(m.threats != nil)
+        let t = Task { await m.scan() }
+        try await waitUntil("the third step runs") {
+            m.steps.first { $0.id == "virtual-machines" }?.state == .running && m.scanItems >= 12
+        }
+        let rows = m.scanRows
+        let extra = [m.threats != nil ? "protection" : nil, m.largeFiles != nil ? "files" : nil].compactMap { $0 }
+        #expect(rows.map(\.id) == m.steps.map(\.id) + extra)
+        #expect(rows.suffix(extra.count).allSatisfy { $0.state == .waiting && !$0.canSkip })
+        try await snapshot("overview-scanning", window(app), tall: true)
+        e.finishHeld()
+        await t.value
+    }
+
     @Test func summary() async throws {
         let (_, app, m) = await overviewScanned()
         guard case .summary = m.state else { Issue.record("not at the summary: \(m.state)"); return }

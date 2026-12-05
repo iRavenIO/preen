@@ -135,46 +135,88 @@ struct ModuleView: View {
     }
 }
 
+/// The start state of every page (design 2026-12-05, section 1): the module's glowing tile with its two small
+/// tiles, the title, one or two lines, an optional card of choices, the round main button and what goes under it.
+/// The whole block sits in the middle of the page, up and down and side to side, and scrolls when the window is
+/// short. A page with a card shows a smaller picture.
 struct StartView: View {
-    let model: ModuleModel
-    var body: some View {
-        if model.hasSearchFolders {
-            // Room for the folder list: a smaller picture, and the whole
-            // screen scrolls when the window is short.
-            Scroller { content(compact: true) }
-                .task { await model.loadSearchFolders() }
-        } else {
-            content(compact: false).scrolling()
-        }
-    }
+    var moduleID: String
+    var title: String
+    var summary: String
+    var buttonTitle = "Scan"
+    var buttonLabel = "Scan"
+    var canStart = true
+    /// The names a test finds the button and the title by.
+    var buttonFrame: String? = nil
+    var buttonMark: (name: String, value: String)? = nil
+    var titleMark: String? = nil
+    /// A card of choices between the lines and the button: part of the block, so the block stays in the middle.
+    var card: AnyView? = nil
+    /// What goes under the button: a quiet line, the Dry run switch, the chips of the Overview.
+    var footer: AnyView? = nil
+    /// Read when the page appears, as the folders to search.
+    var onAppear: (@MainActor () async -> Void)? = nil
+    var start: @MainActor () -> Void
 
-    private func content(compact: Bool) -> some View {
+    var body: some View {
+        let compact = card != nil
         VStack(spacing: compact ? Gap.m : Gap.l) {
-            Spacer(minLength: 0)
             if compact {
-                ModuleArt(moduleID: model.id).scaleEffect(0.6).frame(width: 156, height: 120)
+                ModuleArt(moduleID: moduleID).scaleEffect(0.6).frame(width: 156, height: 120)
             } else {
-                ModuleArt(moduleID: model.id)
+                ModuleArt(moduleID: moduleID)
             }
             VStack(spacing: Gap.s) {
-                Text(ModuleNames.name(for: model.id, fallback: model.title)).font(Typo.display).foregroundStyle(Palette.text)
-                if !model.summary.isEmpty {
-                    Text(model.summary).font(Typo.lead).foregroundStyle(Palette.secondary)
-                        .multilineTextAlignment(.center).frame(maxWidth: 460)
+                Text(title).font(Typo.display).foregroundStyle(Palette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .modifier(OptionalMark(name: titleMark, value: title))
+                if !summary.isEmpty {
+                    Text(summary).font(Typo.lead).foregroundStyle(Palette.secondary)
+                        .multilineTextAlignment(.center).frame(maxWidth: 480)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if compact { SearchFoldersPanel(model: model) }
-            Button { Task { await model.scan() } } label: {
-                Text("Scan").font(Typo.scan)
+            if let card { card }
+            Button { start() } label: {
+                Text(buttonTitle).font(Typo.scan)
                     .foregroundStyle(Palette.onAccent)
                     .frame(width: Metrics.scanButton, height: Metrics.scanButton)
             }
             .buttonStyle(ScanButtonStyle())
             .keyboardShortcut(.defaultAction)
-            .accessibilityLabel("Scan")
+            .accessibilityLabel(buttonLabel)
+            .disabled(!canStart)
+            .modifier(OptionalFrame(name: buttonFrame))
+            .modifier(OptionalMark(name: buttonMark?.name, value: buttonMark?.value ?? ""))
+            if let footer { footer }
+        }
+        .recordFrame("start-block")
+        .padding(compact ? Gap.l : Gap.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrolling()
+        .task { await onAppear?() }
+    }
+}
+
+extension StartView {
+    /// The start state of a module of the generic window.
+    init(model: ModuleModel) {
+        self.init(moduleID: model.id, title: ModuleNames.name(for: model.id, fallback: model.title), summary: model.summary,
+                  canStart: !model.fullScanRuns,
+                  buttonMark: ("module-scan", model.fullScanRuns ? "off" : "on"),
+                  card: model.hasSearchFolders ? AnyView(SearchFoldersPanel(model: model)) : nil,
+                  footer: AnyView(ModuleStartFooter(model: model)),
+                  onAppear: model.hasSearchFolders ? { await model.loadSearchFolders() } : nil,
+                  start: { Task { await model.scan() } })
+    }
+}
+
+/// Under a module's Scan button: why it waits while the Overview scans, and the Dry run switch.
+private struct ModuleStartFooter: View {
+    let model: ModuleModel
+    var body: some View {
+        VStack(spacing: Gap.l) {
             // While the Overview scans the whole Mac, this module's own scan waits: its result comes from there.
-            .disabled(model.fullScanRuns)
-            .testMark("module-scan", model.fullScanRuns ? "off" : "on")
             if model.fullScanRuns {
                 Text(OverviewText.fullScanRunning).font(Typo.caption).foregroundStyle(Palette.secondary)
                     .multilineTextAlignment(.center)
@@ -186,10 +228,22 @@ struct StartView: View {
                         .font(Typo.caption).foregroundStyle(Palette.secondary)
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(compact ? Gap.l : Gap.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct OptionalFrame: ViewModifier {
+    let name: String?
+    func body(content: Content) -> some View {
+        if let name { content.recordFrame(name) } else { content }
+    }
+}
+
+private struct OptionalMark: ViewModifier {
+    let name: String?
+    let value: String
+    func body(content: Content) -> some View {
+        if let name { content.testMark(name, value) } else { content }
     }
 }
 
@@ -288,54 +342,136 @@ enum FolderPicker {
     }
 }
 
+/// The loading or scanning state of every page (design 2026-12-05, section 1): the module's tile inside two
+/// rings, a title, one status line, a figure when there is one, and Stop only when the work can be stopped. A plain
+/// load (`init(loading:status:)`) has no figure and no Stop.
 struct ScanningView: View {
-    let model: ModuleModel
-    let items: Int
-    let bytes: Int64
+    private let model: ModuleModel?
+    private let moduleID: String
+    private let title: String
+    private let status: String?
+    private let items: Int
+    private let bytes: Int64
+
+    init(model: ModuleModel, items: Int, bytes: Int64) {
+        self.model = model; self.moduleID = model.id; self.title = "Scanning"
+        self.status = AppText.stage(model.scanStage); self.items = items; self.bytes = bytes
+    }
+
+    /// The loading state of a page that reads something before it can show its content.
+    init(loading moduleID: String, status: String) {
+        self.model = nil; self.moduleID = moduleID; self.title = PageLoadRule.title
+        self.status = status; self.items = 0; self.bytes = 0
+    }
+
     var body: some View {
         VStack(spacing: Gap.m) {
-            Spacer(minLength: 0)
-            ScanPulse(symbol: ModuleSymbol.art(model.id).main)
-            Text("Scanning").font(Typo.title).foregroundStyle(Palette.text)
-            if let stage = AppText.stage(model.scanStage) {
-                Text(stage).font(Typo.lead).foregroundStyle(Palette.secondary)
+            ScanPulse(symbol: ModuleSymbol.art(moduleID).main)
+            Text(title).font(Typo.title).foregroundStyle(Palette.text)
+            if let status {
+                Text(status).font(Typo.lead).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
             }
-            VStack(spacing: Gap.xs) {
-                // Nothing found yet: "Looking" instead of "0 bytes".
-                if items == 0 {
-                    LookingFigure()
-                } else {
-                    SizeFigure(bytes: bytes, style: .hero)
-                    Text(Format.count(items, "item found", "items found"))
-                        .font(Typo.lead).foregroundStyle(Palette.secondary).monospacedDigit()
-                        .contentTransition(.numericText(value: Double(items)))
-                        .motion(.roll, value: items)
-                }
-            }
-            .frame(minHeight: 96)
-            if model.scanLooksStalled {
-                VStack(spacing: Gap.s) {
-                    Banner(kind: .note, text: OverviewText.stalled)
-                    Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
-                        .recordFrame("scan-allow-access")
-                }
-                .frame(maxWidth: 480)
-            }
-            StopButton(title: "Stop", stopping: model.isStopping) { Task { await model.cancel() } }
-                .padding(.top, Gap.xs)
-                .recordFrame("scan-stop")
-            Spacer(minLength: 0)
+            if let model { work(model) }
         }
+        .recordFrame(model == nil ? "load-block" : "scan-block")
         .padding(Gap.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrolling()
         .task {
+            guard let model else { return }
             // Once a second the model compares the clock with the last event.
             while !Task.isCancelled {
                 model.refreshStall()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+
+    @ViewBuilder private func work(_ model: ModuleModel) -> some View {
+        VStack(spacing: Gap.xs) {
+            // Nothing found yet: "Looking" instead of "0 bytes".
+            if items == 0 {
+                LookingFigure()
+            } else {
+                SizeFigure(bytes: bytes, style: .hero)
+                Text(Format.count(items, "item found", "items found"))
+                    .font(Typo.lead).foregroundStyle(Palette.secondary).monospacedDigit()
+                    .contentTransition(.numericText(value: Double(items)))
+                    .motion(.roll, value: items)
+            }
+        }
+        .frame(minHeight: 96)
+        if model.scanLooksStalled {
+            VStack(spacing: Gap.s) {
+                Banner(kind: .note, text: OverviewText.stalled)
+                Button("Allow Access") { FirstLaunchView.openSettings() }.buttonStyle(ChipButtonStyle())
+                    .recordFrame("scan-allow-access")
+            }
+            .frame(maxWidth: 480)
+        }
+        StopButton(title: "Stop", stopping: model.isStopping) { Task { await model.cancel() } }
+            .padding(.top, Gap.xs)
+            .recordFrame("scan-stop")
+    }
+}
+
+/// Shows a page's loading state until its first answer, and for at least `PageLoadRule.minimum`, then the page
+/// (design 2026-12-05, section 2). A page that already holds its answer when it opens shows it at once. A still
+/// picture and a fixed clock (`renderNow`) skip the wait. Once the content shows, it stays: a refresh keeps it.
+struct PageLoad<Content: View>: View {
+    let moduleID: String
+    let status: String
+    let answered: Bool
+    @ViewBuilder var content: Content
+    @Environment(\.staticRender) private var staticRender
+    @Environment(\.renderNow) private var renderNow
+    @Environment(\.pageClock) private var clock
+    @State private var opened: (at: Date, answered: Bool)?
+    @State private var shown = false
+    /// Set once the rest of the minimum has passed after the answer came.
+    @State private var waited = false
+
+    private var showsContent: Bool {
+        if shown || (waited && answered) { return true }
+        guard let opened else { return answered }
+        return PageLoadRule.showsContent(answered: answered, answeredAtOpen: opened.answered, openedAt: opened.at,
+                                         now: clock.now(), still: staticRender || renderNow != nil)
+    }
+
+    var body: some View {
+        let content = showsContent
+        ZStack {
+            if content {
+                self.content
+            } else {
+                ScanningView(loading: moduleID, status: status)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .testMark("page-load:\(moduleID)", content ? "content" : "loading")
+        .onAppear { if opened == nil { opened = (clock.now(), answered) } }
+        .onChange(of: content, initial: true) { _, now in if now { shown = true } }
+        .task(id: answered) {
+            guard answered, !showsContent, let opened else { return }
+            await clock.sleep(PageLoadRule.remaining(openedAt: opened.at, now: clock.now()))
+            if !Task.isCancelled { waited = true }
+        }
+    }
+}
+
+/// The clock of `PageLoad`. Tests set their own, so the minimum time can be checked without waiting.
+struct PageClock: Sendable {
+    var now: @Sendable () -> Date = { Date() }
+    var sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+}
+
+private struct PageClockKey: EnvironmentKey { static let defaultValue = PageClock() }
+
+extension EnvironmentValues {
+    var pageClock: PageClock {
+        get { self[PageClockKey.self] }
+        set { self[PageClockKey.self] = newValue }
     }
 }
 
