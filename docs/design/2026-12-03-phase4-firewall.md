@@ -273,3 +273,56 @@ The window reaches the four ops through the engine's relay. The engine checks ea
 - **A change saved beside the helper.** The service keeps the SHA-256 of the rule file as it last loaded or
   saved it. When a refresh loads a different file, it sets `pf` as a change does: `Apply` when the file says
   on, `Clear` when it says off. When the file is the same, the refresh does what section 12 says.
+
+## 14. Built in step 4e: the Firewall screen and Block on the Network screen
+
+- **Sidebar.** A "Firewall" row comes right after Network, in the Speed section, only when the hello names
+  `firewall`. Reading the state is not a scan: the sidebar stays free.
+- **Model.** `FirewallModel` reads `fw_list` when the screen appears. Its state is loading, ready, no helper or
+  failed. `fw-no-helper` gives the no-helper line with a button that opens Settings. Any other error on a later
+  read keeps the rules shown and puts the engine's sentence in a quiet line.
+- **Changes.** The switch, Add, Remove and each list switch ask the owner check first, with the reason lines
+  "turn the firewall on", "turn the firewall off", "add a firewall rule", "remove a firewall rule" and "change a
+  firewall list". Nothing goes out when the check does not approve. One change runs at a time; the controls are
+  off while it runs. The helper's reply is the whole state, so the window shows the reply and does not read the
+  state again.
+- **Page.** The header holds the title and the switch "Block connections by rule", with a quiet status line.
+  Rules are grouped by kind in a fixed order: Domains, Hosts, Addresses, Ranges, Ports, Countries, Apps; an
+  unknown kind comes last and is never hidden. Each row shows the action, the target, the direction, the app it
+  is limited to, the note and Remove. A rule pf does not carry out has its reason under it, quiet. The `error`
+  of the state is the page's only warning look: the Mac is then not protected as set. `cut` and `truncated` are
+  quiet lines. The page scrolls up and down only.
+- **Add Rule.** A dialog with the action, the kind (domain, host, address, range, port, country), the value
+  with a placeholder that follows the kind, and the direction. Add is off while the value is empty. A
+  `bad-request` answer or a check that did not approve stays in the dialog with its sentence; any other failure
+  closes it and the page line says why.
+- **Block on Network.** Each outgoing or incoming line has "Block…" when the firewall is offered. The sheet
+  offers, in order and only those that apply: the host, its domain (the last two labels), the address, its range
+  (/24 or /48), the country and the app. The first is picked. Under the choices: "Applied by pf.", and when the
+  firewall is off, that the rule is saved and applies when it is turned on. On success the sheet closes and the
+  Network page says "Blocked. See Firewall for the rule."; on any failure the sheet stays with the sentence.
+
+## 15. Built in step 4f: the data of the built-in lists
+
+- **The files.** Two new kinds, `blocklist-trackers` and `blocklist-malware`, signed like every data file. The
+  body is one JSON object: `name`, `source`, `licence` (each one line of at most 200 characters) and `domains`,
+  a sorted list of distinct names in canonical form, at most 300,000 of them, in a body of at most 8 MiB. The
+  signature is checked before the body is read. A bad entry is refused with its index.
+- **Building.** `preen-data build --kind blocklist-trackers|blocklist-malware --name N --source-name S
+  --licence L --source FILE` reads a local hosts file or a file of bare names (at most 32 MiB, never a URL),
+  keeps each valid name once, sorts them and says how many were kept and skipped. `make data` builds both when
+  `BLOCK_SRC` holds `trackers.txt` and `malware.txt`. `preen-data verify` prints the name, source, licence and
+  count.
+- **Loading.** The helper loads each list from its places through `LoadBlocklist`. A kind that does not load
+  (no file, a bad signature, a damaged body) is absent: the list blocks nothing and nothing fails. The service
+  asks for the lists once per load, refresh or change, and builds its look-up set only when a version changes.
+- **Matching.** The rule set looks up only the names the Mac has seen (live and learned) in the list's set,
+  not every name of the list. The tables are the same as when each name of the list is asked; a test proves it
+  for a list of 300,000 names. The guards stay in the path: a list never blocks loopback, the local network or
+  a kept address, and an allow rule still wins.
+- **What the window sees.** Each entry of `lists` in `fw_state` carries `id`, `on`, `available`, `name`,
+  `source`, `licence`, `domains` and `version`. The engine refuses an entry whose count is outside 0 to
+  300,000, whose version is below 0, whose texts are over 200 characters or hold a control character, or that
+  is not available and still names a source or a count.
+- **The command line.** `preen firewall status` and `list` print one line per list: "trackers: on, 12,345 names
+  (name, licence)", or "trackers: on, no data yet".

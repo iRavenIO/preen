@@ -16,7 +16,7 @@ public enum ModuleNames {
     public static let sections: [Section] = [
         Section(title: nil, ids: ["overview"]),
         Section(title: "Space", ids: ["cleanup", "applications", "files"]),
-        Section(title: "Speed", ids: ["memory", "startup", "network"]),
+        Section(title: "Speed", ids: ["memory", "startup", "network", "firewall"]),
         Section(title: "Protection", ids: ["protection"]),
         Section(title: "For Developers", ids: ["developer", "virtual-machines", "ai-models"]),
     ]
@@ -33,6 +33,7 @@ public enum ModuleNames {
         "memory": "Memory",
         "startup": "Startup",
         "network": "Network",
+        "firewall": "Firewall",
         "protection": "Protection",
         "developer": "Code and Builds",
         "virtual-machines": "Virtual Machines",

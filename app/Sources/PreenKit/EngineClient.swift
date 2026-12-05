@@ -398,6 +398,34 @@ public actor EngineClient {
         return try open(.netMap)
     }
 
+    // MARK: Firewall
+
+    /// The firewall requests go out only when the engine's hello listed `firewall`. Each waits for its one answer.
+    public func firewallState() async throws -> FwState {
+        try require(firewallCapability)
+        return try await FirewallReply.state(of: open(.fwList))
+    }
+
+    public func firewallAdd(_ rule: FwNewRule) async throws -> FwState {
+        try require(firewallCapability)
+        return try await FirewallReply.state(of: open(.fwChange(change: "add", rule: rule, ruleID: nil)))
+    }
+
+    public func firewallRemove(id: String) async throws -> FwState {
+        try require(firewallCapability)
+        return try await FirewallReply.state(of: open(.fwChange(change: "remove", rule: nil, ruleID: id)))
+    }
+
+    public func firewallEnable(_ on: Bool) async throws -> FwState {
+        try require(firewallCapability)
+        return try await FirewallReply.state(of: open(.fwEnable(on: on)))
+    }
+
+    public func firewallList(_ list: String, on: Bool) async throws -> FwState {
+        try require(firewallCapability)
+        return try await FirewallReply.state(of: open(.fwLists(list: list, on: on)))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

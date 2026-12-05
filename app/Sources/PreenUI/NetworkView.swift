@@ -5,15 +5,30 @@ import PreenKit
 /// It only reads.
 struct NetworkView: View {
     let model: NetworkModel
+    /// The firewall, when the engine offers it: each remote line then has Block.
+    var firewall: FirewallModel? = nil
+    /// The line whose Block sheet is open, with its choices.
+    @State private var blocking: [FirewallChoice]?
+    /// The quiet line after a rule was added from this page.
+    @State private var blockedLine: String?
 
     var body: some View {
-        Scroller {
-            VStack(alignment: .leading, spacing: Gap.l) {
-                header
-                content
+        ZStack {
+            Scroller {
+                VStack(alignment: .leading, spacing: Gap.l) {
+                    header
+                    content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
+            .disabled(blocking != nil)
+            if let firewall, let choices = blocking {
+                FirewallBlockSheet(model: firewall, choices: choices) { done in
+                    blocking = nil
+                    if done { blockedLine = FirewallText.blocked }
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { model.start() }
@@ -30,6 +45,12 @@ struct NetworkView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Gap.xs)
                     .accessibilityIdentifier("network-notes")
+            }
+            if let blockedLine {
+                Text(blockedLine).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Gap.xs)
+                    .testMark("fw-blocked", "quiet")
             }
         }
     }
@@ -57,7 +78,12 @@ struct NetworkView: View {
                 Text(NetworkText.empty).font(Typo.body).foregroundStyle(Palette.secondary)
             } else {
                 VStack(alignment: .leading, spacing: Gap.m) {
-                    ForEach(model.groups) { NetworkGroupView(group: $0) }
+                    ForEach(model.groups) { g in
+                        NetworkGroupView(group: g, block: firewall == nil ? nil : { line in
+                            blockedLine = nil
+                            blocking = FirewallMath.choices(for: line, in: g)
+                        })
+                    }
                 }
             }
         }
@@ -74,6 +100,8 @@ enum NetworkColumns {
 /// One app and its connections, as a card.
 struct NetworkGroupView: View {
     let group: NetGroup
+    /// Opens the Block sheet for a line; nil without the firewall.
+    var block: ((NetLine) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.sm) {
@@ -87,7 +115,9 @@ struct NetworkGroupView: View {
             }
             .accessibilityElement(children: .combine)
             VStack(alignment: .leading, spacing: Gap.xs) {
-                ForEach(group.lines) { NetworkLineView(line: $0) }
+                ForEach(group.lines) { l in
+                    NetworkLineView(line: l, block: block.map { b in { b(l) } })
+                }
             }
         }
         .padding(Gap.m)
@@ -99,6 +129,8 @@ struct NetworkGroupView: View {
 /// One line: host, address, country, port and kind, and how many connections it stands for.
 struct NetworkLineView: View {
     let line: NetLine
+    /// Opens the Block sheet; nil without the firewall.
+    var block: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: Gap.m) {
@@ -124,10 +156,18 @@ struct NetworkLineView: View {
                 .monospacedDigit().lineLimit(1).frame(width: NetworkColumns.port, alignment: .leading)
             Text(NetworkText.kind(line)).font(Typo.caption).foregroundStyle(Palette.secondary)
                 .lineLimit(1).frame(width: NetworkColumns.kind, alignment: .leading)
+            if let block, FirewallMath.canBlock(line) {
+                Button(action: block) { Text(FirewallText.blockButton) }
+                    .buttonStyle(ChipButtonStyle())
+                    .fixedSize()
+                    .accessibilityLabel("\(FirewallText.blockButton) \(NetworkText.host(line))")
+                    .testMark("fw-block:\(line.id)", "shown")
+                    .recordFrame("network-block:\(line.id)")
+            }
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .rowCard(interactive: false)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: block == nil ? .combine : .contain)
     }
 }

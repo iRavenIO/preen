@@ -252,3 +252,95 @@ not shown." and the refresh line. No warning look.
 
 **Cards.** One card per app with its letter icon (the engine sends no app path yet). The place, port and kind columns have fixed widths, so they line
 up in every card. The page scrolls up and down only.
+
+## 12. The live map and the history (owner's decision, 2026-12-05)
+
+The owner's words, in short: the Network screen is a live world map. A request from this Mac drops a point
+at the place of its address. A place that is called again grows. A place that is not called fades slowly.
+Each request sends a soft ripple from its point. The list shows one line per app with its icon and its last
+request; the app that just made a request moves to the top. Opened, an app shows its last five requests
+(the domain, or the address when there is none, and the size). "Open…" shows every request recorded since
+the first day. Only metadata is kept, never content. Closed, an app shows one total size since recording
+began. This replaces sections 1 ("Nothing is stored on disk") and 6 ("history over time", "bytes").
+
+### 12.1 What a request is
+
+One connection of one process to one remote address and port, from the moment it is first seen until it is
+gone. Listening sockets, loopback and the local network are not requests and are not recorded.
+
+Its record: when it began and ended, the app (key, name, bundle id, bundle path), the host name when the
+helper learned one, the address, the port and protocol, the direction, the country, the place (12.3), and
+the bytes received and sent. Nothing else: no path, no header, no payload.
+
+### 12.2 Who records, and where
+
+- With the helper: the helper records every app, all the time, also while the window is closed. It stays
+  running while recording is on. Store: `nethist/` in the helper's own root-owned data folder. The window
+  reads it only through the engine and the helper.
+- Without the helper: the engine records the person's own apps while Preen is open. Store: `nethist/` in
+  Preen's folder in the person's Application Support. A quiet line says "Install the helper to record every
+  app, also while Preen is closed."
+- Never both: when the helper answers, the engine does not record.
+- Setting "Record network history", on by default, with "Clear History…" (a real removal of Preen's own
+  history files, after a confirmation that gives the first date and the size).
+- "Since the first day" means since recording began on this Mac. The screen says the date.
+
+Files: one append-only file per day of JSON lines, one line per ended request, and `totals.json` (per app
+and overall: requests, bytes in and out, first and last time), written with a temporary file and a rename.
+An open request is counted into the totals every 60 seconds, so a crash loses at most a minute. A reader
+refuses a line over 4 KiB, an unknown field, a bad address or a time out of order, and skips that line with
+a count; the count is shown ("N records could not be read."). When the details pass 512 MiB the oldest day
+is dropped; the totals stay, and the list says "Details before <date> were dropped to save space."
+
+### 12.3 Bytes and places
+
+- Bytes per connection come from the system's socket table (`net.inet.tcp.pcblist_n` and the UDP one, the
+  source `netstat -b` uses), matched to a connection by its two addresses and ports. When the table cannot
+  be read, sizes are left out and one quiet line says so. The Network Extension (step 4g) later gives exact
+  flows; the recorder takes its facts from an interface so that step can feed it.
+- The recorder looks every 2 seconds. A request shorter than that can be missed until step 4g. This is in
+  the todo and is said nowhere in the window as a fact it does not have.
+- Place: with city data (a new data kind `geocity`: address ranges to a place with a name, a country and a
+  point) the point is the city. Without it, the point is the country's label point, as today. The file is
+  signed and checked like the other kinds.
+
+### 12.4 The wire (capability `network-history`)
+
+- `net_live` with `after` (a sequence number, 0 at first): answers `net_live` with `seq`, `since` (the
+  first day), `total_in`, `total_out`, `recording`, `sizes` (false when 12.3 has no bytes), `unreadable`,
+  `apps[]` in the order of the last request, newest first (`key, name, bundle_id?, path?, last_at,
+  requests, bytes_in, bytes_out, open`, and `recent[]`, at most five) and `events[]`: the requests that
+  began after `after`, at most 500, each with `seq`. A request is `{seq, at, ended?, host?, ip, port,
+  proto, direction, country?, country_name?, place?, lon?, lat?, bytes_in, bytes_out}`.
+- `net_history` with `app` (a key from `net_live`), `before` (a cursor, empty at first) and `limit` (1 to
+  200): answers `net_history` with `requests[]`, newest first, `next` (empty at the end) and
+  `dropped_before?`. The engine refuses a key it did not send.
+- `net_history_clear`: after the window's confirmation; answers the empty `net_live`.
+- The helper's replies are checked by the engine as strictly as its other replies: counts, lengths, valid
+  addresses, coordinates in range, sizes not negative.
+
+### 12.5 The window
+
+- **Map.** A point per place. Its size grows with the requests to the place in the last hour (3 points
+  plus 2 per doubling, at most 14). Its strength is 1 at a request and falls to 0.15 over 10 minutes; a
+  place called at least once since the window opened never goes below 0.15, so the map keeps what was seen.
+  Each new request starts one ring at its point: it begins after a random wait of 0 to 400 ms, grows to
+  about three times the point over 1.4 to 2.2 seconds (random) and fades as it grows, so the rings are soft
+  and never in step. With Reduce Motion the point only brightens. The five places called last carry their
+  name next to the point; pointing at any point shows its name, its requests and its apps.
+- **List.** One card per app, in the engine's order; a card moves up with an animation when its app makes a
+  request. Closed: the app's real icon (from `path`; the letter icon when there is none), its name, its
+  last request (host, else address; the place; how long ago) and its total size since recording began.
+  Opened: the last five requests, each with host or address, size and time, and the "Block…" button of step
+  4e. "Open…" shows a sheet with every recorded request of the app, newest first, loaded 200 at a time:
+  time, host, address, port, country, received, sent.
+- **Header.** One quiet line: "Recording since <date>. <size> in total." and the notes as before.
+- Nothing here has a warning look. The page scrolls up and down only.
+
+### 12.6 Tests and what is not run
+
+Store: write, read, rename safety, the refusals, the size limit, totals after a crash. Recorder: begin,
+end, bytes, never local, never twice with the helper. Wire: the strict check, a foreign key refused, paging.
+Window: order by last request, the move, sizes, the five, paging, the ring times within their ranges,
+Reduce Motion. Not run by a test: the real socket table of this Mac (a read-only hand check), the helper
+recording over days.

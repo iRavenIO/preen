@@ -44,6 +44,10 @@ public final class AppModel {
     public private(set) var network: NetworkModel?
     /// The sidebar choice that stands for the Network screen.
     public static let networkID = "network"
+    /// The Firewall screen's model; nil when the engine does not offer `firewall`.
+    public private(set) var firewall: FirewallModel?
+    /// The sidebar choice that stands for the Firewall screen.
+    public static let firewallID = "firewall"
     /// The Large Files screen's model; nil unless the engine's hello lists the module `files`.
     public private(set) var files: FilesModel?
     /// The sidebar choice that stands for Large Files.
@@ -237,6 +241,16 @@ public final class AppModel {
     @discardableResult
     public func selectNetwork() -> Bool { chooseScreen(Self.networkID) }
 
+    /// True when the sidebar shows the Firewall entry: only when the engine offers `firewall`.
+    public var hasFirewall: Bool { firewall != nil }
+
+    /// True while the Firewall screen is the one chosen.
+    public var firewallSelected: Bool { selectedModuleID == Self.firewallID && firewall != nil }
+
+    /// Opens the Firewall screen, when the engine offers it and switching is allowed.
+    @discardableResult
+    public func selectFirewall() -> Bool { chooseScreen(Self.firewallID) }
+
     /// True while the Protection screen scans, makes its plan or runs it. A scan the schedule asked for
     /// does not count: it only looks, and the person did not start it.
     var protectionBusy: Bool {
@@ -417,6 +431,7 @@ public final class AppModel {
             protection = h.capabilities.contains(protectCapability) ? ProtectionModel(app: self, client: client) : nil
             protection?.helperReady = restores.helperReady
             network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences) : nil
+            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }
@@ -483,6 +498,7 @@ public final class AppModel {
         modules = []; memory = nil; startup = nil; overview = nil; permissions = nil; files = nil
         protection = nil
         network?.stop(); network = nil
+        firewall = nil
         capabilities = []; engineVersion = ""
         access = .unknown; accessLocations = []
         overviewNotice = nil
