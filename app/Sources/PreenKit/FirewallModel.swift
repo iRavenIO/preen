@@ -48,10 +48,13 @@ public final class FirewallModel {
     @ObservationIgnored private var reading = false
     /// The codes whose outline was asked for once: a code the engine has no shape for is not asked again.
     @ObservationIgnored private var askedShapes: Set<String> = []
+    /// The settings that keep the Ask choices (design 22).
+    public let preferences: Preferences
 
     public init(client: any EngineService, ownerCheck: any OwnerCheck = LocalOwnerCheck(), lists: Bool = false,
-                places: Bool = false) {
+                places: Bool = false, preferences: Preferences = Preferences()) {
         self.client = client; self.ownerCheck = ownerCheck; self.hasLists = lists; self.hasPlaces = places
+        self.preferences = preferences
     }
 
     /// The places blocked now, for the red layer of both maps. Empty without `geo-places`.
@@ -273,6 +276,114 @@ public final class FirewallModel {
             if code == Self.noHelperCode { state = .noHelper }
             return code == "bad-request" ? .badRequest(words) : .failed(words)
         }
+    }
+
+    // MARK: Ask and the names of a list (design 22)
+
+    /// Words of a search that did not work, as the error of `searchList`.
+    public struct Words: Error, Equatable, Sendable {
+        public let text: String
+        public init(_ text: String) { self.text = text }
+    }
+
+    /// The category of the person's own rules.
+    static let ruleCategory = "custom"
+
+    public func askOn(category: String) -> Bool {
+        FirewallAsk.isOn(name: nil, blocker: nil, category: category, in: preferences.firewallAsk)
+    }
+
+    public func askOn(list: FwList) -> Bool {
+        FirewallAsk.isOn(name: nil, blocker: FirewallAsk.listKey(list.id), category: list.category,
+                         in: preferences.firewallAsk)
+    }
+
+    public func askOn(rule: FwRule) -> Bool {
+        FirewallAsk.isOn(name: nil, blocker: FirewallAsk.ruleKey(rule.id), category: Self.ruleCategory,
+                         in: preferences.firewallAsk)
+    }
+
+    public func askOn(name: String, list: FwList) -> Bool {
+        FirewallAsk.isOn(name: name, blocker: FirewallAsk.listKey(list.id), category: list.category,
+                         in: preferences.firewallAsk)
+    }
+
+    /// Writes one Ask key. A category also drops the list keys of its lists, so that it decides for them; the name
+    /// keys are left alone. A list leaves the names alone. It allows nothing: only rules added after the owner check do.
+    public func setAsk(_ key: String, on: Bool) {
+        var s = preferences.firewallAsk
+        s.ask[key] = on
+        let catPrefix = FirewallAsk.categoryKey("")
+        if key.hasPrefix(catPrefix) {
+            let category = String(key.dropFirst(catPrefix.count))
+            for l in current?.lists ?? [] where l.category == category { s.ask[FirewallAsk.listKey(l.id)] = nil }
+        }
+        preferences.firewallAsk = s
+    }
+
+    /// The lasting allow rules of one name: an allow of the kind domain for this name, on, with no end time, for
+    /// every app.
+    /// The names the person denied from the ask panel or turned Ask off for.
+    public var deniedNames: [String] { FirewallAsk.deniedNames(in: preferences.firewallAsk) }
+
+    /// Forgets the choice for one name, so that the list, the rule or the category decides again.
+    public func askAgain(_ name: String) {
+        var s = preferences.firewallAsk
+        s.ask[FirewallAsk.nameKey(name)] = nil
+        s.quiet[FirewallAsk.normalName(name)] = nil
+        preferences.firewallAsk = s
+    }
+
+    private func allowRules(_ name: String) -> [FwRule] {
+        let n = name.lowercased()
+        return (current?.rules ?? []).filter {
+            $0.action == "allow" && $0.kind == "domain" && $0.value.lowercased() == n && !$0.off && $0.until == 0
+                && $0.app == nil
+        }
+    }
+
+    /// False when a lasting allow rule lets this name through.
+    public func nameBlocked(_ name: String) -> Bool { allowRules(name).isEmpty }
+
+    /// Block off adds a lasting allow rule for the name, as "Add Rule…" does, with the owner check; Block on removes
+    /// every such rule, after one owner check.
+    @discardableResult
+    public func setNameBlocked(_ name: String, on: Bool, in list: FwList) async -> ChangeOutcome {
+        if on {
+            let ids = allowRules(name).map(\.id)
+            guard !ids.isEmpty else { return .done }
+            return await change(reason: OwnerText.firewallRemove) { c in
+                var last: FwState?
+                for id in ids { last = try await c.firewallRemove(id: id) }
+                guard let last else { throw CancellationError() }
+                return last
+            }
+        }
+        guard nameBlocked(name) else { return .done }
+        let rule = FwNewRule(action: "allow", kind: "domain", value: name, direction: "out",
+                             note: FirewallText.allowedFromList(FirewallLists.name(list)))
+        return await add(rule)
+    }
+
+    /// The names of one list that hold `query`. It reads only, so it asks no owner check and does not hold the
+    /// switches. A failure gives the engine's words.
+    public func searchList(id: String, query: String) async -> Result<FwListFound, Words> {
+        guard hasLists else { return .failure(Words(FirewallText.noAnswer)) }
+        do {
+            return .success(try await client.firewallListSearch(id: id, query: query))
+        } catch {
+            return .failure(Words(Self.split(error).1))
+        }
+    }
+
+    /// True when the firewall is on and Ask is on for at least one block list or block rule that is on.
+    public var askActive: Bool {
+        guard let s = current, s.enabled else { return false }
+        // Ask turned on for one name alone asks too.
+        if preferences.firewallAsk.ask.contains(where: { $0.key.hasPrefix("name:") && $0.value }) { return true }
+        // A list or rule that allows blocks nothing, so it never asks.
+        if s.lists.contains(where: { $0.on && $0.available && !$0.allows && askOn(list: $0) }) { return true }
+        return s.rules.contains { !$0.off && $0.action != "allow" && askOn(rule: $0) }
     }
 
     static let noHelperCode = "fw-no-helper"

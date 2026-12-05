@@ -128,6 +128,27 @@ public final class Preferences {
         didSet { if appearance != oldValue { store.set(appearance == .system ? nil : appearance.rawValue, forKey: Self.appearanceKey) } }
     }
 
+    /// The one key under which the firewall's Ask choices are kept, as one JSON string.
+    public static let firewallAskKey = "firewallAsk"
+
+    /// The firewall's Ask choices (design 22). Unreadable JSON reads as no choice at all.
+    public var firewallAsk: FirewallAskSettings {
+        didSet {
+            guard firewallAsk != oldValue else { return }
+            let data = try? JSONEncoder().encode(firewallAsk)
+            store.set(data.map { String(decoding: $0, as: UTF8.self) }, forKey: Self.firewallAskKey)
+            // Its own observers: the developer mode observers close confirmations, which Ask must not do.
+            for o in askObservers.values { o() }
+        }
+    }
+
+    static func readAsk(_ text: String?) -> FirewallAskSettings {
+        guard let text, let s = try? JSONDecoder().decode(FirewallAskSettings.self, from: Data(text.utf8)) else {
+            return FirewallAskSettings()
+        }
+        return s
+    }
+
     @ObservationIgnored private var observers: [UUID: @MainActor () -> Void] = [:]
 
     /// Calls `change` at once, on the main actor, whenever developer mode changes.
@@ -139,7 +160,18 @@ public final class Preferences {
         return id
     }
 
-    public func removeObserver(_ id: UUID) { observers[id] = nil }
+    public func removeObserver(_ id: UUID) { observers[id] = nil; askObservers[id] = nil }
+
+    @ObservationIgnored private var askObservers: [UUID: @MainActor () -> Void] = [:]
+
+    /// Calls `change` at once, on the main actor, whenever the firewall's Ask choices change.
+    /// The returned id stops it with `removeObserver`.
+    @discardableResult
+    public func addAskObserver(_ change: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        askObservers[id] = change
+        return id
+    }
 
     @ObservationIgnored private let store: any PreferenceStore
 
@@ -152,6 +184,7 @@ public final class Preferences {
         setupDone = store.bool(forKey: Self.setupDoneKey)
         loginLaunchOffered = store.bool(forKey: Self.loginLaunchOfferedKey)
         appearance = store.string(forKey: Self.appearanceKey).flatMap(Appearance.init(rawValue:)) ?? .system
+        firewallAsk = Self.readAsk(store.string(forKey: Self.firewallAskKey))
     }
 
     /// Settings kept in memory, with developer mode off. This is what a model gets when it is given none.

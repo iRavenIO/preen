@@ -178,6 +178,34 @@ public struct FwExported: Decodable, Equatable, Sendable {
     }
 }
 
+/// The answer to `fw_list_search` (`fw_list_found`, design 22): the names of one list that match, at most 200, in
+/// the list's order, how many the list holds and how many match.
+public struct FwListFound: Decodable, Equatable, Sendable {
+    public var requestID: String
+    public var list: String
+    public var count: Int
+    public var matched: Int
+    public var names: [String]
+
+    /// The most names one answer holds.
+    public static let limit = 200
+
+    enum CodingKeys: String, CodingKey { case list, count, matched, names, requestID = "request_id" }
+
+    public init(requestID: String = "", list: String, count: Int, matched: Int, names: [String]) {
+        self.requestID = requestID; self.list = list; self.count = count; self.matched = matched; self.names = names
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, "")
+        list = try c.value(.list, "")
+        count = max(0, try c.value(.count, 0))
+        matched = max(0, try c.value(.matched, 0))
+        names = Array(try c.value(.names, [String]()).prefix(Self.limit))
+    }
+}
+
 /// The answer to each of the four firewall requests.
 public struct FwState: Decodable, Equatable, Sendable {
     public var requestID: String
@@ -438,6 +466,18 @@ public enum FirewallReply {
         for try await ev in call.events {
             switch ev {
             case .fwExported(let x): return x
+            case .error(let e): throw EngineError.engine(code: e.code, message: e.message)
+            default: continue
+            }
+        }
+        throw EngineError.engine(code: "no-answer", message: FirewallText.noAnswer)
+    }
+
+    /// The one answer of `fw_list_search`.
+    public static func found(of call: EngineCall) async throws -> FwListFound {
+        for try await ev in call.events {
+            switch ev {
+            case .fwListFound(let x): return x
             case .error(let e): throw EngineError.engine(code: e.code, message: e.message)
             default: continue
             }

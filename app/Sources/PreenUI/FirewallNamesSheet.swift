@@ -1,0 +1,168 @@
+import SwiftUI
+import PreenKit
+
+/// The names of one list (design 22): the list's name and count, a search field, at most 200 names, each with a
+/// "Block" and an "Ask" switch, and Done. It searches once on open and 300 ms after the last key. "Block" off adds a
+/// lasting allow rule after the owner check; on again removes it. A refusal or a failure is one quiet line.
+struct FirewallNamesSheet: View {
+    let model: FirewallModel
+    let list: FwList
+    let close: () -> Void
+    @Environment(\.staticRender) private var staticRender
+    @State private var query: String
+    @State private var found: FwListFound?
+    @State private var line: String?
+    @State private var searched = false
+    @State private var warning: FirewallAskRequest?
+
+    /// 640 wide; 520 high fits the smallest window.
+    static let size = CGSize(width: 640, height: 520)
+    /// The pause after the last key before a search is sent.
+    static let pause: Duration = .milliseconds(300)
+
+    /// `found` and `line` let a picture show the sheet with an answer.
+    init(model: FirewallModel, list: FwList, query: String = "", found: FwListFound? = nil, line: String? = nil,
+         close: @escaping () -> Void) {
+        self.model = model; self.list = list; self.close = close
+        _query = State(initialValue: query)
+        _found = State(initialValue: found)
+        _line = State(initialValue: line)
+    }
+
+    var body: some View {
+        let title = FirewallLists.name(list)
+        let count = FirewallText.names(found?.count ?? list.domains)
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let result = found.flatMap { FirewallText.namesResult(query: q, count: $0.count, matched: $0.matched) } ?? ""
+        ZStack {
+            DialogOverlay(width: Self.size.width) {
+                VStack(alignment: .leading, spacing: Gap.m) {
+                    VStack(alignment: .leading, spacing: Gap.xxs) {
+                        Text(title).font(Typo.dialogTitle).foregroundStyle(Palette.text)
+                            .lineLimit(1).truncationMode(.tail)
+                        Text(count).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
+                    }
+                    SearchField(prompt: FirewallText.searchNames, text: $query)
+                        .recordFrame("fw-names-search")
+                    if !result.isEmpty {
+                        Text(result).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: Gap.xs) {
+                        headings
+                        Scroller { rows }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if let line {
+                        Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .testMark("fw-names-line", line)
+                    }
+                    HStack {
+                        Spacer()
+                        Button(FirewallText.done) { close() }
+                            .buttonStyle(PillButtonStyle())
+                            .keyboardShortcut(.cancelAction)
+                            .recordFrame("fw-names-done")
+                    }
+                }
+                .frame(height: Self.size.height - 2 * Gap.l)
+            }
+            .disabled(warning != nil)
+            if let warning {
+                FirewallAskSheet(model: model, request: warning) { self.warning = nil }
+            }
+        }
+        .task(id: query) { await searchAfterPause() }
+        .testMark("fw-names-sheet", "\(title)|\(count)|\(result)")
+    }
+
+    private var headings: some View {
+        HStack(spacing: Gap.m) {
+            Text(FirewallText.nameColumn).frame(maxWidth: .infinity, alignment: .leading)
+            Text(FirewallAsk.blockColumn).frame(width: Self.switchWidth)
+            Text(FirewallAsk.askColumn).frame(width: Self.switchWidth)
+        }
+        .font(Typo.captionStrong).foregroundStyle(Palette.secondary)
+        .padding(.horizontal, Gap.m)
+        .accessibilityHidden(true)
+    }
+
+    private static let switchWidth: CGFloat = 56
+
+    /// A lazy stack in the window; a plain one in a picture, where a lazy stack draws nothing.
+    @ViewBuilder private var rows: some View {
+        let names = found?.names ?? []
+        Group {
+            if staticRender {
+                VStack(alignment: .leading, spacing: Gap.xxs) { ForEach(names, id: \.self) { row($0) } }
+            } else {
+                LazyVStack(alignment: .leading, spacing: Gap.xxs) { ForEach(names, id: \.self) { row($0) } }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .testMark("fw-names-rows", names.joined(separator: "|"))
+    }
+
+    private func row(_ name: String) -> some View {
+        let shown = DisplayText.safe(name)
+        let blocked = model.nameBlocked(name)
+        let ask = model.askOn(name: name, list: list)
+        return HStack(spacing: Gap.m) {
+            Text(shown).font(Typo.body).foregroundStyle(Palette.text)
+                .lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            FirewallSwitch(on: blocked, enabled: !model.busy, label: "\(FirewallAsk.blockColumn) \(shown)") { on in
+                Task { await setBlocked(name, on: on) }
+            }
+            .frame(width: Self.switchWidth)
+            FirewallSwitch(on: ask, enabled: !model.busy && blocked, label: "\(FirewallAsk.askColumn) \(shown)") { on in
+                setAsk(name, shown: shown, on: on)
+            }
+            .frame(width: Self.switchWidth)
+        }
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.xxs)
+        .testMark("fw-name-row:\(name)", "block:\(blocked ? "on" : "off")|ask:\(ask ? "on" : "off")")
+    }
+
+    private func setBlocked(_ name: String, on: Bool) async {
+        switch await model.setNameBlocked(name, on: on, in: list) {
+        case .done: line = nil
+        case .busy: break
+        case .notApproved(let words), .badRequest(let words), .failed(let words): line = words
+        }
+    }
+
+    /// Turning Ask on for a name of a list outside Content asks first; turning it off never does.
+    private func setAsk(_ name: String, shown: String, on: Bool) {
+        let key = FirewallAsk.nameKey(name)
+        if on && FirewallAsk.needsWarning(category: list.category) {
+            warning = FirewallAskRequest(key: key, name: shown, category: list.category)
+        } else {
+            model.setAsk(key, on: on)
+        }
+    }
+
+    /// Searches at once on open, then 300 ms after the last key. A newer key cancels the wait and the answer.
+    private func searchAfterPause() async {
+        guard !staticRender else { return }
+        if searched {
+            do { try await Task.sleep(for: Self.pause) } catch { return }
+        }
+        searched = true
+        let q = query
+        let text = q.trimmingCharacters(in: .whitespaces).lowercased()
+        // A name holds only these, so the engine is not asked for anything else.
+        let allowed = text.unicodeScalars.allSatisfy {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) || $0 == "." || $0 == "-" || $0 == "_"
+        }
+        guard allowed, text.utf8.count <= 100 else { found = nil; line = FirewallAsk.badSearch; return }
+        let out = await model.searchList(id: list.id, query: text)
+        guard !Task.isCancelled, q == query else { return }
+        switch out {
+        case .success(let f): found = f; line = nil
+        case .failure(let w): found = nil; line = w.text
+        }
+    }
+}

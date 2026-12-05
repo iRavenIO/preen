@@ -24,9 +24,10 @@ public struct FirewallBlockNotices: Sendable {
 
     public init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
 
-    /// Takes the cards the window holds now and gives the notices to post.
-    public mutating func take(_ groups: [FwBlockedGroup], state: FwState?, enabled: Bool, firewallInFront: Bool)
-        -> [FwBlockNotice] {
+    /// Takes the cards the window holds now and gives the notices to post. The ids in `skip` got an ask panel: they
+    /// count as seen and get no notice.
+    public mutating func take(_ groups: [FwBlockedGroup], state: FwState?, enabled: Bool, firewallInFront: Bool,
+                              skip: Set<String> = []) -> [FwBlockNotice] {
         let fresh = groups.filter { !seen.contains($0.id) }
         seen.formUnion(fresh.map(\.id))
         guard primed else { primed = true; return [] }
@@ -36,7 +37,7 @@ public struct FirewallBlockNotices: Sendable {
         var out: [FwBlockNotice] = []
         // Newest first: when the minute's limit leaves cards out, the notice is for the newest one.
         for g in fresh.sorted(by: { $0.newestSeq > $1.newestSeq }) {
-            guard Self.category(of: g, state: state) != "ads" else { continue }
+            guard !skip.contains(g.id), Self.category(of: g, state: state) != "ads" else { continue }
             if let last = lastAny, t.timeIntervalSince(last) < Self.perMinute { break }
             if let last = lastByDestination[g.destination], t.timeIntervalSince(last) < Self.perDestination { continue }
             let line = FirewallBlockedGroups.blockerLine(group: g, state: state)

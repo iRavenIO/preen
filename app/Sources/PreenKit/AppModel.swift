@@ -442,7 +442,7 @@ public final class AppModel {
             network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences,
                                          history: h.capabilities.contains(networkHistoryCapability)) : nil
             network?.onLive = { [weak self] in self?.onLiveBlocked?() }
-            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck, lists: h.capabilities.contains(firewallListsCapability), places: h.capabilities.contains(geoPlacesCapability)) : nil
+            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck, lists: h.capabilities.contains(firewallListsCapability), places: h.capabilities.contains(geoPlacesCapability), preferences: preferences) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }

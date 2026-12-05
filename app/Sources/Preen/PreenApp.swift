@@ -24,6 +24,8 @@ enum Shared {
     static let alerts = AlertWatcher(app: model, client: client, poster: alertPoster, store: DefaultsPreferenceStore())
     /// Runs the scheduled scans. A scheduled scan only measures: it makes no plan and cleans nothing.
     static let scans = ScanScheduler(store: DefaultsPreferenceStore())
+    /// The ask panel under the menu bar item: a blocked site of a browser, with "Deny" and "Allow" (design 22).
+    static let askPanel = AskPanelController(alerts: alerts)
     /// True once the menu bar item was first shown and the watcher started.
     static var alertsStarted = false
     /// Opens the main window. Set by the menu bar item's label, which has the window system's action.
@@ -33,6 +35,8 @@ enum Shared {
     static func startAlerts() {
         guard !alertsStarted else { return }
         alertsStarted = true
+        // A blocked site of a browser with Ask on gets the ask panel; its "Allow" still asks the owner check.
+        alerts.askPresenter = { cards in Shared.askPanel.offer(cards) }
         alerts.start()
         scans.start()
         Task { await alerts.askPermission() }

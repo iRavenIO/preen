@@ -1521,6 +1521,8 @@ public enum EngineEvent: Sendable, Equatable {
     /// One page of the firewall's log (`fw_log`) and the answer to `fw_list_export` (`fw_exported`).
     case fwLog(FwLogPage)
     case fwExported(FwExported)
+    /// The answer to `fw_list_search` (`fw_list_found`, design 22).
+    case fwListFound(FwListFound)
     /// The answers of `geo_search` (`geo_places`) and `net_shapes` (design 18).
     case geoPlaces(GeoPlacesPage)
     case netShapes(NetShapesPage)
@@ -1575,6 +1577,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .fwState(let e): e.requestID
         case .fwLog(let e): e.requestID
         case .fwExported(let e): e.requestID
+        case .fwListFound(let e): e.requestID
         case .geoPlaces(let e): e.requestID
         case .netShapes(let e): e.requestID
         case .unknown(_, let id): id
@@ -1589,7 +1592,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
         case .protectRootPlanDone, .protectRootExecuteDone: true
         case .protectRootResult: false
-        case .netSnapshot, .netMap, .fwState, .netLive, .netHistory, .fwLog, .fwExported: true
+        case .netSnapshot, .netMap, .fwState, .netLive, .netHistory, .fwLog, .fwExported, .fwListFound: true
         case .geoPlaces, .netShapes: true
         case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
@@ -1648,6 +1651,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "fw_state": return .fwState(try decoder.decode(FwState.self, from: line))
         case "fw_log": return .fwLog(try decoder.decode(FwLogPage.self, from: line))
         case "fw_exported": return .fwExported(try decoder.decode(FwExported.self, from: line))
+        case "fw_list_found": return .fwListFound(try decoder.decode(FwListFound.self, from: line))
         case "geo_places": return .geoPlaces(try decoder.decode(GeoPlacesPage.self, from: line))
         case "net_shapes": return .netShapes(try decoder.decode(NetShapesPage.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
@@ -1792,6 +1796,8 @@ public enum EngineRequest: Sendable, Equatable {
     case fwListRemove(id: String)
     /// Writes one list as a hosts file to the absolute path of the save panel.
     case fwListExport(id: String, path: String)
+    /// The names of one list that hold `query` (at most 100 characters, lower case), at most 200. Reads only.
+    case fwListSearch(id: String, query: String)
     /// Turns every list of one category on or off.
     case fwCategory(category: String, on: Bool)
     /// One page of the firewall's log: `filter` is "", "rules", "cat:<category>" or "list:<id>", `before` the
@@ -1855,6 +1861,7 @@ public enum EngineRequest: Sendable, Equatable {
         case .fwListImport: "fw_list_import"
         case .fwListRemove: "fw_list_remove"
         case .fwListExport: "fw_list_export"
+        case .fwListSearch: "fw_list_search"
         case .fwCategory: "fw_category"
         case .fwLog: "fw_log"
         case .fwRuleSet: "fw_rule_set"
@@ -1990,6 +1997,8 @@ public enum EngineRequest: Sendable, Equatable {
             o["id"] = id
         case .fwListExport(let id, let path):
             o["id"] = id; o["path"] = path
+        case .fwListSearch(let id, let query):
+            o["id"] = id; o["query"] = String(query.lowercased().prefix(100))
         case .fwCategory(let category, let on):
             o["category"] = category; o["on"] = on
         case .fwLog(let filter, let before, let limit):

@@ -1,0 +1,134 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import PreenKit
+@testable import PreenUI
+
+/// The names sheet of a list, the Ask items and the Ask confirmation (brief L2, design 22). The engine is a script:
+/// nothing is read or changed on the Mac, and pf is never touched.
+@Suite(.serialized) @MainActor
+struct FirewallAskScreenTests {
+    private let recorder = FrameRecorder()
+
+    private func host(_ view: some View, size: NSSize = NSSize(width: 1000, height: 1200)) async throws -> NSWindow {
+        _ = NSApplication.shared
+        let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
+                         styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(rootView: ZStack { Backdrop(); view }.frame(width: size.width, height: size.height)
+            .environment(\.renderNow, Recorded.now).environment(\.frameRecorder, recorder).preferredColorScheme(.dark))
+        w.orderFrontRegardless()
+        w.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(350))
+        return w
+    }
+
+    private func waitFor(_ what: String, _ cond: () -> Bool) async throws {
+        for _ in 0..<80 { if cond() { return }; try await Task.sleep(for: .milliseconds(50)) }
+        Issue.record("timed out waiting for \(what)")
+    }
+
+    private var malware: FwList { FirewallListsScenes.lists[0] }
+
+    /// The lists of the scenes with one Content list that is on, and one lasting allow rule for a name.
+    private func state() -> FwState {
+        let lists = FirewallListsScenes.lists + [
+            FwList(id: "gambling", on: true, available: true, name: "Gambling", domains: 2_000, category: "content"),
+        ]
+        let rules = [FwRule(id: "r1", action: "allow", kind: "domain", value: "b.example", note: "Allowed from the list Malware"),
+                     FwRule(id: "r2", kind: "domain", value: "x.example")]
+        return FwState(requestID: "x", enabled: true, active: true, rules: rules, lists: lists)
+    }
+
+    private func names(query: String, count: Int, matched: Int, names: [String]) -> ScreenEngine.Step {
+        .event(.fwListFound(FwListFound(requestID: "s", list: "malware", count: count, matched: matched, names: names)))
+    }
+
+    @Test func testNamesSheetWithResults() async throws {
+        let (_, m, e) = await FirewallListsScenes.shown(state())
+        e.script("fw_list_search", [names(query: "", count: 12_400, matched: 12_400,
+                                          names: ["a.example", "b.example", "c.example"])])
+        let w = try await host(FirewallNamesSheet(model: m, list: malware) {}, size: NSSize(width: 1000, height: 600))
+        defer { w.close() }
+        try await waitFor("the names") { recorder.marks["fw-names-rows"] == "a.example|b.example|c.example" }
+        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|Showing the first 200 of 12,400.")
+        #expect(recorder.marks["fw-name-row:a.example"] == "block:on|ask:off", "Security does not ask by default")
+        #expect(recorder.marks["fw-name-row:b.example"] == "block:off|ask:off", "a lasting allow rule")
+        #expect(recorder.frames["fw-names-search"] != nil && recorder.frames["fw-names-done"] != nil)
+        if let done = recorder.frames["fw-names-done"] { #expect(done.maxY <= 600, "the sheet fits the smallest window") }
+        #expect(e.requestTypes.filter { $0 == "fw_list_search" }.count == 1, "one search on open")
+        #expect(!e.requestTypes.contains("fw_change"), "opening the sheet changes nothing")
+    }
+
+    @Test func testNamesSheetWithNoMatch() async throws {
+        let (_, m, e) = await FirewallListsScenes.shown(state())
+        e.script("fw_list_search", [names(query: "zzz", count: 12_400, matched: 0, names: [])])
+        let w = try await host(FirewallNamesSheet(model: m, list: malware, query: "zzz") {},
+                               size: NSSize(width: 1000, height: 600))
+        defer { w.close() }
+        try await waitFor("the answer") { recorder.marks["fw-names-sheet"]?.hasSuffix("No name matches.") == true }
+        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|No name matches.")
+        #expect(recorder.marks["fw-names-rows"] == "")
+    }
+
+    @Test func testNamesSheetWithMoreThanTwoHundred() async throws {
+        let (_, m, e) = await FirewallListsScenes.shown(state())
+        let many = (0..<200).map { "n\($0).example" }
+        e.script("fw_list_search", [names(query: "example", count: 12_400, matched: 450, names: many)])
+        let w = try await host(FirewallNamesSheet(model: m, list: malware, query: "example") {},
+                               size: NSSize(width: 1000, height: 600))
+        defer { w.close() }
+        try await waitFor("the answer") { recorder.marks["fw-names-sheet"]?.contains("450") == true }
+        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|450 matches. Showing the first 200.")
+        #expect(recorder.marks["fw-names-rows"]?.split(separator: "|").count == 200)
+        #expect(FirewallText.namesResult(query: "a", count: 9, matched: 1) == "1 match.")
+        #expect(FirewallText.namesResult(query: "", count: 150, matched: 150) == nil)
+    }
+
+    @Test func testAskWarningWords() async throws {
+        let (_, m, _) = await FirewallListsScenes.shown(state())
+        let cases: [(FirewallAskRequest, String)] = [
+            (FirewallAskRequest(key: "cat:security", name: "Security", category: "security"),
+             "Ask to allow Security?|These lists hold sites that can harm this Mac or steal passwords. With this on, "
+                + "Preen asks when one is blocked and offers to allow it for a while. An allow still needs Touch ID or "
+                + "your password."),
+            (FirewallAskRequest(key: "list:trackers", name: "Trackers", category: "ads"),
+             "Ask to allow Trackers?|These lists hold advertisers and trackers. One page can call many of them, so "
+                + "Preen may ask often. An allow still needs Touch ID or your password."),
+            (FirewallAskRequest(key: "rule:r2", name: "x.example", category: "custom"),
+             "Ask to allow x.example?|With this on, Preen asks when one of these is blocked and offers to allow it "
+                + "for a while. An allow still needs Touch ID or your password."),
+        ]
+        for (req, want) in cases {
+            recorder.marks["fw-ask-warning"] = nil
+            let w = try await host(FirewallAskSheet(model: m, request: req) {}, size: NSSize(width: 800, height: 600))
+            try await waitFor("the warning") { recorder.marks["fw-ask-warning"] != nil }
+            #expect(recorder.marks["fw-ask-warning"] == want)
+            #expect(recorder.frames["fw-ask-cancel"] != nil && recorder.frames["fw-ask-confirm"] != nil)
+            w.close()
+        }
+        #expect(m.preferences.firewallAsk == FirewallAskSettings(), "showing the warning sets nothing")
+    }
+
+    @Test func testAsksWordOnRow() async throws {
+        let (_, m, _) = await FirewallListsScenes.shown(state())
+        for c in ["security", "ads", "content", "custom"] where !m.isOpen(c) { m.toggleOpen(c) }
+        m.setAsk(FirewallAsk.ruleKey("r2"), on: true)
+        let w = try await host(FirewallView(model: m), size: NSSize(width: 1000, height: 1600))
+        defer { w.close() }
+        try await waitFor("the rows") { recorder.marks["fw-list-row:gambling"] != nil }
+        #expect(recorder.marks["fw-asks:list:gambling"] == "asks", "Content asks by default")
+        #expect(recorder.marks["fw-asks:cat:content"] == "asks")
+        #expect(recorder.marks["fw-ask:list:gambling"] == "on")
+        #expect(recorder.marks["fw-ask:cat:content"] == "on")
+        #expect(recorder.marks["fw-asks:list:malware"] == nil)
+        #expect(recorder.marks["fw-ask:list:malware"] == "off")
+        #expect(recorder.marks["fw-ask:cat:security"] == "off")
+        #expect(recorder.marks["fw-asks:rule:r2"] == "asks")
+        #expect(recorder.marks["fw-ask:rule:r2"] == "on")
+        #expect(recorder.marks["fw-ask:rule:r1"] == "none", "an allow rule offers no Ask")
+        #expect(recorder.frames["firewall-list-name:malware"] != nil, "the list's name opens its names")
+        #expect(recorder.frames["firewall-list-name:adult"] == nil, "a list with no data offers no names")
+    }
+}

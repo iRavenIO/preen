@@ -300,6 +300,25 @@ public enum FirewallText {
     /// The button that takes the narrowed log back to every row.
     public static let showAll = "Show All"
 
+    // MARK: The names of a list (design 22)
+
+    /// The menu item and the row click that open a list's names.
+    public static let showNames = "Show Names…"
+    public static let searchNames = "Search names"
+    public static let nameColumn = "Name"
+    /// The note of the allow rule that "Block" off adds.
+    public static func allowedFromList(_ list: String) -> String { "Allowed from the list \(list)" }
+    /// The line under the search field. Nil when there is nothing to say.
+    public static func namesResult(query: String, count: Int, matched: Int) -> String? {
+        let limit = FwListFound.limit
+        if query.isEmpty {
+            return count > limit ? "Showing the first \(limit) of \(count.formatted())." : nil
+        }
+        if matched == 0 { return "No name matches." }
+        let first = matched == 1 ? "1 match." : "\(matched.formatted()) matches."
+        return matched > limit ? first + " Showing the first \(limit)." : first
+    }
+
     private static func count(_ n: Int, _ one: String, _ many: String) -> String {
         n == 1 ? "1 \(one)" : "\(n.formatted()) \(many)"
     }

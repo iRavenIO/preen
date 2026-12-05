@@ -21,6 +21,8 @@ public protocol AlertPoster: Sendable {
 public final class AlertWatcher {
     /// How often the watcher reads the Mac.
     public static let every: Duration = .seconds(30)
+    /// How often the watcher reads the blocked requests while Ask is on for something that is on (design 22).
+    public static let everyWhileAsking: Duration = .seconds(3)
     /// The one key under which the state of the rules is kept.
     public static let stateKey = "alertState"
 
@@ -49,6 +51,8 @@ public final class AlertWatcher {
     @ObservationIgnored private var threatKeys: Set<String>?
     /// Which new cards of "Blocked" to announce.
     @ObservationIgnored private var blockNotices: FirewallBlockNotices
+    /// Which new cards of "Blocked" get an ask panel.
+    @ObservationIgnored private var askCards: FirewallAskCards
 
     /// The conditions a vitals reading speaks about.
     private static let vitalsKinds: Set<AlertKind> = [.lowDisk, .memoryPressure]
@@ -60,6 +64,7 @@ public final class AlertWatcher {
         settings = AlertSettings.load(from: store)
         state = Self.loadState(from: store)
         blockNotices = FirewallBlockNotices(now: now)
+        askCards = FirewallAskCards(now: now)
     }
 
     // MARK: The loop
@@ -76,8 +81,11 @@ public final class AlertWatcher {
             while !Task.isCancelled {
                 guard let self else { return }
                 if self.wantsReading { await self.look() }
-                if self.settings.siteBlocked { await self.lookBlocked() }
-                do { try await self.ticker.sleep(Self.every) } catch { return }
+                // Ask does not wait for the Firewall screen: the watcher reads the firewall's state itself.
+                if let fw = self.app.firewall, fw.current == nil { await fw.load() }
+                let asking = self.app.firewall?.askActive == true
+                if self.settings.siteBlocked || asking { await self.lookBlocked() }
+                do { try await self.ticker.sleep(asking ? Self.everyWhileAsking : Self.every) } catch { return }
             }
         }
     }
@@ -144,20 +152,57 @@ public final class AlertWatcher {
     /// window's chosen screen decides.
     @ObservationIgnored public var firewallInFront: (@MainActor () -> Bool)?
 
-    /// Takes the cards of "Blocked" the window holds now and posts a notice for each new one the rules allow. The
-    /// first time it only learns the cards there. Asks for permission the way the menu bar does, once, before the
-    /// first notice, when Preen has not asked yet.
+    /// Shows the ask panel with new cards. Set by the app; without it no card is taken and no panel is offered.
+    @ObservationIgnored public var askPresenter: (@MainActor ([FwAskCard]) -> Void)?
+
+    /// Takes the cards of "Blocked" the window holds now. First the ask cards, handed to the panel; then a notice for
+    /// each other new card the rules allow. A card that got a panel gets no notice. The first time it only learns the
+    /// cards there. Asks for permission the way the menu bar does, once, before the first notice, when Preen has not
+    /// asked yet.
     public func feedBlocked() async {
         guard let network = app.network, let firewall = app.firewall else { return }
         let groups = firewall.blockedGroups(from: network)
+        var asked: Set<String> = []
+        if let present = askPresenter {
+            let ask = FirewallAsk.pruned(app.preferences.firewallAsk, now: now())
+            let cards = askCards.take(groups, state: firewall.current, settings: ask,
+                                      firewallOn: firewall.current?.enabled == true)
+            if !cards.isEmpty {
+                asked = Set(cards.map(\.id))
+                present(cards)
+            }
+        }
         let notices = blockNotices.take(groups, state: firewall.current, enabled: settings.siteBlocked,
-                                        firewallInFront: firewallInFront?() ?? app.firewallSelected)
+                                        firewallInFront: firewallInFront?() ?? app.firewallSelected, skip: asked)
         guard !notices.isEmpty else { return }
         if notificationsAllowed == nil { await askPermission() }
         for n in notices {
             await poster.post(PostedAlert(kind: .siteBlocked, title: n.title, body: n.body, target: .firewall,
                                           detail: n.groupID))
         }
+    }
+
+    // MARK: The ask panel's answers
+
+    /// "Deny": Ask goes off for the destination. It stays blocked and Preen does not ask about it again.
+    public func askDenied(_ card: FwAskCard) {
+        app.firewall?.setAsk(FirewallAsk.nameKey(card.group.destination), on: false)
+    }
+
+    /// The panel left with no answer: Preen does not ask about the destination for a day. It stays blocked.
+    public func askLeft(_ card: FwAskCard) {
+        let t = now()
+        var s = FirewallAsk.pruned(app.preferences.firewallAsk, now: t)
+        let name = FirewallAsk.normalName(card.group.destination)
+        guard !name.isEmpty else { return }
+        s.quiet[name] = t.timeIntervalSince1970 + FirewallAsk.quietFor
+        app.preferences.firewallAsk = s
+    }
+
+    /// "Allow": the timed allow of the Firewall model, which asks the owner check first. Nothing else adds a rule.
+    public func askAllow(_ card: FwAskCard, stop: Int) async -> FirewallModel.ChangeOutcome {
+        guard let firewall = app.firewall else { return .failed(FirewallText.noAnswer) }
+        return await firewall.allow(card.group, stop: stop)
     }
 
     // MARK: Permission

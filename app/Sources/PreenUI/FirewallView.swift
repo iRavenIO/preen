@@ -16,9 +16,14 @@ struct FirewallView: View {
     @State private var listPath: String?
     @State private var removing: FwList?
     @State private var log: FirewallLogModel?
+    /// The list whose names sheet is shown, and the Ask confirmation shown (design 22).
+    @State private var naming: FwList?
+    @State private var asking: FirewallAskRequest?
     @Environment(\.staticRender) private var staticRender
 
-    private var sheetOpen: Bool { adding || addingList || removing != nil || log != nil || model.allowing != nil }
+    private var sheetOpen: Bool {
+        adding || addingList || removing != nil || log != nil || model.allowing != nil || naming != nil || asking != nil
+    }
 
     /// The history is there: the map and the list of blocked requests are shown.
     private var history: NetworkModel? { network?.history == true ? network : nil }
@@ -78,6 +83,13 @@ struct FirewallView: View {
             FirewallAllowSheet(model: model, group: g) { model.closeAllow() }
                 .id(g.id)
         }
+        if let naming {
+            FirewallNamesSheet(model: model, list: naming) { self.naming = nil }
+                .id(naming.id)
+        }
+        if let asking {
+            FirewallAskSheet(model: model, request: asking) { self.asking = nil }
+        }
     }
 
     /// Opens the whole log, or the log narrowed to one card.
@@ -134,7 +146,7 @@ struct FirewallView: View {
             }
         case .ready(let s):
             FirewallStateView(model: model, state: s, add: { adding = true }, addList: addList,
-                              askRemove: { removing = $0 })
+                              askRemove: { removing = $0 }, showNames: { naming = $0 }, askWarning: { asking = $0 })
         }
     }
 }
@@ -303,6 +315,8 @@ struct FirewallStateView: View {
     let add: () -> Void
     var addList: () -> Void = {}
     var askRemove: (FwList) -> Void = { _ in }
+    var showNames: (FwList) -> Void = { _ in }
+    var askWarning: (FirewallAskRequest) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.l) {
@@ -321,7 +335,8 @@ struct FirewallStateView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .testMark("fw-limits", "quiet")
             }
-            FirewallListsView(model: model, state: state, addList: addList, addRule: add, askRemove: askRemove)
+            FirewallListsView(model: model, state: state, addList: addList, addRule: add, askRemove: askRemove,
+                              showNames: showNames, askWarning: askWarning)
         }
     }
 }
@@ -331,6 +346,10 @@ struct FirewallStateView: View {
 struct FirewallRuleRow: View {
     let model: FirewallModel
     let rule: FwRule
+    /// Ask is on for this rule: the quiet word "asks" shows beside its direction (design 22).
+    var asks = false
+    /// The rule's "…" menu with "Ask to Allow"; nil shows none.
+    var askMenu: AnyView? = nil
     @Environment(\.renderNow) private var renderNow
 
     var body: some View {
@@ -345,6 +364,11 @@ struct FirewallRuleRow: View {
                         .lineLimit(1).truncationMode(.middle)
                     Text(FirewallText.direction(rule.direction)).font(Typo.caption).foregroundStyle(Palette.secondary)
                         .lineLimit(1).fixedSize()
+                    if asks {
+                        Text(FirewallAsk.asksWord).font(Typo.caption).foregroundStyle(Palette.tertiary)
+                            .lineLimit(1).fixedSize()
+                            .testMark("fw-asks:rule:\(rule.id)", FirewallAsk.asksWord)
+                    }
                 }
                 let extra = [FirewallText.onlyFor(rule), rule.note.flatMap { $0.isEmpty ? nil : DisplayText.safe($0) }]
                     .compactMap { $0 }
@@ -360,6 +384,7 @@ struct FirewallRuleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(rule.off ? 0.5 : 1)
+            if let askMenu { askMenu }
             Button { Task { await model.remove(id: rule.id) } } label: { Text(FirewallText.remove) }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(model.busy)
