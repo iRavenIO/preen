@@ -847,3 +847,60 @@ func TestRunStartsReaderWhenFirewallNeedsNames(t *testing.T) {
 		t.Errorf("stops %d", st)
 	}
 }
+
+func TestRealDepsGiveTheHistory(t *testing.T) {
+	// Not called: it would open the real folder.
+	if d := realDeps(); d.history == nil || nethistDir != "/Library/Application Support/Preen/nethist" {
+		t.Fatalf("history %v at %q", d.history != nil, nethistDir)
+	}
+}
+
+func TestRunRecordsUntilTheListenerStops(t *testing.T) {
+	r := newRig(t, "00000100")
+	dir := filepath.Join(t.TempDir(), "nethist")
+	ticks := make(chan struct{}, 1000)
+	var hist *helper.History
+	r.d.historyEvery = 2 * time.Millisecond
+	r.d.history = func(nr helper.NameSource) (*helper.History, error) {
+		h, err := helper.OpenHistory(dir, helper.HistorySource{Flows: func(context.Context) ([]netview.FlowRow, error) {
+			ticks <- struct{}{}
+			return []netview.FlowRow{{Row: netview.Row{App: "Mail", BundleID: "com.apple.mail", PID: 10, Proto: "TCP", Direction: "outgoing"},
+				Local: netip.MustParseAddrPort("192.168.1.5:50000"), Remote: netip.MustParseAddrPort("8.8.8.8:443")}}, nil
+		}})
+		hist = h
+		return h, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.start(ctx)
+	c := r.dial(100)
+	<-ticks
+	b, _, err := c.Call([]byte(`{"op":"net_live","after":0}`))
+	if err != nil || !strings.Contains(string(b), `"recording":true`) || !strings.Contains(string(b), `"key":"com.apple.mail"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	c.Close()
+	cancel()
+	if err := r.wait(); err != nil {
+		t.Fatal(err)
+	}
+	// Closed after the listener: the open request was stored as ended.
+	if err := hist.Close(); err != nil {
+		t.Errorf("close again: %v", err)
+	}
+	days, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if len(days) != 1 {
+		t.Errorf("day files %v", days)
+	}
+}
+
+func TestRunWithoutTheHistoryStoreGoesOn(t *testing.T) {
+	r := newRig(t, "00000100")
+	r.d.history = func(helper.NameSource) (*helper.History, error) { return nil, errors.New("no folder") }
+	r.start(context.Background())
+	c := r.dial(100)
+	b, _, err := c.Call([]byte(`{"op":"net_live","after":0}`))
+	if err != nil || !strings.Contains(string(b), `"recording":false`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	r.exit(c)
+}

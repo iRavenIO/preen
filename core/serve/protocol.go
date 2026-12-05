@@ -211,6 +211,13 @@ type request struct {
 	RuleID string         `json:"rule_id"`
 	List   string         `json:"list"`
 	On     *bool          `json:"on"`
+
+	// The network history requests (phase 3, section 12.4): After is the last
+	// seq the window holds (net_live); App (above) the key of an app, Before a
+	// cursor and Limit the most requests of a page (net_history).
+	After  *uint64 `json:"after"`
+	Before *string `json:"before"`
+	Limit  *int    `json:"limit"`
 }
 
 // groupRef names a group of a module.

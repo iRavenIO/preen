@@ -206,7 +206,7 @@ func TestNoFieldCarriesAPathOrCommand(t *testing.T) {
 }
 
 func TestOpsAreTheDesignsPlusTwo(t *testing.T) {
-	want := []string{"btm_reset", "cancel", "execute", "exit", "finish", "free", "fw_change", "fw_enable", "fw_list", "fw_lists", "hello", "moves", "net_snapshot", "plan", "protect_execute", "protect_plan", "protect_scan", "read", "restore", "scan", "startup", "startup_change"}
+	want := []string{"btm_reset", "cancel", "execute", "exit", "finish", "free", "fw_change", "fw_enable", "fw_list", "fw_lists", "hello", "moves", "net_history", "net_history_clear", "net_live", "net_snapshot", "plan", "protect_execute", "protect_plan", "protect_scan", "read", "restore", "scan", "startup", "startup_change"}
 	if got := Ops(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ops %v", got)
 	}

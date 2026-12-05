@@ -301,11 +301,50 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - `AddOpen` keeps the counted-ahead bytes per app, not per request: while a request whose bytes were counted
   ahead is still open, another request of the same app that ends can take them back, so the app's totals lag
   until the first one ends. Exact per request needs the request's Seq in `AddOpen`.
-- `History` holds the store's lock while it reads; a page for a rare app can read up to `MaxBytes` and holds
-  `Append` back meanwhile. A page that ends exactly on the app's oldest request still gives a `Next`, which
-  leads to an empty page.
+- `History` holds the store's lock while it reads, at most 32 MiB per call (`HistoryReadBudget`); a rare app
+  then needs several calls, some of them empty pages. A page that ends exactly on the app's oldest request
+  still gives a `Next`, which leads to an empty page.
+- A socket shared by two pids after a fork is two flows to the recorder, so its bytes are counted twice.
+- A failed `Append` loses the request from the totals, so the totals shown go down when it ends.
+- After a crash, `LastSeq` from `totals.json` can be lower than the sequence numbers already given out, so
+  numbers can repeat (in another epoch).
 - `History("other")` gives nothing: the requests of a folded app keep their own key.
 - A request the recorder sees but `Valid` refuses (a name too long, a bad country) is counted in `Missed`.
 - `Recorder.Clear` forgets open requests; a connection still open is recorded again as new, with its full
   byte counts.
 - A request shorter than one tick (2 seconds) can be missed until step 4g.
+- Step N1b: the helper starts recording only when something first talks to it after a restart; its launchd
+  plist has no `RunAtLoad` or `KeepAlive`.
+- Step N1b: the idle hold means the helper never exits by itself while it records.
+- Step N1b: an app's `requests` counts only ended requests; an open one shows only in `open`.
+- Step N1b: `sizes` can change from tick to tick when the socket table matches no other user's flow.
+- Step N1b: the port of an incoming request is the remote end's port, mostly an ephemeral one.
+- Step N1b: `net_history` goes to the helper only after a helper `net_live` answer; before that it reads the
+  engine's own store.
+- Step N1b: `netmon.SocketBytes` builds on darwin only; the engine and helper are darwin only, so no stub.
+- Step N1b: the engine's check of a remote address repeats `nethist.Request.Valid`; a test cannot show the
+  engine's copy alone refusing one.
+
+## N2
+- The "Record network history" setting is not built: the engine has no request to turn the recorder on or off
+  yet. Add the setting when it has one.
+- The wire has no app on a request, so a map place names its apps only from the apps' five recent requests. Add
+  the app's key to each `net_live` event to name every app.
+- The window reads the names of design 12.4 (`total_in`, `total_out`, `last_at`, `dropped_before`); the recorder
+  today says `bytes_in` and `last`. Align the serve layer with 12.4 when it is built.
+- Times on the wire are read as Unix seconds or as RFC 3339 text; settle on one when the serve layer is built.
+- `net_history` always sends `before`, empty for the first page.
+- Clear History has no hand test yet: run it on a test Mac once the engine answers `net_history_clear`.
+
+## Gates
+- `TestPerformanceScalesLinearly` (core/protect/scan) fails when other test runs load the Mac (seen in the 4f gate, passed alone). Make it compare with a wider margin or run it alone.
+- `TestANewerHelperRaisesTheFloor` (core/cmd/preen-helper) failed once in 8 under load ("the connection was dropped, no reply"), and passed 16 of 16 on the last commit and on the new code when the Mac was idle. Find out whether a dial can come before the listener is ready.
+- The light gate did not run `core/linkcheck`, so the 4f commit linked package helper into `cmd/preen`. Fixed with `core/helper/fwlists`. Add `./linkcheck/` to every light gate that changes `core/cmd` or `core/helper`.
+
+## N1b review
+- `core/serve/nethist.go` `ownRecorder` opens the store while it holds `histMu`; open it outside the lock.
+- A `net_history` that runs while the engine's own recorder is closed for the helper gets "could not be read" once.
+- A helper whose store did not open answers `recording` false, and the engine then stops its own recorder for
+  good: nothing records. Decide against design 12.2 whether the engine should record its own apps then.
+- The helper's `net_history` reply is not cut to 512 KiB as `net_live` is.
+- `requests` of an app counts only ended requests.

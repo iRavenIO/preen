@@ -599,6 +599,10 @@ func decodeHelper(raw []byte) (helperMsg, error) {
 		v = new(hwNetSnapshot)
 	case fwStateMsgType:
 		v = new(hwFwState)
+	case opNetLive:
+		v = new(hwNetLive)
+	case opNetHistory:
+		v = new(hwNetHistory)
 	case "error":
 		v = new(hwError)
 	case "ok":
@@ -669,6 +673,10 @@ func (m helperMsg) id() string {
 	case *hwNetSnapshot:
 		return v.ID
 	case *hwFwState:
+		return v.ID
+	case *hwNetLive:
+		return v.ID
+	case *hwNetHistory:
 		return v.ID
 	case *hwHead:
 		return v.ID

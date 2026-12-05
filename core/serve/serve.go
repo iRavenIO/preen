@@ -136,6 +136,8 @@ type server struct {
 	protectState
 	// The Protection requests that go to the root helper (protectroot.go).
 	protectRootState
+	// The network history (nethist.go).
+	histState
 }
 
 func newServer(eng Engine, version string, out, errw io.Writer) *server {
@@ -162,6 +164,7 @@ func newServer(eng Engine, version string, out, errw io.Writer) *server {
 func (s *server) run(ctx context.Context, in io.Reader) error {
 	s.ctx, s.stop = context.WithCancel(ctx)
 	defer s.stop()
+	s.histDefaults()
 
 	rd := bufio.NewReaderSize(in, 64<<10)
 	for s.ctx.Err() == nil {
@@ -184,6 +187,8 @@ func (s *server) run(ctx context.Context, in io.Reader) error {
 	s.stop()
 	s.relayEndAll(rcNoAnswer, "the app went away")
 	s.wg.Wait()
+	// The engine's own network history stores what is open as ended.
+	s.closeOwn(false)
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	return s.outErr
@@ -355,6 +360,12 @@ func (s *server) handle(line []byte) {
 		s.protectRootExecute(req)
 	case opFwList, opFwChange, opFwEnable, opFwLists:
 		s.firewall(req)
+	case opNetLive:
+		s.netLive(req)
+	case opNetHistory:
+		s.netHistory(req)
+	case opNetHistoryClear:
+		s.netHistoryClear(req)
 	default:
 		s.sendError(id, codeUnknownRequest, fmt.Sprintf("unknown request type %q", req.Type))
 	}
@@ -393,7 +404,7 @@ func (s *server) hello(req request) {
 	if _, ok := s.eng.(permissionsEngine); ok {
 		caps = append(caps, "permissions", "permissions-leftovers")
 	}
-	caps = append(caps, "firewall", "network")
+	caps = append(caps, "firewall", "network", "network-history")
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 

@@ -306,7 +306,8 @@ is dropped; the totals stay, and the list says "Details before <date> were dropp
 
 ### 12.4 The wire (capability `network-history`)
 
-- `net_live` with `after` (a sequence number, 0 at first): answers `net_live` with `seq`, `since` (the
+- `net_live` with `after` (a sequence number, 0 at first): answers `net_live` with `epoch` (new each time the recorder starts; a new one means the window starts
+  again from 0), `seq`, `since` (the
   first day), `total_in`, `total_out`, `recording`, `sizes` (false when 12.3 has no bytes), `unreadable`,
   `apps[]` in the order of the last request, newest first (`key, name, bundle_id?, path?, last_at,
   requests, bytes_in, bytes_out, open`, and `recent[]`, at most five) and `events[]`: the requests that
@@ -335,6 +336,12 @@ is dropped; the totals stay, and the list says "Details before <date> were dropp
   4e. "Open…" shows a sheet with every recorded request of the app, newest first, loaded 200 at a time:
   time, host, address, port, country, received, sent.
 - **Header.** One quiet line: "Recording since <date>. <size> in total." and the notes as before.
+- **Cut an app off.** Each app's card with a bundle id has a switch "Internet" (on by default), shown when
+  the engine has the firewall. Off adds the firewall rule "block, app, both ways" for the app after the
+  owner check; on removes that rule. The rule's reason from the engine is shown under the switch as it comes.
+  Today that reason is "Needs the network filter. Turn it on in Settings.": pf cannot tell apps apart, so the
+  rule is kept and applies only once the network filter (step 4g) is there. The window never says "blocked"
+  for a rule the engine reports as not enforced.
 - Nothing here has a warning look. The page scrolls up and down only.
 
 ### 12.6 Tests and what is not run
@@ -344,3 +351,24 @@ end, bytes, never local, never twice with the helper. Wire: the strict check, a 
 Window: order by last request, the move, sizes, the five, paging, the ring times within their ranges,
 Reduce Motion. Not run by a test: the real socket table of this Mac (a read-only hand check), the helper
 recording over days.
+
+### 12.7 Built in step N1
+
+- `netview.Flows` gives each connection with its pid, uid, program path and both addresses; `ToFlows` turns
+  them into recorder flows. The app key is the bundle id, else `path:` and the program path, else `name:`
+  and the name. A key over 255 bytes falls to the name. `sizes` is false when the socket table was not read,
+  matched nothing, or matched none of another user's flows.
+- The helper records when it runs at its own build (not as an older floor), in its own folder
+  `/Library/Application Support/Preen/nethist`. It ticks every 2 seconds and holds the idle timer while it
+  records. Ops `net_live` (`after`), `net_history` (`app`, `before`, `limit`) and `net_history_clear`
+  need an administrator. A bad cursor, limit or app is `bad-request`; a `net_live` reply over 512 KiB drops
+  recent requests, then older events, then apps, and says `truncated`.
+- The wire adds two fields to 12.4: `missed` (connections not recorded) and `truncated`.
+- The engine checks every helper reply strictly: unknown fields, counts over the bounds, a local, private,
+  multicast or unspecified address, a bad host, a `seq` above the reply's, control characters. A refused
+  reply is `bad-reply`, never replaced by the engine's own. The helper's own words of a failure stay out of
+  the window.
+- Without the helper the engine records the person's own connections in
+  `~/Library/Application Support/Preen/nethist`. Once the helper answered a `net_live`, the engine closes
+  its own recorder for good; `net_history` and `net_history_clear` then go to the helper. `net_history`
+  takes only an app key the last `net_live` listed.

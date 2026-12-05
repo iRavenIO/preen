@@ -32,12 +32,17 @@ type Geo struct {
 
 // LoadGeo loads the country table and the map from the installed data files.
 // A file that is missing or unusable leaves its field nil.
-func LoadGeo(version string) Geo {
+func LoadGeo(version string) Geo { return loadGeo(false, version) }
+
+// LoadRootGeo is LoadGeo from root's places only, for the helper.
+func LoadRootGeo(version string) Geo { return loadGeo(true, version) }
+
+func loadGeo(asRoot bool, version string) Geo {
 	var g Geo
-	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoIPKind, false), datafile.GeoIPKind, version); err == nil {
+	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoIPKind, asRoot), datafile.GeoIPKind, version); err == nil {
 		g.Table, _ = geo.ParseGeoIP(l.Raw)
 	}
-	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoMapKind, false), datafile.GeoMapKind, version); err == nil {
+	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoMapKind, asRoot), datafile.GeoMapKind, version); err == nil {
 		g.World, _ = geo.ParseGeoMap(l.Raw)
 	}
 	return g
@@ -121,11 +126,38 @@ func TakeAll(ctx context.Context, src Source) (Report, error) {
 
 // take builds the rows of the processes whose user passes keep.
 func take(ctx context.Context, src Source, keep func(uid uint32) bool) (Report, error) {
+	conns, res, err := collect(ctx, src, keep)
+	if err != nil {
+		return Report{}, err
+	}
+	rep := Report{Rows: []Row{}, Unread: res.Unread, Truncated: res.Truncated, Partial: res.PartialPIDs, Notes: []string{}}
+	for _, c := range conns {
+		rep.Rows = append(rep.Rows, makeNetRow(c.conn, c.owner, c.incoming))
+	}
+	sortNetRows(rep.Rows)
+	return rep, nil
+}
+
+// ownedConn is one socket with the app and the process that hold it.
+type ownedConn struct {
+	conn     netmon.Conn
+	owner    *memory.Row
+	proc     memory.ProcRef
+	incoming bool
+}
+
+// collect reads the processes whose user passes keep and their sockets, and
+// gives each socket with its owner, in the order of the socket list.
+func collect(ctx context.Context, src Source, keep func(uid uint32) bool) ([]ownedConn, netmon.Result, error) {
 	snap, err := src.Processes(ctx)
 	if err != nil {
-		return Report{}, fmt.Errorf("cannot read the process list: %w", err)
+		return nil, netmon.Result{}, fmt.Errorf("cannot read the process list: %w", err)
 	}
-	byPID := map[int]*memory.Row{}
+	type owner struct {
+		row  *memory.Row
+		proc memory.ProcRef
+	}
+	byPID := map[int]owner{}
 	var pids []int
 	for i := range snap.Rows {
 		for _, p := range snap.Rows[i].PIDs {
@@ -133,31 +165,30 @@ func take(ctx context.Context, src Source, keep func(uid uint32) bool) (Report, 
 				continue
 			}
 			if _, dup := byPID[p.PID]; !dup {
-				byPID[p.PID] = &snap.Rows[i]
+				byPID[p.PID] = owner{row: &snap.Rows[i], proc: p}
 				pids = append(pids, p.PID)
 			}
 		}
 	}
 	res, err := src.Sockets(pids)
 	if err != nil {
-		return Report{}, fmt.Errorf("cannot read the connections: %w", err)
+		return nil, netmon.Result{}, fmt.Errorf("cannot read the connections: %w", err)
 	}
-	rep := Report{Rows: []Row{}, Unread: res.Unread, Truncated: res.Truncated, Partial: res.PartialPIDs, Notes: []string{}}
 	listeners := map[int][]netmon.Conn{}
 	for _, c := range res.Conns {
 		if c.Proto == "tcp" && c.State == "listen" {
 			listeners[c.PID] = append(listeners[c.PID], c)
 		}
 	}
+	var out []ownedConn
 	for _, c := range res.Conns {
-		row, ok := byPID[c.PID]
+		o, ok := byPID[c.PID]
 		if !ok {
 			continue
 		}
-		rep.Rows = append(rep.Rows, makeNetRow(c, row, isIncoming(c, listeners[c.PID])))
+		out = append(out, ownedConn{conn: c, owner: o.row, proc: o.proc, incoming: isIncoming(c, listeners[c.PID])})
 	}
-	sortNetRows(rep.Rows)
-	return rep, nil
+	return out, res, nil
 }
 
 // FillGeo sets the country of each row from g's table, and its name from g's

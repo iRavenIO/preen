@@ -10,6 +10,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/engine"
 	"gitlab.com/koushamad/preen/core/executor"
+	"gitlab.com/koushamad/preen/core/netview"
 	"gitlab.com/koushamad/preen/core/plan"
 	"gitlab.com/koushamad/preen/core/protect/act"
 	"gitlab.com/koushamad/preen/core/root"
@@ -98,6 +99,10 @@ type Config struct {
 	// Firewall owns the rule file and pf; nil makes every fw_* op answer
 	// unsupported and leaves "firewall" out of hello's capabilities.
 	Firewall Firewall
+	// History is the network history the helper records; nil makes net_live
+	// answer recording false. While it is set the helper does not idle out:
+	// it records all the time.
+	History *History
 }
 
 // Handler is the request handler of the helper. It is safe for concurrent use:
@@ -106,6 +111,8 @@ type Config struct {
 type Handler struct {
 	cfg  Config
 	idle *Idle
+	// epoch is the epoch of net_live when there is no history.
+	epoch string
 
 	mu      sync.Mutex
 	job     *job
@@ -160,7 +167,13 @@ func New(cfg Config) (*Handler, error) {
 	if cfg.MaxScanItems <= 0 {
 		cfg.MaxScanItems = DefaultMaxScanItems
 	}
-	return &Handler{cfg: cfg, idle: NewIdle(cfg.Clock, cfg.IdleTime), owned: map[string]ownedID{}, expired: map[string]uint32{}, exit: make(chan struct{})}, nil
+	h := &Handler{cfg: cfg, idle: NewIdle(cfg.Clock, cfg.IdleTime), epoch: netview.NewEpoch(), owned: map[string]ownedID{}, expired: map[string]uint32{}, exit: make(chan struct{})}
+	if cfg.History != nil {
+		// The recording holds the helper as a connection does, for as long as
+		// the helper runs.
+		h.idle.Enter()
+	}
+	return h, nil
 }
 
 // Idle is the idle tracker: the program exits when it says Expired.
@@ -290,6 +303,12 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.protectExecute(c, p, req, send)
 	case OpNetSnapshot:
 		return h.netSnapshot(c, p, req)
+	case OpNetLive:
+		return h.netLive(c, p, req)
+	case OpNetHistory:
+		return h.netHistory(c, p, req)
+	case OpNetHistoryClear:
+		return h.netHistoryClear(c, p, req)
 	case OpFwList:
 		return h.fwList(c, p, req)
 	case OpFwChange, OpFwEnable, OpFwLists:
