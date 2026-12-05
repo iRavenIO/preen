@@ -692,3 +692,24 @@ How it works:
   keeps the names of the last list it read while its version is the same.
 
 Not built: a page in the browser; Ask for a request that no browser made.
+
+## 23. Long lists load in pages
+
+Owner's decision, 2026-12-05: a long list never shows an empty space while it reads, and never loads all its
+rows at once. This holds for the names of a list (section 22), the firewall log (17.5) and the recorded
+requests of one app on the Network screen.
+
+- **The first read.** Until the first answer comes, the place of the rows shows the window's own loading
+  state: the turning arc and one quiet line ("Reading the names…", "Reading the log…", "Reading the
+  requests…"). A failure is an answer: its words replace the loading state.
+- **Pages.** A page holds 200 rows. The next page is asked for when the last row comes into view; there is
+  no button for it. While it is read, one small turning arc with "Loading more…" stands under the last
+  row. Only one page is read at a time.
+- **A failed page.** The rows stay, the failure is one quiet line under them, and a "Show more" button
+  asks again. Nothing is asked again by itself after a failure.
+- **Names of a list.** `fw_list_search` takes an optional `offset` (0 or more, default 0) and answers
+  with the same `offset` and the names from that place on, at most 200. A new search starts at 0 and
+  replaces the rows when its first page comes; an answer for an older search is dropped. The sheet holds
+  at most 2,000 names; past that it says "Showing the first 2,000. Search to find a name." The line under
+  the search field gives the count of matches and no longer names a limit of 200.
+- **The log and the recorded requests** keep their cursor (`next`) as it is.
