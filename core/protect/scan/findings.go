@@ -48,7 +48,7 @@ func sourceName(s rules.Source) string {
 
 func noValidSignature(c *cand) bool {
 	sig := c.sig
-	if c.info == nil || !c.info.macho {
+	if !c.bundle && (c.info == nil || !c.info.macho) {
 		return false // scripts are never signed
 	}
 	if sig == nil || sig.Kind == codesig.Unknown {
