@@ -320,8 +320,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func firewallListExport(id: String, path: String) async throws -> FwExported {
         try await FirewallReply.exported(of: open(.fwListExport(id: id, path: path)))
     }
-    func firewallListSearch(id: String, query: String) async throws -> FwListFound {
-        try await FirewallReply.found(of: open(.fwListSearch(id: id, query: query)))
+    func firewallListSearch(id: String, query: String, offset: Int) async throws -> FwListFound {
+        try await FirewallReply.found(of: open(.fwListSearch(id: id, query: query, offset: offset)))
     }
     func firewallCategory(_ category: String, on: Bool) async throws -> FwState {
         try await FirewallReply.state(of: open(.fwCategory(category: category, on: on)))

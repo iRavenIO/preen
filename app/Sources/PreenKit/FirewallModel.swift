@@ -365,12 +365,12 @@ public final class FirewallModel {
         return await add(rule)
     }
 
-    /// The names of one list that hold `query`. It reads only, so it asks no owner check and does not hold the
-    /// switches. A failure gives the engine's words.
-    public func searchList(id: String, query: String) async -> Result<FwListFound, Words> {
+    /// The names of one list that hold `query`, from the match at `offset` on. It reads only, so it asks no owner
+    /// check and does not hold the switches. A failure gives the engine's words.
+    public func searchList(id: String, query: String, offset: Int = 0) async -> Result<FwListFound, Words> {
         guard hasLists else { return .failure(Words(FirewallText.noAnswer)) }
         do {
-            return .success(try await client.firewallListSearch(id: id, query: query))
+            return .success(try await client.firewallListSearch(id: id, query: query, offset: offset))
         } catch {
             return .failure(Words(Self.split(error).1))
         }
@@ -461,8 +461,12 @@ public final class FirewallLogModel {
     public private(set) var phase: Phase = .loading
     /// True while a next page is being read.
     public private(set) var loadingMore = false
-    /// A quiet line when a next page could not be read.
+    /// A quiet line when a next page could not be read. A good page, a filter change and `showAll` clear it.
     public private(set) var line: String?
+    /// True after a next page could not be read: only the "Show more" button asks again.
+    public var moreFailed: Bool { line != nil }
+    /// True after a read added no row while older pages remain: only the "Show more" button reads on.
+    public private(set) var moreIdle = false
     /// The lists of the last state: they name the filters and what blocked each request.
     public let lists: [FwList]
     /// The card the log is narrowed to: only its rows are kept. Nil for the whole log.
@@ -511,10 +515,11 @@ public final class FirewallLogModel {
         generation += 1
         let g = generation, f = filter
         phase = .loading
-        rows = []; next = ""; line = nil; loadingMore = false
+        rows = []; next = ""; line = nil; loadingMore = false; moreIdle = false
         do {
             guard let p = try await read(filter: f, from: "", generation: g) else { return }
             rows = p.rows; next = p.next; phase = .ready
+            moreIdle = p.rows.isEmpty && !p.next.isEmpty
         } catch {
             guard g == generation else { return }
             phase = .failed(FirewallModel.split(error).1)
@@ -529,9 +534,11 @@ public final class FirewallLogModel {
         do {
             guard let p = try await read(filter: f, from: cursor, generation: g) else { return }
             let seen = Set(rows.map(\.seq))
-            rows += p.rows.filter { !seen.contains($0.seq) }
+            let added = p.rows.filter { !seen.contains($0.seq) }
+            rows += added
             next = p.next
             line = nil
+            moreIdle = added.isEmpty && !p.next.isEmpty
         } catch {
             guard g == generation else { return }
             line = FirewallModel.split(error).1

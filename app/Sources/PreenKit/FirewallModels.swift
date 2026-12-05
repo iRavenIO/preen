@@ -178,22 +178,25 @@ public struct FwExported: Decodable, Equatable, Sendable {
     }
 }
 
-/// The answer to `fw_list_search` (`fw_list_found`, design 22): the names of one list that match, at most 200, in
-/// the list's order, how many the list holds and how many match.
+/// The answer to `fw_list_search` (`fw_list_found`, design 22 and 23): the names of one list that match, from the
+/// match at `offset` on, at most 200, in the list's order, how many the list holds and how many match.
 public struct FwListFound: Decodable, Equatable, Sendable {
     public var requestID: String
     public var list: String
     public var count: Int
     public var matched: Int
+    /// The place of the first name among all matches; 0 when the engine did not say.
+    public var offset: Int
     public var names: [String]
 
     /// The most names one answer holds.
     public static let limit = 200
 
-    enum CodingKeys: String, CodingKey { case list, count, matched, names, requestID = "request_id" }
+    enum CodingKeys: String, CodingKey { case list, count, matched, offset, names, requestID = "request_id" }
 
-    public init(requestID: String = "", list: String, count: Int, matched: Int, names: [String]) {
-        self.requestID = requestID; self.list = list; self.count = count; self.matched = matched; self.names = names
+    public init(requestID: String = "", list: String, count: Int, matched: Int, offset: Int = 0, names: [String]) {
+        self.requestID = requestID; self.list = list; self.count = count; self.matched = matched
+        self.offset = offset; self.names = names
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,6 +205,7 @@ public struct FwListFound: Decodable, Equatable, Sendable {
         list = try c.value(.list, "")
         count = max(0, try c.value(.count, 0))
         matched = max(0, try c.value(.matched, 0))
+        offset = max(0, try c.value(.offset, 0))
         names = Array(try c.value(.names, [String]()).prefix(Self.limit))
     }
 }

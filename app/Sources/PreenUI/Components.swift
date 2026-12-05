@@ -856,6 +856,38 @@ struct Spinner: View {
     }
 }
 
+/// The first read of a long list (design 23): the turning arc over one quiet line, centred in all the space the
+/// rows would take.
+struct ListLoading: View {
+    let status: String
+    var body: some View {
+        VStack(spacing: Gap.s) {
+            Spinner().scaleEffect(0.6).frame(width: 30, height: 30)
+            Text(status).font(Typo.caption).foregroundStyle(Palette.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .accessibilityElement(children: .combine)
+        .testMark("list-loading", status)
+    }
+}
+
+/// A next page of a long list (design 23): a small turning arc beside one quiet line, under the last row.
+struct ListLoadingRow: View {
+    let status: String
+    var body: some View {
+        HStack(spacing: Gap.xs) {
+            Spinner().scaleEffect(0.32).frame(width: 18, height: 18)
+            Text(status).font(Typo.caption).foregroundStyle(Palette.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.vertical, Gap.s)
+        .accessibilityElement(children: .combine)
+        .testMark("list-loading-row", status)
+    }
+}
+
 /// A block of monospaced lines, for log tails.
 struct LogLines: View {
     var lines: [String]

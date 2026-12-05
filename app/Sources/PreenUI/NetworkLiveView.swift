@@ -213,10 +213,12 @@ struct NetworkAppCard: View {
     }
 }
 
-/// The sheet of one app's recorded requests: newest first, loaded 200 at a time as the last row appears.
+/// The sheet of one app's recorded requests: newest first, loaded 200 at a time as the last row appears (design 23).
+/// After a page that could not be read, only "Show more" asks again.
 struct NetworkHistorySheet: View {
     let model: NetworkModel
     let sheet: NetworkModel.HistorySheet
+    @Environment(\.staticRender) private var staticRender
     static let widths: [CGFloat] = [120, 0, 130, 50, 110, 80, 80]
 
     var body: some View {
@@ -230,28 +232,12 @@ struct NetworkHistorySheet: View {
                     }
                 }
                 .testMark("network-history-columns", NetworkText.historyColumns.joined(separator: "|"))
-                Scroller {
-                    LazyVStack(alignment: .leading, spacing: Gap.xs) {
-                        ForEach(sheet.rows) { r in
-                            row(r).onAppear {
-                                if r.seq == sheet.rows.last?.seq { Task { await model.loadMoreHistory() } }
-                            }
-                        }
-                        if sheet.loaded && sheet.rows.isEmpty && sheet.failed == nil {
-                            Text(NetworkText.nothingRecorded).font(Typo.body).foregroundStyle(Palette.secondary)
-                                .accessibilityIdentifier("network-history-empty")
-                        }
-                        if let failed = sheet.failed {
-                            Text(failed).font(Typo.caption).foregroundStyle(Palette.secondary)
-                        }
-                        if let d = sheet.droppedBefore, sheet.loaded, sheet.next.isEmpty {
-                            Text(NetworkText.droppedBefore(d)).font(Typo.caption).foregroundStyle(Palette.secondary)
-                                .testMark("network-history-dropped", NetworkText.droppedBefore(d))
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !sheet.loaded && sheet.failed == nil {
+                    ListLoading(status: NetworkText.readingRequests)
+                        .frame(minHeight: 120, maxHeight: 420)
+                } else {
+                    historyRows
                 }
-                .frame(minHeight: 120, maxHeight: 420)
                 HStack {
                     Spacer()
                     Button(NetworkText.done) { model.closeHistory() }
@@ -263,6 +249,43 @@ struct NetworkHistorySheet: View {
             }
         }
         .testMark("network-history-rows", "\(sheet.rows.count)")
+    }
+
+    private var historyRows: some View {
+        Scroller {
+            LazyVStack(alignment: .leading, spacing: Gap.xs) {
+                ForEach(sheet.rows) { r in
+                    row(r).onAppear {
+                        if !staticRender, r.seq == sheet.rows.last?.seq { Task { await model.loadMoreHistory() } }
+                    }
+                }
+                if sheet.loading && sheet.loaded {
+                    ListLoadingRow(status: FirewallText.loadingMore)
+                }
+                if sheet.loaded && sheet.rows.isEmpty && sheet.failed == nil {
+                    Text(NetworkText.nothingRecorded).font(Typo.body).foregroundStyle(Palette.secondary)
+                        .accessibilityIdentifier("network-history-empty")
+                }
+                if let failed = sheet.failed {
+                    Text(failed).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    if !sheet.rows.isEmpty && !sheet.next.isEmpty {
+                        Button { Task { await model.retryMoreHistory() } } label: {
+                            Text(FirewallText.showMore).font(Typo.body).foregroundStyle(Palette.secondary)
+                                .frame(maxWidth: .infinity).padding(.vertical, Gap.s).contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .recordFrame("network-history-more")
+                        .testMark("network-history-more", "shown")
+                    }
+                }
+                if let d = sheet.droppedBefore, sheet.loaded, sheet.next.isEmpty {
+                    Text(NetworkText.droppedBefore(d)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .testMark("network-history-dropped", NetworkText.droppedBefore(d))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 120, maxHeight: 420)
     }
 
     @ViewBuilder private func cell(_ content: some View, _ i: Int) -> some View {

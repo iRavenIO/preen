@@ -102,6 +102,25 @@ private func model(_ e: ScriptedEngine, clock: MemoryClock, history: Bool = true
         #expect(m.sheet == nil)
     }
 
+    @Test func historyFailedPageAsksAgainOnlyFromShowMore() async {
+        let e = ScriptedEngine(), clock = MemoryClock()
+        let failure: Step = .event(.error(ErrorEvent(requestID: "x", code: "engine-error", message: "No answer.")))
+        e.scriptEach("net_history", [[page(201...400, next: "c-201")], [failure], [page(1...200, next: "")]])
+        let m = model(e, clock: clock)
+        await m.openHistory(safari)
+        await m.loadMoreHistory()
+        #expect(m.sheet?.failed == "No answer." && m.sheet?.rows.count == 200 && m.sheet?.next == "c-201")
+        // The last row appearing again asks nothing after a failure.
+        await m.loadMoreHistory()
+        #expect(e.requests.count == 2)
+        await m.retryMoreHistory()
+        #expect(m.sheet?.failed == nil && m.sheet?.rows.count == 400 && m.sheet?.more == false)
+        #expect(e.requests.last == .netHistory(app: "com.apple.Safari", before: "c-201", limit: 200))
+        // Nothing to ask again once there is no failure.
+        await m.retryMoreHistory()
+        #expect(e.requests.count == 3)
+    }
+
     @Test func clearAsksFirstAndSendsOnce() async {
         let e = ScriptedEngine(), clock = MemoryClock()
         e.scriptEach("net_live", [[live(5, apps: [safari], events: [request(5)])]])

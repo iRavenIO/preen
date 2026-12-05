@@ -79,8 +79,8 @@ public protocol EngineService: Sendable {
     func firewallListImport(path: String, name: String, action: String) async throws -> FwState
     func firewallListRemove(id: String) async throws -> FwState
     func firewallListExport(id: String, path: String) async throws -> FwExported
-    /// The names of one list that hold `query` (design 22). Reads only.
-    func firewallListSearch(id: String, query: String) async throws -> FwListFound
+    /// The names of one list that hold `query`, from the match at `offset` on (design 22, 23). Reads only.
+    func firewallListSearch(id: String, query: String, offset: Int) async throws -> FwListFound
     func firewallCategory(_ category: String, on: Bool) async throws -> FwState
     func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage
     /// The place requests. Only an engine that lists `geo-places` takes them; a stand-in that does not refuses.
@@ -123,7 +123,7 @@ extension EngineService {
     public func firewallListImport(path: String, name: String, action: String) async throws -> FwState { throw unsupported }
     public func firewallListRemove(id: String) async throws -> FwState { throw unsupported }
     public func firewallListExport(id: String, path: String) async throws -> FwExported { throw unsupported }
-    public func firewallListSearch(id: String, query: String) async throws -> FwListFound { throw unsupported }
+    public func firewallListSearch(id: String, query: String, offset: Int) async throws -> FwListFound { throw unsupported }
     public func firewallCategory(_ category: String, on: Bool) async throws -> FwState { throw unsupported }
     public func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage { throw unsupported }
     public func firewallRuleSet(id: String, on: Bool) async throws -> FwState { throw unsupported }

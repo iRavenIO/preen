@@ -120,7 +120,10 @@ struct FirewallListsScreenTests {
         #expect(recorder.marks["fw-log-row:3"]?.hasSuffix("|by Malware") == true)
         #expect(recorder.marks["fw-log-row:2"]?.hasSuffix("|by rule 0123456789abcdef") == true)
         #expect(recorder.marks["fw-log-row:1"]?.hasSuffix("|by a removed list") == true)
-        #expect(recorder.marks["fw-log-more"] == "shown")
+        // The next page is read by itself; the script gives the same page again, which adds no row, so only the
+        // button reads on.
+        try await waitFor("the button") { recorder.marks["fw-log-more"] != nil }
+        #expect(log.moreIdle && e.requestTypes.filter { $0 == "fw_log" }.count == 2)
         #expect(recorder.marks["fw-log-filter"] == "")
         let filters = try #require(recorder.marks["fw-log-filters"]).split(separator: "|").map(String.init)
         #expect(Array(filters.prefix(6)) == ["All", "Your rules", "Security", "Ads and trackers", "Content", "Custom"])
@@ -128,6 +131,27 @@ struct FirewallListsScreenTests {
         #expect(e.requestTypes.contains("fw_log"))
         try await snapshot("firewall-lists-03-log", ZStack { Backdrop(); FirewallLogSheet(log: log) {} }
             .environment(\.renderNow, Recorded.now).environment(\.staticRender, true))
+    }
+
+    @Test func testLogSheetFailedPageShowsShowMore() async throws {
+        let page = FwLogPage(requestID: "l", requests: [
+            FirewallListsScenes.request(3, host: "bad.example", ip: "203.0.113.3", list: "malware"),
+        ], next: "c-3")
+        let (_, m, e) = await FirewallListsScenes.shown(log: [page])
+        e.scriptEach("fw_log", [[.event(.fwLog(page))],
+                                [.event(.error(ErrorEvent(requestID: "l", code: "fw-failed", message: "No answer.")))]])
+        let log = m.makeLog()
+        await log.load()
+        let asked = e.requestTypes.filter { $0 == "fw_log" }.count
+        let w = try await host(FirewallLogSheet(log: log) {})
+        defer { w.close() }
+        try await waitFor("the button") { recorder.marks["fw-log-more"] != nil }
+        #expect(log.moreFailed && log.line == "No answer." && log.rows.count == 1)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.requestTypes.filter { $0 == "fw_log" }.count == asked + 1, "nothing is asked again by itself")
+        // A filter change clears the failure.
+        await log.setFilter("rules")
+        #expect(!log.moreFailed)
     }
 
     @Test func testLogSheetEmpty() async throws {

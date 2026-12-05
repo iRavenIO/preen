@@ -460,9 +460,9 @@ public actor EngineClient {
         return try await FirewallReply.exported(of: open(.fwListExport(id: id, path: path)))
     }
 
-    public func firewallListSearch(id: String, query: String) async throws -> FwListFound {
+    public func firewallListSearch(id: String, query: String, offset: Int = 0) async throws -> FwListFound {
         try require(firewallListsCapability)
-        return try await FirewallReply.found(of: open(.fwListSearch(id: id, query: query)))
+        return try await FirewallReply.found(of: open(.fwListSearch(id: id, query: query, offset: offset)))
     }
 
     public func firewallCategory(_ category: String, on: Bool) async throws -> FwState {

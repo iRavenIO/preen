@@ -291,9 +291,18 @@ public final class NetworkModel {
         await loadHistoryPage()
     }
 
-    /// Asks for the next page, when there is one: the sheet's last row appeared.
+    /// Asks for the next page, when there is one: the sheet's last row appeared. After a failed page it asks
+    /// nothing; only `retryMoreHistory` asks again.
     public func loadMoreHistory() async {
         guard let s = sheet, s.more, !s.loading else { return }
+        await loadHistoryPage()
+    }
+
+    /// The "Show more" button after a failed next page: clears the failure and asks for that page again.
+    public func retryMoreHistory() async {
+        guard var s = sheet, s.failed != nil, s.loaded, !s.next.isEmpty, !s.loading else { return }
+        s.failed = nil
+        sheet = s
         await loadHistoryPage()
     }
 

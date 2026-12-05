@@ -210,7 +210,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func firewallListExport(id: String, path: String) async throws -> FwExported {
         try await FirewallReply.exported(of: open("fw_list_export"))
     }
-    func firewallListSearch(id: String, query: String) async throws -> FwListFound {
+    func firewallListSearch(id: String, query: String, offset: Int) async throws -> FwListFound {
         try await FirewallReply.found(of: open("fw_list_search"))
     }
     func firewallCategory(_ category: String, on: Bool) async throws -> FwState {

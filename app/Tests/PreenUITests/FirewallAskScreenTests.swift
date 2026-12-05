@@ -41,18 +41,19 @@ struct FirewallAskScreenTests {
         return FwState(requestID: "x", enabled: true, active: true, rules: rules, lists: lists)
     }
 
-    private func names(query: String, count: Int, matched: Int, names: [String]) -> ScreenEngine.Step {
-        .event(.fwListFound(FwListFound(requestID: "s", list: "malware", count: count, matched: matched, names: names)))
+    private func names(query: String, count: Int, matched: Int, offset: Int = 0, names: [String]) -> ScreenEngine.Step {
+        .event(.fwListFound(FwListFound(requestID: "s", list: "malware", count: count, matched: matched, offset: offset,
+                                        names: names)))
     }
 
     @Test func testNamesSheetWithResults() async throws {
         let (_, m, e) = await FirewallListsScenes.shown(state())
-        e.script("fw_list_search", [names(query: "", count: 12_400, matched: 12_400,
+        e.script("fw_list_search", [names(query: "", count: 12_400, matched: 3,
                                           names: ["a.example", "b.example", "c.example"])])
         let w = try await host(FirewallNamesSheet(model: m, list: malware) {}, size: NSSize(width: 1000, height: 600))
         defer { w.close() }
         try await waitFor("the names") { recorder.marks["fw-names-rows"] == "a.example|b.example|c.example" }
-        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|Showing the first 200 of 12,400.")
+        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|", "no limit is named")
         #expect(recorder.marks["fw-name-row:a.example"] == "block:on|ask:off", "Security does not ask by default")
         #expect(recorder.marks["fw-name-row:b.example"] == "block:off|ask:off", "a lasting allow rule")
         #expect(recorder.frames["fw-names-search"] != nil && recorder.frames["fw-names-done"] != nil)
@@ -80,10 +81,52 @@ struct FirewallAskScreenTests {
                                size: NSSize(width: 1000, height: 600))
         defer { w.close() }
         try await waitFor("the answer") { recorder.marks["fw-names-sheet"]?.contains("450") == true }
-        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|450 matches. Showing the first 200.")
+        #expect(recorder.marks["fw-names-sheet"] == "Malware|12,400 names|450 matches.")
         #expect(recorder.marks["fw-names-rows"]?.split(separator: "|").count == 200)
         #expect(FirewallText.namesResult(query: "a", count: 9, matched: 1) == "1 match.")
         #expect(FirewallText.namesResult(query: "", count: 150, matched: 150) == nil)
+        #expect(FirewallText.namesResult(query: "", count: 12_400, matched: 12_400) == nil)
+        #expect(FirewallText.namesResult(query: "a", count: 9, matched: 0) == "No name matches.")
+        #expect(FirewallText.namesResult(query: "a", count: 12_400, matched: 4_500) == "4,500 matches.")
+    }
+
+    @Test func testNamesSheetReadingFirst() async throws {
+        let (_, m, e) = await FirewallListsScenes.shown(state())
+        e.script("fw_list_search", [.hold])
+        let w = try await host(FirewallNamesSheet(model: m, list: malware) {}, size: NSSize(width: 1000, height: 600))
+        defer { w.close(); e.finishHeld() }
+        try await waitFor("the loading state") { recorder.marks["list-loading"] != nil }
+        #expect(recorder.marks["list-loading"] == "Reading the names…")
+        #expect(recorder.marks["fw-names-rows"] == nil, "no empty rows while the first page is read")
+    }
+
+    @Test func testNamesSheetLoadsNextPageAtLastRow() async throws {
+        let (_, m, e) = await FirewallListsScenes.shown(state())
+        e.scriptEach("fw_list_search", [
+            [names(query: "", count: 12_400, matched: 5, names: ["a.example", "b.example", "c.example"])],
+            [names(query: "", count: 12_400, matched: 5, offset: 3, names: ["d.example", "e.example"])],
+        ])
+        let w = try await host(FirewallNamesSheet(model: m, list: malware) {}, size: NSSize(width: 1000, height: 600))
+        defer { w.close() }
+        try await waitFor("the second page") { recorder.marks["fw-names-rows"]?.hasSuffix("e.example") == true }
+        #expect(recorder.marks["fw-names-rows"] == "a.example|b.example|c.example|d.example|e.example")
+        #expect(e.requestTypes.filter { $0 == "fw_list_search" }.count == 2, "no page past the end")
+        #expect(recorder.marks["fw-names-more"] == nil && recorder.marks["fw-names-cap"] == nil)
+    }
+
+    @Test func testNamesSheetFailedPageShowsShowMore() async throws {
+        let (_, m, e) = await FirewallListsScenes.shown(state())
+        e.scriptEach("fw_list_search", [
+            [names(query: "", count: 12_400, matched: 5, names: ["a.example", "b.example", "c.example"])],
+            [.event(.error(ErrorEvent(requestID: "s", code: "fw-failed", message: "The firewall did not answer.")))],
+        ])
+        let w = try await host(FirewallNamesSheet(model: m, list: malware) {}, size: NSSize(width: 1000, height: 600))
+        defer { w.close() }
+        try await waitFor("the failed page") { recorder.marks["fw-names-more"] != nil }
+        #expect(recorder.marks["fw-names-more-failed"] == "The firewall did not answer.")
+        #expect(recorder.marks["fw-names-rows"] == "a.example|b.example|c.example", "the rows stay")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.requestTypes.filter { $0 == "fw_list_search" }.count == 2, "nothing is asked again by itself")
     }
 
     @Test func testAskWarningWords() async throws {

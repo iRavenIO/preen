@@ -199,12 +199,21 @@ private func loaded(_ s: FwState, owner: FakeOwnerCheck = FakeOwnerCheck(.approv
         #expect(ev.isTerminal)
         let wire = try EngineRequest.fwListSearch(id: "malware", query: "Bad").encoded(id: "1")
         #expect(String(decoding: wire, as: UTF8.self)
-            == #"{"id":"malware","query":"bad","request_id":"1","type":"fw_list_search"}"#)
+            == #"{"id":"malware","offset":0,"query":"bad","request_id":"1","type":"fw_list_search"}"#)
+        let paged = try EngineRequest.fwListSearch(id: "malware", query: "a", offset: 200).encoded(id: "2")
+        #expect(String(decoding: paged, as: UTF8.self)
+            == #"{"id":"malware","offset":200,"query":"a","request_id":"2","type":"fw_list_search"}"#)
+        #expect(f.offset == 0, "a missing offset is 0")
+        let second = #"{"type":"fw_list_found","request_id":"s2","list":"malware","count":12400,"matched":450,"offset":200,"names":["c.example"]}"#
+        guard case .fwListFound(let g) = try EngineEvent.decode(line: Data(second.utf8)) else { Issue.record("not found"); return }
+        #expect(g.offset == 200 && g.names == ["c.example"])
 
         let (m, e) = await loaded(fwState())
         e.script("fw_list_search", [.event(.fwListFound(f))])
         #expect(try await m.searchList(id: "malware", query: "a").get() == f)
         #expect(e.requests.last == .fwListSearch(id: "malware", query: "a"))
+        _ = await m.searchList(id: "malware", query: "a", offset: 400)
+        #expect(e.requests.last == .fwListSearch(id: "malware", query: "a", offset: 400))
         e.script("fw_list_search", [.event(.error(ErrorEvent(requestID: "x", code: "bad-request", message: "No such list.")))])
         guard case .failure(let w) = await m.searchList(id: "nope", query: "") else { Issue.record("not a failure"); return }
         #expect(w.text == "No such list.")

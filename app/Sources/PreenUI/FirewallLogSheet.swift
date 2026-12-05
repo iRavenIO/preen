@@ -2,7 +2,8 @@ import SwiftUI
 import PreenKit
 
 /// The firewall's log (design 17.5): a sheet of 720 by 520 that scrolls up and down only. A filter at the top, the
-/// blocked requests newest first, "Show more" while there is a next page, and Done.
+/// blocked requests newest first, read a page at a time as the last row appears (design 23), and Done. "Show more"
+/// shows only after a page could not be read or a read added no row while older pages remain.
 struct FirewallLogSheet: View {
     let log: FirewallLogModel
     /// The Network screen's model, for the apps' icons. Nil without it.
@@ -56,6 +57,13 @@ struct FirewallLogSheet: View {
         .testMark("fw-log-filter", log.filter)
     }
 
+    /// The last row appeared: read the next page, unless there is none, one is being read or the last one failed.
+    /// Never in a picture.
+    private func loadMore() {
+        guard !staticRender, !log.next.isEmpty, !log.loadingMore, !log.moreFailed, !log.moreIdle else { return }
+        Task { await log.loadMore() }
+    }
+
     private var filter: some View {
         let choices = log.filters
         let current = choices.first { $0.id == log.filter }?.title ?? FirewallText.filterAll
@@ -105,26 +113,31 @@ struct FirewallLogSheet: View {
                 Text(words).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .testMark("fw-log-failed", words)
-            } else if log.rows.isEmpty {
+            } else if log.rows.isEmpty && log.next.isEmpty {
                 let empty = FirewallText.logEmpty(filtered: !log.filter.isEmpty || log.group != nil)
                 Text(empty).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .testMark("fw-log-empty", empty)
             }
-            ForEach(log.rows) { r in FirewallLogRow(log: log, network: network, request: r) }
-            if !log.next.isEmpty {
+            ForEach(log.rows) { r in
+                FirewallLogRow(log: log, network: network, request: r)
+                    .onAppear { if r.seq == log.rows.last?.seq { loadMore() } }
+            }
+            if log.loadingMore {
+                ListLoadingRow(status: FirewallText.loadingMore)
+            }
+            if let line = log.line {
+                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if (log.moreFailed || log.moreIdle) && !log.next.isEmpty && !log.loadingMore {
                 Button { Task { await log.loadMore() } } label: {
                     Text(FirewallText.showMore).font(Typo.body).foregroundStyle(Palette.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, Gap.s).contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
-                .disabled(log.loadingMore)
                 .recordFrame("firewall-log-more")
                 .testMark("fw-log-more", "shown")
-            }
-            if let line = log.line {
-                Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -1797,7 +1797,7 @@ public enum EngineRequest: Sendable, Equatable {
     /// Writes one list as a hosts file to the absolute path of the save panel.
     case fwListExport(id: String, path: String)
     /// The names of one list that hold `query` (at most 100 characters, lower case), at most 200. Reads only.
-    case fwListSearch(id: String, query: String)
+    case fwListSearch(id: String, query: String, offset: Int = 0)
     /// Turns every list of one category on or off.
     case fwCategory(category: String, on: Bool)
     /// One page of the firewall's log: `filter` is "", "rules", "cat:<category>" or "list:<id>", `before` the
@@ -1997,8 +1997,8 @@ public enum EngineRequest: Sendable, Equatable {
             o["id"] = id
         case .fwListExport(let id, let path):
             o["id"] = id; o["path"] = path
-        case .fwListSearch(let id, let query):
-            o["id"] = id; o["query"] = String(query.lowercased().prefix(100))
+        case .fwListSearch(let id, let query, let offset):
+            o["id"] = id; o["query"] = String(query.lowercased().prefix(100)); o["offset"] = max(0, offset)
         case .fwCategory(let category, let on):
             o["category"] = category; o["on"] = on
         case .fwLog(let filter, let before, let limit):

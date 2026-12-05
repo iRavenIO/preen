@@ -310,14 +310,16 @@ public enum FirewallText {
     public static func allowedFromList(_ list: String) -> String { "Allowed from the list \(list)" }
     /// The line under the search field. Nil when there is nothing to say.
     public static func namesResult(query: String, count: Int, matched: Int) -> String? {
-        let limit = FwListFound.limit
-        if query.isEmpty {
-            return count > limit ? "Showing the first \(limit) of \(count.formatted())." : nil
-        }
+        if query.isEmpty { return nil }
         if matched == 0 { return "No name matches." }
-        let first = matched == 1 ? "1 match." : "\(matched.formatted()) matches."
-        return matched > limit ? first + " Showing the first \(limit)." : first
+        return matched == 1 ? "1 match." : "\(matched.formatted()) matches."
     }
+    /// The first read of a list's names, in the rows' place.
+    public static let readingNames = "Reading the names…"
+    /// A next page of a long list, under its last row.
+    public static let loadingMore = "Loading more…"
+    /// Under the names when the sheet holds as many as it keeps (`PagedNames.cap`).
+    public static let namesCap = "Showing the first 2,000. Search to find a name."
 
     private static func count(_ n: Int, _ one: String, _ many: String) -> String {
         n == 1 ? "1 \(one)" : "\(n.formatted()) \(many)"

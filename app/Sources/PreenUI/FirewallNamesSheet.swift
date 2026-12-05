@@ -1,16 +1,17 @@
 import SwiftUI
 import PreenKit
 
-/// The names of one list (design 22): the list's name and count, a search field, at most 200 names, each with a
-/// "Block" and an "Ask" switch, and Done. It searches once on open and 300 ms after the last key. "Block" off adds a
-/// lasting allow rule after the owner check; on again removes it. A refusal or a failure is one quiet line.
+/// The names of one list (design 22, 23): the list's name and count, a search field, the names in pages of 200 up to
+/// 2,000, each with a "Block" and an "Ask" switch, and Done. It searches once on open and 300 ms after the last key;
+/// the next page is read when the last row appears. "Block" off adds a lasting allow rule after the owner check; on
+/// again removes it. A refusal or a failure is one quiet line.
 struct FirewallNamesSheet: View {
     let model: FirewallModel
     let list: FwList
     let close: () -> Void
     @Environment(\.staticRender) private var staticRender
     @State private var query: String
-    @State private var found: FwListFound?
+    @State private var paged: PagedNames
     @State private var line: String?
     @State private var searched = false
     @State private var warning: FirewallAskRequest?
@@ -25,15 +26,17 @@ struct FirewallNamesSheet: View {
          close: @escaping () -> Void) {
         self.model = model; self.list = list; self.close = close
         _query = State(initialValue: query)
-        _found = State(initialValue: found)
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        _paged = State(initialValue: found.map { PagedNames(query: q, found: $0) } ?? PagedNames())
         _line = State(initialValue: line)
     }
 
     var body: some View {
         let title = FirewallLists.name(list)
-        let count = FirewallText.names(found?.count ?? list.domains)
+        let count = FirewallText.names(paged.count ?? list.domains)
         let q = query.trimmingCharacters(in: .whitespaces)
-        let result = found.flatMap { FirewallText.namesResult(query: q, count: $0.count, matched: $0.matched) } ?? ""
+        let result = paged.matched.flatMap { FirewallText.namesResult(query: q, count: paged.count ?? 0, matched: $0) } ?? ""
+        let shownLine = line ?? failedWords
         ZStack {
             DialogOverlay(width: Self.size.width) {
                 VStack(alignment: .leading, spacing: Gap.m) {
@@ -50,10 +53,14 @@ struct FirewallNamesSheet: View {
                     }
                     VStack(alignment: .leading, spacing: Gap.xs) {
                         headings
-                        Scroller { rows }
+                        if paged.phase == .first && paged.names.isEmpty {
+                            ListLoading(status: FirewallText.readingNames)
+                        } else {
+                            Scroller { rows }
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if let line {
+                    if let line = shownLine {
                         Text(line).font(Typo.caption).foregroundStyle(Palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .testMark("fw-names-line", line)
@@ -90,18 +97,75 @@ struct FirewallNamesSheet: View {
 
     private static let switchWidth: CGFloat = 56
 
+    /// The words of a first page that could not be read.
+    private var failedWords: String? {
+        if case .failed(let words) = paged.phase { return words }
+        return nil
+    }
+
     /// A lazy stack in the window; a plain one in a picture, where a lazy stack draws nothing.
     @ViewBuilder private var rows: some View {
-        let names = found?.names ?? []
+        let names = paged.names
         Group {
             if staticRender {
-                VStack(alignment: .leading, spacing: Gap.xxs) { ForEach(names, id: \.self) { row($0) } }
+                VStack(alignment: .leading, spacing: Gap.xxs) { ForEach(names, id: \.self) { row($0) }; footer }
             } else {
-                LazyVStack(alignment: .leading, spacing: Gap.xxs) { ForEach(names, id: \.self) { row($0) } }
+                LazyVStack(alignment: .leading, spacing: Gap.xxs) {
+                    ForEach(names, id: \.self) { name in
+                        row(name).onAppear { if name == paged.names.last { loadMore() } }
+                    }
+                    footer
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .testMark("fw-names-rows", names.joined(separator: "|"))
+    }
+
+    /// Under the rows: the next page being read, a page that failed with "Show more", or the cap.
+    @ViewBuilder private var footer: some View {
+        if paged.phase == .more {
+            ListLoadingRow(status: FirewallText.loadingMore)
+        } else if let words = paged.moreFailed {
+            VStack(spacing: Gap.xxs) {
+                Text(words).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .testMark("fw-names-more-failed", words)
+                Button { paged.retryMore(); loadMore() } label: {
+                    Text(FirewallText.showMore).font(Typo.body).foregroundStyle(Palette.secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, Gap.s).contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .recordFrame("fw-names-more")
+                .testMark("fw-names-more", "shown")
+            }
+            .frame(maxWidth: .infinity)
+        } else if paged.atCap {
+            Text(FirewallText.namesCap).font(Typo.caption).foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, Gap.s)
+                .testMark("fw-names-cap", FirewallText.namesCap)
+        }
+    }
+
+    /// Asks for the next page when one may be asked for. Never in a picture.
+    private func loadMore() {
+        guard !staticRender, paged.beginMore() else { return }
+        let q = paged.query, offset = paged.nextOffset
+        Task { take(await model.searchList(id: list.id, query: q, offset: offset), query: q, offset: offset) }
+    }
+
+    /// Hands the answer of one page to the state, which drops it when it is old.
+    private func take(_ out: Result<FwListFound, FirewallModel.Words>, query q: String, offset: Int) {
+        switch out {
+        case .success(let f):
+            if offset == 0 && q == paged.query { line = nil }
+            paged.took(f, for: q)
+        case .failure(let w):
+            if offset == 0 && q == paged.query { line = nil }
+            paged.failed(w.text, for: q, offset: offset)
+        }
     }
 
     private func row(_ name: String) -> some View {
@@ -157,12 +221,15 @@ struct FirewallNamesSheet: View {
         let allowed = text.unicodeScalars.allSatisfy {
             ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) || $0 == "." || $0 == "-" || $0 == "_"
         }
-        guard allowed, text.utf8.count <= 100 else { found = nil; line = FirewallAsk.badSearch; return }
-        let out = await model.searchList(id: list.id, query: text)
-        guard !Task.isCancelled, q == query else { return }
-        switch out {
-        case .success(let f): found = f; line = nil
-        case .failure(let w): found = nil; line = w.text
+        paged.start(query: text)
+        guard allowed, text.utf8.count <= 100 else {
+            line = nil
+            paged.failed(FirewallAsk.badSearch, for: text, offset: 0)
+            return
         }
+        let out = await model.searchList(id: list.id, query: text)
+        // A newer key cancelled this search: its answer is dropped.
+        guard !Task.isCancelled, q == query else { return }
+        take(out, query: text, offset: 0)
     }
 }

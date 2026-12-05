@@ -13,6 +13,8 @@ public enum NetworkText {
     public static let loading = "Reading connections…"
     /// The status line of the loading state on the first open.
     public static let reading = "Reading the connections…"
+    /// The first read of one app's recorded requests, in the rows' place.
+    public static let readingRequests = "Reading the requests…"
     public static let failed = "Preen could not read the connections."
     public static let tryAgain = "Try again"
     public static let refreshFailed = "The list could not be refreshed."

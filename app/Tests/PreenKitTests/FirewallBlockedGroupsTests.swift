@@ -166,4 +166,34 @@ struct FirewallBlockedGroupsTests {
         #expect(log.rows.map(\.seq) == [50] && log.next == "")
         #expect(e.requests[5] == .fwLog(filter: "", before: "c-4", limit: 100))
     }
+
+    @Test func narrowedLogWithNoGroupRowShowsShowMore() async {
+        let group = FirewallBlockedGroups.groups(from: [req(1, host: "a.example")])[0]
+        let other = { (s: Int) in req(s, host: "b.example") }
+        let e = ScriptedEngine()
+        e.scriptEach("fw_log", [[.event(.fwLog(page([req(200, host: "a.example")], next: "c-a")))]]
+            + (0..<12).map { i in [.event(.fwLog(page([other(100 - i)], next: "c-\(i)")))] })
+        let log = FirewallLogModel(client: e, lists: [], group: group)
+        await log.load()
+        #expect(log.rows.map(\.seq) == [200] && !log.moreIdle)
+        await log.loadMore()
+        #expect(e.requests.count == 6, "five pages for one read")
+        #expect(log.moreIdle && log.next == "c-4" && log.rows.map(\.seq) == [200], "only Show more reads on")
+        await log.loadMore()
+        #expect(e.requests.count == 11, "the button reads the next five")
+        #expect(e.requests[6] == .fwLog(filter: "", before: "c-4", limit: 100))
+        #expect(log.moreIdle && log.next == "c-9")
+    }
+
+    @Test func narrowedFirstReadEmptyKeepsCursor() async {
+        let group = FirewallBlockedGroups.groups(from: [req(1, host: "a.example")])[0]
+        let e = ScriptedEngine()
+        e.scriptEach("fw_log", (0..<5).map { i in [.event(.fwLog(page([req(100 - i, host: "b.example")], next: "c-\(i)")))] })
+        let log = FirewallLogModel(client: e, lists: [], group: group)
+        await log.load()
+        #expect(log.rows.isEmpty && log.next == "c-4" && log.moreIdle && log.phase == .ready)
+        // A filter change starts again without it.
+        await log.showAll()
+        #expect(!log.moreIdle)
+    }
 }
