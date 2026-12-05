@@ -42,20 +42,31 @@ public struct NetRequest: Decodable, Equatable, Sendable, Identifiable {
     public var lat: Double?
     public var bytesIn: Int64
     public var bytesOut: Int64
+    /// True when the firewall blocked it; false when the answer does not say.
+    public var blocked: Bool
+    /// What blocked it, as the engine words it: "<host> (<list>)" for a list, the domain of a domain rule, else
+    /// the rule's address, range or country code.
+    public var blockedBy: String?
+    /// The app's name, in the list of blocked requests of `net_live`.
+    public var name: String?
+    /// The key of the app, as `NetLiveApp.key`, in the list of blocked requests of `net_live`.
+    public var app: String?
 
     public var id: Int { seq }
 
     enum CodingKeys: String, CodingKey {
-        case seq, at, ended, host, ip, port, proto, direction, country, place, lon, lat
-        case countryName = "country_name", bytesIn = "bytes_in", bytesOut = "bytes_out"
+        case seq, at, ended, host, ip, port, proto, direction, country, place, lon, lat, blocked, name, app
+        case countryName = "country_name", bytesIn = "bytes_in", bytesOut = "bytes_out", blockedBy = "blocked_by"
     }
 
     public init(seq: Int, at: Date, ended: Date? = nil, host: String? = nil, ip: String, port: Int = 443,
                 proto: String = "TCP", direction: String = "outgoing", country: String? = nil, countryName: String? = nil,
-                place: String? = nil, lon: Double? = nil, lat: Double? = nil, bytesIn: Int64 = 0, bytesOut: Int64 = 0) {
+                place: String? = nil, lon: Double? = nil, lat: Double? = nil, bytesIn: Int64 = 0, bytesOut: Int64 = 0,
+                blocked: Bool = false, blockedBy: String? = nil, name: String? = nil, app: String? = nil) {
         self.seq = seq; self.at = at; self.ended = ended; self.host = host; self.ip = ip; self.port = port
         self.proto = proto; self.direction = direction; self.country = country; self.countryName = countryName
         self.place = place; self.lon = lon; self.lat = lat; self.bytesIn = bytesIn; self.bytesOut = bytesOut
+        self.blocked = blocked; self.blockedBy = blockedBy; self.name = name; self.app = app
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,6 +86,10 @@ public struct NetRequest: Decodable, Equatable, Sendable, Identifiable {
         lat = try c.decodeIfPresent(Double.self, forKey: .lat)
         bytesIn = max(0, try c.value(.bytesIn, 0))
         bytesOut = max(0, try c.value(.bytesOut, 0))
+        blocked = (try? c.decodeIfPresent(Bool.self, forKey: .blocked)) ?? false
+        blockedBy = try? c.decodeIfPresent(String.self, forKey: .blockedBy)
+        name = try? c.decodeIfPresent(String.self, forKey: .name)
+        app = try? c.decodeIfPresent(String.self, forKey: .app)
     }
 
     /// Bytes received and sent together.
@@ -97,18 +112,22 @@ public struct NetLiveApp: Decodable, Equatable, Sendable, Identifiable {
     public var open: Int
     /// The last requests, newest first, at most five.
     public var recent: [NetRequest]
+    /// Its blocked requests since `since`; 0 when the answer does not say.
+    public var blocked: Int
 
     public var id: String { key }
 
     enum CodingKeys: String, CodingKey {
-        case key, name, path, requests, open, recent
+        case key, name, path, requests, open, recent, blocked
         case bundleID = "bundle_id", lastAt = "last_at", bytesIn = "bytes_in", bytesOut = "bytes_out"
     }
 
     public init(key: String, name: String, bundleID: String? = nil, path: String? = nil, lastAt: Date,
-                requests: Int = 0, bytesIn: Int64 = 0, bytesOut: Int64 = 0, open: Int = 0, recent: [NetRequest] = []) {
+                requests: Int = 0, bytesIn: Int64 = 0, bytesOut: Int64 = 0, open: Int = 0, recent: [NetRequest] = [],
+                blocked: Int = 0) {
         self.key = key; self.name = name; self.bundleID = bundleID; self.path = path; self.lastAt = lastAt
         self.requests = requests; self.bytesIn = bytesIn; self.bytesOut = bytesOut; self.open = open; self.recent = recent
+        self.blocked = blocked
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +142,7 @@ public struct NetLiveApp: Decodable, Equatable, Sendable, Identifiable {
         bytesOut = max(0, try c.value(.bytesOut, 0))
         open = try c.value(.open, 0)
         recent = Array(try c.value(.recent, [NetRequest]()).prefix(5))
+        blocked = max(0, (try? c.decodeIfPresent(Int.self, forKey: .blocked)) ?? 0)
     }
 
     /// Bytes received and sent together, since recording began.
@@ -151,18 +171,23 @@ public struct NetLiveEvent: Decodable, Equatable, Sendable {
     public var apps: [NetLiveApp]
     /// The requests that began after `after`, oldest first.
     public var events: [NetRequest]
+    /// The last blocked requests since the recorder started, newest first, at most 200. Each carries its app's name.
+    public var blocked: [NetRequest]
+
+    /// The most blocked requests one answer carries.
+    public static let maxBlocked = 200
 
     enum CodingKeys: String, CodingKey {
-        case epoch, seq, since, recording, sizes, unreadable, apps, events
+        case epoch, seq, since, recording, sizes, unreadable, apps, events, blocked
         case requestID = "request_id", totalIn = "total_in", totalOut = "total_out"
     }
 
     public init(requestID: String = "", epoch: String = "", seq: Int = 0, since: Date? = nil, totalIn: Int64 = 0,
                 totalOut: Int64 = 0, recording: Bool = true, sizes: Bool = true, unreadable: Int = 0,
-                apps: [NetLiveApp] = [], events: [NetRequest] = []) {
+                apps: [NetLiveApp] = [], events: [NetRequest] = [], blocked: [NetRequest] = []) {
         self.requestID = requestID; self.epoch = epoch; self.seq = seq; self.since = since; self.totalIn = totalIn
         self.totalOut = totalOut; self.recording = recording; self.sizes = sizes; self.unreadable = unreadable
-        self.apps = apps; self.events = events
+        self.apps = apps; self.events = events; self.blocked = Array(blocked.prefix(Self.maxBlocked))
     }
 
     public init(from decoder: Decoder) throws {
@@ -178,6 +203,7 @@ public struct NetLiveEvent: Decodable, Equatable, Sendable {
         unreadable = try c.value(.unreadable, 0)
         apps = try c.value(.apps, [])
         events = try c.value(.events, [])
+        blocked = Array(try c.value(.blocked, [NetRequest]()).prefix(Self.maxBlocked))
     }
 
     /// Bytes received and sent together, since recording began.

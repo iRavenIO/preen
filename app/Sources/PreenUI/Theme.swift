@@ -74,6 +74,8 @@ enum Palette {
 
     static let text = dynamic(0x1B1C24, 0xF0F2F3)
     static let secondary = dynamic(0x5E6270, 0xA8AEB4)
+    /// The system red, only for what the firewall blocked: it states a fact, it is no warning.
+    static let blocked = Color(nsColor: .systemRed)
     static let tertiary = dynamic(0x686A73, 0x8A8E99)
 
     // Status colours: they only mean status. Categories use `Tint`.

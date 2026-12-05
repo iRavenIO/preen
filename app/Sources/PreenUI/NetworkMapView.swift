@@ -3,17 +3,22 @@ import PreenKit
 
 /// The world map of the Network screen: the land in a soft colour, and a point at each place an app talks to.
 /// Without the history the points are today's countries. With it they are the places of the recorded requests:
-/// each grows with its requests in the last hour and fades over ten minutes, each new request sends one soft ring,
-/// and the five places called last carry their names. It draws only what the model hands it.
+/// each grows with its requests in the last hour and fades to nothing over an hour, each new request sends one soft
+/// ring, and the five places called last carry their names. A place with a blocked request in the last hour is red,
+/// with red rings. It draws only what the model hands it.
 struct NetworkMapView: View {
     let map: NetMapEvent
     var points: [NetPoint] = []
     /// The places and rings of the history; nil without it.
     var places: NetworkPlaces? = nil
+    /// True on the Firewall screen: only the places with a blocked request are drawn.
+    var onlyBlocked = false
     /// Set by a test to stand for the system's Reduce Motion; nil follows the system.
     var reduceMotionOverride: Bool? = nil
     static let maxHeight: CGFloat = 320
     static let popoverWidth: CGFloat = 220
+    /// How often the map is drawn again while a place fades and no ring moves.
+    static let fadeRedraw: TimeInterval = 30
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.renderNow) private var renderNow
@@ -23,24 +28,30 @@ struct NetworkMapView: View {
 
     private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
+    /// The places drawn: all of them, or on the Firewall screen only the red ones.
+    private var shown: NetworkPlaces? { onlyBlocked ? places?.onlyBlocked : places }
+
     /// The rings drawn now: none with Reduce Motion, nor in a still picture.
     private func drawnRings(at now: Date) -> [NetRing] {
-        guard let places, !reduceMotion, !staticRender else { return [] }
-        return places.rings.filter { $0.end >= now }
+        guard let shown, !reduceMotion, !staticRender else { return [] }
+        return shown.rings.filter { $0.end >= now }
     }
 
     var body: some View {
         let now = renderNow ?? Date()
         let animating = !drawnRings(at: now).isEmpty
+        let fading = !animating && renderNow == nil && !staticRender && shown?.placeAlive(at: now) == true
+        let places = shown
         // 2:1 to the width, at most `maxHeight` high, in the middle of the page.
         GeometryReader { geo in
             let fit = NetworkMapMath.fitted(geo.size)
             let origin = CGPoint(x: (geo.size.width - fit.width) / 2, y: (geo.size.height - fit.height) / 2)
-            TimelineView(.animation(paused: !animating)) { tl in
-                Canvas { ctx, _ in
-                    var c = ctx
-                    c.translateBy(x: origin.x, y: origin.y)
-                    draw(in: c, size: fit, now: renderNow ?? tl.date)
+            Group {
+                if fading {
+                    // No ring moves: draw again now and then, so the fading points are seen to fade.
+                    TimelineView(.periodic(from: now, by: Self.fadeRedraw)) { tl in canvas(fit, origin, tl.date) }
+                } else {
+                    TimelineView(.animation(paused: !animating)) { tl in canvas(fit, origin, tl.date) }
                 }
             }
             .onContinuousHover { phase in
@@ -60,7 +71,7 @@ struct NetworkMapView: View {
             .overlay(alignment: .topLeading) {
                 if let p = pointing {
                     popover(p).offset(x: min(max(0, pointAt.x + 12), max(0, geo.size.width - Self.popoverWidth)),
-                                      y: min(max(0, pointAt.y + 8), max(0, geo.size.height - 90)))
+                                      y: min(max(0, pointAt.y + 8), max(0, geo.size.height - (p.isRed ? 190 : 90))))
                         .allowsHitTesting(false)
                 }
             }
@@ -70,9 +81,19 @@ struct NetworkMapView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement()
         .accessibilityLabel(NetworkText.mapLabel(places?.places.count ?? points.count))
-        .accessibilityIdentifier("network-map")
-        .testMark("network-rings", "\(drawnRings(at: now).count)")
-        .testMark("network-named", places?.named.map(\.name).joined(separator: "|") ?? "")
+        .accessibilityIdentifier(onlyBlocked ? "firewall-map" : "network-map")
+        .testMark(onlyBlocked ? "firewall-rings" : "network-rings", "\(drawnRings(at: now).count)")
+        .testMark(onlyBlocked ? "firewall-named" : "network-named", places?.named.map(\.name).joined(separator: "|") ?? "")
+        .testMark(onlyBlocked ? "firewall-red" : "network-red",
+                  places?.all.filter(\.isRed).map(\.key).joined(separator: "|") ?? "")
+    }
+
+    private func canvas(_ fit: CGSize, _ origin: CGPoint, _ date: Date) -> some View {
+        Canvas { ctx, _ in
+            var c = ctx
+            c.translateBy(x: origin.x, y: origin.y)
+            draw(in: c, size: fit, now: renderNow ?? date)
+        }
     }
 
     /// The small quiet box of the place pointed at: its name, its requests in the last hour, its apps.
@@ -84,6 +105,13 @@ struct NetworkMapView: View {
                 Text(p.apps.map { DisplayText.safe($0) }.joined(separator: ", ")).font(Typo.caption)
                     .foregroundStyle(Palette.secondary).lineLimit(2)
             }
+            if p.isRed {
+                Text(NetworkText.blocked).font(Typo.captionStrong).foregroundStyle(Palette.blocked)
+                ForEach(Array(p.blockedItems.enumerated()), id: \.offset) { _, item in
+                    Text(NetworkText.blockedItem(item)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
         }
         .padding(.horizontal, Gap.s).padding(.vertical, Gap.xs)
         .frame(maxWidth: Self.popoverWidth, alignment: .leading)
@@ -93,6 +121,7 @@ struct NetworkMapView: View {
     }
 
     private func draw(in ctx: GraphicsContext, size: CGSize, now: Date) {
+        let drawn = shown
         var land = Path()
         for ring in map.land {
             var first = true
@@ -103,7 +132,7 @@ struct NetworkMapView: View {
             if !first { land.closeSubpath() }
         }
         ctx.fill(land, with: .color(Palette.chip), style: FillStyle(eoFill: false))
-        guard let places else {
+        guard let places = drawn else {
             for point in points {
                 let c = NetworkMapMath.project(lon: point.lon, lat: point.lat, in: size)
                 let r = 3 + CGFloat(min(point.count, 6))
@@ -116,14 +145,16 @@ struct NetworkMapView: View {
             let c = NetworkMapMath.project(lon: p.lon, lat: p.lat, in: size)
             let r = CGFloat(p.radius)
             let dot = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-            ctx.fill(dot, with: .color(Palette.purple.opacity(p.strength(at: now))))
+            let tint = p.isRed ? Palette.blocked : Palette.purple
+            ctx.fill(dot, with: .color(tint.opacity(p.strength(at: now))))
         }
         for ring in drawnRings(at: now) {
             guard let rr = ring.radius(at: now), let o = ring.opacity(at: now) else { continue }
             let c = NetworkMapMath.project(lon: ring.lon, lat: ring.lat, in: size)
             let r = CGFloat(rr)
             let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-            ctx.stroke(circle, with: .color(Palette.purple.opacity(o)), lineWidth: 1.5)
+            let tint = places.places[ring.place]?.isRed == true ? Palette.blocked : Palette.purple
+            ctx.stroke(circle, with: .color(tint.opacity(o)), lineWidth: 1.5)
         }
         // The names of the five places called last, next to their points, never over another name.
         let named = places.named

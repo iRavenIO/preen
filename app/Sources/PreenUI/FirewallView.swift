@@ -1,17 +1,24 @@
 import SwiftUI
 import PreenKit
 
-/// The Firewall screen: the switch and its quiet status line, the rules by kind, the built-in lists. The only
-/// warning look on the page is for rules the helper could not apply: then the Mac is not protected as set.
+/// The Firewall screen: the switch and its quiet status line, the map of the blocked places and the list of the
+/// blocked requests, the rules by kind, the built-in lists. The only warning look on the page is for rules the helper
+/// could not apply: then the Mac is not protected as set.
 struct FirewallView: View {
     let model: FirewallModel
+    /// The Network screen's model: its `net_live` answers give the blocked requests. Nil without `network`.
+    var network: NetworkModel? = nil
     @State private var adding = false
+
+    /// The history is there: the map and the list of blocked requests are shown.
+    private var history: NetworkModel? { network?.history == true ? network : nil }
 
     var body: some View {
         ZStack {
             Scroller {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     header
+                    if let history { FirewallBlockedPart(network: history) }
                     content
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,6 +31,8 @@ struct FirewallView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await model.screenAppeared() }
+        .onAppear { history?.start(for: NetworkModel.firewallScreen) }
+        .onDisappear { history?.stop(for: NetworkModel.firewallScreen) }
     }
 
     private var header: some View {
@@ -69,6 +78,71 @@ struct FirewallView: View {
         case .ready(let s):
             FirewallStateView(model: model, state: s) { adding = true }
         }
+    }
+}
+
+/// The blocked part of the Firewall screen: the world map with only the blocked places, when the map is installed,
+/// then the list "Blocked", newest first.
+struct FirewallBlockedPart: View {
+    let network: NetworkModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Gap.m) {
+            if let map = network.map, map.available {
+                NetworkMapView(map: map, places: network.places, onlyBlocked: true)
+            }
+            SectionTitle(title: FirewallText.blockedSection,
+                         count: network.blocked.isEmpty ? nil : network.blocked.count)
+            if network.blocked.isEmpty {
+                Text(FirewallText.nothingBlocked).font(Typo.body).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .testMark("fw-blocked-empty", "shown")
+            } else {
+                LazyVStack(alignment: .leading, spacing: Gap.xs) {
+                    ForEach(network.blocked) { r in FirewallBlockedRow(network: network, request: r) }
+                }
+            }
+        }
+        .testMark("fw-blocked-list", network.blocked.map { "\($0.seq)" }.joined(separator: "|"))
+    }
+}
+
+/// One blocked request: its time, what blocked it, its country and its app with the app's icon.
+struct FirewallBlockedRow: View {
+    let network: NetworkModel
+    let request: NetRequest
+
+    var body: some View {
+        let what = NetworkPlaces.blockedWhat(request)
+        let country = NetworkText.country(request)
+        let app = DisplayText.safe(request.name ?? "")
+        let by = NetworkPlaces.blockedBy(request).map(FirewallText.blockedBy) ?? ""
+        HStack(alignment: .center, spacing: Gap.m) {
+            Text(NetworkText.time(request.at)).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
+                .lineLimit(1).fixedSize()
+            Text(what).font(Typo.rowTitle).foregroundStyle(Palette.text)
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !country.isEmpty {
+                Text(country).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .lineLimit(1).truncationMode(.tail).frame(maxWidth: 140, alignment: .trailing)
+            }
+            HStack(spacing: Gap.xs) {
+                AppIcon(path: network.appPath(key: request.app) ?? "", name: app, size: TileSide.row)
+                Text(app).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .frame(maxWidth: 180, alignment: .leading)
+            if !by.isEmpty {
+                Text(by).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .rowCard(interactive: false)
+        .accessibilityElement(children: .combine)
+        .testMark("fw-blocked-row:\(request.seq)", [NetworkText.time(request.at), what, country, app, by].joined(separator: "|"))
     }
 }
 

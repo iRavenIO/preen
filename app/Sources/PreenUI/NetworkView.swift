@@ -38,8 +38,8 @@ struct NetworkView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { model.start() }
-        .onDisappear { model.stop() }
+        .onAppear { model.start(for: NetworkModel.networkScreen) }
+        .onDisappear { model.stop(for: NetworkModel.networkScreen) }
         .task {
             // The Internet switches need the firewall's state.
             if model.history, let firewall, firewall.current == nil { await firewall.load() }

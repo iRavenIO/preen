@@ -16,10 +16,22 @@ public enum ModuleNames {
     public static let sections: [Section] = [
         Section(title: nil, ids: ["overview"]),
         Section(title: "Space", ids: ["cleanup", "applications", "files"]),
-        Section(title: "Speed", ids: ["memory", "startup", "network", "firewall"]),
-        Section(title: "Protection", ids: ["protection"]),
+        Section(title: "Speed", ids: ["memory", "startup", "network"]),
+        Section(title: "Protection", ids: ["protection", "firewall"]),
         Section(title: "For Developers", ids: ["developer", "virtual-machines", "ai-models"]),
     ]
+
+    /// The rows drawn as a sub-item, indented under the row they belong to: the Firewall sits inside Protection.
+    public static let parents: [String: String] = ["firewall": "protection"]
+
+    /// The row `id` is drawn under, when it is a sub-item.
+    public static func parent(of id: String) -> String? { parents[id] }
+
+    /// True when `id` is drawn indented: it is a sub-item and its parent row is in the same section.
+    public static func isSubItem(_ id: String, in section: Section) -> Bool {
+        guard let p = parents[id] else { return false }
+        return section.ids.contains(p)
+    }
 
     /// The title of the section for a module the table does not know.
     public static let otherSection = "More"

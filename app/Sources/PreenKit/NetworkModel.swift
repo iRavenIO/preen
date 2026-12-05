@@ -77,6 +77,8 @@ public final class NetworkModel {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let ticker: any MemoryTicker
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// The screens that hold the loop open: the Network screen and the Firewall screen share one.
+    @ObservationIgnored private var holders: Set<String> = []
     @ObservationIgnored private var inFlight = false
     @ObservationIgnored private var mapAsked = false
     @ObservationIgnored private var everShown = false
@@ -95,6 +97,15 @@ public final class NetworkModel {
 
     /// The apps of the live answer, in the engine's order.
     public var apps: [NetLiveApp] { live?.apps ?? [] }
+
+    /// The blocked requests of the live answer, newest first.
+    public var blocked: [NetRequest] { live?.blocked ?? [] }
+
+    /// The path of the app whose key is `key` in the live answer, for its icon; nil when it is not there.
+    public func appPath(key: String?) -> String? {
+        guard let key, !key.isEmpty else { return nil }
+        return apps.first { $0.key == key }?.path
+    }
 
     /// The keys of the apps in the engine's order: the list moves when it changes.
     public var order: [String] { apps.map(\.key) }
@@ -117,8 +128,29 @@ public final class NetworkModel {
     /// True while the screen's loop runs.
     public var isRunning: Bool { loop != nil }
 
-    /// The screen appeared: ask for the map once, then for a list every `interval`.
-    public func start() {
+    /// The screen that holds the loop when none is named.
+    public static let networkScreen = "network"
+    /// The Firewall screen, which polls the same answers for its blocked requests.
+    public static let firewallScreen = "firewall"
+
+    /// The Network screen appeared: ask for the map once, then for a list every `interval`.
+    public func start() { start(for: Self.networkScreen) }
+
+    /// A screen appeared that shows these answers. The loop starts once, whichever screen comes first; a second
+    /// screen only joins it, so there are never two loops.
+    public func start(for screen: String) {
+        holders.insert(screen)
+        startLoop()
+    }
+
+    /// A screen is gone. The loop stops when no screen holds it any more, so a screen that goes after the next one
+    /// appeared does not stop the next one's loop.
+    public func stop(for screen: String) {
+        holders.remove(screen)
+        if holders.isEmpty { stopLoop() }
+    }
+
+    private func startLoop() {
         guard loop == nil else { return }
         if phase == .idle { phase = .loading }
         let ticker = self.ticker, interval = self.interval
@@ -134,8 +166,13 @@ public final class NetworkModel {
         }
     }
 
-    /// The screen is gone: no request after this.
+    /// Every screen is gone: no request after this.
     public func stop() {
+        holders = []
+        stopLoop()
+    }
+
+    private func stopLoop() {
         loop?.cancel()
         loop = nil
     }
@@ -144,7 +181,7 @@ public final class NetworkModel {
     public func retry() async {
         guard !inFlight else { return }
         phase = .loading
-        if loop == nil { start() } else { await refresh() }
+        if loop == nil { holders.isEmpty ? start() : startLoop() } else { await refresh() }
     }
 
     /// Asks for the map, once. A failed ask is tried again on the next start.

@@ -66,17 +66,18 @@ import Testing
         // Only the last hour counts.
         var p = NetworkPlaces()
         let old = (0..<100).map { req($0 + 1, at: t0.addingTimeInterval(-4000)) }
-        p.take(live(100, events: old), countries: countries, now: t0, random: { 0.5 })
-        #expect(p.places.values.first?.radius == 3)
+        p.take(live(101, events: old + [req(101, at: t0)]), countries: countries, now: t0, random: { 0.5 })
+        #expect(p.places.count == 1 && p.places.values.first?.radius == 3)
     }
 
     @Test func strengthFallsToFloor() {
+        // Design section 16: to 0.15 at 10 minutes, then to 0 at an hour.
         #expect(NetworkPlaces.strength(since: 0) == 1)
         #expect(abs(NetworkPlaces.strength(since: 300) - 0.575) < 1e-9)
-        #expect(NetworkPlaces.strength(since: 600) == 0.15)
-        #expect(NetworkPlaces.strength(since: 7200) == 0.15)
+        #expect(abs(NetworkPlaces.strength(since: 600) - 0.15) < 1e-9)
+        #expect(NetworkPlaces.strength(since: 7200) == 0)
         let place = NetPlace(key: "k", name: "n", lon: 0, lat: 0, last: t0)
-        #expect(place.strength(at: t0) == 1 && place.strength(at: t0.addingTimeInterval(900)) == 0.15)
+        #expect(place.strength(at: t0) == 1 && abs(place.strength(at: t0.addingTimeInterval(600)) - 0.15) < 1e-9)
     }
 
     @Test func fiveNewestAreNamed() {
