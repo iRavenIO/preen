@@ -383,6 +383,9 @@ func (s *server) hello(req request) {
 	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect", "protect-root"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
+		if _, ok := s.eng.(overviewOnlyEngine); ok {
+			caps = append(caps, "overview-only")
+		}
 	}
 	if _, ok := s.eng.(uninstallEngine); ok {
 		caps = append(caps, "quit-to-uninstall")
@@ -487,6 +490,12 @@ func (s *server) scan(req request) {
 		}
 	} else if len(req.Skip) > 0 {
 		s.sendError(req.RequestID, codeBadRequest, "skip is for an overview scan")
+		return
+	} else if req.Only != nil || req.Base != "" {
+		s.sendError(req.RequestID, codeBadRequest, "only and base are for an overview scan")
+		return
+	}
+	if oe != nil && !s.checkOnly(req) {
 		return
 	}
 	if req.hasFilesOptions() {

@@ -257,6 +257,9 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 	if om, ok := oe.(overviewModuler); ok {
 		var mods []string
 		for _, m := range om.OverviewModules() {
+			// A scan of some parts still asks the helper for every module: the
+			// root part of a carried step is not carried (its ids belong to the
+			// base's root session), so it is scanned again.
 			if !containsString(req.Skip, m) {
 				mods = append(mods, m)
 			}
@@ -316,7 +319,7 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 			s.send(stepEvent{Type: "step", RequestID: id, stepBody: s.stepBodyOf(rec, idx, cnt, nil)})
 		},
 	}
-	res, err := oe.Overview(ctx, engine.OverviewOptions{Skip: req.Skip, Control: ctl}, hooks)
+	res, err := oe.Overview(ctx, engine.OverviewOptions{Skip: req.Skip, Control: ctl, Only: req.Only, Base: req.Base}, hooks)
 	cancelled := res != nil && res.Cancelled
 	if res == nil && err != nil && ctx.Err() != nil {
 		cancelled = true
@@ -338,8 +341,11 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 	s.finish(id)
 	switch {
 	case cancelled:
-	case errors.Is(err, engine.ErrUnknownStep):
+	case errors.Is(err, engine.ErrUnknownStep), errors.Is(err, engine.ErrOverviewOnly):
 		s.sendError(id, codeBadRequest, err.Error())
+		return
+	case baseError(err) != "":
+		s.sendError(id, baseError(err), err.Error())
 		return
 	case errors.Is(err, engine.ErrBusy):
 		s.sendError(id, codeBusy, err.Error())
@@ -386,6 +392,68 @@ func (s *server) doOverview(ctx context.Context, req request, oe overviewEngine,
 		done.Free = freeBody{Raw: raw, WithPurgeable: withP}
 	}
 	s.send(done)
+}
+
+// overviewOnlyEngine is an Overview engine that can scan some parts again and
+// carry the rest (design section 22).
+type overviewOnlyEngine interface {
+	CheckOverviewOnly(opts engine.OverviewOptions) error
+}
+
+// checkOnly checks the shape of the fields only and base of an Overview, and
+// asks the engine whether it takes them, before anything starts. It sends the
+// error and reports false when the request is refused.
+func (s *server) checkOnly(req request) bool {
+	id := req.RequestID
+	switch {
+	case req.Only == nil && req.Base == "":
+		return true
+	case req.Only != nil && req.Base == "":
+		s.sendError(id, codeBadRequest, `"only" needs "base"`)
+		return false
+	case req.Only == nil:
+		s.sendError(id, codeBadRequest, `"base" needs "only"`)
+		return false
+	case len(req.Skip) > 0:
+		s.sendError(id, codeBadRequest, `"only" cannot go with "skip"`)
+		return false
+	case len(req.Only) == 0:
+		s.sendError(id, codeBadRequest, `"only" names no step`)
+		return false
+	}
+	oc, ok := s.eng.(overviewOnlyEngine)
+	if !ok {
+		s.sendError(id, codeBadRequest, "this engine cannot scan some parts of the overview again")
+		return false
+	}
+	err := oc.CheckOverviewOnly(engine.OverviewOptions{Only: req.Only, Base: req.Base})
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, engine.ErrOverviewOnly):
+		s.sendError(id, codeBadRequest, err.Error())
+	case baseError(err) != "":
+		s.sendError(id, baseError(err), err.Error())
+	default:
+		s.sendError(id, codeScanFailed, err.Error())
+	}
+	return false
+}
+
+// baseError is the code of an error about the base of an Overview, the code a
+// plan from that session gets, or "" for any other error.
+func baseError(err error) string {
+	switch {
+	case errors.Is(err, engine.ErrNotOverviewSession):
+		return codeNotOverview
+	case errors.Is(err, plan.ErrUnknownSession):
+		return codeUnknownSession
+	case errors.Is(err, plan.ErrScanNotFinished):
+		return codeScanNotFinished
+	case errors.Is(err, plan.ErrScanExpired):
+		return codeScanExpired
+	}
+	return ""
 }
 
 // planOverview answers a plan request with scope "overview": the storage items

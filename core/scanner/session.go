@@ -386,6 +386,8 @@ type Session struct {
 	groups []groupDef
 	index  []IndexApp
 	steps  []StepRecord
+	// parts holds when the data of each step's part was scanned (PartTimes).
+	parts map[string]time.Time
 }
 
 // groupDef is a group of the scanned modules and the ids of its rules.

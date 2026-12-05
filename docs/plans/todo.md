@@ -225,3 +225,36 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   (step W3b replaces that module's part of the summary).
 - `ModuleModel.personChangedTick` and `OverviewSelection.changedByPerson` decide nothing any more; remove them.
 - Startup's "Show in Applications" sets the screen directly and does not take the Overview's result.
+
+## W3b
+- A scan of some parts scans the root part of every module again (root ids belong to one root session), so it
+  takes as long on the helper's side as a full scan.
+- A step in `only` that does not end done has already sent the items it found before it ended. The window must
+  drop the items of that step from this stream and keep its own part, which the session also keeps. If dedupe
+  left out one of the base's items of that step, the window still shows it; the plan refuses it as unknown.
+- A run on a carried module is not held back during the scan; the plan's identity check refuses an item the
+  run removed.
+- The coordinator's example for finding 3 (`~/Library/Caches/com.baz` as a leftover) cannot happen:
+  `~/Library/Caches` is not a leftover location. The test uses a new part of an installed app in `~/Library/Logs`.
+- A step skipped by a time limit inside `only` is treated like a failed one: the base's part is kept.
+- A carried item keeps the base's "quit <app> to clean" flag. The plan checks the running owner again, but the
+  line shown can be out of date until that part is scanned again.
+- A note whose rule no module claims is carried when the base had it, so a finding is never hidden. It can then
+  show twice if a scanned step finds it again.
+- The figures of a step that fell back to the base's part are counted from the items it found before it ended,
+  not from the base's part.
+- Pruning of old Overview sessions now uses the session's end time, which is its oldest part.
+- Not run: the window half (W3b-app); a scan of some parts with the root helper installed (hand test).
+- W3b-app: "taken out" items and rows are kept after a swap only where the new result still holds them;
+  otherwise the figures would subtract twice. The Done page is not affected (it reads its report).
+- W3b-app: the "after cleaning" line stays after a swap only while something taken out is still in the new
+  result (a clean that ended during the part scan).
+- W3b-app: the scan time of the Overview stays the old one unless every step was scanned again, so the
+  "from the Overview scan at" line shows the oldest part. The engine's end time is not sent to the window.
+- W3b-app: the person's changed groups are cleared only by a full scan, not by a part scan.
+- W3b-app: a part scan waits while a module asks or runs on the Overview's session, and a run that starts
+  stops it and asks again afterwards.
+- W3b-app: the window accepts the carried and scanned steps in any order; the engine and window briefs
+  differ on the order (rule 9 of section 22 against the window brief).
+- Not run (W3b-app): a part scan against the real engine (only scripted streams), and a hand test of the
+  spinner and the quiet line.

@@ -116,7 +116,12 @@ type request struct {
 	// cancel with Step skips that step of the running Overview named by Target.
 	Overview bool     `json:"overview"`
 	Skip     []string `json:"skip"`
-	Step     string   `json:"step"`
+	// Only and Base go together, on an Overview only (design section 22): Only
+	// names the steps to scan again, Base the session the window holds. Every
+	// other step is carried from Base. An empty list is not the same as none.
+	Only []string `json:"only"`
+	Base string   `json:"base"`
+	Step string   `json:"step"`
 	// Scope limits a plan: "overview" means the four storage modules and the
 	// startup rows of the Overview's plan. Startup names those rows. An execute
 	// of such a plan states in StartupCount the number of rows the person was

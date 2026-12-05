@@ -718,10 +718,22 @@ func (r *run) elsewhere(rel []string) (string, bool) {
 	c, ok := r.cat.Claim(rel)
 	// A module whose step ended without finishing does not own the path for
 	// this session: nothing may be hidden behind it.
-	if !ok || !r.scanned[c.Module] || c.Module == appsModule || r.unowned[c.Module] {
+	if !ok || c.Module == appsModule {
 		return "", false
 	}
-	return c.Module, true
+	if r.scanned[c.Module] && !r.unowned[c.Module] {
+		return c.Module, true
+	}
+	// A carried module owns only what its carried items hold: the path or a
+	// folder above it.
+	if len(r.carriedPaths) > 0 {
+		for i := len(rel); i > 0; i-- {
+			if m, held := r.carriedPaths[r.locPath(rel[:i])]; held && m == c.Module {
+				return m, true
+			}
+		}
+	}
+	return "", false
 }
 
 // holdsOf says what an item of the module holds that keeps it from being

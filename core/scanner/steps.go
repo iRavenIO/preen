@@ -50,6 +50,9 @@ type Step struct {
 	// on. The step is recorded as busy and the module is not part of the
 	// session.
 	Busy bool
+	// Carry says the step is not scanned: its part is taken from the base
+	// session of ScanStepsCarry.
+	Carry bool
 }
 
 // StepRecord is what a session keeps of one step.
@@ -121,6 +124,10 @@ var afterStepWork func(ctx context.Context, module string) error
 // An unknown module, or no step at all, is an error before anything is
 // walked, and no session is returned.
 func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item), hooks StepHooks) (*Session, error) {
+	return sc.ScanStepsCarry(ctx, steps, nil, emit, hooks)
+}
+
+func (sc *Scanner) scanSteps(ctx context.Context, steps []Step, carry *Carry, emit func(Item), hooks StepHooks) (*Session, error) {
 	if sc.Catalogue == nil {
 		return nil, errors.New("scanner: no catalogue")
 	}
@@ -145,6 +152,15 @@ func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item),
 		if st.Busy {
 			continue
 		}
+		if st.Carry {
+			// The groups of a carried module that the base covered are the
+			// session's too, in the order a full scan gives them.
+			if carry.Base.hasModule(st.Module) {
+				mods = append(mods, st.Module)
+				entries = append(entries, es...)
+			}
+			continue
+		}
 		mods = append(mods, st.Module)
 		entries = append(entries, es...)
 		byModule[st.Module] = append([]catalogue.Entry(nil), es...)
@@ -156,10 +172,17 @@ func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item),
 
 	sess := newSession(mods, entries)
 	scanned := map[string]bool{}
-	for _, m := range mods {
-		scanned[m] = true
+	carriedApps := false
+	for _, st := range list {
+		switch {
+		case st.Busy:
+		case st.Carry:
+			carriedApps = carriedApps || st.Module == appsModule && carry.Base.hasModule(appsModule)
+		default:
+			scanned[st.Module] = true
+		}
 	}
-	if scanned[appsModule] {
+	if scanned[appsModule] || carriedApps {
 		sess.addGroup(GroupInstalledApps, RulePart, apps.RuleBundle)
 		sess.addGroup(GroupLeftovers, RuleLeftover)
 	}
@@ -207,9 +230,21 @@ func (sc *Scanner) ScanSteps(ctx context.Context, steps []Step, emit func(Item),
 		return sess, err
 	}
 
+	// The base's part of each carried step is read now, so that the scanned
+	// steps know which paths it holds. It is sent after them.
+	var k *carrier
+	if carry != nil {
+		k = newCarrier(r, carry)
+		for _, st := range list {
+			if st.Carry {
+				k.prepare(st.Module)
+			}
+		}
+	}
+
 run:
 	for _, st := range list {
-		if st.Busy {
+		if st.Busy || st.Carry {
 			continue
 		}
 		if cerr := ctx.Err(); cerr != nil {
@@ -236,7 +271,35 @@ run:
 			}
 		}
 	}
-	sess.end(state, sc.now())
+	end := sc.now()
+	if k != nil && state == Finished {
+		// A scanned step that did not end done keeps its part of the base; it
+		// sends nothing more.
+		for _, rec := range sess.Steps() {
+			if !k.isCarried(rec.ID, list) && rec.State != StepDone {
+				k.fallBack(rec.ID)
+			}
+		}
+		k.dedupe()
+		for _, st := range list {
+			if !st.Carry && !k.fellBack[st.Module] {
+				sess.setPart(st.Module, end)
+			}
+		}
+		// Then each carried step in order: its items, then its step event. An
+		// item dedupe left out is never sent.
+		for _, st := range list {
+			if st.Carry {
+				publish(k.send(st.Module))
+			}
+		}
+	}
+	sess.end(state, end)
+	if k != nil {
+		for _, at := range sess.PartTimes() {
+			sess.Backdate(at)
+		}
+	}
 	return sess, err
 }
 
