@@ -133,6 +133,9 @@ func keepProblems(src []byte) []string {
 // checks are below.
 const cgoFile = "sockets.go"
 
+// pcbFile reads the system's socket table through one read-only sysctl. It may import C and unsafe too.
+const pcbFile = "bytes_darwin.go"
+
 var allowedCCalls = map[string]bool{
 	"proc_pidinfo": true, "proc_pidfdinfo": true, "proc_listallpids": true,
 	"memset": true, "memcpy": true, "ntohs": true, "sizeof": true,
@@ -234,6 +237,13 @@ func TestReleaseGuard(t *testing.T) {
 		t.Fatal("the guard saw too few files")
 	}
 	for name, s := range src {
+		if name == pcbFile {
+			// The socket table reader: its own checks are in TestPCBFileGuard (bytes_test.go).
+			for _, p := range pcbProblems(string(s)) {
+				t.Errorf("%s: %s", name, p)
+			}
+			continue
+		}
 		if name == cgoFile {
 			continue
 		}
