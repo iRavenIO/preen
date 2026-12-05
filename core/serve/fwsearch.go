@@ -1,7 +1,10 @@
 package serve
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -18,6 +21,10 @@ const (
 	maxSearchNames = 200
 	// maxSearchQuery is the longest query in bytes.
 	maxSearchQuery = 100
+	// maxSearchOffset is the largest offset a search takes.
+	maxSearchOffset = 10_000_000
+
+	searchOffsetText = "offset must be a whole number of 0 or more"
 )
 
 // fwNamesCache holds the names of one list, read in full.
@@ -36,7 +43,30 @@ type fwListFoundEvent struct {
 	List      string   `json:"list"`
 	Count     int      `json:"count"`
 	Matched   int      `json:"matched"`
+	Offset    int      `json:"offset"`
 	Names     []string `json:"names"`
+}
+
+// searchOffset reads the offset of a search: missing means 0; otherwise a
+// JSON number written as whole digits, 0 to maxSearchOffset.
+func searchOffset(raw json.RawMessage) (int, bool) {
+	if raw == nil {
+		return 0, true
+	}
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || len(t) > 9 {
+		return 0, false
+	}
+	for _, c := range t {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(string(t))
+	if err != nil || n > maxSearchOffset {
+		return 0, false
+	}
+	return n, true
 }
 
 // searchQueryCheck gives the words of a bad query: it must be given, at most
@@ -85,8 +115,10 @@ func (s *server) fwSearchNames(ctx context.Context, o *fwOut, id string) ([]stri
 }
 
 // fwSearch answers fw_list_search: the names that hold the query, in lower
-// case, in the list's order, at most maxSearchNames of them.
+// case, in the list's order, from the match at the offset on, at most
+// maxSearchNames of them. Matched counts every match.
 func (s *server) fwSearch(ctx context.Context, o *fwOut, req request) {
+	offset, _ := searchOffset(req.Offset)
 	names, count, ok := s.fwSearchNames(ctx, o, req.ID)
 	if !ok {
 		return
@@ -96,11 +128,12 @@ func (s *server) fwSearch(ctx context.Context, o *fwOut, req request) {
 	matched := 0
 	for _, n := range names {
 		if strings.Contains(n, q) {
-			matched++
-			if len(found) < maxSearchNames {
+			if matched >= offset && len(found) < maxSearchNames {
 				found = append(found, n)
 			}
+			matched++
 		}
 	}
-	o.ev = fwListFoundEvent{Type: fwListFoundType, RequestID: o.id, List: req.ID, Count: count, Matched: matched, Names: found}
+	o.ev = fwListFoundEvent{Type: fwListFoundType, RequestID: o.id, List: req.ID, Count: count, Matched: matched,
+		Offset: offset, Names: found}
 }

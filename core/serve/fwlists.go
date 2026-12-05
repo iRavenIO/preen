@@ -217,7 +217,8 @@ func fwListCheck(req request) string {
 	has := map[string]bool{"change": req.Change != "", "rule": req.Rule != nil, "rule_id": req.RuleID != "",
 		"list": req.List != "", "on": req.On != nil, "id": req.ID != "", "name": req.Name != "", "path": req.Path != "",
 		"action": req.Action != "", "category": req.Category != "", "filter": req.Filter != nil,
-		"before": req.Before != nil, "limit": req.Limit != nil, "codes": req.Codes != nil, "query": req.Query != nil}
+		"before": req.Before != nil, "limit": req.Limit != nil, "codes": req.Codes != nil, "query": req.Query != nil,
+		"offset": req.Offset != nil}
 	allowed := map[string][]string{
 		opFwListImport: {"path", "name", "action"},
 		opFwListRemove: {"id"},
@@ -225,7 +226,7 @@ func fwListCheck(req request) string {
 		opFwCategory:   {"category", "on"},
 		opFwLog:        {"before", "limit", "filter"},
 		opFwRuleSet:    {"id", "on"},
-		opFwListSearch: {"id", "query"},
+		opFwListSearch: {"id", "query", "offset"},
 	}[req.Type]
 	for f, given := range has {
 		if given && !containsString(allowed, f) {
@@ -262,7 +263,12 @@ func fwListCheck(req request) string {
 		if _, geo := firewall.GeographyList(req.ID); geo {
 			return fwGeoSearchText
 		}
-		return searchQueryCheck(req.Query)
+		if bad := searchQueryCheck(req.Query); bad != "" {
+			return bad
+		}
+		if _, ok := searchOffset(req.Offset); !ok {
+			return searchOffsetText
+		}
 	case opFwCategory:
 		if !firewall.IsCategory(req.Category) {
 			return "category is security, ads, content, geography or custom"

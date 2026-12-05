@@ -230,6 +230,9 @@ type request struct {
 	Name     string  `json:"name"`
 	Category string  `json:"category"`
 	Filter   *string `json:"filter"`
+	// Offset is the place of the first name a fw_list_search answers with
+	// (section 23). It is kept raw so that a bad value gets its own words.
+	Offset json.RawMessage `json:"offset"`
 }
 
 // groupRef names a group of a module.

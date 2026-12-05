@@ -222,3 +222,89 @@ func TestFwListSearchRefusesUnknownField(t *testing.T) {
 	}
 	c.finish()
 }
+
+// searchAt searches list for query from offset, written as raw JSON.
+func searchAt(id, list, query, offset string) string {
+	return fmt.Sprintf(`{"type":"fw_list_search","request_id":%q,"id":%q,"query":%q,"offset":%s}`, id, list, query, offset)
+}
+
+// names450 gives 10 names that do not hold "h" and 450 that do, in order.
+func names450() []string {
+	names := make([]string, 0, 460)
+	for i := 0; i < 10; i++ {
+		names = append(names, fmt.Sprintf("a%04d.test", i))
+	}
+	for i := 0; i < 450; i++ {
+		names = append(names, fmt.Sprintf("h%04d.example", i))
+	}
+	return names
+}
+
+// pageOf searches from offset and gives the answer, reading the list once.
+func pageOf(t *testing.T, offset string) event {
+	t.Helper()
+	c, _ := fwServer(t)
+	c.send(searchAt("p", "u-0123456789ab", "h", offset))
+	answerParts(t, c, "u-0123456789ab", 1, names450())
+	e := foundOf(t, c, "p")
+	c.finish()
+	return e
+}
+
+func TestFwSearchOffsetSecondPage(t *testing.T) {
+	e := pageOf(t, "200")
+	got := foundNames(t, e)
+	if len(got) != 200 || got[0] != "h0200.example" || got[199] != "h0399.example" {
+		t.Fatalf("got %d names: %v", len(got), got)
+	}
+	if e["matched"] != float64(450) || e["offset"] != float64(200) || e["count"] != float64(460) {
+		t.Fatalf("answer = %v %v %v", e["matched"], e["offset"], e["count"])
+	}
+}
+
+func TestFwSearchOffsetLastPage(t *testing.T) {
+	e := pageOf(t, "400")
+	got := foundNames(t, e)
+	if len(got) != 50 || got[0] != "h0400.example" || got[49] != "h0449.example" || e["offset"] != float64(400) {
+		t.Fatalf("got %d names, offset %v", len(got), e["offset"])
+	}
+}
+
+func TestFwSearchOffsetPastEnd(t *testing.T) {
+	for _, off := range []string{"450", "9999"} {
+		e := pageOf(t, off)
+		if got := foundNames(t, e); len(got) != 0 || e["matched"] != float64(450) {
+			t.Fatalf("offset %s: got %d names, matched %v", off, len(got), e["matched"])
+		}
+	}
+}
+
+func TestFwSearchOffsetBad(t *testing.T) {
+	c, _ := fwServer(t)
+	for i, off := range []string{"-1", "1.5", `"5"`, "10000001", "null", "1e3"} {
+		id := fmt.Sprintf("o%d", i)
+		c.send(searchAt(id, "malware", "a", off))
+		if e := c.expectError(id, codeBadRequest); e.str("message") != searchOffsetText {
+			t.Errorf("%s: message %q", off, e.str("message"))
+		}
+	}
+	// The largest offset is taken.
+	c.send(searchAt("ok", "malware", "a", "10000000"))
+	answerParts(t, c, "malware", 1, []string{"a.example"})
+	if e := foundOf(t, c, "ok"); len(foundNames(t, e)) != 0 || e["matched"] != float64(1) {
+		t.Fatalf("answer = %v", e)
+	}
+	c.finish()
+}
+
+func TestFwSearchOffsetMissingIsZero(t *testing.T) {
+	c, _ := fwServer(t)
+	c.send(searchReq("m", "u-0123456789ab", "h"))
+	answerParts(t, c, "u-0123456789ab", 1, names450())
+	e := foundOf(t, c, "m")
+	got := foundNames(t, e)
+	if len(got) != 200 || got[0] != "h0000.example" || e["offset"] != float64(0) || e["matched"] != float64(450) {
+		t.Fatalf("got %d names, answer %v", len(got), e)
+	}
+	c.finish()
+}
