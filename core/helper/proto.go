@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"gitlab.com/koushamad/preen/core/firewall"
+	"gitlab.com/koushamad/preen/core/nethist"
 )
 
 // ProtocolVersion is the version of the protocol of this file.
@@ -70,6 +71,13 @@ const (
 	// OpNetSnapshot is the connections of every process now (phase 3, section
 	// 9). It takes no field: no path, pid or filter comes from a client.
 	OpNetSnapshot = "net_snapshot"
+	// The network history ops (phase 3, section 12.4). net_live is the state of
+	// the recording with the requests after the client's last seq; net_history
+	// is one page of an app's requests; net_history_clear empties the store.
+	// They take no path or command: the store's folder is the helper's own.
+	OpNetLive         = "net_live"
+	OpNetHistory      = "net_history"
+	OpNetHistoryClear = "net_history_clear"
 	// The firewall ops (phase 4, section 6). fw_list reads the rules;
 	// fw_change adds, replaces or removes one rule; fw_enable turns the
 	// firewall on or off; fw_lists turns a built-in list on or off. The helper
@@ -165,6 +173,13 @@ type Request struct {
 	RuleID string
 	List   string
 	On     bool
+	// The fields of the history ops. After is the last seq the client holds
+	// (net_live); App is an app key, Before a cursor ("" for the newest) and
+	// Limit the most requests of a page (net_history).
+	After  uint64
+	App    string
+	Before string
+	Limit  int
 }
 
 // Error is a refusal with a code of the protocol.
@@ -206,6 +221,10 @@ type wire struct {
 	RuleID    *string          `json:"rule_id"`
 	List      *string          `json:"list"`
 	On        *bool            `json:"on"`
+	After     *uint64          `json:"after"`
+	App       *string          `json:"app"`
+	Before    *string          `json:"before"`
+	Limit     *int             `json:"limit"`
 }
 
 // spec says which fields an op takes. Required ones must be present.
@@ -215,28 +234,31 @@ type spec struct {
 }
 
 var specs = map[string]spec{
-	OpHello:          {},
-	OpScan:           {required: []string{"modules"}},
-	OpCancel:         {}, // exactly one of session, run, request: checked below
-	OpPlan:           {required: []string{"session", "items"}, optional: []string{"confirmed"}},
-	OpExecute:        {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
-	OpStartup:        {},
-	OpStartupChange:  {required: []string{"snapshot", "row", "action", "dry_run"}, optional: []string{"confirm"}},
-	OpRestore:        {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
-	OpFinish:         {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
-	OpMoves:          {},
-	OpFree:           {},
-	OpBTMReset:       {required: []string{"dry_run"}},
-	OpRead:           {required: []string{"read"}, optional: []string{"apps"}},
-	OpExit:           {},
-	OpProtectScan:    {},
-	OpProtectPlan:    {required: []string{"session", "items"}},
-	OpProtectExecute: {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
-	OpNetSnapshot:    {optional: []string{"names"}},
-	OpFwList:         {},
-	OpFwChange:       {required: []string{"change"}, optional: []string{"rule", "rule_id"}}, // checked below by change
-	OpFwEnable:       {required: []string{"on"}},
-	OpFwLists:        {required: []string{"list", "on"}},
+	OpHello:           {},
+	OpScan:            {required: []string{"modules"}},
+	OpCancel:          {}, // exactly one of session, run, request: checked below
+	OpPlan:            {required: []string{"session", "items"}, optional: []string{"confirmed"}},
+	OpExecute:         {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
+	OpStartup:         {},
+	OpStartupChange:   {required: []string{"snapshot", "row", "action", "dry_run"}, optional: []string{"confirm"}},
+	OpRestore:         {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
+	OpFinish:          {required: []string{"record", "dry_run"}, optional: []string{"confirm"}},
+	OpMoves:           {},
+	OpFree:            {},
+	OpBTMReset:        {required: []string{"dry_run"}},
+	OpRead:            {required: []string{"read"}, optional: []string{"apps"}},
+	OpExit:            {},
+	OpProtectScan:     {},
+	OpProtectPlan:     {required: []string{"session", "items"}},
+	OpProtectExecute:  {required: []string{"plan", "dry_run"}, optional: []string{"confirm"}},
+	OpNetSnapshot:     {optional: []string{"names"}},
+	OpNetLive:         {required: []string{"after"}},
+	OpNetHistory:      {required: []string{"app", "before", "limit"}},
+	OpNetHistoryClear: {},
+	OpFwList:          {},
+	OpFwChange:        {required: []string{"change"}, optional: []string{"rule", "rule_id"}}, // checked below by change
+	OpFwEnable:        {required: []string{"on"}},
+	OpFwLists:         {required: []string{"list", "on"}},
 }
 
 // Ops lists the ops the protocol knows, sorted.
@@ -368,6 +390,14 @@ func isNull(w *wire, f string) bool {
 		return w.List == nil
 	case "on":
 		return w.On == nil
+	case "after":
+		return w.After == nil
+	case "app":
+		return w.App == nil
+	case "before":
+		return w.Before == nil
+	case "limit":
+		return w.Limit == nil
 	}
 	return false
 }
@@ -512,6 +542,27 @@ func (r *Request) fill(w *wire) *Error {
 	}
 	if w.On != nil {
 		r.On = *w.On
+	}
+	if w.After != nil {
+		r.After = *w.After
+	}
+	if w.App != nil {
+		if len(*w.App) == 0 || len(*w.App) > MaxHistoryApp || hasControl(*w.App) {
+			return bad("app is 1 to %d bytes without control characters", MaxHistoryApp)
+		}
+		r.App = *w.App
+	}
+	if w.Before != nil {
+		if len(*w.Before) > MaxHistoryCursor || hasControl(*w.Before) {
+			return bad("before is at most %d bytes without control characters", MaxHistoryCursor)
+		}
+		r.Before = *w.Before
+	}
+	if w.Limit != nil {
+		if *w.Limit < 1 || *w.Limit > nethist.MaxPage {
+			return bad("limit is 1 to %d", nethist.MaxPage)
+		}
+		r.Limit = *w.Limit
 	}
 	if w.Rule != nil {
 		rule, err := decodeRule(*w.Rule)

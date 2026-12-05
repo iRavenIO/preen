@@ -20,7 +20,9 @@ import (
 	"gitlab.com/koushamad/preen/core/firewall"
 	"gitlab.com/koushamad/preen/core/geo"
 	"gitlab.com/koushamad/preen/core/helper"
+	"gitlab.com/koushamad/preen/core/helper/fwlists"
 	"gitlab.com/koushamad/preen/core/netmon"
+	"gitlab.com/koushamad/preen/core/netview"
 	"gitlab.com/koushamad/preen/core/root"
 )
 
@@ -103,6 +105,12 @@ type deps struct {
 	// refresh is how often the firewall takes the names seen since;
 	// refreshEvery when zero.
 	refresh time.Duration
+	// history opens the network history, given the name source (nil when
+	// there is none); no recording when nil. run ticks it every historyEvery
+	// (helper.HistoryTick when zero) while the listener serves and closes it
+	// after the listener stopped.
+	history      func(helper.NameSource) (*helper.History, error)
+	historyEvery time.Duration
 }
 
 // refreshEvery is how often the firewall takes the names seen since.
@@ -123,7 +131,29 @@ const (
 	firewallFile = "/Library/Application Support/Preen/firewall.json"
 	firewallDir  = "/Library/Application Support/Preen/firewall"
 	learnedFile  = "/Library/Application Support/Preen/firewall/learned.json"
+	// nethistDir is the folder of the network history the helper records.
+	nethistDir = "/Library/Application Support/Preen/nethist"
 )
+
+// newHistory opens the helper's network history in dir: the connections of
+// every process, their sizes from the socket table, the countries from root's
+// data files (loaded once, on the first tick) and the names of nr.
+func newHistory(dir, version string, nr helper.NameSource) (*helper.History, error) {
+	var once sync.Once
+	var g netview.Geo
+	return helper.OpenHistory(dir, helper.HistorySource{
+		Flows: func(ctx context.Context) ([]netview.FlowRow, error) {
+			return netview.Flows(ctx, netview.DefaultSource(), true)
+		},
+		Bytes: netmon.SocketBytes,
+		Geo: func() netview.Geo {
+			once.Do(func() { g = netview.LoadRootGeo(version) })
+			return g
+		},
+		Names: nr,
+		Log:   func(s string) { fmt.Fprintln(os.Stderr, "preen-helper:", s) },
+	})
+}
 
 // newFirewall makes the firewall service: the rule file, pf through runner, the
 // country ranges, the learned addresses, the kept addresses, and the names of
@@ -132,7 +162,7 @@ const (
 func newFirewall(nr nameReader, runner firewall.Runner, file, dir, learned, version string) *firewall.Service {
 	s := &firewall.Service{Path: file, PF: firewall.PF{Runner: runner, Dir: dir}, Inputs: countryInputs(version),
 		Learned: &firewall.Learned{Path: learned}, Keep: netmon.KeepAddrs,
-		Lists: helper.FirewallLists(func(kind string) datafile.Places { return datafile.DefaultPlaces(kind, true) }, version)}
+		Lists: fwlists.Lists(func(kind string) datafile.Places { return datafile.DefaultPlaces(kind, true) }, version)}
 	if nr != nil {
 		s.Live = func() []firewall.Seen {
 			snap := nr.Snapshot()
@@ -204,6 +234,9 @@ func realDeps() deps {
 		},
 		firewall: func(nr nameReader) fwService {
 			return newFirewall(nr, root.Pfctl{}, firewallFile, firewallDir, learnedFile, build)
+		},
+		history: func(nr helper.NameSource) (*helper.History, error) {
+			return newHistory(nethistDir, build, nr)
 		},
 	}
 }
@@ -330,6 +363,24 @@ func run(ctx context.Context, d deps) error {
 			defer fw.Close()
 		}
 	}
+	// The network history records while the helper runs, and holds it. A
+	// store that cannot be opened leaves the helper without it: net_live then
+	// says it is not recording. An older build records nothing.
+	if d.history != nil && !fl.Older {
+		var names helper.NameSource
+		if reader != nil {
+			names = reader
+		}
+		hist, err := d.history(names)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "preen-helper: network history not recorded:", err)
+		} else {
+			cfg.History = hist
+			// Deferred before the listener starts, so it runs after the
+			// listener has stopped: the open requests are stored as ended.
+			defer hist.Close()
+		}
+	}
 	h, err := helper.New(cfg)
 	if err != nil {
 		return err
@@ -352,6 +403,13 @@ func run(ctx context.Context, d deps) error {
 		refreshed := make(chan struct{})
 		go refreshLoop(lctx, fw, d.refresh, refreshed)
 		defer func() { stop(); <-refreshed }()
+	}
+	if cfg.History != nil {
+		// Deferred after stop, so it runs first: Close comes only after the
+		// tick that goes on has ended.
+		recorded := make(chan struct{})
+		go func() { cfg.History.Run(lctx, d.historyEvery); close(recorded) }()
+		defer func() { stop(); <-recorded }()
 	}
 	// Whatever ends the program, the listener is stopped and has returned first.
 	finish := func(err error) error {

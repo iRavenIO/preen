@@ -11,7 +11,7 @@ import (
 
 	"gitlab.com/koushamad/preen/core/datafile"
 	"gitlab.com/koushamad/preen/core/firewall"
-	"gitlab.com/koushamad/preen/core/helper"
+	"gitlab.com/koushamad/preen/core/helper/fwlists"
 )
 
 func init() { commands = append(commands, newFirewallCmd) }
@@ -42,7 +42,7 @@ type fwList struct {
 // fwLists gives every built-in list in the order of ListIDs, with the data the
 // helper would load for it. A list whose file does not load has no data.
 func (a *app) fwLists(st firewall.State) []fwList {
-	data := helper.FirewallLists(fwListPlaces, a.version)()
+	data := fwlists.Lists(fwListPlaces, a.version)()
 	out := make([]fwList, 0, len(firewall.ListIDs()))
 	for _, id := range firewall.ListIDs() {
 		l := fwList{ID: id, On: st.Lists[id]}

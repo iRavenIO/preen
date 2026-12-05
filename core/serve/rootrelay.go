@@ -84,6 +84,12 @@ type rootCallEvent struct {
 	RuleID string         `json:"rule_id,omitempty"`
 	List   string         `json:"list,omitempty"`
 	On     *bool          `json:"on,omitempty"`
+	// The fields of the history ops: the last seq of net_live, and the app,
+	// the cursor and the limit of net_history.
+	After  *uint64 `json:"after,omitempty"`
+	App    string  `json:"app,omitempty"`
+	Before *string `json:"before,omitempty"`
+	Limit  int     `json:"limit,omitempty"`
 }
 
 // helperStateEvent answers helper_state.

@@ -223,8 +223,8 @@ func TestHelloListsNetwork(t *testing.T) {
 	c := start(t, testServer(&fakeEngine{store: openStore(t)}))
 	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
 	caps, _ := c.next()["capabilities"].([]any)
-	if len(caps) == 0 || caps[len(caps)-1] != "network" {
-		t.Errorf("capabilities = %v, want network last", caps)
+	if len(caps) < 2 || caps[len(caps)-2] != "network" || caps[len(caps)-1] != "network-history" {
+		t.Errorf("capabilities = %v, want network and network-history last", caps)
 	}
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
