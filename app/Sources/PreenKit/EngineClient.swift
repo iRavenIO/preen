@@ -215,6 +215,17 @@ public actor EngineClient {
         return try open(.overviewScan(skip: skip))
     }
 
+    /// The Overview scan of some steps again. `only` and `base` are sent only when both are given, and then without
+    /// `skip`; the engine must list `overview-only`. With either one empty this is the full scan.
+    public func scanOverview(skip: [String] = [], only: [String], base: String) async throws -> EngineCall {
+        guard !only.isEmpty, !base.isEmpty else { return try await scanOverview(skip: skip) }
+        try requireOverview()
+        guard helloInfo?.capabilities.contains(overviewOnlyCapability) == true else {
+            throw EngineError.engine(code: "unsupported", message: "This engine does not offer the scan of a part again.")
+        }
+        return try open(.overviewScanPart(only: only, base: base))
+    }
+
     /// Skips one step of the running Overview that `requestID` names.
     public func cancel(_ requestID: String, step: String) async throws {
         try requireOverview()

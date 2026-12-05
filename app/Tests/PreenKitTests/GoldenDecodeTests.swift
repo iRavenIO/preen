@@ -319,7 +319,7 @@ private func fill(_ line: String) -> String {
     let root = try #require(repoRoot(), "repo root not found")
     let dir = root.appendingPathComponent("core/serve/testdata/overview")
     let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".out.jsonl") }.sorted()
-    #expect(files.count == 8)
+    #expect(files.count == 9)
     var types = Set<String>()
     var total = 0
     for f in files {

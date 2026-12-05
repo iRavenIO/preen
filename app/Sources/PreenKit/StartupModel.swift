@@ -128,6 +128,9 @@ public final class StartupModel {
     /// the snapshot's name and the ids of the rows that were removed. The app
     /// hands them to the Overview, which took the same list.
     @ObservationIgnored var onBatchRemoved: (@MainActor (_ snapshot: String, _ rows: Set<String>) -> Void)?
+    /// Called once a change or a batch removed at least one startup item, from any list. The app asks the Overview
+    /// to scan its Startup part again.
+    @ObservationIgnored var onRemoved: (@MainActor () -> Void)?
     @ObservationIgnored private var batchStopRequested = false
 
     public var filter: StartupText.Filter = .all
@@ -166,6 +169,9 @@ public final class StartupModel {
 
     /// The Overview's summary stopped being the one to show: the next appearance reads the list again.
     func overviewListReleased() { overviewListCurrent = false }
+
+    /// True while the list on screen is the one of the Overview's present summary.
+    var showsOverviewList: Bool { fromOverviewAt != nil && overviewListCurrent }
 
     /// True when a sidebar choice may hand this screen the Overview's list taken at `scannedAt`: nothing is going or
     /// asked, and the screen has no list of its own read (none at all, or an older list of the Overview).
@@ -415,6 +421,7 @@ public final class StartupModel {
         outcome = nil
         activity = .changing(name: name, action: p.action)
         let stale = await send(snapshot: snap.id, p: p, name: name)
+        if p.action == .remove, outcome?.rowID == p.row.id, outcome?.state == "done" { onRemoved?() }
         activity = .reading
         await read()
         // The list is said to be read again only once it was.
@@ -657,7 +664,10 @@ public final class StartupModel {
         }
         batchOutcomes = outcomes
         let removed = Set(outcomes.filter { $0.state == "done" }.map(\.rowID))
-        if !removed.isEmpty { onBatchRemoved?(snap.id, removed) }
+        if !removed.isEmpty {
+            onBatchRemoved?(snap.id, removed)
+            onRemoved?()
+        }
         activity = .reading
         await read()
         if staleList {

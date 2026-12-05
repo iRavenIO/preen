@@ -1679,6 +1679,9 @@ public enum EngineRequest: Sendable, Equatable {
     /// The Overview scan: the engine picks the steps. `skip` names steps to
     /// leave out before they start. Only for an engine that offers `overview`.
     case overviewScan(skip: [String])
+    /// The Overview scan of some steps again (`overview-only`): `only` names the steps, `base` the session the window
+    /// holds. The engine carries every other step from the base. Sent only with both given, never with `skip`.
+    case overviewScanPart(only: [String], base: String)
     /// Skips one step of the running Overview named by `target`.
     case cancelStep(target: String, step: String)
     /// The Overview's one plan (`scope: "overview"`): the storage items, the
@@ -1758,6 +1761,7 @@ public enum EngineRequest: Sendable, Equatable {
         case .startup: "startup"
         case .startupChange: "startup_change"
         case .overviewScan: "scan"
+        case .overviewScanPart: "scan"
         case .cancelStep: "cancel"
         case .overviewPlan: "plan"
         case .overviewExecute: "execute"
@@ -1822,6 +1826,8 @@ public enum EngineRequest: Sendable, Equatable {
         case .overviewScan(let skip):
             o["overview"] = true
             if !skip.isEmpty { o["skip"] = skip }
+        case .overviewScanPart(let only, let base):
+            o["overview"] = true; o["only"] = only; o["base"] = base
         case .cancelStep(let target, let step):
             o["target"] = target; o["step"] = step
         case .overviewPlan(let session, let items, let confirmed, let startup):

@@ -293,6 +293,19 @@ public final class OverviewModel {
     public private(set) var startupRows: [OverviewStartupRow] = []
     /// True once a clean has taken items out of the figures.
     public private(set) var afterCleaning = false
+    /// True when the engine offers the scan of a part again (`overview-only`). Set by the window's model.
+    public internal(set) var supportsPartScan = false
+    /// The steps that are being scanned again after a clean. Empty when none. The summary stays on screen meanwhile.
+    public private(set) var partScanning: Set<String> = []
+    /// The steps whose scan again did not end well: their cards keep the earlier reading and say so.
+    public private(set) var partNotChecked: Set<String> = []
+    /// Set by the window's model: true while a module screen asks or runs on the Overview's session. A scan of a part
+    /// again then waits, so it never replaces a session that a plan is being made from.
+    @ObservationIgnored var sessionInUse: @MainActor () -> Bool = { false }
+    @ObservationIgnored private var partGeneration = 0
+    @ObservationIgnored private var partCallID: String?
+    /// Requests that came while a scan of a part ran: one scan of them follows.
+    @ObservationIgnored private var partQueued: Set<String> = []
     /// A line about the last action that is not an outcome (a skip that came
     /// too late, an engine that was busy).
     public private(set) var notice: String?
@@ -475,6 +488,7 @@ public final class OverviewModel {
         helperReadyAtScan = helperReady
         scanHadNoRootPart = false
         selection.changedByPerson = false
+        selection.changedGroups = []
         state = .scanning
         steps = startSteps.enumerated().map { OverviewStepRow(id: $1.id, title: $1.name, index: $0 + 1) }
         noteScanEvent()
@@ -529,7 +543,9 @@ public final class OverviewModel {
         change(&steps[i])
     }
 
-    private func apply(_ b: StepBody) {
+    private func apply(_ b: StepBody) { Self.apply(b, to: &steps) }
+
+    private static func apply(_ b: StepBody, to steps: inout [OverviewStepRow]) {
         let st = b.stepState ?? .unrecognised
         if let i = steps.firstIndex(where: { $0.id == b.step }) {
             steps[i].state = st
@@ -650,6 +666,8 @@ public final class OverviewModel {
         session = ""; currentCallID = nil; cancelRequested = false; queuedSkips = []
         lastEventAt = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
         pending = nil; removedItems = []; removedRows = []
+        stopPartScan(requeue: false)
+        partNotChecked = []
         threats?.reset()
     }
 
@@ -700,6 +718,7 @@ public final class OverviewModel {
     public func toggle(_ item: ItemBody) {
         guard selectionOpen, ModuleModel.overviewStorageModules.contains(item.module), ModuleModel.canSelect(item) else { return }
         selection.changedByPerson = true
+        selection.changedGroups.insert(item.group)
         if selection.selected.contains(item.id) { selection.selected.remove(item.id) } else { selection.selected.insert(item.id) }
     }
 
@@ -723,6 +742,7 @@ public final class OverviewModel {
         guard selectionOpen else { return }
         selection.changedByPerson = true
         let ready = readyItems
+        selection.changedGroups.formUnion(ready.map(\.group))
         if readyTick == .on { for i in ready { selection.selected.remove(i.id) } }
         else { for i in ready { selection.selected.insert(i.id) } }
     }
@@ -742,6 +762,7 @@ public final class OverviewModel {
     public func toggleStartupRow(_ id: String) {
         guard selectionOpen, let i = startupRows.firstIndex(where: { $0.id == id }), startupRows[i].removable else { return }
         selection.changedByPerson = true
+        selection.changedGroups.insert(OverviewSelection.startupKey)
         startupRows[i].ticked.toggle()
     }
 
@@ -749,6 +770,7 @@ public final class OverviewModel {
     public func toggleStartup() {
         guard selectionOpen else { return }
         selection.changedByPerson = true
+        selection.changedGroups.insert(OverviewSelection.startupKey)
         let on = startupTick != .on
         for i in startupRows.indices where startupRows[i].removable { startupRows[i].ticked = on }
     }
@@ -770,7 +792,7 @@ public final class OverviewModel {
 
     /// True when the main button has something to do.
     public var canRun: Bool {
-        guard case .summary = state else { return false }
+        guard case .summary = state, partScanning.isEmpty else { return false }
         return selectedCount > 0 || !tickedRows.isEmpty || threatCount > 0
     }
 
@@ -1402,22 +1424,35 @@ public final class OverviewModel {
     /// not a new scan.
     public func backToSummary() {
         guard case .done(let report) = state else { return }
+        var again = Set<String>()
         if !report.dryRun {
-            takeOut(itemIDs: Set(report.storage.results.filter { Self.isGone($0.state) }.map(\.itemID)),
-                    rowIDs: Set(report.startup.filter { $0.state == "done" }.map(\.row)))
+            let gone = Set(report.storage.results.filter { Self.isGone($0.state) }.map(\.itemID))
+            let rows = Set(report.startup.filter { $0.state == "done" }.map(\.row))
+            again = Set(items.filter { gone.contains($0.id) }.map(\.module))
+            if !rows.isEmpty { again.insert("startup") }
+            takeOut(itemIDs: gone, rowIDs: rows)
         }
         pending = nil
         notice = nil
         state = .summary
+        // The parts this clean removed something from are scanned again; Memory never is.
+        again.remove("memory")
+        wantPartScan(again)
     }
 
     private static func isGone(_ state: String) -> Bool { state == "deleted" || state == "trashed" || state == "gone" }
 
     /// The results of a run of Applications, opened from the Overview. The
     /// items that went are taken out of the figures; a dry run changes nothing.
-    public func applyModuleResults(_ outcomes: [ItemOutcome], dryRun: Bool) {
-        guard !dryRun else { return }
-        takeOut(itemIDs: Set(outcomes.filter { Self.isGone($0.state) }.map(\.itemID)), rowIDs: [])
+    /// A real run that removed something scans `module` (or the modules of the items that went) again at once.
+    public func applyModuleResults(_ outcomes: [ItemOutcome], dryRun: Bool, module: String? = nil) {
+        guard !dryRun else { flushPartQueue(); return }
+        let gone = Set(outcomes.filter { Self.isGone($0.state) }.map(\.itemID))
+        var again = Set(items.filter { gone.contains($0.id) }.map(\.module))
+        if let module, !gone.isEmpty { again.insert(module) }
+        takeOut(itemIDs: gone, rowIDs: [])
+        again.remove("memory")
+        if again.isEmpty { flushPartQueue() } else { wantPartScan(again) }
     }
 
     /// Rows the Startup screen's batch removed from the list the Overview took.
@@ -1502,8 +1537,212 @@ public final class OverviewModel {
         generation += 1
         askOn = []
         pending = nil
+        stopPartScan(requeue: false)
         state = .failed(message: message, logTail: tail)
         release()
+    }
+
+    // MARK: Scanning a part again
+
+    /// True when the card shows a step that is being scanned again: it shows a small spinner in place of its detail.
+    public func cardIsChecking(_ card: OverviewCard) -> Bool {
+        !partScanning.isDisjoint(with: OverviewText.cardSteps(card.kind))
+    }
+
+    /// True when the card shows a step whose scan again did not end well: it says so, quietly.
+    public func cardNotChecked(_ card: OverviewCard) -> Bool {
+        !partNotChecked.isDisjoint(with: OverviewText.cardSteps(card.kind))
+    }
+
+    /// Scans `steps` again and keeps the rest of the result (design overview, section 22). Only with the engine's
+    /// `overview-only`, on the summary, with a session held. A request while a scan of a part runs joins the one that
+    /// follows it. The summary stays usable meanwhile; only the main button is off.
+    public func scanPart(_ steps: Set<String>) async {
+        guard let first = beginPart(steps) else { return }
+        await partLoop(first)
+    }
+
+    /// The same as `scanPart`, started at once from a place that cannot wait.
+    func wantPartScan(_ steps: Set<String>) {
+        guard let first = beginPart(steps) else { return }
+        Task { await self.partLoop(first) }
+    }
+
+    /// A run on the Overview's session is about to ask for its plan: a scan of a part stops, and its steps are asked
+    /// for again once that run has ended.
+    func overviewRunStarts() { stopPartScan(requeue: true) }
+
+    /// Starts the queued requests, if nothing stands in their way.
+    private func flushPartQueue() {
+        if !partQueued.isEmpty { wantPartScan(partQueued) }
+    }
+
+    /// The steps to scan now, in the order of the scan, or nil when nothing starts now: not possible, or joined to the
+    /// scan that runs.
+    private func beginPart(_ steps: Set<String>) -> [String]? {
+        guard supportsPartScan, case .summary = state, !session.isEmpty, !steps.isEmpty else { return nil }
+        if !partScanning.isEmpty || sessionInUse() {
+            partQueued.formUnion(steps)
+            return nil
+        }
+        let want = steps.union(partQueued)
+        partQueued = []
+        let only = startSteps.map(\.id).filter { want.contains($0) }
+        guard !only.isEmpty else { return nil }
+        partScanning = Set(only)
+        return only
+    }
+
+    private func partLoop(_ first: [String]) async {
+        var only = first
+        while true {
+            await runPartScan(only)
+            guard !partQueued.isEmpty, let next = beginPart(partQueued) else { return }
+            only = next
+        }
+    }
+
+    /// Stops a scan of a part. With `requeue` its steps are asked for again later.
+    private func stopPartScan(requeue: Bool) {
+        if requeue { partQueued.formUnion(partScanning) } else { partQueued = [] }
+        guard !partScanning.isEmpty || partCallID != nil else { return }
+        partGeneration += 1
+        partScanning = []
+        if let id = partCallID {
+            partCallID = nil
+            Task { try? await self.client.cancel(id) }
+        }
+    }
+
+    /// The scan of a part ended without a new result: the old one stays, with its line.
+    private func endPart(_ pg: Int) {
+        guard pg == partGeneration else { return }
+        partScanning = []
+        partCallID = nil
+    }
+
+    private func runPartScan(_ only: [String]) async {
+        partGeneration += 1
+        let pg = partGeneration
+        let helperAtStart = helperReady
+        var gotItems: [ItemBody] = []
+        var gotSteps: [StepBody] = []
+        do {
+            let call = try await client.scanOverview(skip: [], only: only, base: session)
+            guard pg == partGeneration else { try? await client.cancel(call.id); return }
+            partCallID = call.id
+            for try await ev in call.events {
+                guard pg == partGeneration else { return }
+                switch ev {
+                case .step(let e): gotSteps.append(e.body)
+                case .item(let e): gotItems.append(e.item)
+                case .scanDone(let d):
+                    partCallID = nil
+                    if d.state == "cancelled" || !swapIn(d, items: gotItems, steps: gotSteps, only: Set(only), helperAtStart: helperAtStart) {
+                        endPart(pg)
+                    }
+                    return
+                case .error:
+                    // Every error, the session ones too, leaves the old result as it is.
+                    endPart(pg)
+                    return
+                default: break
+                }
+            }
+            endPart(pg)
+        } catch {
+            guard pg == partGeneration else { return }
+            endPart(pg)
+            if case .engineExited(let e)? = error as? EngineError {
+                engineStopped = true
+                await fail(message: Self.exitMessage(e), generation: generation)
+            }
+        }
+    }
+
+    /// An item the root helper found. Such items always come fresh with the scan, never from an earlier one.
+    static func isRootItem(_ it: ItemBody) -> Bool { it.id.hasPrefix("r") || it.isSystem }
+
+    /// Puts the new result in place of the old one, in one step. Returns false when it cannot be used.
+    private func swapIn(_ d: ScanDoneEvent, items got: [ItemBody], steps gotSteps: [StepBody], only: Set<String>,
+                        helperAtStart: Bool) -> Bool {
+        guard case .summary = state, let ov = d.overview, !d.session.isEmpty else { return false }
+        // The steps: the stream's records, as in a full scan.
+        var rows = startSteps.enumerated().map { OverviewStepRow(id: $1.id, title: $1.name, index: $0 + 1) }
+        for b in gotSteps { Self.apply(b, to: &rows) }
+        for b in ov.steps { Self.apply(b, to: &rows) }
+        for o in ov.summary.steps {
+            guard let i = rows.firstIndex(where: { $0.id == o.id }) else { continue }
+            if rows[i].figures == nil { rows[i].figures = o.figures }
+            if rows[i].errorMessage.isEmpty { rows[i].errorMessage = o.error }
+        }
+        // A step scanned again that did not end done keeps the old part: its record and the person's items.
+        let kept = Set(only.filter { id in rows.first(where: { $0.id == id })?.state != .done })
+        for id in kept {
+            if let old = steps.first(where: { $0.id == id }), let i = rows.firstIndex(where: { $0.id == id }) { rows[i] = old }
+        }
+        var newItems = got.filter { !kept.contains($0.module) || Self.isRootItem($0) }
+        newItems += items.filter { kept.contains($0.module) && !Self.isRootItem($0) }
+        for i in rows.indices where !kept.contains(rows[i].id) {
+            let mine = newItems.filter { $0.module == rows[i].id }
+            if !mine.isEmpty || rows[i].state == .done {
+                rows[i].items = mine.count
+                rows[i].bytes = mine.reduce(0) { $0 + $1.sizeOnDisk }
+            }
+        }
+        // What a clean took out and the new result still holds (a clean during this scan, or a carried list) stays
+        // taken out, so the figures do not count it.
+        let newIDs = Set(newItems.map(\.id))
+        let stillRemoved = removedItems.filter { newIDs.contains($0.id) }
+        let stillRemovedIDs = Set(stillRemoved.map(\.id))
+        newItems.removeAll { stillRemovedIDs.contains($0.id) }
+        let broken = ov.summary.startup.broken
+        let brokenIDs = Set(broken.map(\.row))
+        let stillRemovedRows = removedRows.filter { brokenIDs.contains($0.row) }
+        let stillRemovedRowIDs = Set(stillRemovedRows.map(\.row))
+        // The ticks: kept where the item is still there; a new item as after a full scan, unless the person changed
+        // a tick in its group; an item of the helper always as after a full scan.
+        let oldIDs = Set(items.map(\.id))
+        var picked = Set<String>()
+        for it in newItems where ModuleModel.overviewStorageModules.contains(it.module) && ModuleModel.canSelect(it) {
+            if Self.isRootItem(it) {
+                if it.preselected { picked.insert(it.id) }
+            } else if oldIDs.contains(it.id) {
+                if selection.selected.contains(it.id) { picked.insert(it.id) }
+            } else if it.preselected && !selection.changedGroups.contains(it.group) {
+                picked.insert(it.id)
+            }
+        }
+        let oldRows = Dictionary(startupRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let rowsChanged = selection.changedGroups.contains(OverviewSelection.startupKey)
+        let newRows = broken.filter { !stillRemovedRowIDs.contains($0.row) }.map { b -> OverviewStartupRow in
+            let can = b.rowOutcome == .removable && !b.snapshot.isEmpty
+            if let o = oldRows[b.row] { return OverviewStartupRow(broken: b, ticked: can && o.ticked) }
+            return OverviewStartupRow(broken: b, ticked: can && b.ticked && !rowsChanged)
+        }
+        // A part that was not scanned keeps its time: the result is as old as its oldest part.
+        let allFresh = kept.isEmpty && Set(startSteps.map(\.id)).isSubset(of: only)
+        session = d.session
+        notes = d.notes
+        scanHadNoRootPart = !helperAtStart || d.notes.contains { $0.reason == AppRootText.noRootPartReason }
+        groups = d.groups
+        items = ModuleModel.markIncomplete(newItems, groups: d.groups)
+        systemSummary = ov.system
+        free = d.free
+        if allFresh || scanFinishedAt == nil { scanFinishedAt = now() }
+        summary = ov.summary
+        startupList = ov.startup
+        steps = rows
+        startupRows = newRows
+        selection.selected = picked
+        removedItems = stillRemoved
+        removedRows = stillRemovedRows
+        afterCleaning = !stillRemoved.isEmpty || !stillRemovedRows.isEmpty
+        partNotChecked = partNotChecked.subtracting(only).union(kept)
+        partScanning = []
+        partCallID = nil
+        onSummary?()
+        return true
     }
 }
 

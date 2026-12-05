@@ -105,6 +105,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
 
     // The Overview's requests: one script each, and a record of what they asked for.
     func scanOverview(skip: [String]) async throws -> EngineCall { open("overview_scan") }
+    func scanOverview(skip: [String], only: [String], base: String) async throws -> EngineCall { open("overview_scan") }
     func cancel(_ requestID: String, step: String) async throws { lock.withLock { skipped.append(step) } }
     func planOverview(session: String, items: [String], confirmed: [String: Bool],
                       startup: OverviewStartupRequest?) async throws -> EngineCall {

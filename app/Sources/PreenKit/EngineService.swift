@@ -25,6 +25,8 @@ public protocol EngineService: Sendable {
     /// capability takes them; the real client refuses them otherwise. Every
     /// stand-in implements them: there is no default.
     func scanOverview(skip: [String]) async throws -> EngineCall
+    /// The Overview scan with `only` and `base` (`overview-only`). With either one empty it is the full scan.
+    func scanOverview(skip: [String], only: [String], base: String) async throws -> EngineCall
     func cancel(_ requestID: String, step: String) async throws
     func planOverview(session: String, items: [String], confirmed: [String: Bool],
                       startup: OverviewStartupRequest?) async throws -> EngineCall

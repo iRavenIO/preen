@@ -166,9 +166,29 @@ public final class ModuleModel {
     /// True while the Overview's full scan runs: the Start page's Scan button is off and says why.
     public var fullScanRuns: Bool { fullScanRunning() }
     /// Records a tick of the person's own, here and in the Overview's selection when this module shares it.
-    func notePersonChangedTick() {
+    func notePersonChangedTick(groups: [String] = []) {
         personChangedTick = true
         adoption?.selection?.changedByPerson = true
+        adoption?.selection?.changedGroups.formUnion(groups)
+    }
+    /// Set by the window's model: called with this module's id when a real run of its own scan (not the Overview's)
+    /// removed at least one thing, so the Overview can scan this part again.
+    @ObservationIgnored var onCleaned: (@MainActor (String) -> Void)?
+    /// Set by the window's model: called when a run on the Overview's scan is about to ask for its plan, so a scan of a
+    /// part again that would replace that scan stops first.
+    @ObservationIgnored var onOverviewRunStarts: (@MainActor () -> Void)?
+    /// Set by the window's model: called with this module's id when the person left the Done page of a run on the
+    /// Overview's scan, so the module takes the Overview's present scan again.
+    @ObservationIgnored var onLeftOverviewDone: (@MainActor (String) -> Void)?
+    /// Hands the results of a run on: to the Overview when the module shows its scan, else, for a real run that
+    /// removed something, the module's id to `onCleaned`.
+    func runEnded(_ outcomes: [ItemOutcome], dry: Bool) {
+        if let a = adoption {
+            a.onRunResults?(outcomes, dry)
+            return
+        }
+        let gone = outcomes.contains { $0.state == "deleted" || $0.state == "trashed" || $0.state == "gone" }
+        if !dry && gone { onCleaned?(id) }
     }
     /// True while the screen shows the results of a scan: the tiles or the review.
     private var showsResults: Bool {
@@ -375,14 +395,14 @@ public final class ModuleModel {
 
     public func toggle(_ item: ItemBody) {
         guard selectionOpen, canSelect(item) else { return }
-        notePersonChangedTick()
+        notePersonChangedTick(groups: [item.group])
         if selected.contains(item.id) { selected.remove(item.id); confirmed[item.id] = nil } else { selected.insert(item.id) }
     }
 
     /// Ticks every selectable item of the group, or unticks them when all are ticked.
     public func toggleGroup(_ groupID: String) {
         guard selectionOpen else { return }
-        notePersonChangedTick()
+        notePersonChangedTick(groups: [groupID])
         let selectable = groupSelectable(groupID)
         if tick(forGroup: groupID) == .on {
             for i in selectable { selected.remove(i.id); confirmed[i.id] = nil }
@@ -515,9 +535,14 @@ public final class ModuleModel {
     /// Leaves the result with Done. After a real run of apps the list of apps is read again, so it shows what is left.
     public func leaveResult() {
         var again = false
-        if case .done(let r) = state, r.rescan, !r.dryRun { again = true }
+        var fromOverviewDone = false
+        if case .done(let r) = state {
+            if r.rescan, !r.dryRun { again = true }
+            fromOverviewDone = adoption != nil
+        }
         startOver()
         if again, state == .start { Task { await scan() } }
+        else if fromOverviewDone, state == .start { onLeftOverviewDone?(id) }
     }
 
     /// Back to the start screen, dropping everything from the last scan.
@@ -880,6 +905,7 @@ public final class ModuleModel {
         let removalAsked = runRemoval
         let freeBefore = free
         let quitList = plannedQuitApps(), settingsList = plannedSettingsApps()
+        if adoption != nil { onOverviewRunStarts?() }
         state = .running(done: 0, total: ids.count, current: "", dryRun: dry)
         cancelRequested = false
         executeSent = false
@@ -1164,7 +1190,7 @@ public final class ModuleModel {
                     // A real run ends the choice: the next one starts at the Trash.
                     if !dry { removal = .trash }
                     state = .done(report)
-                    adoption?.onRunResults?(runOutcomes, dry)
+                    runEnded(runOutcomes, dry: dry)
                     return
                 case .error(let e):
                     // The engine answers execute with error only when nothing
@@ -1542,7 +1568,7 @@ public final class ModuleModel {
         // A dry run that never finished says nothing per app.
         interruptedApps = dryRun ? [] : (pending.map { appOutcomes($0, results: done) } ?? [])
         state = .interrupted(message: text, logTail: [], outcomes: done, dryRun: dryRun)
-        adoption?.onRunResults?(done, dryRun)
+        runEnded(done, dry: dryRun)
         if let runID { try? await client.cancel(runID) }
         let tail = Array((await client.recentLog()).suffix(20))
         // The state is set before any wait, so a late event cannot slip in;

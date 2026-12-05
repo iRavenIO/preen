@@ -13,6 +13,8 @@ extension KeyedDecodingContainer {
 
 /// The capability that says the engine runs the Overview.
 public let overviewCapability = "overview"
+/// The capability an engine lists when its Overview scan takes `only` and `base`: some steps again, the rest kept.
+public let overviewOnlyCapability = "overview-only"
 
 /// An item count and the size on disk of those items.
 public struct OverviewCount: Codable, Sendable, Equatable {

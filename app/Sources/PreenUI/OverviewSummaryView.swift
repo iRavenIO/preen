@@ -88,11 +88,18 @@ struct OverviewFooter: View {
             Button(OverviewText.startOverButton) { model.startOver() }
                 .buttonStyle(PillButtonStyle(prominent: false))
                 .recordFrame("overview-start-over")
-            Button { Task { await model.clean() } } label: { Text(label).multilineTextAlignment(.center).frame(minWidth: 150) }
-                .buttonStyle(PillButtonStyle())
-                .disabled(!model.canRun)
-                .accessibilityLabel(label)
-                .recordFrame("overview-main")
+            VStack(alignment: .trailing, spacing: Gap.xs) {
+                Button { Task { await model.clean() } } label: { Text(label).multilineTextAlignment(.center).frame(minWidth: 150) }
+                    .buttonStyle(PillButtonStyle())
+                    .disabled(!model.canRun)
+                    .accessibilityLabel(label)
+                    .recordFrame("overview-main")
+                // While the parts a clean touched are scanned again the button is off, and this quiet line says why.
+                if !model.partScanning.isEmpty {
+                    Text(OverviewText.checkingAgain).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .recordFrame("overview-checking-again")
+                }
+            }
         }
         .padding(.horizontal, Gap.xl).padding(.vertical, Gap.m)
         .background(Palette.well)
@@ -142,7 +149,12 @@ struct OverviewCardView: View {
             VStack(alignment: .leading, spacing: Gap.xs) {
                 Text(card.headline).font(Typo.dialogTitle).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
-                if let d = card.detail, !d.isEmpty {
+                if model.cardIsChecking(card) {
+                    // The part of this card is being scanned again: a small spinner stands in for the detail line.
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(OverviewText.checkingAgain)
+                        .recordFrame("overview-checking:\(card.kind.rawValue)")
+                } else if let d = card.detail, !d.isEmpty {
                     Text(d).font(Typo.body).foregroundStyle(Palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -180,6 +192,12 @@ struct OverviewCardView: View {
             if let note = card.note {
                 Text(note).font(Typo.small).foregroundStyle(Palette.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.cardNotChecked(card) {
+                // A quiet line, not a warning: the card shows the earlier reading of its part.
+                Text(OverviewText.partNotChecked).font(Typo.small).foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .recordFrame("overview-not-checked:\(card.kind.rawValue)")
             }
         }
         .padding(Gap.m)

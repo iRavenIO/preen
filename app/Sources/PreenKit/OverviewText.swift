@@ -453,6 +453,24 @@ public enum OverviewText {
     /// The line at the top of a summary after a clean.
     public static let afterCleaning = "After cleaning: what was removed is taken out of these figures. Scan again for a new reading."
 
+    /// The quiet line under the main button while the parts a clean touched are scanned again.
+    public static let checkingAgain = "Checking what was cleaned…"
+
+    /// The quiet line under a card whose part could not be scanned again: it shows the earlier reading.
+    public static let partNotChecked = "Could not check this part again."
+
+    /// The steps of the scan a card shows. The Threats card belongs to no step.
+    public static func cardSteps(_ kind: OverviewCard.Kind) -> Set<String> {
+        switch kind {
+        case .ready, .look: Set(ModuleModel.overviewStorageModules)
+        case .apps, .leftovers: ["applications"]
+        case .memory: ["memory"]
+        case .startup: ["startup"]
+        case .system: Set(ModuleModel.overviewStorageModules + ["applications"])
+        case .threats: []
+        }
+    }
+
     // MARK: The one confirmation
 
     public static func confirmTitle(_ c: OverviewConfirmation) -> String {
