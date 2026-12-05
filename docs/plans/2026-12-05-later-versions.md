@@ -12,7 +12,7 @@ phases are those of `2026-12-03-whole-system.md`; the small items are in `todo.m
 | 4h, strict mode | Each new connection waits for Allow or Block in the menu bar panel, with "always" | 4g |
 | City data | A point per city instead of per country, and the city's name on the map. New signed data kind `geocity` (address ranges to a place with a name, a country and a point), built by `preen-data` from DB-IP City Lite (CC BY 4.0, credit line as today) | The owner's yes to download the source; the data feed |
 | "Record network history" setting | A switch to stop and start the recorder. Today recording is always on and "Clear History…" removes it | An engine request for the setting |
-| List data | The tracker and malware lists are built in but ship empty. They need a source chosen, its licence checked, and a signed file | The owner's choice of sources |
+| List data feed | The tracker and malware lists ship with data built on 2026-12-05 (phase 4 design, section 16). They get newer only with a new release | The data feed of phase 8 |
 | Recording after a restart | See `todo.md` "## N1": whether the helper starts at boot decides when recording begins | A check as root |
 | Sizes as root | Whether root reads the byte counts of every socket is not checked yet | A hand test with the helper |
 

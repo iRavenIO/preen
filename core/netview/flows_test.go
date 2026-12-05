@@ -191,3 +191,30 @@ func requestOf(f nethist.Flow) nethist.Request {
 		IP: f.Remote.Addr().Unmap().String(), Port: f.Remote.Port(), Proto: f.Proto, Direction: f.Direction, Country: f.Country,
 		CountryName: f.CountryName, Place: f.Place, Lon: f.Lon, Lat: f.Lat, BytesIn: f.BytesIn, BytesOut: f.BytesOut}
 }
+
+func TestToFlowsCarriesConnecting(t *testing.T) {
+	rows := []FlowRow{
+		flowRow("A", "com.example.a", "/a", selfUID(), "93.184.216.34:443"),
+		flowRow("A", "com.example.a", "/a", selfUID(), "93.184.216.35:443"),
+		flowRow("A", "com.example.a", "/a", selfUID(), "93.184.216.36:443"),
+		flowRow("A", "com.example.a", "/a", selfUID(), "93.184.216.37:443"),
+	}
+	rows[0].State = "syn-sent"
+	rows[1].State = "established"
+	rows[2].State = "syn-sent"
+	rows[2].Proto = "UDP"
+	flows, _ := ToFlows(rows, nil, Geo{}, nil)
+	want := []bool{true, false, false, false}
+	if len(flows) != len(want) {
+		t.Fatalf("flows %+v", flows)
+	}
+	for i, f := range flows {
+		if f.Connecting != want[i] {
+			t.Errorf("flow %d (%s %s): connecting %v", i, f.Proto, rows[i].State, f.Connecting)
+		}
+	}
+	// Not stored: the request of a connecting flow has no such field.
+	if b, _ := json.Marshal(requestOf(flows[0])); strings.Contains(string(b), "connect") {
+		t.Errorf("%s", b)
+	}
+}

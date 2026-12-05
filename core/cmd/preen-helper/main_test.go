@@ -591,7 +591,11 @@ type fakeFW struct {
 
 func (f *fakeFW) log(s string) { f.mu.Lock(); *f.events = append(*f.events, s); f.mu.Unlock() }
 
-func (f *fakeFW) Start(context.Context) error { f.log("fw start"); return f.startErr }
+func (f *fakeFW) EnsureDefault() (bool, error) { f.log("fw default"); return false, nil }
+func (f *fakeFW) Start(context.Context) error  { f.log("fw start"); return f.startErr }
+func (f *fakeFW) Blocked(netip.Addr, uint16, string, string) (string, bool) {
+	return "", false
+}
 func (f *fakeFW) Close() {
 	f.log("fw close")
 	f.mu.Lock()
@@ -690,7 +694,8 @@ func TestRunStartsFirewallBeforeListening(t *testing.T) {
 		t.Fatalf("%s %v", b, err)
 	}
 	r.exit(c)
-	if got := f.got(); len(got) < 2 || got[0] != "fw start" || got[1] != "listen" {
+	// The default rule file is made once, before Start.
+	if got := f.got(); len(got) < 3 || got[0] != "fw default" || got[1] != "fw start" || got[2] != "listen" {
 		t.Errorf("events %v", got)
 	}
 }
@@ -717,7 +722,7 @@ func TestRunClosesFirewallAfterTheListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.got()
-	if len(got) != 4 || got[2] != "listener stopped" || got[3] != "fw close" {
+	if len(got) != 5 || got[3] != "listener stopped" || got[4] != "fw close" {
 		t.Errorf("events %v", got)
 	}
 }
@@ -786,7 +791,7 @@ func TestRunRefreshesUntilTheListenerStops(t *testing.T) {
 		t.Fatal("refreshed after run returned")
 	}
 	got := f.got()
-	if len(got) != 4 || got[2] != "listener stopped" || got[3] != "fw close" {
+	if len(got) != 5 || got[3] != "listener stopped" || got[4] != "fw close" {
 		t.Errorf("events %v", got)
 	}
 }

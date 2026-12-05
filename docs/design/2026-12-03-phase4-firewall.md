@@ -326,3 +326,38 @@ The window reaches the four ops through the engine's relay. The engine checks ea
   is not available and still names a source or a count.
 - **The command line.** `preen firewall status` and `list` print one line per list: "trackers: on, 12,345 names
   (name, licence)", or "trackers: on, no data yet".
+
+## 16. On by default, blocked requests on the map, Firewall inside Protection (owner's decisions, 2026-12-05)
+
+- **Version.** This release is 0.3.0. The data files ask for it; a 0.2.x build refuses them all.
+- **On by default.** A helper that finds no rule file writes the default state: the firewall on, the list
+  `malware` on, the list `trackers` off, no rules. This happens once, on the helper's first start after an
+  administrator approved it. A rule file that exists is never changed by this, so a person who turned the
+  firewall off keeps it off. Without the helper nothing is on, and the window says so in a quiet line.
+- **List data.** `malware` is built from URLhaus of abuse.ch (CC0) in the hosts form that the malware-filter
+  project publishes (abuse.ch ended its own hosts file; the filtered form also leaves out well-known sites
+  that only host one bad file), `trackers` from the unified hosts file of Steven Black (MIT). Both are downloaded by hand, built with `preen-data`, signed, and shipped in the
+  app's `Resources/data`. The window shows the source and the licence of each, as section 15 says.
+- **What counts as blocked.** pf drops a blocked packet and gives no notice, and it does not know the app.
+  The recorder of the Network history already sees every connection with its app. A connection whose remote
+  address is in a block table at that tick is a blocked request. The firewall service answers for an address:
+  blocked or not, and by what (the rule's domain or host name, else the list's domain with the list's id, else the rule's value).
+  An attempt that pf dropped stays in the socket table for many seconds, so the 2 second tick sees it.
+- **The record.** A request gains `blocked` (true only when blocked) and `blocked_by` (text, at most 255
+  bytes). Each app of `net_live` gains `blocked`, the count of its blocked requests since `since`. `net_live`
+  gains `blocked`, the last blocked requests since the recorder started, newest first, at most 200. Old
+  records without the fields read as not blocked. Sizes of a blocked request are shown as they are counted.
+- **The map.** A place that holds a blocked request of the last hour is drawn red, and its ring is red. Every
+  point is live: full strength at a request, fading in a straight line to 0.15 at 10 minutes, then to nothing
+  at 60 minutes. The popover of a red place lists what was blocked: the domain when it is known, else the
+  address, with the app.
+- **The Firewall screen.** It sits inside Protection: the sidebar shows it as an item under Protection. It
+  shows the same world map with only the blocked places, and under it the list "Blocked", newest first:
+  time, domain or address, country, app, and what blocked it. Its rules and lists stay as section 14 says.
+- **Icons.** A process outside an app bundle shows the icon macOS gives its program file; a process below
+  `/System`, `/usr` or `/sbin` shows the macOS tile. An app bundle shows its own icon, as before.
+- **Not in this step.** Real blocking by app (4g) and strict mode (4h).
+- **Hand tests (built, not run).** H-F-1: on a Mac with an approved helper and no rule file, the firewall is
+  on after the first start and `malware` is on. H-F-2: block a test domain, open it in a browser: a red
+  point appears at its country, the Firewall screen lists it with the domain and the browser's name.
+  H-F-3: turn the firewall off, restart the helper: it stays off.

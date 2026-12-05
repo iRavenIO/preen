@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
 	"sync"
@@ -120,8 +121,10 @@ const refreshEvery = 15 * time.Second
 // refresh, whether it needs names, and its end.
 type fwService interface {
 	helper.Firewall
+	EnsureDefault() (bool, error)
 	Start(context.Context) error
 	Refresh(context.Context) (bool, error)
+	Blocked(addr netip.Addr, port uint16, proto, direction string) (string, bool)
 	NeedsNames() bool
 	Close()
 }
@@ -351,6 +354,13 @@ func run(ctx context.Context, d deps) error {
 	var fw fwService
 	if d.firewall != nil && !fl.Older {
 		if fw = d.firewall(reader); fw != nil {
+			// A helper that finds no rule file turns the firewall on with the
+			// malware list, once; a file that exists is never changed here.
+			if created, err := fw.EnsureDefault(); err != nil {
+				fmt.Fprintln(os.Stderr, "preen-helper: firewall: the default rule file was not written:", err)
+			} else if created {
+				fmt.Fprintln(os.Stderr, "preen-helper: firewall: no rule file; turned on with the malware list")
+			}
 			if err := fw.Start(ctx); err != nil {
 				fmt.Fprintln(os.Stderr, "preen-helper: firewall:", err)
 			}
@@ -376,6 +386,10 @@ func run(ctx context.Context, d deps) error {
 			fmt.Fprintln(os.Stderr, "preen-helper: network history not recorded:", err)
 		} else {
 			cfg.History = hist
+			// The recorder marks the connections the firewall drops.
+			if fw != nil {
+				hist.SetBlocked(fw.Blocked)
+			}
 			// Deferred before the listener starts, so it runs after the
 			// listener has stopped: the open requests are stored as ended.
 			defer hist.Close()

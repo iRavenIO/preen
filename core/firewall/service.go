@@ -60,6 +60,8 @@ type Service struct {
 	// applied is the set the last Apply of this process loaded, nil when the
 	// last Apply or Clear failed or was a Clear.
 	applied *Output
+	// index is applied as Blocked reads it, without the lock.
+	index atomic.Pointer[blockIndex]
 	// needNames is what WantNames was last told; read without the lock.
 	needNames atomic.Bool
 	// seen is the sum of the rule file as this service last loaded or saved
@@ -297,9 +299,11 @@ func (s *Service) setApplied(out *Output, err error) {
 	s.applied = nil
 	if err != nil {
 		s.lastApply = err.Error()
+		s.setIndex(nil)
 		return
 	}
 	s.applied = out
+	s.setIndex(out)
 }
 
 // sameSet says whether two rule sets load the same anchor and tables.
@@ -555,6 +559,8 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	out := Generate(st, in)
 	ferr := s.flush()
 	if s.applied != nil && sameSet(*s.applied, out) {
+		// The labels may differ; they never cause an Apply.
+		s.relabel(out)
 		return false, ferr
 	}
 	err = s.PF.Apply(context.WithoutCancel(ctx), out)

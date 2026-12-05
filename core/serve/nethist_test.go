@@ -23,7 +23,19 @@ const (
 	histLive = `{"type":"net_live","epoch":"0123456789abcdef","seq":2,"since":1800000000,"total_in":100,"total_out":10,"recording":true,` +
 		`"sizes":true,"unreadable":0,"apps":[` + histApp + `],"events":[` + histEv + `]}`
 	histPage = `{"type":"net_history","requests":[` + histEv + `],"next":""}`
+	// histBlk is one blocked request of net_live's list blocked.
+	histBlk = `{"seq":2,"at":1800000000,"ip":"8.8.4.4","port":443,"proto":"TCP","direction":"outgoing","bytes_in":0,"bytes_out":0,` +
+		`"blocked":true,"blocked_by":"malware","app":"com.apple.mail","name":"Mail"}`
 )
+
+// histWithBlocked is histLive with one blocked request in its list and its app.
+func histWithBlocked(m map[string]any) {
+	m["blocked"] = []any{histObj(histBlk)}
+	histApp0(m)["requests"] = 1
+	histApp0(m)["blocked"] = 1
+}
+
+func histBlk0(m map[string]any) map[string]any { return m["blocked"].([]any)[0].(map[string]any) }
 
 // histFake makes the server's own recorder read a fake source into a test
 // folder: no test reads the Mac's connections or writes in the home.
@@ -174,6 +186,36 @@ func TestNetLiveRelayCheck(t *testing.T) {
 		{"event bytes past int64", func(m map[string]any) { histEvent(m)["bytes_in"] = json.Number("9223372036854775808") }},
 		{"unknown field", func(m map[string]any) { m["command"] = "rm -rf /" }},
 		{"unknown field in event", func(m map[string]any) { histEvent(m)["path"] = "/etc" }},
+		{"blocked_by over 255", func(m map[string]any) {
+			histEvent(m)["blocked"] = true
+			histEvent(m)["blocked_by"] = strings.Repeat("a", 256)
+		}},
+		{"control in blocked_by", func(m map[string]any) {
+			histEvent(m)["blocked"] = true
+			histEvent(m)["blocked_by"] = "mal\x1b[2Jware"
+		}},
+		{"blocked_by without blocked", func(m map[string]any) { histEvent(m)["blocked_by"] = "malware" }},
+		{"blocked_by without blocked in recent", func(m map[string]any) {
+			histApp0(m)["recent"].([]any)[0].(map[string]any)["blocked_by"] = "malware"
+		}},
+		{"app blocked above requests", func(m map[string]any) { histApp0(m)["blocked"] = 1 }},
+		{"app blocked past int64", func(m map[string]any) {
+			histApp0(m)["requests"] = json.Number("9223372036854775808")
+			histApp0(m)["blocked"] = json.Number("9223372036854775808")
+		}},
+		{"blocked over 200", func(m map[string]any) { m["blocked"] = histMany(histBlk, maxLiveBlocked+1) }},
+		{"blocked entry not blocked", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["blocked"] = false }},
+		{"blocked entry without blocked", func(m map[string]any) { histWithBlocked(m); delete(histBlk0(m), "blocked") }},
+		{"blocked entry blocked_by over 255", func(m map[string]any) {
+			histWithBlocked(m)
+			histBlk0(m)["blocked_by"] = strings.Repeat("a", 256)
+		}},
+		{"blocked entry control in blocked_by", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["blocked_by"] = "a\nb" }},
+		{"blocked entry private ip", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["ip"] = "10.0.0.1" }},
+		{"blocked entry app missing", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["app"] = "" }},
+		{"blocked entry control in name", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["name"] = "Mail\x1b[2J" }},
+		{"blocked entry seq over the reply's", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["seq"] = 3 }},
+		{"blocked entry unknown field", func(m map[string]any) { histWithBlocked(m); histBlk0(m)["path"] = "/etc" }},
 	}
 	c, s := histServer(t)
 	for i, tc := range cases {
@@ -399,7 +441,7 @@ func TestNetHistoryAnswersGolden(t *testing.T) {
 	// json.Marshal of a map sorts the keys.
 	ev := `{"at":1800000000,"bytes_in":100,"bytes_out":10,"direction":"outgoing","host":"imap.example.com","ip":"8.8.8.8","port":993,"proto":"TCP","seq":1}`
 	live := `{"apps":[{"bundle_id":"com.apple.mail","bytes_in":100,"bytes_out":10,"key":"com.apple.mail","last_at":1800000000,"name":"Mail",` +
-		`"open":1,"path":"/Applications/Mail.app","recent":[` + ev + `],"requests":0}],"epoch":"0123456789abcdef","events":[` + ev + `],` +
+		`"open":1,"path":"/Applications/Mail.app","recent":[` + ev + `],"requests":0}],"blocked":[],"epoch":"0123456789abcdef","events":[` + ev + `],` +
 		`"recording":true,"request_id":"%s","seq":2,"since":1800000000,"sizes":true,"total_in":100,"total_out":10,"type":"net_live","unreadable":0}`
 	_, e := histAsk(t, c, `{"type":"net_live","request_id":"g1","after":0}`, opNetLive, "g1", json.RawMessage(histLive), "")
 	golden("net_live", e, strings.Replace(live, "%s", "g1", 1))
@@ -409,5 +451,42 @@ func TestNetHistoryAnswersGolden(t *testing.T) {
 	golden("net_history_clear", e, strings.Replace(live, "%s", "g3", 1))
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNetLiveRelaysBlocked(t *testing.T) {
+	c, _ := histServer(t)
+	// A helper of an earlier build sends no list: the window gets an empty one.
+	_, e := histAsk(t, c, `{"type":"net_live","request_id":"old","after":0}`, opNetLive, "old", json.RawMessage(histLive), "")
+	if b, ok := e["blocked"].([]any); e.str("type") != "net_live" || !ok || len(b) != 0 {
+		t.Fatalf("old helper: %v", e)
+	}
+	_, e = histAsk(t, c, `{"type":"net_live","request_id":"b","after":0}`, opNetLive, "b", histMod(t, histLive, histWithBlocked), "")
+	if e.str("type") != "net_live" {
+		t.Fatalf("blocked reply refused: %v", e)
+	}
+	bl, _ := e["blocked"].([]any)
+	if len(bl) != 1 {
+		t.Fatalf("blocked %v", e["blocked"])
+	}
+	x := bl[0].(map[string]any)
+	if x["blocked"] != true || x["blocked_by"] != "malware" || x["ip"] != "8.8.4.4" || x["app"] != "com.apple.mail" || x["name"] != "Mail" {
+		t.Errorf("blocked request %v", x)
+	}
+	if a := e["apps"].([]any)[0].(map[string]any); a["blocked"] != 1.0 {
+		t.Errorf("app %v", a)
+	}
+	// net_history carries the two fields through.
+	page := histMod(t, histPage, func(m map[string]any) {
+		r := m["requests"].([]any)[0].(map[string]any)
+		r["blocked"], r["blocked_by"] = true, "example.com"
+	})
+	_, e = histAsk(t, c, `{"type":"net_history","request_id":"h","app":"com.apple.mail","limit":1}`, opNetHistory, "h", page, "")
+	rs, _ := e["requests"].([]any)
+	if e.str("type") != "net_history" || len(rs) != 1 {
+		t.Fatalf("net_history: %v", e)
+	}
+	if r := rs[0].(map[string]any); r["blocked"] != true || r["blocked_by"] != "example.com" {
+		t.Errorf("history request %v", r)
 	}
 }

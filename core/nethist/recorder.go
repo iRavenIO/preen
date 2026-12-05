@@ -41,7 +41,17 @@ type Flow struct {
 	Lon, Lat    *float64
 	BytesIn     uint64
 	BytesOut    uint64
+	// Connecting says a TCP connection has not connected yet (SYN-SENT). It
+	// is not stored.
+	Connecting bool
+	// Blocked says the firewall drops this connection, by BlockedBy. Only
+	// the helper sets them.
+	Blocked   bool
+	BlockedBy string
 }
+
+// MaxBlocked is the most blocked requests one Live gives.
+const MaxBlocked = 200
 
 // RecorderOptions tunes a Recorder.
 type RecorderOptions struct {
@@ -71,6 +81,9 @@ type Live struct {
 	Missed     int       `json:"missed"`
 	Apps       []LiveApp `json:"apps"`
 	Events     []Request `json:"events"`
+	// Blocked holds the blocked requests since this recorder started, newest
+	// first, at most MaxBlocked.
+	Blocked []Request `json:"blocked"`
 }
 
 type flowKey struct {
@@ -107,6 +120,9 @@ type Recorder struct {
 	// events holds the newest requests by Seq, oldest first.
 	events []uint64
 	bySeq  map[uint64]Request
+	// blocked holds the newest blocked requests by Seq, oldest first.
+	blocked    []uint64
+	blockedReq map[uint64]Request
 }
 
 // NewRecorder starts a recorder on s. It reads the newest requests of each
@@ -120,6 +136,7 @@ func NewRecorder(s *Store, o RecorderOptions) *Recorder {
 		s: s, now: o.Now, epoch: o.Epoch, seq: s.LastSeq(),
 		open: map[flowKey]*openReq{}, missedKeys: map[flowKey]bool{},
 		lastCount: o.Now(), unreadable: bad, recent: rec, bySeq: map[uint64]Request{},
+		blockedReq: map[uint64]Request{},
 	}
 }
 
@@ -179,6 +196,11 @@ func (c *Recorder) Tick(flows []Flow, sizes bool) {
 			Country: f.Country, CountryName: f.CountryName, Place: f.Place, Lon: f.Lon, Lat: f.Lat,
 			BytesIn: f.BytesIn, BytesOut: f.BytesOut,
 		}
+		// The marks are taken when the flow is first seen; a label without
+		// the mark is dropped.
+		if f.Blocked {
+			r.Blocked, r.BlockedBy = true, f.BlockedBy
+		}
 		if r.Valid() != nil {
 			c.miss(k, seenMissed)
 			continue
@@ -187,6 +209,9 @@ func (c *Recorder) Tick(flows []Flow, sizes bool) {
 		seen[k] = true
 		c.open[k] = &openReq{r: r}
 		c.addEvent(r)
+		if r.Blocked {
+			c.addBlocked(r)
+		}
 	}
 	for k := range c.missedKeys {
 		if !seenMissed[k] {
@@ -253,10 +278,22 @@ func (c *Recorder) addEvent(r Request) {
 	}
 }
 
-// touch updates the copy of r kept for Events.
+func (c *Recorder) addBlocked(r Request) {
+	c.blocked = append(c.blocked, r.Seq)
+	c.blockedReq[r.Seq] = r
+	if len(c.blocked) > MaxBlocked {
+		delete(c.blockedReq, c.blocked[0])
+		c.blocked = append(c.blocked[:0:0], c.blocked[1:]...)
+	}
+}
+
+// touch updates the copies of r kept for Events and Blocked.
 func (c *Recorder) touch(r Request) {
 	if _, ok := c.bySeq[r.Seq]; ok {
 		c.bySeq[r.Seq] = r
+	}
+	if _, ok := c.blockedReq[r.Seq]; ok {
+		c.blockedReq[r.Seq] = r
 	}
 }
 
@@ -288,6 +325,8 @@ func (c *Recorder) Clear() error {
 	c.recent = map[string][]Request{}
 	c.events = nil
 	c.bySeq = map[uint64]Request{}
+	c.blocked = nil
+	c.blockedReq = map[uint64]Request{}
 	return err
 }
 
@@ -301,7 +340,7 @@ func (c *Recorder) Live(after uint64) Live {
 	l := Live{
 		Epoch: c.epoch, Seq: c.seq, Since: t.Since, BytesIn: t.BytesIn, BytesOut: t.BytesOut,
 		Sizes: c.sizes, Unreadable: c.unreadable, Missed: c.missed,
-		Apps: []LiveApp{}, Events: []Request{},
+		Apps: []LiveApp{}, Events: []Request{}, Blocked: []Request{},
 	}
 	apps := map[string]*LiveApp{}
 	for _, a := range t.Apps {
@@ -353,6 +392,9 @@ func (c *Recorder) Live(after uint64) Live {
 	}
 	if len(l.Events) > MaxEvents {
 		l.Events = l.Events[len(l.Events)-MaxEvents:]
+	}
+	for i := len(c.blocked) - 1; i >= 0; i-- {
+		l.Blocked = append(l.Blocked, c.blockedReq[c.blocked[i]])
 	}
 	return l
 }

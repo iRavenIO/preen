@@ -34,7 +34,14 @@ type Request struct {
 	Lat         *float64 `json:"lat,omitempty"`
 	BytesIn     uint64   `json:"bytes_in"`
 	BytesOut    uint64   `json:"bytes_out"`
+	// Blocked says the firewall dropped this request; BlockedBy says by what
+	// (a domain, a list id or a rule's value), and is empty unless Blocked.
+	Blocked   bool   `json:"blocked,omitempty"`
+	BlockedBy string `json:"blocked_by,omitempty"`
 }
+
+// MaxBlockedBy is the longest BlockedBy.
+const MaxBlockedBy = maxText
 
 const (
 	maxText = 255
@@ -97,10 +104,14 @@ func (r Request) Valid() error {
 		{"host", r.Host, maxText, false},
 		{"place", r.Place, maxText, false},
 		{"country_name", r.CountryName, maxText, false},
+		{"blocked_by", r.BlockedBy, maxText, false},
 	} {
 		if err := checkText(f.name, f.v, f.max, f.required); err != nil {
 			return err
 		}
+	}
+	if r.BlockedBy != "" && !r.Blocked {
+		return fmt.Errorf("%w: blocked_by without blocked", ErrInvalid)
 	}
 	a, err := netip.ParseAddr(r.IP)
 	if err != nil || a.Zone() != "" || a.Is4In6() || a.String() != r.IP {
