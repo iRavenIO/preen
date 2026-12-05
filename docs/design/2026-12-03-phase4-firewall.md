@@ -361,3 +361,127 @@ The window reaches the four ops through the engine's relay. The engine checks ea
   on after the first start and `malware` is on. H-F-2: block a test domain, open it in a browser: a red
   point appears at its country, the Firewall screen lists it with the domain and the browser's name.
   H-F-3: turn the firewall off, restart the helper: it stays off.
+
+## 17. Lists by category, your own lists, the log, and the look of the map (owner's decisions, 2026-12-05)
+
+### 17.1 Names in the sidebar
+
+The section "Protection" holds two rows of the same rank: "Malware" (the scan for harmful files, module id
+`protection` as before) and "Firewall". No row is drawn inside another. Later rows of this section (agent
+memory, prompt injection) get a name that says what they do. The Malware page no longer holds a Firewall row.
+
+### 17.2 The catalogue of built-in lists
+
+A built-in list has an id, a category and a default. Its data is the signed file of kind `blocklist-<id>`.
+
+| Id | Category | Default | Source (licence) |
+|---|---|---|---|
+| `malware` | `security` | on | URLhaus by way of malware-filter (CC0-1.0) |
+| `phishing` | `security` | on | Phishing.Database, active domains (MIT) |
+| `cryptomining` | `security` | on | NoCoin (MIT) |
+| `trackers` | `ads` | off | Steven Black, unified hosts (MIT) |
+| `social` | `content` | off | Steven Black, social only (MIT) |
+| `gambling` | `content` | off | Steven Black, gambling only (MIT) |
+| `adult` | `content` | off | Steven Black, adult only (MIT) |
+| `fakenews` | `content` | off | Steven Black, fake news only (MIT) |
+
+Categories, in this order, with the words the window shows: `security` "Security", `ads` "Ads and trackers",
+`content` "Content", `custom` "Your lists". A list whose data file is absent is shown as "no data yet" and
+blocks nothing. A source is used only when its licence allows shipping it; the licence is checked at the
+source before the file is built, and a list whose licence does not allow it is left out of the table.
+
+**Shared hosting is left out of `phishing`.** pf blocks an address, not a name. A phishing page on a host
+that many sites share (for example `github.io`, `pages.dev`, `vercel.app`, `appspot.com`, `blogspot.*`)
+has the address of every other site there, so blocking it would block them all. The build drops every name
+below such a host; the hosts are listed in `data/shared-hosts.txt`. About 249,000 of 392,000 names stay.
+The same limit holds for any name behind a shared front such as a CDN: a block of that name blocks the
+address for every site behind it, until the Network Extension (4g) can block by name.
+
+**On and off.** The rule file's `lists` map holds what the person chose. A built-in id the file does not name
+takes its default. So a new security list is on for a person who never touched it, and a list a person turned
+off stays off. The first-start default (section 16) is the firewall on with every default.
+
+### 17.3 Your own lists
+
+A person adds a list from a file. Formats read: a hosts file (`0.0.0.0 name`, `127.0.0.1 name`), bare names
+one per line, and the simple Adblock form `||name^`. Comments (`#`, `!`) and every other line are skipped
+and counted. The engine reads the file as the person: a regular file, not followed through a link, at most
+32 MiB. It keeps at most 100,000 distinct names in canonical form.
+
+- A list has a name (1 to 60 characters, one line), an action (`block` or `allow`), its names and the time it
+  was added. Its id is `u-` and 12 hex characters. Its category is `custom`. At most 50 lists.
+- The helper stores each in `/Library/Application Support/Preen/lists/<id>.json` (root, 0600), written the
+  way the rule file is. The helper never opens a path a client names: the engine sends the names.
+- A new list is on. An `allow` list acts like allow rules for its names: it wins over every block of the same
+  or a wider target. Every guard of section 2 stays: no list blocks loopback, the local network or a kept
+  address.
+- Removing is for your own lists only. It asks once ("Remove the list <name>?") and removes that file only.
+- **Export.** Any list, built-in or your own, is written as a hosts file: a header of comment lines (name,
+  source, licence, count, date), then `0.0.0.0 name` per line. The engine writes it as the person to the
+  path of the save panel: a new file through a temporary file in the same folder, never through a link.
+  A file written this way can be added again as a list.
+
+### 17.4 Requests
+
+Capability `firewall-lists` in hello. All need the helper and pass the checks `fw_list` passes today.
+
+| Request | Body | Answer |
+|---|---|---|
+| `fw_list_import` | `path`, `name`, `action` | `fw_state`, with `kept` and `skipped` |
+| `fw_list_remove` | `id` (a `u-` id) | `fw_state` |
+| `fw_list_export` | `id`, `path` | `fw_exported` with `count` |
+| `fw_category` | `category`, `on` | `fw_state` (every list of the category set in one change) |
+| `fw_log` | `before` (cursor, at most 64 bytes), `limit` 1 to 200, `filter` | `fw_log` |
+
+Each entry of `lists` in `fw_state` gains `category`, `action` (`block` or `allow`), `builtin` and `default`.
+Lists come in the order of the catalogue, then your own by time added. At most 58 entries.
+
+`filter` is "", `rules` (blocked by one of the person's rules), `cat:<category>` or `list:<id>`.
+`fw_log` answers `requests` (the fields of a history request, newest first), and `next` ("" at the end).
+It reads the Network history's store, so the log holds what the store holds and is cleared with it.
+A blocked request gains `blocked_list` (the list's id, "" for a rule) and `blocked_rule` (the rule's id, ""
+for a list). The engine checks an `fw_log` answer as it checks a history page, and refuses a `blocked_list`
+that has not the form of a list id. A list that was removed since keeps its requests in the log; the window
+names it "A removed list".
+
+### 17.5 The Firewall screen
+
+From the top: the title with the on and off switch; the map with the blocked places; "Blocked", the five
+newest rows and the button "Open Log…"; "Lists"; "Rules" as section 14 says.
+
+- **Lists.** One group per category that has a list. The group's line holds the category's name, "<n> of <m>
+  on" and a switch: on when every list of the group is on; turning it sets all of them. Under it one row per
+  list: name, "<count> names", source and licence (your own: "Added <date>", and "Allows" when its action
+  is allow), a switch, and a menu with "Export…" and, for your own, "Remove…".
+- **"Add List…"** opens the file panel, then a small sheet: the name (the file's name without its ending by
+  default) and "Block these names" or "Allow these names". After it a quiet line: "Added <kept> names.
+  <skipped> lines were skipped."
+- **The log.** A sheet, 720 by 520. A menu filters: "All", "Your rules", each category, each list. Rows:
+  time, the domain else the address, the country, the app with its icon, and "by <what blocked it>". "Show
+  more" loads the next page. An empty log says "Nothing was blocked yet."
+- **Without the helper.** The quiet line stays. Its button turns the helper on from this screen with the
+  same action as Settings, when that action can be called from here; else it opens Settings. Settings itself
+  stays in the app menu, as CleanMyMac has it.
+
+### 17.6 The map
+
+- **No Antarctica.** The map shows latitudes 84 to -58. A land ring that lies wholly south of -58 is not
+  drawn. The map is 360 to 142 wide to high, at most 320 high, so it is about a quarter wider than before.
+- **How long a point lives.** One window `W` for the whole map, from its requests per minute `m` over the
+  last five minutes: `W = 1800 / max(1, m / 4)` seconds, kept between 90 and 1800. A quiet map keeps a point
+  for 30 minutes, a busy one for 90 seconds. A place's strength is `1 - age / W` of its newest request; at 0
+  it is gone. The Firewall map counts only blocked requests.
+- **Size.** A place's share is its requests within `W` over all requests within `W`. Radius
+  `2.5 + 7.5 * sqrt(share)` points.
+- **Look.** A point is brightest at its centre and fades to nothing at its edge, with a soft glow of 2.2
+  times its radius around it. It breathes like a lamp, never in step with another: its drawn radius moves
+  between 0.45 and 1 of its radius, by two slow waves (2.3 to 3.7 and 5.1 to 7.9 seconds) whose lengths and
+  starts come from the place's key. The centre (the inner 35 percent) stays lit. With Reduce Motion the
+  points stand still at full size.
+- **Rings.** One ring per place at most every 4 seconds. Rings born in the same tick start 0.35 seconds
+  apart, in a fixed order, at most 6 per tick, so they do not move as one.
+- The map redraws at most 30 times a second, and only while a point lives and the page is on screen.
+
+### 17.7 Not in this step
+
+Lists from a server (phase 8). Adblock rules that are more than a name. A list of addresses or ranges.
