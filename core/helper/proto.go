@@ -98,6 +98,9 @@ const (
 	OpFwListNames  = "fw_list_names"
 	OpFwCategory   = "fw_category"
 	OpFwLog        = "fw_log"
+	// fw_rule_set turns one rule on or off by its id (rule_id); an off rule
+	// is kept and shown but enforces nothing.
+	OpFwRuleSet = "fw_rule_set"
 )
 
 // Bounds of the list ops. A part of fw_list_add holds at most MaxIDs names;
@@ -300,6 +303,7 @@ var specs = map[string]spec{
 	OpFwListNames:     {required: []string{"list", "part"}},
 	OpFwCategory:      {required: []string{"category", "on"}},
 	OpFwLog:           {required: []string{"before", "limit", "filter"}},
+	OpFwRuleSet:       {required: []string{"rule_id", "on"}},
 }
 
 // Ops lists the ops the protocol knows, sorted.
@@ -592,8 +596,8 @@ func (r *Request) fill(w *wire) *Error {
 		return e
 	}
 	if w.List != nil {
-		if !listText(*w.List) && !firewall.IsUserListID(*w.List) {
-			return bad("list is 1 to 32 lower-case letters, or the id of your own list")
+		if !listText(*w.List) && !firewall.IsBuiltinID(*w.List) && !firewall.IsUserListID(*w.List) {
+			return bad("list is 1 to 32 lower-case letters, a built-in list or the id of your own list")
 		}
 		r.List = *w.List
 	}
@@ -626,7 +630,7 @@ func (r *Request) fill(w *wire) *Error {
 	}
 	if w.Category != nil {
 		if !firewall.IsCategory(*w.Category) {
-			return bad("category is security, ads, content or custom")
+			return bad("category is security, ads, content, geography or custom")
 		}
 		r.Category = *w.Category
 	}

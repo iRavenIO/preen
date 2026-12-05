@@ -22,10 +22,10 @@ func TestKindsMatchListIDs(t *testing.T) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	want := firewall.ListIDs()
+	want := firewall.DataListIDs()
 	sort.Strings(want)
 	if !slices.Equal(ids, want) {
-		t.Fatalf("%v and %v", ids, firewall.ListIDs())
+		t.Fatalf("%v and %v", ids, firewall.DataListIDs())
 	}
 }
 

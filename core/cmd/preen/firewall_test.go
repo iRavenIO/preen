@@ -75,7 +75,7 @@ func TestFirewallStatusNeedsSudo(t *testing.T) {
 func TestFirewallStatusPrintsState(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "status")
-	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: malware, phishing, cryptomining\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\n"
+	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: malware, phishing, cryptomining\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\ngeo-kp (geography): off, the country KP\n"
 	if r.code != exitOK || r.stdout != want {
 		t.Fatalf("empty: code %d out %q err %q", r.code, r.stdout, r.err)
 	}
@@ -97,7 +97,7 @@ func TestFirewallStatusPrintsState(t *testing.T) {
 func TestFirewallListPrintsRules(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "list")
-	if r.code != exitOK || r.stdout != "No rules.\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\n" {
+	if r.code != exitOK || r.stdout != "No rules.\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\ngeo-kp (geography): off, the country KP\n" {
 		t.Fatalf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	fwSave(t, fwOneRule())

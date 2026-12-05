@@ -65,9 +65,10 @@ var selfUID = func() uint32 { return uint32(os.Geteuid()) }
 
 // ToFlows turns flow rows into the recorder's flows. The app's key is its
 // bundle id, else "path:" and the program's path, else "name:" and its name.
-// The country comes from g's table; the point is the country's label point
-// from g's map, as no city data exists yet, so Place is empty. host gives the
-// name of an address, "" when none; it may be nil.
+// The country comes from g's table. When g's city table knows the address and
+// the city has a point, the point is the city's and Place its name; else the
+// point is the country's label point from g's map and Place is empty. host
+// gives the name of an address, "" when none; it may be nil.
 //
 // sizes is false when bytes is nil (the socket table could not be read), when
 // there are flows and bytes holds none of them, and when there are flows of
@@ -108,6 +109,10 @@ func ToFlows(rows []FlowRow, bytes map[netmon.FlowKey]netmon.Bytes, g Geo, host 
 						lon, lat := float64(c.Dot.Lon)/100, float64(c.Dot.Lat)/100
 						f.Lon, f.Lat = &lon, &lat
 					}
+				}
+				if name, lon, lat, ok := g.CityPoint(ip); ok {
+					f.Place = cleanText(name, flowText)
+					f.Lon, f.Lat = &lon, &lat
 				}
 			}
 		}

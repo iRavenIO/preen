@@ -139,21 +139,30 @@ const (
 	nethistDir = "/Library/Application Support/Preen/nethist"
 )
 
+// The geo data of root's places: the country table, the map, the city table
+// (through a read-only map) and the country shapes. It is loaded once, on the
+// first use, and kept while the helper lives; the history and the firewall
+// share it, so the city table is mapped once.
+var (
+	rootGeoOnce sync.Once
+	rootGeoData netview.Geo
+)
+
+func rootGeo(version string) netview.Geo {
+	rootGeoOnce.Do(func() { rootGeoData = netview.LoadRootGeo(version) })
+	return rootGeoData
+}
+
 // newHistory opens the helper's network history in dir: the connections of
-// every process, their sizes from the socket table, the countries from root's
-// data files (loaded once, on the first tick) and the names of nr.
+// every process, their sizes from the socket table, the countries and cities
+// from root's data files (loaded once, on the first tick) and the names of nr.
 func newHistory(dir, version string, nr helper.NameSource) (*helper.History, error) {
-	var once sync.Once
-	var g netview.Geo
 	return helper.OpenHistory(dir, helper.HistorySource{
 		Flows: func(ctx context.Context) ([]netview.FlowRow, error) {
 			return netview.Flows(ctx, netview.DefaultSource(), true)
 		},
 		Bytes: netmon.SocketBytes,
-		Geo: func() netview.Geo {
-			once.Do(func() { g = netview.LoadRootGeo(version) })
-			return g
-		},
+		Geo:   func() netview.Geo { return rootGeo(version) },
 		Names: nr,
 		Log:   func(s string) { fmt.Fprintln(os.Stderr, "preen-helper:", s) },
 	})
@@ -189,22 +198,64 @@ func newFirewall(nr nameReader, runner firewall.Runner, file, dir, learned, vers
 }
 
 // countryInputs gives the inputs of the rule set: the country ranges of the
-// GeoIP table in root's places, loaded once, on the first call. No table gives
-// no ranges.
+// GeoIP table in root's places, and the ranges and points of the city table,
+// loaded once, on the first call. A table that is missing gives no ranges.
 func countryInputs(version string) func() firewall.Inputs {
-	var once sync.Once
-	var table *geo.Table
+	cities := &cityCache{}
 	return func() firewall.Inputs {
-		once.Do(func() {
-			if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoIPKind, true), datafile.GeoIPKind, version); err == nil {
-				table, _ = geo.ParseGeoIP(l.Raw)
-			}
-		})
-		if table == nil {
-			return firewall.Inputs{}
+		g := rootGeo(version)
+		var in firewall.Inputs
+		if g.Table != nil {
+			in.Country = g.Table.Prefixes
 		}
-		return firewall.Inputs{Country: table.Prefixes}
+		if g.City != nil {
+			in.City = func(cc, name string) []netip.Prefix { return cities.get(g.City, cc, name).prefixes }
+			in.CityPoint = func(cc, name string) (float64, float64, bool) {
+				c := cities.get(g.City, cc, name)
+				return c.lon, c.lat, c.hasPoint
+			}
+		}
+		return in
 	}
+}
+
+// maxCityCache is the most cities cityCache keeps; past it, it starts again.
+// A rule set holds at most firewall.MaxRules rules.
+const maxCityCache = firewall.MaxRules
+
+// cityCache keeps the ranges and point of each city a rule names: the table
+// finds the ranges of a city by reading all of it.
+type cityCache struct {
+	mu sync.Mutex
+	m  map[string]cityEntry
+}
+
+type cityEntry struct {
+	prefixes []netip.Prefix
+	lon, lat float64
+	hasPoint bool
+}
+
+// get gives the ranges of the city and its point. The point is the one the
+// table gives for the first range of the city, when that is the same city.
+func (c *cityCache) get(t *geo.Cities, cc, name string) cityEntry {
+	key := cc + "/" + name
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.m[key]; ok {
+		return e
+	}
+	if c.m == nil || len(c.m) >= maxCityCache {
+		c.m = map[string]cityEntry{}
+	}
+	e := cityEntry{prefixes: t.Prefixes(cc, name)}
+	if len(e.prefixes) > 0 {
+		if city, ok := t.Lookup(e.prefixes[0].Addr()); ok && city.Country == cc && city.Name == name && city.HasPoint {
+			e.lon, e.lat, e.hasPoint = city.Lon, city.Lat, true
+		}
+	}
+	c.m[key] = e
+	return e
 }
 
 // nameReader is the host-name source of the helper, stopped when it exits. The

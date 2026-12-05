@@ -52,6 +52,9 @@ type Header struct {
 const (
 	EncodingJSONL  = "jsonl"
 	EncodingBinary = "binary"
+	// EncodingPlain is a binary body stored as it is, not compressed, so that
+	// a reader can map the file and use the body in place (LoadMapped).
+	EncodingPlain = "plain"
 )
 
 type wireHeader struct {
@@ -87,11 +90,11 @@ func checkHeader(h Header) error {
 	if h.Count < 0 {
 		return fail(KindBadFormat, "count is negative")
 	}
-	if h.Encoding != EncodingBinary && h.Count > maxCount {
+	if h.Encoding != EncodingBinary && h.Encoding != EncodingPlain && h.Count > maxCount {
 		return fail(KindBadFormat, "count is over the limit")
 	}
 	switch h.Encoding {
-	case "", EncodingJSONL, EncodingBinary:
+	case "", EncodingJSONL, EncodingBinary, EncodingPlain:
 	default:
 		return fail(KindBadFormat, "encoding is not known")
 	}
@@ -163,6 +166,20 @@ func EncodeRaw(h Header, body []byte, key ed25519.PrivateKey) ([]byte, error) {
 	return assemble(h, zb.Bytes(), key)
 }
 
+// EncodePlain builds a signed file whose binary body is stored as it is. The
+// header's Count is set to len(body).
+func EncodePlain(h Header, body []byte, key ed25519.PrivateKey) ([]byte, error) {
+	if len(key) != ed25519.PrivateKeySize {
+		return nil, errors.New("datafile: bad private key")
+	}
+	h.Encoding = EncodingPlain
+	h.Count = len(body)
+	if err := checkHeader(h); err != nil {
+		return nil, err
+	}
+	return assemble(h, body, key)
+}
+
 func assemble(h Header, body []byte, key ed25519.PrivateKey) ([]byte, error) {
 	if len(body) > maxBody {
 		return nil, fail(KindTooLarge, "body is too large")
@@ -200,6 +217,13 @@ func Decode(raw []byte, wantKind string, pub ed25519.PublicKey, preenVersion str
 // as bad-format, and Decode refuses a binary one.
 func DecodeRaw(raw []byte, wantKind string, pub ed25519.PublicKey, preenVersion string) (Header, []byte, error) {
 	h, _, body, err := decode(raw, wantKind, pub, preenVersion, EncodingBinary)
+	return h, body, err
+}
+
+// DecodePlain is Decode for a file whose binary body is stored as it is. The
+// body it gives is a slice of raw.
+func DecodePlain(raw []byte, wantKind string, pub ed25519.PublicKey, preenVersion string) (Header, []byte, error) {
+	h, _, body, err := decode(raw, wantKind, pub, preenVersion, EncodingPlain)
 	return h, body, err
 }
 
@@ -249,6 +273,13 @@ func decode(raw []byte, wantKind string, pub ed25519.PublicKey, preenVersion, wa
 	}
 	if h.Encoding != wantEnc {
 		return zero, nil, nil, fail(KindBadFormat, "body encoding is "+h.Encoding+", not "+wantEnc)
+	}
+	if wantEnc == EncodingPlain {
+		if int64(h.Count) != int64(bl) {
+			return zero, nil, nil, fail(KindBadFormat, "body length does not match the count")
+		}
+		end := bodyStart + int64(bl)
+		return h, nil, raw[bodyStart:end:end], nil
 	}
 	if wantEnc == EncodingBinary {
 		body, err := readBinary(raw[bodyStart:bodyStart+int64(bl)], h.Count)

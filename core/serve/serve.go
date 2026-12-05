@@ -324,6 +324,10 @@ func (s *server) handle(line []byte) {
 		s.netSnapshot(req)
 	case "net_map":
 		s.netMap(req)
+	case netShapesType:
+		s.netShapes(req, raw)
+	case geoSearchType:
+		s.geoSearch(req, raw)
 	case "protect_scan":
 		s.protectScan(req)
 	case "protect_ignore":
@@ -364,7 +368,7 @@ func (s *server) handle(line []byte) {
 		s.protectRootExecute(req)
 	case opFwList, opFwChange, opFwEnable, opFwLists:
 		s.firewall(req)
-	case opFwListImport, opFwListRemove, opFwListExport, opFwCategory, opFwLog:
+	case opFwListImport, opFwListRemove, opFwListExport, opFwCategory, opFwLog, opFwRuleSet:
 		s.fwListRequest(req)
 	case opNetLive:
 		s.netLive(req)
@@ -410,7 +414,7 @@ func (s *server) hello(req request) {
 	if _, ok := s.eng.(permissionsEngine); ok {
 		caps = append(caps, "permissions", "permissions-leftovers")
 	}
-	caps = append(caps, "firewall", "firewall-lists", "network", "network-history")
+	caps = append(caps, "firewall", "firewall-lists", "network", "network-history", "geo-places")
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 

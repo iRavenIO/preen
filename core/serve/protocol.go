@@ -83,6 +83,10 @@ const (
 // request is every request type in one struct. Fields that a type does not
 // use stay zero, and unknown fields in the input are ignored.
 type request struct {
+	// Codes names the countries of a net_shapes request; Query is the text
+	// of a geo_search.
+	Codes     []string        `json:"codes"`
+	Query     *string         `json:"query"`
 	Type      string          `json:"type"`
 	RequestID string          `json:"request_id"`
 	Protocol  json.Number     `json:"protocol"`

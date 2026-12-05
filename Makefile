@@ -68,6 +68,8 @@ vet:
 # BLOCK_SRC is a folder of firewall list sources (hosts files or bare names, downloaded by hand), one
 # <id>.txt per built-in list. Each <id>.txt that exists is built as blocklist-<id>, with the name,
 # source and licence of its row in data/blocklists.tsv (id, name, source, licence; tab separated).
+# GEO_CITY_SRC is Aviary's geocity.bin: when set, data/built/geocity.pdat is built from it (not in git).
+# GEO_SHAPES_SRC is Natural Earth's ne_110m_admin_0_countries.geojson: when set, geoshapes.pdat is built.
 data:
 	vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind malware --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --rules ../data/malware-rules.json --out ../data/built/malware.pdat)
 	if [ -n "$(GEO_SRC)" ]; then \
@@ -81,6 +83,14 @@ data:
 			[ -f "$$B/$$id.txt" ] || continue; \
 			vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind "blocklist-$$id" --name "$$name" --source-name "$$src" --licence "$$lic" --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$B/$$id.txt" --out "../data/built/blocklist-$$id.pdat") || exit 1; \
 		done; \
+	fi
+	if [ -n "$(GEO_CITY_SRC)" ]; then \
+		C=$$(cd "$$(dirname "$(GEO_CITY_SRC)")" && pwd)/$$(basename "$(GEO_CITY_SRC)") && \
+		vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind geocity --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$C" --out ../data/built/geocity.pdat); \
+	fi
+	if [ -n "$(GEO_SHAPES_SRC)" ]; then \
+		S=$$(cd "$$(dirname "$(GEO_SHAPES_SRC)")" && pwd)/$$(basename "$(GEO_SHAPES_SRC)") && \
+		vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind geoshapes --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$S" --out ../data/built/geoshapes.pdat); \
 	fi
 
 app: build helper swift-app

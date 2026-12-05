@@ -27,6 +27,9 @@ const (
 	opFwListExport = "fw_list_export"
 	opFwCategory   = "fw_category"
 	opFwLog        = "fw_log"
+	// opFwRuleSet turns one rule on or off by its id; the helper keeps an off
+	// rule and enforces nothing of it.
+	opFwRuleSet = "fw_rule_set"
 	// The helper's ops and replies the engine uses for them.
 	opFwListAdd       = "fw_list_add"
 	opFwListNames     = "fw_list_names"
@@ -54,12 +57,14 @@ const (
 	fwExportText    = "The list could not be saved there."
 	fwExportTooMany = "This list holds more than 300,000 names."
 	fwListGoneText  = "The list changed while it was read. Try again."
+	fwGeoExportText = "A geography list has no names to save."
 )
 
 func init() {
 	replyTypes[opFwListAdd] = []string{fwStateMsgType, hwFwListPartType}
 	replyTypes[opFwListRemove] = []string{fwStateMsgType}
 	replyTypes[opFwCategory] = []string{fwStateMsgType}
+	replyTypes[opFwRuleSet] = []string{fwStateMsgType}
 	replyTypes[opFwListNames] = []string{hwFwListNamesType}
 	replyTypes[opFwLog] = []string{opFwLog}
 }
@@ -211,13 +216,14 @@ func fwListCheck(req request) string {
 	has := map[string]bool{"change": req.Change != "", "rule": req.Rule != nil, "rule_id": req.RuleID != "",
 		"list": req.List != "", "on": req.On != nil, "id": req.ID != "", "name": req.Name != "", "path": req.Path != "",
 		"action": req.Action != "", "category": req.Category != "", "filter": req.Filter != nil,
-		"before": req.Before != nil, "limit": req.Limit != nil}
+		"before": req.Before != nil, "limit": req.Limit != nil, "codes": req.Codes != nil, "query": req.Query != nil}
 	allowed := map[string][]string{
 		opFwListImport: {"path", "name", "action"},
 		opFwListRemove: {"id"},
 		opFwListExport: {"id", "path"},
 		opFwCategory:   {"category", "on"},
 		opFwLog:        {"before", "limit", "filter"},
+		opFwRuleSet:    {"id", "on"},
 	}[req.Type]
 	for f, given := range has {
 		if given && !containsString(allowed, f) {
@@ -243,10 +249,20 @@ func fwListCheck(req request) string {
 		if !firewall.IsBuiltinID(req.ID) && !firewall.IsUserListID(req.ID) {
 			return "id is not a list"
 		}
+		if _, geo := firewall.GeographyList(req.ID); geo {
+			return fwGeoExportText
+		}
 		return pathCheck(req.Path)
 	case opFwCategory:
 		if !firewall.IsCategory(req.Category) {
-			return "category is security, ads, content or custom"
+			return "category is security, ads, content, geography or custom"
+		}
+		if req.On == nil {
+			return "on is missing"
+		}
+	case opFwRuleSet:
+		if !firewall.IsRuleID(req.ID) {
+			return "id is not the id of a rule"
 		}
 		if req.On == nil {
 			return "on is missing"
@@ -273,7 +289,7 @@ func pathCheck(p string) string {
 	return ""
 }
 
-// fwListRequest answers the five list requests.
+// fwListRequest answers the list requests and fw_rule_set.
 func (s *server) fwListRequest(req request) {
 	id := req.RequestID
 	ctx, ok := s.start(id, req.Type)
@@ -304,9 +320,13 @@ func (s *server) fwListRequest(req request) {
 			s.fwLog(ctx, o, req)
 		default:
 			ev := rootCallEvent{List: req.ID}
-			if req.Type == opFwCategory {
+			switch req.Type {
+			case opFwCategory:
 				on := *req.On
 				ev = rootCallEvent{Category: req.Category, On: &on}
+			case opFwRuleSet:
+				on := *req.On
+				ev = rootCallEvent{RuleID: req.ID, On: &on}
 			}
 			s.fwStateCall(o, req.Type, ev, nil)
 		}

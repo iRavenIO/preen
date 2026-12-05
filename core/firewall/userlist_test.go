@@ -44,12 +44,12 @@ func names(n int, prefix string) []string {
 }
 
 func TestCatalogueMatchesDataKinds(t *testing.T) {
-	if !slices.Equal(ListIDs(), datafile.BlocklistIDs()) {
-		t.Fatalf("catalogue %v, data kinds %v", ListIDs(), datafile.BlocklistIDs())
+	if !slices.Equal(DataListIDs(), datafile.BlocklistIDs()) {
+		t.Fatalf("catalogue %v, data kinds %v", DataListIDs(), datafile.BlocklistIDs())
 	}
 	kinds := datafile.Kinds()
 	for _, l := range Catalogue() {
-		if !slices.Contains(kinds, datafile.BlocklistKind(l.ID)) {
+		if l.Category != CategoryGeography && !slices.Contains(kinds, datafile.BlocklistKind(l.ID)) {
 			t.Errorf("no data kind for %s", l.ID)
 		}
 		if !IsCategory(l.Category) || l.Category == CategoryCustom {
@@ -59,10 +59,10 @@ func TestCatalogueMatchesDataKinds(t *testing.T) {
 			t.Errorf("%s looks like an own list", l.ID)
 		}
 	}
-	if got := strings.Join(Categories(), ","); got != "security,ads,content,custom" {
+	if got := strings.Join(Categories(), ","); got != "security,ads,content,geography,custom" {
 		t.Fatalf("categories %s", got)
 	}
-	if got := strings.Join(ListIDs(), ","); got != "malware,phishing,cryptomining,trackers,social,gambling,adult,fakenews" {
+	if got := strings.Join(ListIDs(), ","); got != "malware,phishing,cryptomining,trackers,social,gambling,adult,fakenews,geo-kp" {
 		t.Fatalf("order %s", got)
 	}
 	for id, want := range map[string]bool{"u-0123456789ab": true, "u-0123456789AB": false, "u-0123456789a": false,

@@ -2,11 +2,15 @@ package datafile
 
 import "gitlab.com/koushamad/preen/core/geo"
 
-// The kinds of the network data: the IP-to-country table and the world map.
-// Both have a binary body that package geo reads.
+// The kinds of the network data: the IP-to-country table, the world map, the
+// city table and the country shapes. Each has a binary body that package geo
+// reads. The city table is stored plain, not compressed, so that it can be
+// read through a memory map (LoadMapped).
 const (
-	GeoIPKind  = "geoip"
-	GeoMapKind = "geomap"
+	GeoIPKind     = "geoip"
+	GeoMapKind    = "geomap"
+	GeoCityKind   = "geocity"
+	GeoShapesKind = "geoshapes"
 )
 
 // GeoIPValidator is the content check of the geoip kind.
@@ -25,15 +29,34 @@ func GeoMapValidator(body []byte) error {
 	return nil
 }
 
-// GeoIPSpec and GeoMapSpec are the specs of the two kinds.
+// GeoCityValidator is the content check of the geocity kind.
+func GeoCityValidator(body []byte) error {
+	if _, err := geo.ParseCity(body); err != nil {
+		return fail(KindBadEntry, err.Error())
+	}
+	return nil
+}
+
+// GeoShapesValidator is the content check of the geoshapes kind.
+func GeoShapesValidator(body []byte) error {
+	if _, err := geo.ParseShapes(body); err != nil {
+		return fail(KindBadEntry, err.Error())
+	}
+	return nil
+}
+
+// The specs of the four kinds.
 var (
-	GeoIPSpec  = Spec{Encoding: EncodingBinary, Raw: GeoIPValidator}
-	GeoMapSpec = Spec{Encoding: EncodingBinary, Raw: GeoMapValidator}
+	GeoIPSpec     = Spec{Encoding: EncodingBinary, Raw: GeoIPValidator}
+	GeoMapSpec    = Spec{Encoding: EncodingBinary, Raw: GeoMapValidator}
+	GeoCitySpec   = Spec{Encoding: EncodingPlain, Raw: GeoCityValidator}
+	GeoShapesSpec = Spec{Encoding: EncodingBinary, Raw: GeoShapesValidator}
 )
 
 // Kinds lists every kind of data file this version knows.
 func Kinds() []string {
-	return append([]string{MalwareKind, GeoIPKind, GeoMapKind}, BlocklistKinds()...)
+	k := append([]string{MalwareKind, GeoIPKind, GeoMapKind}, BlocklistKinds()...)
+	return append(k, GeoCityKind, GeoShapesKind)
 }
 
 // SpecOf gives the spec of a known kind. The caller chooses the spec; a file
@@ -46,6 +69,10 @@ func SpecOf(kind string) (Spec, bool) {
 		return GeoIPSpec, true
 	case GeoMapKind:
 		return GeoMapSpec, true
+	case GeoCityKind:
+		return GeoCitySpec, true
+	case GeoShapesKind:
+		return GeoShapesSpec, true
 	}
 	if IsBlocklistKind(kind) {
 		return BlocklistSpec, true

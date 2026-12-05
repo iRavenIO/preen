@@ -130,6 +130,9 @@ type View struct {
 	// UserLists are the person's own lists, oldest first, without their
 	// names.
 	UserLists []UserListInfo
+	// GeoBlocked are the places blocked now (Output.Places); empty when the
+	// firewall is off.
+	GeoBlocked []GeoPlace
 }
 
 // UserListInfo is what a view says of one of the person's own lists.
@@ -149,7 +152,7 @@ func (s *Service) loadLists() {
 	got := s.Lists()
 	next := make(map[string]*listEntry, len(got))
 	for id, d := range got {
-		if !IsBuiltinID(id) {
+		if _, geo := GeographyList(id); !IsBuiltinID(id) || geo {
 			continue
 		}
 		if old := s.lists[id]; old != nil && old.data.Version == d.Version {
@@ -193,10 +196,19 @@ func (s *Service) applyError() string {
 	return s.lastApply + "; " + s.ownProblem
 }
 
-// listInfo says what the service holds for each built-in list.
-func (s *Service) listInfo() map[string]ListInfo {
+// listInfo says what the service holds for each built-in list. A geography
+// list is available when the country table is loaded (countries), with the
+// catalogue's name and no names.
+func (s *Service) listInfo(countries bool) map[string]ListInfo {
 	out := make(map[string]ListInfo, len(catalogue))
 	for _, id := range ListIDs() {
+		if g, ok := GeographyList(id); ok {
+			out[id] = ListInfo{}
+			if countries {
+				out[id] = ListInfo{Available: true, Name: g.Name}
+			}
+			continue
+		}
 		e := s.lists[id]
 		if e == nil {
 			out[id] = ListInfo{}
@@ -206,6 +218,15 @@ func (s *Service) listInfo() map[string]ListInfo {
 			Domains: len(e.data.Domains), Version: e.data.Version}
 	}
 	return out
+}
+
+// countriesLoaded says whether the country table is loaded: in.Country is
+// set when in came from Inputs, else Inputs is asked.
+func (s *Service) countriesLoaded(in Inputs, asked bool) bool {
+	if asked || s.Inputs == nil {
+		return in.Country != nil
+	}
+	return s.Inputs().Country != nil
 }
 
 // inputs takes the inputs of one Generate, under the lock: Inputs, then Keep,
@@ -324,7 +345,7 @@ func (s *Service) needsNames(st State) bool {
 		}
 	}
 	for _, l := range catalogue {
-		if st.ListOn(l.ID) {
+		if l.Category != CategoryGeography && st.ListOn(l.ID) {
 			return true
 		}
 	}
@@ -404,8 +425,8 @@ func (s *Service) View() (View, error) {
 	s.loadOwn()
 	in, _ := s.inputs()
 	out := Generate(st, in)
-	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.applyError(), Lists: s.listInfo(),
-		UserLists: s.ownInfo()}
+	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.applyError(), Lists: s.listInfo(s.countriesLoaded(in, true)),
+		UserLists: s.ownInfo(), GeoBlocked: out.Places}
 	s.active(&v)
 	return v, nil
 }
@@ -475,6 +496,21 @@ func (s *Service) Enable(ctx context.Context, on bool) (View, error) {
 	})
 }
 
+// SetRule turns one rule on or off; an unknown id is ErrNoRule.
+func (s *Service) SetRule(ctx context.Context, id string, on bool) (View, error) {
+	return s.change(ctx, func(st State) (State, error) {
+		rules := st.copyRules()
+		for i := range rules {
+			if rules[i].ID == id {
+				rules[i].Off = !on
+				st.Rules = rules
+				return st, nil
+			}
+		}
+		return st, ErrNoRule
+	})
+}
+
 // SetList turns a list on or off: a built-in list or an own list that
 // exists. Another id is refused.
 func (s *Service) SetList(ctx context.Context, id string, on bool) (View, error) {
@@ -536,7 +572,8 @@ func (s *Service) changeLocked(ctx context.Context, edit func(State) (State, err
 	if next.Enabled {
 		_ = s.flush()
 	}
-	v := View{State: next, Status: out.Status, Cut: out.Cut, Lists: s.listInfo(), UserLists: s.ownInfo()}
+	v := View{State: next, Status: out.Status, Cut: out.Cut, Lists: s.listInfo(s.countriesLoaded(in, next.Enabled)),
+		UserLists: s.ownInfo(), GeoBlocked: out.Places}
 	// Once started, pf is set to its end: a client that goes away does not
 	// leave half a rule set.
 	run := context.WithoutCancel(ctx)

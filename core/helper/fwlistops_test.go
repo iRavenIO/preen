@@ -204,6 +204,9 @@ var listOps = []string{
 	`{"op":"fw_list_names","list":"malware","part":0}`,
 	`{"op":"fw_category","category":"content","on":true}`,
 	`{"op":"fw_log","before":"","limit":10,"filter":""}`,
+	`{"op":"fw_category","category":"geography","on":true}`,
+	`{"op":"fw_log","before":"","limit":10,"filter":"cat:geography"}`,
+	`{"op":"fw_log","before":"","limit":10,"filter":"list:geo-kp"}`,
 }
 
 func TestFwListOpsNeedAdministrator(t *testing.T) {
@@ -218,7 +221,7 @@ func TestFwListOpsNeedAdministrator(t *testing.T) {
 	}
 	a := e.dial(502)
 	for i, raw := range listOps {
-		want := []string{"fw_state", "fw_state", "fw_list_names", "fw_state", "fw_log"}[i]
+		want := []string{"fw_state", "fw_state", "fw_list_names", "fw_state", "fw_log", "fw_state", "fw_log", "fw_log"}[i]
 		wantType(t, e.call(a, raw), want)
 	}
 	// No op of the list takes a path or a field of another op.
@@ -259,6 +262,7 @@ func TestFwLogFilters(t *testing.T) {
 	put(4, "u-0123456789ab", "", true)
 	put(5, "", "", false)
 	put(6, "", "", true) // an old record: blocked, by nothing named
+	put(7, "geo-kp", "", true)
 	c := e.dial(502)
 	seqsOf := func(filter string) string {
 		m := e.call(c, fmt.Sprintf(`{"op":"fw_log","before":"","limit":200,"filter":%q}`, filter))
@@ -273,12 +277,14 @@ func TestFwLogFilters(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for filter, want := range map[string]string{
-		"":                    "<nil>/<nil>,u-0123456789ab/<nil>,<nil>/0123456789abcdef,trackers/<nil>,malware/<nil>",
+		"":                    "geo-kp/<nil>,<nil>/<nil>,u-0123456789ab/<nil>,<nil>/0123456789abcdef,trackers/<nil>,malware/<nil>",
 		"rules":               "<nil>/0123456789abcdef",
 		"cat:security":        "malware/<nil>",
 		"cat:ads":             "trackers/<nil>",
 		"cat:custom":          "u-0123456789ab/<nil>",
 		"cat:content":         "",
+		"cat:geography":       "geo-kp/<nil>",
+		"list:geo-kp":         "geo-kp/<nil>",
 		"list:trackers":       "trackers/<nil>",
 		"list:u-0123456789ab": "u-0123456789ab/<nil>",
 	} {

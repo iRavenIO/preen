@@ -49,7 +49,7 @@ func MalwareValidator(entries []json.RawMessage) error {
 var MalwareSpec = Spec{Encoding: EncodingJSONL, Entries: MalwareValidator}
 
 func (s Spec) check(b body) error {
-	if s.Encoding == EncodingBinary {
+	if s.Encoding == EncodingBinary || s.Encoding == EncodingPlain {
 		if s.Raw != nil {
 			return s.Raw(b.b)
 		}
@@ -132,9 +132,12 @@ type body struct {
 func decodeEnc(raw []byte, kind string, pub ed25519.PublicKey, ver string, spec Spec) (body, error) {
 	var r body
 	var err error
-	if spec.Encoding == EncodingBinary {
+	switch spec.Encoding {
+	case EncodingBinary:
 		r.h, r.b, err = DecodeRaw(raw, kind, pub, ver)
-	} else {
+	case EncodingPlain:
+		r.h, r.b, err = DecodePlain(raw, kind, pub, ver)
+	default:
 		r.h, r.e, err = Decode(raw, kind, pub, ver)
 	}
 	if err != nil {
