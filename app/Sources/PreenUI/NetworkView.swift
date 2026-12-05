@@ -8,6 +8,8 @@ struct NetworkView: View {
     let model: NetworkModel
     /// The firewall, when the engine offers it: each remote line then has Block.
     var firewall: FirewallModel? = nil
+    /// The window's model, for "Uninstall…" and "Remove…" on an open card; nil leaves them out.
+    var app: AppModel? = nil
     /// The line whose Block sheet is open, with its choices.
     @State private var blocking: [FirewallChoice]?
     /// The quiet line after a rule was added from this page.
@@ -91,16 +93,26 @@ struct NetworkView: View {
         case .shown:
             // The map takes space only when it is drawn.
             if let map = model.map, map.available {
-                NetworkMapView(map: map, points: model.points, places: model.history ? model.places : nil)
+                NetworkMapView(map: map, points: model.points, places: model.history ? model.places : nil,
+                               geoBlocked: firewall?.geoBlocked ?? [], shapes: firewall?.shapes ?? [:])
             }
             if model.history {
-                NetworkLiveList(model: model, firewall: firewall, block: firewall == nil ? nil : { line, group in
+                NetworkLiveList(model: model, firewall: firewall, app: app, block: firewall == nil ? nil : { line, group in
                     blockedLine = nil
                     blocking = FirewallMath.choices(for: line, in: group)
                 })
                 if model.live != nil {
-                    HStack {
+                    HStack(spacing: Gap.s) {
                         Spacer()
+                        if model.offersShowAll(firewall: firewall) {
+                            Button { model.showAll.toggle() } label: {
+                                Text(model.showAll ? NetworkText.showFewer : NetworkText.showAll)
+                            }
+                            .buttonStyle(ChipButtonStyle())
+                            .fixedSize()
+                            .recordFrame("network-show-all")
+                            .testMark("network-show-all", model.showAll ? NetworkText.showFewer : NetworkText.showAll)
+                        }
                         Button { model.askClear() } label: { Text(NetworkText.clearHistory) }
                             .buttonStyle(ChipButtonStyle())
                             .fixedSize()

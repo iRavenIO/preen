@@ -326,6 +326,15 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage {
         try await FirewallReply.log(of: open(.fwLog(filter: filter, before: before, limit: limit)))
     }
+    func firewallRuleSet(id: String, on: Bool) async throws -> FwState {
+        try await FirewallReply.state(of: open(.fwRuleSet(id: id, on: on)))
+    }
+    func geoSearch(query: String, limit: Int) async throws -> GeoPlacesPage {
+        try await FirewallReply.places(of: open(.geoSearch(query: query, limit: limit)))
+    }
+    func netShapes(codes: [String]) async throws -> NetShapesPage {
+        try await FirewallReply.shapes(of: open(.netShapes(codes: codes)))
+    }
     func cancel(_ requestID: String, step: String) async throws {
         if let e = lock.withLock({ exited }) { throw EngineError.engineExited(e) }
         if let e = stepCancelError { throw e }

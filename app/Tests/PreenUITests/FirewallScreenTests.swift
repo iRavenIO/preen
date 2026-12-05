@@ -76,10 +76,13 @@ struct FirewallScreenTests {
 
     @Test func showsGroupsInOrder() async throws {
         let (app, m) = await FirewallScenes.shown(FirewallScenes.state())
+        m.toggleOpen("custom")
+        m.toggleOpen("ads")
         let w = try await host(FirewallView(model: m))
         defer { w.close() }
-        try await waitFor("the groups") { recorder.marks["fw-groups"] != nil }
-        #expect(recorder.marks["fw-groups"] == "Domains|Hosts|Ranges|Countries|Apps")
+        try await waitFor("the rules under Custom") { recorder.marks["fw-custom"] != nil }
+        #expect(recorder.marks["fw-custom"] == "rule:d1|rule:d2|rule:h1|rule:r1|rule:c1|rule:a1",
+                "the rules in the order of their kinds")
         #expect(recorder.marks["fw-error"] == nil, "no warning look without an error")
         #expect(recorder.frames["firewall-remove:d1"] != nil && recorder.frames["firewall-list:trackers"] != nil)
         try await snapshot("firewall-01-rules", window(app), tall: true)
@@ -87,6 +90,7 @@ struct FirewallScreenTests {
 
     @Test func reasonLineIsQuiet() async throws {
         let (_, m) = await FirewallScenes.shown(FirewallScenes.state())
+        m.toggleOpen("custom")
         let w = try await host(FirewallView(model: m))
         defer { w.close() }
         try await waitFor("the reason") { recorder.marks["fw-reason:a1"] != nil }

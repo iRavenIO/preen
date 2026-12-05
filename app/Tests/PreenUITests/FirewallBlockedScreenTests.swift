@@ -95,11 +95,11 @@ struct FirewallBlockedScreenTests {
         defer { w.close() }
         try await waitFor("the blocked list") { recorder.marks["fw-blocked-list"] != nil }
         #expect(recorder.marks["fw-blocked-list"] == "32|31", "newest first, as the engine gives them")
-        let time = NetworkText.time(FirewallBlockedScenes.safariBlocked.at)
-        #expect(recorder.marks["fw-blocked-row:31"]
-                == "\(time)|ads.tracker.example|United States|Safari|by ads.tracker.example (malware)")
-        #expect(recorder.marks["fw-blocked-row:32"]?.hasSuffix("|198.51.100.99|Germany|Chat|") == true,
-                "no host: the address, and no by")
+        // Step I2: one card per app and destination.
+        #expect(recorder.marks["fw-blocked-card:com.apple.Safari|ads.tracker.example"]?
+            .hasPrefix("Safari|ads.tracker.example · United States · ") == true)
+        #expect(recorder.marks["fw-blocked-card:|198.51.100.99"]?
+            .hasPrefix("Unknown app|198.51.100.99 · Germany · ") == true, "no host and no key: the address, Unknown app")
         #expect(recorder.marks["fw-blocked-empty"] == nil)
         // The map holds only the blocked places, both red.
         let red = try #require(recorder.marks["firewall-red"])
@@ -131,7 +131,7 @@ struct FirewallBlockedScreenTests {
         defer { net.stop() }
         let w = try await host(FirewallView(model: fw, network: net))
         defer { w.close() }
-        try await waitFor("the rules") { recorder.marks["fw-groups"] != nil }
+        try await waitFor("the lists") { recorder.marks["fw-list-groups"] != nil }
         #expect(recorder.marks["fw-blocked-list"] == nil && recorder.marks["fw-blocked-empty"] == nil)
         #expect(recorder.marks["firewall-red"] == nil, "no map either")
         #expect(!net.isRunning, "without the history the Firewall screen asks nothing of the network")

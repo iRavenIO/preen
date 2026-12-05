@@ -216,6 +216,11 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage {
         try await FirewallReply.log(of: open("fw_log"))
     }
+    func firewallRuleSet(id: String, on: Bool) async throws -> FwState { try await FirewallReply.state(of: open("fw_rule_set")) }
+    func geoSearch(query: String, limit: Int) async throws -> GeoPlacesPage {
+        try await FirewallReply.places(of: open("geo_search"))
+    }
+    func netShapes(codes: [String]) async throws -> NetShapesPage { try await FirewallReply.shapes(of: open("net_shapes")) }
     func recentLog() async -> [String] { log }
     func stop() async {}
     func restart() async {}

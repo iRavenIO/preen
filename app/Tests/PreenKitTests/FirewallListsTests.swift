@@ -76,14 +76,14 @@ struct FirewallListsTests {
         let lists = [list("trackers", "ads"), list("malware", "security"), list("u-1", "custom", builtin: false),
                      list("phishing", "security")]
         let g = FirewallLists.groups(of: lists)
-        #expect(g.map(\.heading) == ["Security", "Ads and trackers", "Your lists"], "no content list: left out")
+        #expect(g.map(\.heading) == ["Security", "Ads and trackers", "Custom"], "no content list: left out")
         #expect(g[0].lists.map(\.id) == ["malware", "phishing"], "the engine's order inside a group")
         let none = FirewallLists.groups(of: [list("malware", "security")])
-        #expect(none.map(\.heading) == ["Security", "Your lists"], "Your lists is always there")
+        #expect(none.map(\.heading) == ["Security", "Custom"], "Custom is always there")
         #expect(none[1].lists.isEmpty)
         // An older engine: no category; the catalogue places the built-in ids.
         let old = FirewallLists.groups(of: [FwList(id: "trackers", on: true), FwList(id: "malware", on: false)])
-        #expect(old.map(\.heading) == ["Security", "Ads and trackers", "Your lists"])
+        #expect(old.map(\.heading) == ["Security", "Ads and trackers", "Custom"])
         let odd = FirewallLists.groups(of: [FwList(id: "later", on: true)])
         #expect(odd.last?.heading == "Other lists", "a list of no known category is never hidden")
     }
@@ -106,7 +106,7 @@ struct FirewallListsTests {
         let f = FirewallLists.logFilters(for: lists)
         #expect(f.map(\.id) == ["", "rules", "cat:security", "cat:ads", "cat:content", "cat:custom",
                                 "list:malware", "list:trackers", "list:u-a", "list:u-b"])
-        #expect(f.map(\.title).prefix(6) == ["All", "Your rules", "Security", "Ads and trackers", "Content", "Your lists"])
+        #expect(f.map(\.title).prefix(6) == ["All", "Your rules", "Security", "Ads and trackers", "Content", "Custom"])
         #expect(f[8].title == "alpha" && f[6].title == "Known malware hosts")
     }
 

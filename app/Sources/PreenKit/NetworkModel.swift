@@ -48,6 +48,10 @@ public final class NetworkModel {
     public private(set) var internetLines: [String: String] = [:]
     /// The keys of the app cards that are open.
     public private(set) var opened: Set<String> = []
+    /// True when the list shows every app, not only those with an Internet switch. Kept while the window lives.
+    public var showAll = false
+    /// True once the Network screen asked for the Startup list, so it is read at most once from here.
+    public internal(set) var startupAsked = false
 
     /// Opens a closed card, closes an open one.
     public func toggleOpen(_ key: String) {

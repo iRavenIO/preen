@@ -439,7 +439,7 @@ public final class AppModel {
             protection?.helperReady = restores.helperReady
             network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences,
                                          history: h.capabilities.contains(networkHistoryCapability)) : nil
-            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck, lists: h.capabilities.contains(firewallListsCapability)) : nil
+            firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck, lists: h.capabilities.contains(firewallListsCapability), places: h.capabilities.contains(geoPlacesCapability)) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }

@@ -2,25 +2,29 @@ import AppKit
 import SwiftUI
 import PreenKit
 
-/// The Lists section of the Firewall screen (design 17.5): one group per category with its count and its switch,
-/// one calm row per list with its switch and its menu. An engine without `firewall-lists` shows the lists and their
-/// switches only.
+/// The Lists section of the Firewall screen (design 18.4): one row per category with its name, "n of m on", an arrow
+/// and its switch, closed at first. An open row shows its lists, each with its switch and its menu; Custom shows the
+/// person's lists, then the person's rules, then "Add List…" and "Add Rule…". An engine without `firewall-lists`
+/// shows the lists and their switches only.
 struct FirewallListsView: View {
     let model: FirewallModel
     let state: FwState
     /// Opens the Add List sheet.
     let addList: () -> Void
+    /// Opens the Add Rule sheet.
+    var addRule: () -> Void = {}
     /// Asks to remove one own list.
     let askRemove: (FwList) -> Void
     @Environment(\.staticRender) private var staticRender
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var groups: [FwListGroup] {
-        FirewallLists.groups(of: state.lists).filter { model.hasLists || !$0.lists.isEmpty }
+        FirewallLists.groups(of: state.lists, rules: state.rules)
     }
 
     var body: some View {
         let groups = self.groups
-        VStack(alignment: .leading, spacing: Gap.m) {
+        VStack(alignment: .leading, spacing: Gap.s) {
             SectionTitle(title: FirewallText.listsSection)
             ForEach(groups) { g in group(g) }
             if let line = model.listsLine {
@@ -30,39 +34,87 @@ struct FirewallListsView: View {
             }
         }
         .testMark("fw-list-groups", groups.map(\.heading).joined(separator: "|"))
+        .testMark("fw-open-groups", groups.filter { model.isOpen($0.category) }.map(\.category).joined(separator: "|"))
     }
 
     private func group(_ g: FwListGroup) -> some View {
-        let canSwitch = model.hasLists && g.lists.contains(where: \.available)
+        let open = model.isOpen(g.category)
         return VStack(alignment: .leading, spacing: Gap.xs) {
-            HStack(alignment: .center, spacing: Gap.m) {
-                Text(g.heading).font(Typo.heading).foregroundStyle(Palette.text)
-                    .accessibilityAddTraits(.isHeader)
-                if !g.lists.isEmpty {
-                    Text(FirewallLists.categoryCount(g)).font(Typo.caption).foregroundStyle(Palette.secondary)
-                        .monospacedDigit()
-                }
-                Spacer(minLength: Gap.m)
-                if model.hasLists && g.category == "custom" {
-                    Button(action: addList) { Text(FirewallText.addList) }
-                        .buttonStyle(ChipButtonStyle())
-                        .disabled(model.busy)
-                        .recordFrame("firewall-add-list")
-                }
-                if canSwitch {
-                    let on = FirewallLists.categoryOn(g)
-                    FirewallSwitch(on: on, enabled: !model.busy, label: g.heading) { new in
-                        Task { await model.setCategory(g.category, on: new) }
+            header(g, open: open)
+            if open {
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    if g.category == "custom" {
+                        custom(g)
+                    } else {
+                        ForEach(g.lists) { l in row(l) }
                     }
-                    .testMark("fw-category:\(g.category)", on ? "on" : "off")
                 }
+                .padding(.leading, Gap.m)
+                .transition(.opacity.combined(with: .offset(y: -Motion.slide)))
             }
-            if g.lists.isEmpty {
-                Text(FirewallText.noOwnLists).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .testMark("fw-no-own-lists", "shown")
-            }
-            ForEach(g.lists) { l in row(l) }
         }
+    }
+
+    /// The row of one category: a click anywhere but the switch opens or closes it.
+    private func header(_ g: FwListGroup, open: Bool) -> some View {
+        let custom = g.category == "custom"
+        let canSwitch = model.hasLists && (custom || g.lists.contains(where: \.available))
+        let count = FirewallLists.count(g)
+        return HStack(alignment: .center, spacing: Gap.m) {
+            Button {
+                withMotion(.snappy, reduce: reduceMotion) { model.toggleOpen(g.category) }
+            } label: {
+                HStack(alignment: .center, spacing: Gap.s) {
+                    Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold)).foregroundStyle(Palette.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 12)
+                    Text(g.heading).font(Typo.heading).foregroundStyle(Palette.text)
+                        .accessibilityAddTraits(.isHeader)
+                    if !g.isEmpty {
+                        Text(count).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
+                    }
+                    Spacer(minLength: Gap.m)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityValue(open ? FirewallText.opened : FirewallText.closed)
+            .recordFrame("firewall-category-row:\(g.category)")
+            if canSwitch {
+                let on = custom ? FirewallLists.customOn(g) : FirewallLists.categoryOn(g)
+                FirewallSwitch(on: on, enabled: !model.busy && !(custom && g.isEmpty), label: g.heading) { new in
+                    Task { await model.setCategory(g.category, on: new) }
+                }
+                .testMark("fw-category:\(g.category)", on ? "on" : "off")
+            }
+        }
+        .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .rowCard(interactive: false)
+        .testMark("fw-category-row:\(g.category)", "\(g.heading)|\(g.isEmpty ? "" : count)|\(open ? "open" : "closed")")
+    }
+
+    @ViewBuilder private func custom(_ g: FwListGroup) -> some View {
+        if g.isEmpty {
+            Text(FirewallText.noOwnLists).font(Typo.caption).foregroundStyle(Palette.secondary)
+                .testMark("fw-no-own-lists", "shown")
+        }
+        ForEach(g.lists) { l in row(l) }
+        ForEach(g.rules) { r in FirewallRuleRow(model: model, rule: r) }
+        HStack(spacing: Gap.s) {
+            if model.hasLists {
+                Button(action: addList) { Text(FirewallText.addList) }
+                    .buttonStyle(ChipButtonStyle())
+                    .disabled(model.busy)
+                    .recordFrame("firewall-add-list")
+            }
+            Button(action: addRule) { Text(FirewallText.addRule) }
+                .buttonStyle(ChipButtonStyle())
+                .disabled(model.busy)
+                .recordFrame("firewall-add")
+        }
+        .padding(.top, Gap.xxs)
+        .testMark("fw-custom", (g.lists.map { "list:\($0.id)" } + g.rules.map { "rule:\($0.id)" }).joined(separator: "|"))
     }
 
     private func row(_ l: FwList) -> some View {
@@ -74,7 +126,7 @@ struct FirewallListsView: View {
                 Text(detail).font(Typo.caption).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if model.hasLists && (!l.builtin || l.available) {
+            if model.hasLists && (!l.builtin || l.available) && !FirewallLists.isGeography(l) {
                 let dots = Image(systemName: "ellipsis").font(Typo.body).foregroundStyle(Palette.secondary)
                     .frame(width: 24, height: 24).contentShape(Rectangle())
                 Group {
