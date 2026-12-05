@@ -75,12 +75,12 @@ func readSeed(r io.Reader) (ed25519.PrivateKey, error) {
 func (t *tool) build(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(t.stderr)
-	kind := fs.String("kind", "", "kind of data (malware, geoip, geomap, or blocklist-<id> of a built-in list)")
+	kind := fs.String("kind", "", "kind of data (malware, geoip, geomap, geocity, geoshapes, or blocklist-<id> of a built-in list)")
 	version := fs.Int64("version", 0, "version number, above zero")
 	minPreen := fs.String("min-preen", "", "oldest Preen that may read the file, X.Y.Z")
 	rules := fs.String("rules", "", "Preen's rule file (JSON array)")
 	bazaar := fs.String("bazaar", "", "MalwareBazaar CSV export")
-	source := fs.String("source", "", "geoip.bin or geomap.bin, or the hosts or domain file of a blocklist")
+	source := fs.String("source", "", "geoip.bin, geomap.bin or geocity.bin, the countries GeoJSON, or the hosts or domain file of a blocklist")
 	name := fs.String("name", "", "the name of a blocklist, as the window shows it")
 	sourceName := fs.String("source-name", "", "where a blocklist comes from, as the window shows it")
 	licence := fs.String("licence", "", "the licence of a blocklist's source")
@@ -100,14 +100,14 @@ func (t *tool) build(args []string) error {
 	if *name != "" || *sourceName != "" || *licence != "" {
 		return errors.New("--name, --source-name and --licence are for the blocklist kinds")
 	}
-	if *kind == datafile.GeoIPKind || *kind == datafile.GeoMapKind {
+	if isGeoKind(*kind) {
 		return t.buildGeo(*kind, *version, *minPreen, *source, *rules, *bazaar, *out)
 	}
 	if *kind != datafile.MalwareKind {
-		return errors.New("--kind must be malware, geoip, geomap or blocklist-<id> of a built-in list")
+		return errors.New("--kind must be malware, geoip, geomap, geocity, geoshapes or blocklist-<id> of a built-in list")
 	}
 	if *source != "" {
-		return errors.New("--source is for the geoip and geomap kinds")
+		return errors.New("--source is for the geo kinds and the blocklists")
 	}
 	if *version <= 0 || *minPreen == "" || *rules == "" || *out == "" {
 		return errors.New("--version, --min-preen, --rules and --out are required")
@@ -176,8 +176,30 @@ func (t *tool) build(args []string) error {
 	return nil
 }
 
-// buildGeo signs Aviary's geoip.bin or geomap.bin as a data file. The source
-// must parse with package geo first, so a damaged table is never signed.
+func isGeoKind(kind string) bool {
+	switch kind {
+	case datafile.GeoIPKind, datafile.GeoMapKind, datafile.GeoCityKind, datafile.GeoShapesKind:
+		return true
+	}
+	return false
+}
+
+// geoBody turns a source into the body of a geo kind: geoip and geomap are
+// signed as they are; geocity is made from Aviary's geocity.bin and geoshapes
+// from a Natural Earth countries GeoJSON.
+func geoBody(kind string, source []byte) ([]byte, error) {
+	switch kind {
+	case datafile.GeoCityKind:
+		return geo.BuildCity(source)
+	case datafile.GeoShapesKind:
+		return geo.BuildShapes(source)
+	}
+	return source, nil
+}
+
+// buildGeo signs a geo body as a data file: Aviary's geoip.bin or geomap.bin
+// as it is, or the body built from the source for geocity and geoshapes. The
+// body must parse with package geo first, so a damaged table is never signed.
 func (t *tool) buildGeo(kind string, version int64, minPreen, source, rules, bazaar, out string) error {
 	if rules != "" || bazaar != "" {
 		return errors.New("--rules and --bazaar are for the malware kind")
@@ -193,19 +215,27 @@ func (t *tool) buildGeo(kind string, version int64, minPreen, source, rules, baz
 	if !bytes.Equal(key.Public().(ed25519.PublicKey), t.pub) {
 		return errors.New("the seed does not belong to Preen's built-in public key")
 	}
-	body, err := readSourceFile(source, geoBodyLimit(kind))
+	src, err := readSourceFile(source, geoBodyLimit(kind))
 	if err != nil {
 		return err
+	}
+	body, err := geoBody(kind, src)
+	if err != nil {
+		return fmt.Errorf("%s: %w", source, err)
 	}
 	if err := spec.Raw(body); err != nil {
 		return fmt.Errorf("%s: %w", source, err)
 	}
 	h := datafile.Header{Kind: kind, Version: version, Created: t.now().UTC().Truncate(time.Second), MinPreen: minPreen}
-	file, err := datafile.EncodeRaw(h, body, key)
+	encode, decode := datafile.EncodeRaw, datafile.DecodeRaw
+	if spec.Encoding == datafile.EncodingPlain {
+		encode, decode = datafile.EncodePlain, datafile.DecodePlain
+	}
+	file, err := encode(h, body, key)
 	if err != nil {
 		return err
 	}
-	if _, body2, err := datafile.DecodeRaw(file, kind, t.pub, "dev"); err != nil || !bytes.Equal(body, body2) {
+	if _, body2, err := decode(file, kind, t.pub, "dev"); err != nil || !bytes.Equal(body, body2) {
 		return fmt.Errorf("the new file does not verify: %v", err)
 	}
 	if err := writeFile(out, file); err != nil {
@@ -216,8 +246,13 @@ func (t *tool) buildGeo(kind string, version int64, minPreen, source, rules, baz
 }
 
 func geoBodyLimit(kind string) int64 {
-	if kind == datafile.GeoIPKind {
+	switch kind {
+	case datafile.GeoIPKind:
 		return geo.MaxGeoIPBody
+	case datafile.GeoCityKind:
+		return geo.MaxCitySource
+	case datafile.GeoShapesKind:
+		return geo.MaxShapesSource
 	}
 	return geo.MaxGeoMapBody
 }
@@ -369,9 +404,13 @@ func (t *tool) verify(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *kind == datafile.GeoIPKind || *kind == datafile.GeoMapKind {
+	if isGeoKind(*kind) {
 		spec, _ := datafile.SpecOf(*kind)
-		h, body, err := datafile.DecodeRaw(raw, *kind, t.pub, "dev")
+		decode := datafile.DecodeRaw
+		if spec.Encoding == datafile.EncodingPlain {
+			decode = datafile.DecodePlain
+		}
+		h, body, err := decode(raw, *kind, t.pub, "dev")
 		if err != nil {
 			return err
 		}

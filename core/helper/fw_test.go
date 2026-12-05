@@ -81,6 +81,9 @@ func (f *fakeFirewall) AddListPart(ctx context.Context, owner string, part int, 
 	}
 	return v, "u-0123456789ab", true, nil
 }
+func (f *fakeFirewall) SetRule(ctx context.Context, id string, on bool) (firewall.View, error) {
+	return f.note(ctx, fmt.Sprintf("rule %s %v", id, on))
+}
 func (f *fakeFirewall) RemoveList(ctx context.Context, id string) (firewall.View, error) {
 	return f.note(ctx, "remove list "+id)
 }
@@ -255,7 +258,11 @@ func emptyLists(on ...string) string {
 		for _, x := range on {
 			o = o || x == l.ID
 		}
-		parts = append(parts, fmt.Sprintf(`{"id":%q,"on":%v,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":%q,"action":"block","builtin":true,"default":%v}`, l.ID, o, l.Category, l.Default))
+		country := ""
+		if l.Country != "" {
+			country = fmt.Sprintf(`,"country":%q`, l.Country)
+		}
+		parts = append(parts, fmt.Sprintf(`{"id":%q,"on":%v,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":%q,"action":"block","builtin":true,"default":%v%s}`, l.ID, o, l.Category, l.Default, country))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
 }

@@ -311,7 +311,7 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.netHistoryClear(c, p, req)
 	case OpFwList:
 		return h.fwList(c, p, req)
-	case OpFwChange, OpFwEnable, OpFwLists, OpFwListAdd, OpFwListRemove, OpFwCategory:
+	case OpFwChange, OpFwEnable, OpFwLists, OpFwListAdd, OpFwListRemove, OpFwCategory, OpFwRuleSet:
 		return h.fwChange(c, p, req)
 	case OpFwListNames:
 		return h.fwListNames(c, p, req)

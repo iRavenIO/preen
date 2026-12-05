@@ -38,6 +38,7 @@ type fwList struct {
 	Licence   string `json:"licence"`
 	Domains   int    `json:"domains"`
 	Version   int64  `json:"version"`
+	Country   string `json:"country,omitempty"`
 }
 
 // fwLists gives every built-in list in catalogue order, on or off as the
@@ -50,7 +51,10 @@ func (a *app) fwLists(st firewall.State) []fwList {
 	out := make([]fwList, 0, len(firewall.ListIDs()))
 	for _, id := range firewall.ListIDs() {
 		l := fwList{ID: id, Category: firewall.CategoryOf(id), On: st.ListOn(id)}
-		if d, ok := data[id]; ok {
+		if g, ok := firewall.GeographyList(id); ok {
+			// A geography list has no data file: it blocks one country.
+			l.Name, l.Country = g.Name, g.Country
+		} else if d, ok := data[id]; ok {
 			l.Available, l.Name, l.Source, l.Licence, l.Domains, l.Version = true, d.Name, d.Source, d.Licence, len(d.Domains), d.Version
 		}
 		out = append(out, l)
@@ -59,13 +63,17 @@ func (a *app) fwLists(st firewall.State) []fwList {
 }
 
 // listLine is one list in one line: "trackers (ads): on, 12,345 names
-// (name, licence)", or "trackers (ads): on, no data yet".
+// (name, licence)", "trackers (ads): on, no data yet", or "geo-kp
+// (geography): off, the country KP".
 func listLine(l fwList) string {
 	state := "off"
 	if l.On {
 		state = "on"
 	}
 	head := l.ID + " (" + l.Category + ")"
+	if l.Country != "" {
+		return head + ": " + state + ", the country " + l.Country
+	}
 	if !l.Available {
 		return head + ": " + state + ", no data yet"
 	}
@@ -142,7 +150,8 @@ func fwEdit(edit func(firewall.State) (firewall.State, error)) (firewall.State, 
 }
 
 // ruleLine is one rule in one line: the id when it has one, then action,
-// kind, value and direction, the app and the note when set.
+// kind, value and direction, the app and the note when set, and "off" for a
+// rule that is turned off.
 func ruleLine(r firewall.Rule) string {
 	parts := []string{}
 	if r.ID != "" {
@@ -154,6 +163,9 @@ func ruleLine(r firewall.Rule) string {
 	}
 	if r.Note != "" {
 		parts = append(parts, strconv.Quote(r.Note))
+	}
+	if r.Off {
+		parts = append(parts, "off")
 	}
 	return strings.Join(parts, " ")
 }
@@ -275,7 +287,7 @@ func (a *app) newFwAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add",
 		Short: "Add one firewall rule (a dry run unless --apply)",
-		Long: "Add one rule. --action is block or allow; --kind is domain, host, ip, range, port, country or app;\n" +
+		Long: "Add one rule. --action is block or allow; --kind is domain, host, ip, range, port, country, city or app;\n" +
 			"--direction is out (the default), in or both. Without --apply it only says what it would add and\n" +
 			"needs no root.",
 		Args: noArgs,
@@ -310,8 +322,8 @@ func (a *app) newFwAddCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&action, "action", "", "block or allow")
-	f.StringVar(&kind, "kind", "", "domain, host, ip, range, port, country or app")
-	f.StringVar(&value, "value", "", "the name, address, range, port or country code")
+	f.StringVar(&kind, "kind", "", "domain, host, ip, range, port, country, city or app")
+	f.StringVar(&value, "value", "", "the name, address, range, port, country code or city (CC/Name)")
 	f.StringVar(&direction, "direction", string(firewall.Out), "out, in or both")
 	f.StringVar(&bundle, "app", "", "the bundle id of the app the rule is about")
 	f.StringVar(&appName, "app-name", "", "the name of that app")

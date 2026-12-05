@@ -24,6 +24,7 @@ type Firewall interface {
 	RemoveList(ctx context.Context, id string) (firewall.View, error)
 	ListNames(id string) ([]string, firewall.ListInfo, error)
 	SetCategory(ctx context.Context, category string, on bool) (firewall.View, error)
+	SetRule(ctx context.Context, id string, on bool) (firewall.View, error)
 }
 
 // The fixed texts of the firewall ops. The error of a file that could not be
@@ -45,6 +46,7 @@ type fwRuleMsg struct {
 	Direction string        `json:"direction"`
 	App       *firewall.App `json:"app,omitempty"`
 	Note      string        `json:"note,omitempty"`
+	Off       bool          `json:"off,omitempty"`
 	Enforced  bool          `json:"enforced"`
 	Reason    string        `json:"reason,omitempty"`
 }
@@ -52,7 +54,8 @@ type fwRuleMsg struct {
 // fwListMsg is one list: whether it is on, and its data. Without data,
 // available is false, the texts are empty and the numbers 0. A person's own
 // list has builtin false, the category custom, and the time it was added as
-// its version.
+// its version. A geography list names its country; it has no data, so its
+// domains and version are 0, and it is available when the country table is.
 type fwListMsg struct {
 	ID        string `json:"id"`
 	On        bool   `json:"on"`
@@ -66,6 +69,22 @@ type fwListMsg struct {
 	Action    string `json:"action"`
 	Builtin   bool   `json:"builtin"`
 	Default   bool   `json:"default"`
+	Country   string `json:"country,omitempty"`
+}
+
+// maxGeoBlocked is the most places one fw_state names.
+const maxGeoBlocked = 400
+
+// fwGeoMsg is one place the firewall blocks: a country by its code, or a city
+// by its CC/Name value with its point when the city table has one.
+type fwGeoMsg struct {
+	Kind    string   `json:"kind"`
+	Code    string   `json:"code,omitempty"`
+	Value   string   `json:"value,omitempty"`
+	Name    string   `json:"name"`
+	Country string   `json:"country,omitempty"`
+	Lon     *float64 `json:"lon,omitempty"`
+	Lat     *float64 `json:"lat,omitempty"`
 }
 
 // The replies of the list ops that are not fw_state.
@@ -115,6 +134,9 @@ type fwStateMsg struct {
 	Cut       bool        `json:"cut"`
 	Truncated bool        `json:"truncated"`
 	Error     string      `json:"error,omitempty"`
+	// GeoBlocked is the places a block rule that is on or a geography list
+	// blocks, while the firewall is on.
+	GeoBlocked []fwGeoMsg `json:"geo_blocked,omitempty"`
 }
 
 // fwList answers op fw_list: the rules, the lists and the state of pf. It
@@ -131,7 +153,8 @@ func (h *Handler) fwList(c *Conn, p root.Person, req Request) []byte {
 	return fwStateReply(req.ID, v)
 }
 
-// fwChange answers fw_change, fw_enable and fw_lists. Each takes the one slot
+// fwChange answers fw_change, fw_enable, fw_lists, fw_rule_set and the list
+// ops that change the rules. Each takes the one slot
 // of a scan or a run, so while one goes on it is busy. The change does not
 // follow the cancel of the job or the end of the connection: once started, pf
 // is set to its end. The Touch ID check is the window's; the helper checks the
@@ -159,6 +182,8 @@ func (h *Handler) fwChange(c *Conn, p root.Person, req Request) []byte {
 		v, err = fw.RemoveList(ctx, req.List)
 	case OpFwCategory:
 		v, err = fw.SetCategory(ctx, req.Category, req.On)
+	case OpFwRuleSet:
+		v, err = fw.SetRule(ctx, req.RuleID, req.On)
 	case OpFwListAdd:
 		// The parts of one list are the connection's: a part from another
 		// connection is a gap.
@@ -221,13 +246,13 @@ func fwStateReply(id string, v firewall.View) []byte {
 	for _, r := range v.State.Rules {
 		s := status[r.ID]
 		m.Rules = append(m.Rules, fwRuleMsg{ID: r.ID, Action: string(r.Action), Kind: string(r.Kind), Value: r.Value,
-			Direction: string(r.Direction), App: r.App, Note: r.Note, Enforced: s.Enforced, Reason: s.Reason})
+			Direction: string(r.Direction), App: r.App, Note: r.Note, Off: r.Off, Enforced: s.Enforced, Reason: s.Reason})
 	}
 	for _, l := range firewall.Catalogue() {
 		info := v.Lists[l.ID]
 		m.Lists = append(m.Lists, fwListMsg{ID: l.ID, On: v.State.ListOn(l.ID), Available: info.Available, Name: info.Name,
 			Source: info.Source, Licence: info.Licence, Domains: info.Domains, Version: info.Version,
-			Category: l.Category, Action: firewall.ListBlock, Builtin: true, Default: l.Default})
+			Category: l.Category, Action: firewall.ListBlock, Builtin: true, Default: l.Default, Country: l.Country})
 	}
 	for i, u := range v.UserLists {
 		if i == firewall.MaxUserLists {
@@ -235,6 +260,17 @@ func fwStateReply(id string, v firewall.View) []byte {
 		}
 		m.Lists = append(m.Lists, fwListMsg{ID: u.ID, On: v.State.ListOn(u.ID), Available: true, Name: u.Name,
 			Domains: u.Domains, Version: u.Added, Category: firewall.CategoryCustom, Action: u.Action, Default: true})
+	}
+	for i, g := range v.GeoBlocked {
+		if i == maxGeoBlocked {
+			break
+		}
+		gm := fwGeoMsg{Kind: string(g.Kind), Code: g.Code, Value: g.Value, Name: g.Name, Country: g.Country}
+		if g.HasPoint {
+			lon, lat := g.Lon, g.Lat
+			gm.Lon, gm.Lat = &lon, &lat
+		}
+		m.GeoBlocked = append(m.GeoBlocked, gm)
 	}
 	out := marshal(m)
 	for len(out) > MaxNetReplyBytes && len(m.Rules) > 0 {

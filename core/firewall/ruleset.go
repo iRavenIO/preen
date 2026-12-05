@@ -26,6 +26,7 @@ const (
 	reasonBlocksSeen  = "Blocks the addresses seen so far."
 	reasonAllowsSeen  = "Allows the addresses seen so far."
 	reasonNoRanges    = "No ranges known for this country."
+	reasonNoCity      = "No ranges known for this city."
 	reasonCancelled   = "An allow rule cancels it."
 	reasonCancels     = "Cancels the matching block rule."
 	reasonInvalid     = "The rule is not valid."
@@ -41,6 +42,11 @@ const anchorHead = "# Preen firewall. Written by Preen; do not edit.\n" +
 type Inputs struct {
 	// Country gives the ranges of a country; nil gives none.
 	Country func(code string) []netip.Prefix
+	// City gives the ranges of a city, by its country and its name exactly as
+	// the city table has it; nil gives none.
+	City func(country, name string) []netip.Prefix
+	// CityPoint gives the point of a city for geo_blocked; nil gives none.
+	CityPoint func(country, name string) (lon, lat float64, ok bool)
 	// Resolved gives the addresses the helper learned for a name, with its
 	// subdomains when asked; nil gives none.
 	Resolved func(name string, subdomains bool) []netip.Addr
@@ -78,6 +84,24 @@ type Output struct {
 	// person's own, else the value of the first rule; with the id of that
 	// rule or list. It is not loaded into pf and is not part of sameSet.
 	Labels map[string]map[netip.Prefix]BlockedBy
+	// Places are the places blocked now: by a block rule that is on and
+	// enforced (country or city, any direction, no app) or by a geography
+	// list that is on and has ranges. Each once, countries first by code,
+	// then cities by value. Empty when the firewall is off.
+	Places []GeoPlace
+}
+
+// GeoPlace is one place of geo_blocked. A country has Code and Name (the
+// catalogue's name for a geography list, else ""). A city has Value
+// ("CC/Name"), Name, Country and, when the city table gives one, its point.
+type GeoPlace struct {
+	Kind     Kind
+	Code     string
+	Value    string
+	Name     string
+	Country  string
+	Lon, Lat float64
+	HasPoint bool
 }
 
 // RuleStatus says whether pf carries out a rule, and why not.
@@ -131,7 +155,11 @@ func Generate(s State, in Inputs) Output {
 	if !s.Enabled {
 		out.Tables = map[string][]string{}
 		for _, r := range s.Rules {
-			out.Status = append(out.Status, RuleStatus{ID: r.ID, Reason: reasonOff})
+			st := RuleStatus{ID: r.ID, Reason: reasonOff}
+			if r.Off {
+				st.Reason = ""
+			}
+			out.Status = append(out.Status, st)
 		}
 		return out
 	}
@@ -159,11 +187,35 @@ func Generate(s State, in Inputs) Output {
 		}
 	}
 
+	// places holds the countries and cities blocked now, by code or value.
+	countries := map[string]string{}
+	cities := map[string]bool{}
+	// blockedDirs and allowedDirs hold, per place ("country:SE", "city:SE/Stockholm"),
+	// the directions that are blocked and those an allow rule of the same
+	// place opens again. A place whose every blocked direction is allowed is
+	// not blocked, so it is not listed.
+	blockedDirs := map[string]map[Direction]bool{}
+	allowedDirs := map[string]map[Direction]bool{}
+	mark := func(a Action, key string, d Direction) {
+		m := blockedDirs
+		if a == Allow {
+			m = allowedDirs
+		}
+		if m[key] == nil {
+			m[key] = map[Direction]bool{}
+		}
+		for _, x := range dirs(d) {
+			m[key][x] = true
+		}
+	}
+
+	// An off rule is left out of every table and port line: valid is false
+	// for it and its status has no reason.
 	rules := make([]Rule, len(s.Rules))
 	valid := make([]bool, len(s.Rules))
 	for i, r := range s.Rules {
 		n, err := r.Normalized()
-		rules[i], valid[i] = n, err == nil
+		rules[i], valid[i] = n, err == nil && !r.Off
 		if err != nil {
 			rules[i] = Rule{ID: r.ID}
 		}
@@ -200,6 +252,7 @@ func Generate(s State, in Inputs) Output {
 	for i, r := range rules {
 		st := RuleStatus{ID: r.ID}
 		switch {
+		case !valid[i] && r.Off:
 		case !valid[i]:
 			st.Reason = reasonInvalid
 		case r.App != nil:
@@ -224,6 +277,30 @@ func Generate(s State, in Inputs) Output {
 			}
 			add(r.Action, r.Direction, ps, labelOf{BlockedBy{Text: r.Value, Rule: r.ID}, rankValue})
 			st.Enforced = true
+			mark(r.Action, "country:"+r.Value, r.Direction)
+			if r.Action == Block {
+				if _, ok := countries[r.Value]; !ok {
+					countries[r.Value] = ""
+				}
+			}
+		case r.Kind == KindCity:
+			cc, name, _ := ParseCityValue(r.Value)
+			var ps []netip.Prefix
+			if in.City != nil {
+				for _, p := range in.City(cc, name) {
+					ps = append(ps, withoutLocal(p)...)
+				}
+			}
+			if len(ps) == 0 {
+				st.Reason = reasonNoCity
+				break
+			}
+			add(r.Action, r.Direction, ps, labelOf{BlockedBy{Text: r.Value, Rule: r.ID}, rankValue})
+			st.Enforced = true
+			mark(r.Action, "city:"+r.Value, r.Direction)
+			if r.Action == Block {
+				cities[r.Value] = true
+			}
 		case r.Kind == KindDomain || r.Kind == KindHost:
 			ps := resolved(in, r.Value, r.Kind == KindDomain, r.Action == Block)
 			if len(ps) == 0 {
@@ -289,6 +366,23 @@ func Generate(s State, in Inputs) Output {
 		if !s.ListOn(l.ID) {
 			continue
 		}
+		if l.Category == CategoryGeography {
+			// A geography list blocks its country both ways, as a country
+			// rule with direction both does. Its rank is that of a rule's
+			// value, so a rule that blocks the same range keeps its label.
+			var ps []netip.Prefix
+			if in.Country != nil {
+				for _, p := range in.Country(l.Country) {
+					ps = append(ps, withoutLocal(p)...)
+				}
+			}
+			if len(ps) > 0 {
+				add(Block, Both, ps, labelOf{BlockedBy{Text: l.Name + " (" + l.ID + ")", List: l.ID}, rankValue})
+				countries[l.Country] = l.Name
+				mark(Block, "country:"+l.Country, Both)
+			}
+			continue
+		}
 		for _, h := range hits(in.ListSets[l.ID], in.Lists[l.ID]) {
 			add(Block, Out, resolved(in, h, true, true), labelOf{BlockedBy{Text: h + " (" + l.ID + ")", List: l.ID}, rankList})
 		}
@@ -326,6 +420,26 @@ func Generate(s State, in Inputs) Output {
 		out.Labels[name] = ls
 	}
 
+	open := func(key string) bool {
+		for d := range blockedDirs[key] {
+			if !allowedDirs[key][d] {
+				return false
+			}
+		}
+		return true
+	}
+	for c := range countries {
+		if open("country:" + c) {
+			delete(countries, c)
+		}
+	}
+	for v := range cities {
+		if open("city:" + v) {
+			delete(cities, v)
+		}
+	}
+	out.Places = places(countries, cities, in)
+
 	var lines []portLine
 	for l := range blockLines {
 		if !cancelled[l] {
@@ -352,6 +466,36 @@ func Generate(s State, in Inputs) Output {
 			" from any to any port " + l.p.pf() + "\n")
 	}
 	out.Anchor = sb.String()
+	return out
+}
+
+// places gives the places of Output.Places: countries by code, then cities
+// by value.
+func places(countries map[string]string, cities map[string]bool, in Inputs) []GeoPlace {
+	codes := make([]string, 0, len(countries))
+	for c := range countries {
+		codes = append(codes, c)
+	}
+	sort.Strings(codes)
+	values := make([]string, 0, len(cities))
+	for v := range cities {
+		values = append(values, v)
+	}
+	sort.Strings(values)
+	out := make([]GeoPlace, 0, len(codes)+len(values))
+	for _, c := range codes {
+		out = append(out, GeoPlace{Kind: KindCountry, Code: c, Name: countries[c]})
+	}
+	for _, v := range values {
+		cc, name, _ := ParseCityValue(v)
+		p := GeoPlace{Kind: KindCity, Value: v, Name: name, Country: cc}
+		if in.CityPoint != nil {
+			if lon, lat, ok := in.CityPoint(cc, name); ok {
+				p.Lon, p.Lat, p.HasPoint = lon, lat, true
+			}
+		}
+		out = append(out, p)
+	}
 	return out
 }
 

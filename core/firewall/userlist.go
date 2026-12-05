@@ -31,6 +31,9 @@ const (
 // ErrNoList is the error for a list id that names no list.
 var ErrNoList = errors.New("firewall: no such list")
 
+// ErrGeographyNames refuses the names of a geography list: it has none.
+var ErrGeographyNames = errors.New("firewall: a geography list has no names to save")
+
 // UserList is one of the person's own lists: its id ("u-" and 12 lower hex),
 // its name, its action (block or allow), the time it was added (Unix seconds)
 // and its names in canonical form, sorted, each once.
@@ -447,13 +450,16 @@ func (s *Service) ListNames(id string) ([]string, ListInfo, error) {
 	if s.closed {
 		return nil, ListInfo{}, ErrClosed
 	}
+	if _, ok := GeographyList(id); ok {
+		return nil, ListInfo{}, ErrGeographyNames
+	}
 	if IsBuiltinID(id) {
 		s.loadLists()
 		e := s.lists[id]
 		if e == nil {
 			return nil, ListInfo{}, ErrNoList
 		}
-		return append([]string(nil), e.data.Domains...), s.listInfo()[id], nil
+		return append([]string(nil), e.data.Domains...), s.listInfo(false)[id], nil
 	}
 	if !IsUserListID(id) {
 		return nil, ListInfo{}, ErrNoList
@@ -470,7 +476,7 @@ func (s *Service) ListNames(id string) ([]string, ListInfo, error) {
 
 // SetCategory turns every list of a category on or off in one change: the
 // built-in lists of the catalogue with that category, and for "custom" every
-// own list.
+// own list and every rule (on: none is off; off: all are off).
 func (s *Service) SetCategory(ctx context.Context, category string, on bool) (View, error) {
 	if !IsCategory(category) {
 		return View{}, refuse("the category is not known")
@@ -493,6 +499,11 @@ func (s *Service) SetCategory(ctx context.Context, category string, on bool) (Vi
 			for _, f := range s.own {
 				st.Lists[f.list.ID] = on
 			}
+			rules := st.copyRules()
+			for i := range rules {
+				rules[i].Off = !on
+			}
+			st.Rules = rules
 		}
 		return st, nil
 	})

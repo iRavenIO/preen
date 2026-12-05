@@ -648,6 +648,9 @@ func (f *fakeFW) ListNames(string) ([]string, firewall.ListInfo, error) {
 func (f *fakeFW) SetCategory(context.Context, string, bool) (firewall.View, error) {
 	return firewall.View{}, nil
 }
+func (f *fakeFW) SetRule(context.Context, string, bool) (firewall.View, error) {
+	return firewall.View{}, nil
+}
 
 func (f *fakeFW) got() []string {
 	f.mu.Lock()

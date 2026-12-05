@@ -24,10 +24,15 @@ const (
 	NoGeoLine   = "No IP geolocation data is installed, so countries are not shown."
 )
 
-// Geo is the country table and the map; either may be nil.
+// Geo is the country table, the map, the city table and the country shapes;
+// any of them may be nil.
 type Geo struct {
 	Table *geo.Table
 	World *geo.Map
+	// City is read through a read-only memory map that stays open while the
+	// program lives.
+	City   *geo.Cities
+	Shapes *geo.Shapes
 }
 
 // LoadGeo loads the country table and the map from the installed data files.
@@ -45,7 +50,29 @@ func loadGeo(asRoot bool, version string) Geo {
 	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoMapKind, asRoot), datafile.GeoMapKind, version); err == nil {
 		g.World, _ = geo.ParseGeoMap(l.Raw)
 	}
+	if l, err := datafile.LoadSpec(datafile.DefaultPlaces(datafile.GeoShapesKind, asRoot), datafile.GeoShapesKind, version); err == nil {
+		g.Shapes, _ = geo.ParseShapes(l.Raw)
+	}
+	if l, closeMap, err := datafile.LoadMapped(datafile.DefaultPlaces(datafile.GeoCityKind, asRoot), datafile.GeoCityKind, version); err == nil {
+		if g.City, err = geo.ParseCity(l.Raw); err != nil {
+			g.City = nil
+			_ = closeMap()
+		}
+	}
 	return g
+}
+
+// CityPoint gives the city of an address when g's city table knows it and the
+// city has a point: its name and its point in degrees.
+func (g Geo) CityPoint(ip netip.Addr) (name string, lon, lat float64, ok bool) {
+	if g.City == nil {
+		return "", 0, 0, false
+	}
+	c, found := g.City.Lookup(ip)
+	if !found || !c.HasPoint {
+		return "", 0, 0, false
+	}
+	return c.Name, c.Lon, c.Lat, true
 }
 
 // Row is one connection of one app.
@@ -58,11 +85,14 @@ type Row struct {
 	IP          string `json:"ip"`
 	Country     string `json:"country,omitempty"`
 	CountryName string `json:"country_name,omitempty"`
-	Port        uint16 `json:"port"`
-	Service     string `json:"service,omitempty"`
-	Proto       string `json:"proto"`
-	Direction   string `json:"direction"`
-	State       string `json:"state,omitempty"`
+	// Place is the city of the address, when the city table knows it and the
+	// city has a point.
+	Place     string `json:"place,omitempty"`
+	Port      uint16 `json:"port"`
+	Service   string `json:"service,omitempty"`
+	Proto     string `json:"proto"`
+	Direction string `json:"direction"`
+	State     string `json:"state,omitempty"`
 }
 
 // Report is the connections now, with what limits the list.
@@ -191,13 +221,14 @@ func collect(ctx context.Context, src Source, keep func(uid uint32) bool) ([]own
 	return out, res, nil
 }
 
-// FillGeo sets the country of each row from g's table, and its name from g's
-// map. A listening row never gets one, nor do the ranges the table refuses
-// (geo.Local). A country already in a row is replaced or cleared.
+// FillGeo sets the country of each row from g's table, its name from g's map,
+// and the city from g's city table (CityPoint). A listening row never gets
+// one, nor do the ranges the table refuses (geo.Local). A country already in a
+// row is replaced or cleared.
 func FillGeo(rows []Row, g Geo) {
 	for i := range rows {
 		r := &rows[i]
-		r.Country, r.CountryName = "", ""
+		r.Country, r.CountryName, r.Place = "", "", ""
 		if r.Direction == "listening" || g.Table == nil {
 			continue
 		}
@@ -211,6 +242,9 @@ func FillGeo(rows []Row, g Geo) {
 				if country, ok := g.World.Country(code); ok {
 					r.CountryName = country.Name
 				}
+			}
+			if name, _, _, ok := g.CityPoint(ip); ok {
+				r.Place = name
 			}
 		}
 	}

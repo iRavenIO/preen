@@ -1,18 +1,22 @@
 package firewall
 
 // ListSpec is one built-in list of the catalogue: its id, its category and
-// whether it is on for a person who never chose.
+// whether it is on for a person who never chose. A geography list also has a
+// name and the country it blocks, and no data file.
 type ListSpec struct {
 	ID, Category string
 	Default      bool
+	Name         string
+	Country      string
 }
 
 // The categories of the lists, in the order the window shows them.
 const (
-	CategorySecurity = "security"
-	CategoryAds      = "ads"
-	CategoryContent  = "content"
-	CategoryCustom   = "custom"
+	CategorySecurity  = "security"
+	CategoryAds       = "ads"
+	CategoryContent   = "content"
+	CategoryGeography = "geography"
+	CategoryCustom    = "custom"
 )
 
 // The actions of a list.
@@ -21,16 +25,18 @@ const (
 	ListAllow = "allow"
 )
 
-// catalogue is the table of section 17.2 of the firewall design, in its order.
+// catalogue is the table of section 17.2 of the firewall design, in its order,
+// then the geography lists of section 18.3.
 var catalogue = []ListSpec{
-	{"malware", CategorySecurity, true},
-	{"phishing", CategorySecurity, true},
-	{"cryptomining", CategorySecurity, true},
-	{"trackers", CategoryAds, false},
-	{"social", CategoryContent, false},
-	{"gambling", CategoryContent, false},
-	{"adult", CategoryContent, false},
-	{"fakenews", CategoryContent, false},
+	{ID: "malware", Category: CategorySecurity, Default: true},
+	{ID: "phishing", Category: CategorySecurity, Default: true},
+	{ID: "cryptomining", Category: CategorySecurity, Default: true},
+	{ID: "trackers", Category: CategoryAds},
+	{ID: "social", Category: CategoryContent},
+	{ID: "gambling", Category: CategoryContent},
+	{ID: "adult", Category: CategoryContent},
+	{ID: "fakenews", Category: CategoryContent},
+	{ID: "geo-kp", Category: CategoryGeography, Name: "North Korea", Country: "KP"},
 }
 
 // Catalogue gives the built-in lists in catalogue order.
@@ -38,7 +44,7 @@ func Catalogue() []ListSpec { return append([]ListSpec(nil), catalogue...) }
 
 // Categories gives the categories in the order the window shows them.
 func Categories() []string {
-	return []string{CategorySecurity, CategoryAds, CategoryContent, CategoryCustom}
+	return []string{CategorySecurity, CategoryAds, CategoryContent, CategoryGeography, CategoryCustom}
 }
 
 // IsCategory says whether c is one of Categories.
@@ -74,6 +80,24 @@ func builtin(id string) (ListSpec, bool) {
 func IsBuiltinID(id string) bool {
 	_, ok := builtin(id)
 	return ok
+}
+
+// GeographyList gives the catalogue entry of a geography list id.
+func GeographyList(id string) (ListSpec, bool) {
+	l, ok := builtin(id)
+	return l, ok && l.Category == CategoryGeography
+}
+
+// DataListIDs gives the ids of the built-in lists that have a data file: every
+// list of the catalogue but the geography lists, in catalogue order.
+func DataListIDs() []string {
+	out := make([]string, 0, len(catalogue))
+	for _, l := range catalogue {
+		if l.Category != CategoryGeography {
+			out = append(out, l.ID)
+		}
+	}
+	return out
 }
 
 // IsUserListID says whether id is the id of a person's own list: "u-" and 12

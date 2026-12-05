@@ -6,3 +6,4 @@ app/.build/
 app/.swiftpm/
 app/Package.resolved
 *.xcodeproj
+data/built/geocity.pdat

@@ -28,7 +28,8 @@ const (
 	maxFwReply = 512 << 10
 	// The bounds of the helper's fw_state, as the store keeps them.
 	maxFwRules     = firewall.MaxRules
-	maxFwLists     = 58
+	maxFwLists     = 59
+	maxGeoBlocked  = 400
 	maxFwValue     = 512
 	maxFwNote      = 256
 	maxFwReason    = 256
@@ -70,6 +71,7 @@ type hwFwRule struct {
 	Direction string        `json:"direction"`
 	App       *firewall.App `json:"app"`
 	Note      string        `json:"note"`
+	Off       bool          `json:"off"`
 	Enforced  bool          `json:"enforced"`
 	Reason    string        `json:"reason"`
 }
@@ -87,6 +89,7 @@ type hwFwList struct {
 	Action    string `json:"action"`
 	Builtin   bool   `json:"builtin"`
 	Default   bool   `json:"default"`
+	Country   string `json:"country"`
 }
 
 // maxFwListText is the longest name, source or licence of a list, in characters.
@@ -101,6 +104,9 @@ func (l *hwFwList) check() error {
 	if l.Action != firewall.ListBlock && l.Action != firewall.ListAllow {
 		return errors.New("action is not block or allow")
 	}
+	if l.Country != "" && l.Category != firewall.CategoryGeography {
+		return errors.New("only a geography list names a country")
+	}
 	most := datafile.MaxBlocklistDomains
 	if l.Builtin {
 		// A built-in list is one of the catalogue, with its category and
@@ -111,6 +117,15 @@ func (l *hwFwList) check() error {
 		}
 		if l.Category != spec.Category || l.Default != spec.Default || l.Action != firewall.ListBlock {
 			return errors.New("the category, default or action is not the catalogue's")
+		}
+		if l.Category == firewall.CategoryGeography {
+			// A geography list blocks one country and has no names.
+			if !countryCode(l.Country) || l.ID != "geo-"+strings.ToLower(l.Country) || l.Country != spec.Country {
+				return errors.New("a geography list names its country by two upper-case letters, and its id is geo- and the code")
+			}
+			if l.Domains != 0 || l.Version != 0 || l.Source != "" || l.Licence != "" {
+				return errors.New("a geography list has no names, source, licence or version")
+			}
 		}
 	} else {
 		if !firewall.IsUserListID(l.ID) {
@@ -155,6 +170,60 @@ type hwFwState struct {
 	Cut       bool       `json:"cut"`
 	Truncated bool       `json:"truncated"`
 	Error     string     `json:"error"`
+	// GeoBlocked is the places the firewall blocks, while it is on.
+	GeoBlocked []hwGeoPlace `json:"geo_blocked"`
+}
+
+// hwGeoPlace is one place of geo_blocked: a country by its code, or a city
+// by its CC/Name value, with its point when the city table has one.
+type hwGeoPlace struct {
+	Kind    string   `json:"kind"`
+	Code    string   `json:"code"`
+	Value   string   `json:"value"`
+	Name    string   `json:"name"`
+	Country string   `json:"country"`
+	Lon     *float64 `json:"lon"`
+	Lat     *float64 `json:"lat"`
+}
+
+// countryCode says whether s is two upper-case ASCII letters.
+func countryCode(s string) bool {
+	return len(s) == 2 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z'
+}
+
+// check refuses a place of an unknown kind, a code that is not two upper-case
+// letters, a city value not in the form of a city rule, a name that is not
+// the city's, or a point out of range.
+func (g *hwGeoPlace) check() error {
+	switch firewall.Kind(g.Kind) {
+	case firewall.KindCountry:
+		if !countryCode(g.Code) {
+			return errors.New("a country is two upper-case letters")
+		}
+		if g.Value != "" || g.Country != "" || g.Lon != nil || g.Lat != nil {
+			return errors.New("a country has a code and a name only")
+		}
+		if utf8.RuneCountInString(g.Name) > maxFwListText {
+			return fmt.Errorf("name is over %d characters", maxFwListText)
+		}
+		return netText("name", g.Name, 4*maxFwListText)
+	case firewall.KindCity:
+		cc, name, ok := firewall.ParseCityValue(g.Value)
+		if !ok {
+			return errors.New("a city is CC/Name")
+		}
+		if g.Code != "" || g.Country != cc || g.Name != name {
+			return errors.New("the country and name of a city are those of its value")
+		}
+		if (g.Lon == nil) != (g.Lat == nil) {
+			return errors.New("a point has both lon and lat")
+		}
+		if g.Lon != nil && !(*g.Lon >= -180 && *g.Lon <= 180 && *g.Lat >= -90 && *g.Lat <= 90) {
+			return errors.New("the point is out of range")
+		}
+		return nil
+	}
+	return errors.New("kind is not country or city")
 }
 
 func (m *hwFwState) check() error {
@@ -175,6 +244,14 @@ func (m *hwFwState) check() error {
 	}
 	if len(m.Lists) > maxFwLists {
 		return fmt.Errorf("lists holds more than %d entries", maxFwLists)
+	}
+	if len(m.GeoBlocked) > maxGeoBlocked {
+		return fmt.Errorf("geo_blocked holds more than %d entries", maxGeoBlocked)
+	}
+	for i := range m.GeoBlocked {
+		if err := m.GeoBlocked[i].check(); err != nil {
+			return fmt.Errorf("geo_blocked %d: %w", i, err)
+		}
 	}
 	ids := make(map[string]bool, len(m.Rules))
 	for i := range m.Rules {
@@ -216,7 +293,7 @@ func (r *hwFwRule) check() error {
 	}
 	switch firewall.Kind(r.Kind) {
 	case firewall.KindDomain, firewall.KindHost, firewall.KindIP, firewall.KindRange, firewall.KindPort,
-		firewall.KindCountry, firewall.KindApp:
+		firewall.KindCountry, firewall.KindCity, firewall.KindApp:
 	default:
 		return errors.New("kind is not one the firewall knows")
 	}
@@ -243,7 +320,7 @@ func (r *hwFwRule) check() error {
 // rule is the rule without what the rule set made of it.
 func (r *hwFwRule) rule() firewall.Rule {
 	return firewall.Rule{ID: r.ID, Action: firewall.Action(r.Action), Kind: firewall.Kind(r.Kind), Value: r.Value,
-		Direction: firewall.Direction(r.Direction), App: r.App, Note: r.Note}
+		Direction: firewall.Direction(r.Direction), App: r.App, Note: r.Note, Off: r.Off}
 }
 
 // fwRuleBody is one rule the window shows.
@@ -255,6 +332,7 @@ type fwRuleBody struct {
 	Direction string        `json:"direction"`
 	App       *firewall.App `json:"app,omitempty"`
 	Note      string        `json:"note,omitempty"`
+	Off       bool          `json:"off,omitempty"`
 	Enforced  bool          `json:"enforced"`
 	Reason    string        `json:"reason,omitempty"`
 }
@@ -272,6 +350,18 @@ type fwListBody struct {
 	Action    string `json:"action"`
 	Builtin   bool   `json:"builtin"`
 	Default   bool   `json:"default"`
+	Country   string `json:"country,omitempty"`
+}
+
+// geoPlaceBody is one place the firewall blocks, as the window gets it.
+type geoPlaceBody struct {
+	Kind    string   `json:"kind"`
+	Code    string   `json:"code,omitempty"`
+	Value   string   `json:"value,omitempty"`
+	Name    string   `json:"name"`
+	Country string   `json:"country,omitempty"`
+	Lon     *float64 `json:"lon,omitempty"`
+	Lat     *float64 `json:"lat,omitempty"`
 }
 
 // fwStateEvent answers each of the four firewall requests.
@@ -286,6 +376,8 @@ type fwStateEvent struct {
 	Cut       bool         `json:"cut"`
 	Truncated bool         `json:"truncated"`
 	Error     string       `json:"error,omitempty"`
+	// GeoBlocked is the places the firewall blocks while it is on.
+	GeoBlocked []geoPlaceBody `json:"geo_blocked,omitempty"`
 	// Kept and Skipped are the names an fw_list_import took and the lines
 	// it skipped; only that answer has them.
 	Kept    *int `json:"kept,omitempty"`
@@ -440,12 +532,16 @@ func fwStateEventOf(id string, m *hwFwState) fwStateEvent {
 		Truncated: m.Truncated, Error: m.Error}
 	for _, r := range m.Rules {
 		ev.Rules = append(ev.Rules, fwRuleBody{ID: r.ID, Action: r.Action, Kind: r.Kind, Value: r.Value,
-			Direction: r.Direction, App: r.App, Note: r.Note, Enforced: r.Enforced, Reason: r.Reason})
+			Direction: r.Direction, App: r.App, Note: r.Note, Off: r.Off, Enforced: r.Enforced, Reason: r.Reason})
 	}
 	for _, l := range m.Lists {
 		ev.Lists = append(ev.Lists, fwListBody{ID: l.ID, On: l.On, Available: l.Available, Name: l.Name,
 			Source: l.Source, Licence: l.Licence, Domains: l.Domains, Version: l.Version, Category: l.Category,
-			Action: l.Action, Builtin: l.Builtin, Default: l.Default})
+			Action: l.Action, Builtin: l.Builtin, Default: l.Default, Country: l.Country})
+	}
+	for _, g := range m.GeoBlocked {
+		ev.GeoBlocked = append(ev.GeoBlocked, geoPlaceBody{Kind: g.Kind, Code: g.Code, Value: g.Value, Name: g.Name,
+			Country: g.Country, Lon: g.Lon, Lat: g.Lat})
 	}
 	return ev
 }

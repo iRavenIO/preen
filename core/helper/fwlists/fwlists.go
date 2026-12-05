@@ -12,7 +12,7 @@ var Kinds = kinds()
 
 func kinds() map[string]string {
 	out := map[string]string{}
-	for _, id := range firewall.ListIDs() {
+	for _, id := range firewall.DataListIDs() {
 		out[id] = datafile.BlocklistKind(id)
 	}
 	return out

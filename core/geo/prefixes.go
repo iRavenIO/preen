@@ -25,19 +25,25 @@ func (t *Table) Prefixes(code string) []netip.Prefix {
 	if len(want) == 0 {
 		return nil
 	}
+	v4 := func(i int) uint64 { return uint64(t.v4s[i]) }
+	v6 := func(i int) uint64 { return t.v6s[i] }
+	return toPrefixes(
+		ranges(len(t.v4s), v4, func(i int) bool { return want[t.v4i[i]] }, math.MaxUint32),
+		ranges(len(t.v6s), v6, func(i int) bool { return want[t.v6i[i]] }, math.MaxUint64))
+}
+
+// toPrefixes turns IPv4 ranges and IPv6 ranges (of the top 64 bits) into CIDR
+// prefixes, IPv4 first.
+func toPrefixes(r4, r6 [][2]uint64) []netip.Prefix {
 	var out []netip.Prefix
-	v4 := make([]uint64, len(t.v4s))
-	for i, s := range t.v4s {
-		v4[i] = uint64(s)
-	}
-	for _, r := range ranges(v4, t.v4i, want, math.MaxUint32) {
+	for _, r := range r4 {
 		for _, p := range split(r[0], r[1], 32) {
 			var a [4]byte
 			binary.BigEndian.PutUint32(a[:], uint32(p.start))
 			out = append(out, netip.PrefixFrom(netip.AddrFrom4(a), p.bits))
 		}
 	}
-	for _, r := range ranges(t.v6s, t.v6i, want, math.MaxUint64) {
+	for _, r := range r6 {
 		for _, p := range split(r[0], r[1], 64) {
 			var a [16]byte
 			binary.BigEndian.PutUint64(a[:8], p.start)
@@ -47,23 +53,32 @@ func (t *Table) Prefixes(code string) []netip.Prefix {
 	return out
 }
 
-// ranges gives the first and last value of each run of entries whose country
-// is wanted. An entry ends where the next one starts; the last ends at max.
-func ranges(starts []uint64, idx []uint8, want map[uint8]bool, max uint64) [][2]uint64 {
+// ranges gives the first and last value of each run of the n entries that
+// want keeps. Entry i starts at start(i) and ends where the next one starts;
+// the last ends at max. It works for any index type: the caller's want reads
+// the entry's own index.
+func ranges(n int, start func(int) uint64, want func(int) bool, max uint64) [][2]uint64 {
 	var out [][2]uint64
-	for i := 0; i < len(starts) && i < len(idx); i++ {
-		if !want[idx[i]] {
+	for i := 0; i < n; i++ {
+		if !want(i) {
 			continue
 		}
+		s := start(i)
 		end := max
-		if i+1 < len(starts) {
-			end = starts[i+1] - 1
+		if i+1 < n {
+			next := start(i + 1)
+			if next <= s {
+				// Starts that do not rise: a checked table never has them, a
+				// mapped file changed under Preen might. Never cover more.
+				continue
+			}
+			end = next - 1
 		}
-		if n := len(out); n > 0 && out[n-1][1]+1 == starts[i] && out[n-1][1] != max {
-			out[n-1][1] = end
+		if k := len(out); k > 0 && out[k-1][1]+1 == s && out[k-1][1] != max {
+			out[k-1][1] = end
 			continue
 		}
-		out = append(out, [2]uint64{starts[i], end})
+		out = append(out, [2]uint64{s, end})
 	}
 	return out
 }

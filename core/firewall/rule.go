@@ -36,6 +36,7 @@ const (
 	KindRange   Kind = "range"
 	KindPort    Kind = "port"
 	KindCountry Kind = "country"
+	KindCity    Kind = "city"
 	KindApp     Kind = "app"
 
 	Out  Direction = "out"
@@ -50,6 +51,8 @@ const (
 	maxLabel    = 63
 	maxBundleID = 255
 	maxAppName  = 255
+	// maxCityName is the longest name of a city rule, in bytes.
+	maxCityName = 64
 )
 
 // Rule is one firewall rule.
@@ -61,6 +64,8 @@ type Rule struct {
 	Direction Direction `json:"direction"`
 	App       *App      `json:"app,omitempty"`
 	Note      string    `json:"note,omitempty"`
+	// Off keeps the rule in the list without enforcing it.
+	Off bool `json:"off,omitempty"`
 }
 
 // App names an app a rule is about.
@@ -145,6 +150,11 @@ func canonicalValue(k Kind, v string) (string, error) {
 			return "", refuse("the country is not two upper-case letters")
 		}
 		return v, nil
+	case KindCity:
+		if _, _, ok := ParseCityValue(v); !ok {
+			return "", refuse("the city is not written as CC/Name: two upper-case letters, a slash and a name of 1 to 64 bytes")
+		}
+		return v, nil
 	case KindApp:
 		if v != "" {
 			return "", refuse("an app rule has no other target")
@@ -153,6 +163,23 @@ func canonicalValue(k Kind, v string) (string, error) {
 	}
 	return "", refuse("the kind of rule is not known")
 }
+
+// ParseCityValue splits the value of a city rule, "CC/Name", at its first
+// slash: two upper-case letters, then a name of 1 to 64 bytes of valid UTF-8
+// with no control character. The name may hold a slash.
+func ParseCityValue(v string) (country, name string, ok bool) {
+	cc, n, found := strings.Cut(v, "/")
+	if !found || len(cc) != 2 || !upperASCII(cc[0]) || !upperASCII(cc[1]) {
+		return "", "", false
+	}
+	if len(n) < 1 || len(n) > maxCityName || !cleanText(n) {
+		return "", "", false
+	}
+	return cc, n, true
+}
+
+// IsRuleID says whether s has the form of a rule id: 16 lower-case hex digits.
+func IsRuleID(s string) bool { return validID(s) }
 
 func validID(s string) bool {
 	if len(s) != 16 {
