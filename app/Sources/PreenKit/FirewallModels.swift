@@ -53,13 +53,17 @@ public struct FwRule: Decodable, Equatable, Sendable, Identifiable {
     public var reason: String?
     /// True for a rule the person turned off: it stays in the list and enforces nothing (design 18.3).
     public var off: Bool
+    /// The time the helper removes a timed allow, in whole seconds since 1970; 0 for a rule without one (design 21).
+    public var until: Int64
 
-    enum CodingKeys: String, CodingKey { case id, action, kind, value, direction, app, note, enforced, reason, off }
+    enum CodingKeys: String, CodingKey { case id, action, kind, value, direction, app, note, enforced, reason, off, until }
 
     public init(id: String, action: String = "block", kind: String, value: String, direction: String = "out",
-                app: FwApp? = nil, note: String? = nil, enforced: Bool = true, reason: String? = nil, off: Bool = false) {
+                app: FwApp? = nil, note: String? = nil, enforced: Bool = true, reason: String? = nil, off: Bool = false,
+                until: Int64 = 0) {
         self.id = id; self.action = action; self.kind = kind; self.value = value; self.direction = direction
         self.app = app; self.note = note; self.enforced = enforced; self.reason = reason; self.off = off
+        self.until = until
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,6 +78,7 @@ public struct FwRule: Decodable, Equatable, Sendable, Identifiable {
         enforced = try c.value(.enforced, false)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         off = (try? c.decodeIfPresent(Bool.self, forKey: .off)) ?? false
+        until = max(0, (try? c.decodeIfPresent(Int64.self, forKey: .until)) ?? 0)
     }
 }
 
@@ -356,13 +361,15 @@ public struct FwNewRule: Encodable, Equatable, Sendable {
     public var direction: String
     public var app: FwApp?
     public var note: String?
+    /// The time the helper removes the rule, in whole seconds since 1970; 0 for none. Sent only when above 0.
+    public var until: Int64
 
-    enum CodingKeys: String, CodingKey { case action, kind, value, direction, app, note }
+    enum CodingKeys: String, CodingKey { case action, kind, value, direction, app, note, until }
 
     public init(action: String = "block", kind: String, value: String, direction: String = "out", app: FwApp? = nil,
-                note: String? = nil) {
+                note: String? = nil, until: Int64 = 0) {
         self.action = action; self.kind = kind; self.value = value; self.direction = direction
-        self.app = app; self.note = note
+        self.app = app; self.note = note; self.until = until
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -373,6 +380,7 @@ public struct FwNewRule: Encodable, Equatable, Sendable {
         try c.encode(direction, forKey: .direction)
         if let app { try c.encode(app, forKey: .app) }
         if let note, !note.isEmpty { try c.encode(note, forKey: .note) }
+        if until > 0 { try c.encode(until, forKey: .until) }
     }
 }
 

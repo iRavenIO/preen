@@ -68,7 +68,11 @@ enum Shared {
             await Shared.menu.scheduledSizeCheck(windowOpen: AppDelegate.countWindows() > 0)
         }
         wireProtection()
-        alertPoster.onOpen = { target in Shared.openAlert(target) }
+        alertPoster.onOpen = { target, detail in Shared.openAlert(target, detail: detail) }
+        // Each live answer of the Network model: a new blocked site may be announced.
+        model.onLiveBlocked = { Task { await Shared.alerts.feedBlocked() } }
+        // No blocked-site notice while the Firewall screen is in front of the person.
+        alerts.firewallInFront = { model.firewallSelected && NSApp.isActive && AppDelegate.countWindows() > 0 }
     }
 
     /// The Protection model is made after each engine hello, after `onEngineReady`, and made again after a
@@ -91,13 +95,19 @@ enum Shared {
     }
 
     /// Opens the window on the screen an alert names: Cleanup as the panel's Disk row does, Memory as its
-    /// Memory row does, any other alert on the window as it is.
-    static func openAlert(_ target: AlertTarget) {
+    /// Memory row does, a blocked site on the Firewall screen with its card's "Allow…" sheet when the card is still
+    /// there, any other alert on the window as it is.
+    static func openAlert(_ target: AlertTarget, detail: String = "") {
         switch target {
         case .cleanup: menu.choose(.cleanup)
         case .memory: menu.choose(.memory)
         case .protection: model.chooseScreen(AppModel.protectionID)
-        case .agentCheck, .firewall: break
+        case .firewall:
+            if !detail.isEmpty, let fw = model.firewall {
+                model.chooseScreen(AppModel.firewallID)
+                if let net = model.network { fw.openAllow(groupID: detail, from: net) }
+            }
+        case .agentCheck: break
         }
         AppDelegate.comeToFront()
         if let openMain {

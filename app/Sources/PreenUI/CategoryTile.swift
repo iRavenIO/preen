@@ -120,6 +120,7 @@ enum CategorySymbol {
         "memory": CategoryStyle(symbol: "memorychip.fill", tint: Tint.teal),
         "startup": CategoryStyle(symbol: "power", tint: Tint.indigo),
         "system": CategoryStyle(symbol: "lock.shield.fill", tint: Tint.slate),
+        "network": CategoryStyle(symbol: "network", tint: Tint.blue),
     ]
 
     /// The marks of the message screens.

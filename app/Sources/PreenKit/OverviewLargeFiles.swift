@@ -24,6 +24,8 @@ public final class OverviewLargeFiles {
     /// The Large Files screen's model: Review opens it holding this scan.
     @ObservationIgnored public let files: FilesModel
 
+    @ObservationIgnored private var stopRequested = false
+
     public init(files: FilesModel) { self.files = files }
 
     /// One Large Files scan of the home folder, or of the folder the person chose on that screen. A screen that is
@@ -40,7 +42,13 @@ public final class OverviewLargeFiles {
         }
         if files.folder == nil { files.chooseFolder(files.home) }
         phase = .scanning
+        stopRequested = false
         await files.scan()
+        if stopRequested {
+            stopRequested = false
+            phase = .none
+            return
+        }
         switch files.state {
         case .list:
             phase = .found(count: files.items.count, bytes: files.items.reduce(0) { $0 + $1.sizeOnDisk })
@@ -56,4 +64,16 @@ public final class OverviewLargeFiles {
     }
 
     func reset() { phase = .none }
+
+    /// Stops the scan that runs, with the Large Files screen's own cancel.
+    func stop() async {
+        guard phase == .scanning, !stopRequested else { return }
+        stopRequested = true
+        await files.cancel()
+    }
+
+    /// When the Large Files scan last heard from the engine, as text: a change means the scan is moving.
+    var progressMark: String {
+        files.lastEventAt.map { String($0.timeIntervalSinceReferenceDate) } ?? ""
+    }
 }

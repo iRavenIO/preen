@@ -7,6 +7,7 @@ import PreenKit
 struct OverviewSummaryView: View {
     let app: AppModel
     let model: OverviewModel
+    @Environment(\.staticRender) private var staticRender
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,6 +30,10 @@ struct OverviewSummaryView: View {
             }
             Divider().overlay(Palette.hairline)
             OverviewFooter(model: model)
+        }
+        .task {
+            // The Network card needs the Firewall's state.
+            if !staticRender, let fw = app.firewall, fw.current == nil { await fw.load() }
         }
     }
 

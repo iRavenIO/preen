@@ -20,6 +20,7 @@ public enum SettingsText {
     }
     public static let alerts = "Alerts"
     public static let threatFound = "Harmful items found"
+    public static let siteBlocked = "Tell me when a site is blocked"
     public static let lowDisk = "Low disk space"
     public static let alertBelow = "Alert below"
     public static func gigabytes(_ n: Int) -> String { "\(n) GB" }
@@ -162,7 +163,7 @@ public struct SettingsView: View {
 }
 
 /// The switches of the alerts the menu bar item can post: harmful items found (only with Protection), Low disk
-/// with its threshold, and memory pressure.
+/// with its threshold, memory pressure, and a site the firewall blocked.
 struct AlertSettingsView: View {
     @Bindable var alerts: AlertWatcher
     var protectionOn = false
@@ -184,6 +185,8 @@ struct AlertSettingsView: View {
             }
             Toggle(SettingsText.memoryPressure, isOn: $alerts.settings.memoryPressure)
                 .accessibilityLabel(SettingsText.memoryPressure)
+            Toggle(SettingsText.siteBlocked, isOn: $alerts.settings.siteBlocked)
+                .accessibilityLabel(SettingsText.siteBlocked)
             if alerts.notificationsAllowed == false {
                 Text(SettingsText.alertsOff)
                     .font(Typo.caption).foregroundStyle(.secondary)

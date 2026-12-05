@@ -16,10 +16,12 @@ struct FirewallListsView: View {
     /// Asks to remove one own list.
     let askRemove: (FwList) -> Void
     @Environment(\.staticRender) private var staticRender
+    @Environment(\.renderNow) private var renderNow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var groups: [FwListGroup] {
-        FirewallLists.groups(of: state.lists, rules: state.rules)
+        // A timed allow whose time has passed is not shown: the next state drops it.
+        FirewallLists.groups(of: state.lists, rules: FirewallTimedAllow.shown(state.rules, now: renderNow ?? Date()))
     }
 
     var body: some View {

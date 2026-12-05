@@ -18,7 +18,7 @@ struct FirewallView: View {
     @State private var log: FirewallLogModel?
     @Environment(\.staticRender) private var staticRender
 
-    private var sheetOpen: Bool { adding || addingList || removing != nil || log != nil }
+    private var sheetOpen: Bool { adding || addingList || removing != nil || log != nil || model.allowing != nil }
 
     /// The history is there: the map and the list of blocked requests are shown.
     private var history: NetworkModel? { network?.history == true ? network : nil }
@@ -73,6 +73,10 @@ struct FirewallView: View {
         }
         if let log {
             FirewallLogSheet(log: log, network: network) { self.log = nil }
+        }
+        if let g = model.allowing {
+            FirewallAllowSheet(model: model, group: g) { model.closeAllow() }
+                .id(g.id)
         }
     }
 
@@ -226,14 +230,27 @@ struct FirewallBlockedCard: View {
             .accessibilityValue(open ? FirewallText.opened : FirewallText.closed)
             .recordFrame("fw-blocked-card:\(key)")
             if open {
+                let canAllow = firewall.current != nil && FirewallTimedAllow.canAllow(group)
                 VStack(alignment: .leading, spacing: Gap.xs) {
                     ForEach(group.recent) { r in FirewallBlockedRequestRow(request: r) }
-                    if let openLog {
-                        Button { openLog(group) } label: { Text(FirewallText.openLog) }
-                            .buttonStyle(ChipButtonStyle())
-                            .fixedSize()
-                            .padding(.top, Gap.xs)
-                            .recordFrame("fw-blocked-log:\(key)")
+                    if openLog != nil || canAllow {
+                        HStack(spacing: Gap.s) {
+                            if let openLog {
+                                Button { openLog(group) } label: { Text(FirewallText.openLog) }
+                                    .buttonStyle(ChipButtonStyle())
+                                    .fixedSize()
+                                    .recordFrame("fw-blocked-log:\(key)")
+                            }
+                            if canAllow {
+                                Button { firewall.openAllow(group) } label: { Text(FirewallTimedAllow.button) }
+                                    .buttonStyle(ChipButtonStyle())
+                                    .fixedSize()
+                                    .disabled(firewall.busy)
+                                    .accessibilityLabel("\(FirewallTimedAllow.allow) \(group.destination)")
+                                    .recordFrame("fw-blocked-allow:\(key)")
+                            }
+                        }
+                        .padding(.top, Gap.xs)
                     }
                 }
                 .transition(.opacity.combined(with: .offset(y: -Motion.slide)))
@@ -314,6 +331,7 @@ struct FirewallStateView: View {
 struct FirewallRuleRow: View {
     let model: FirewallModel
     let rule: FwRule
+    @Environment(\.renderNow) private var renderNow
 
     var body: some View {
         HStack(alignment: .center, spacing: Gap.m) {
@@ -347,7 +365,13 @@ struct FirewallRuleRow: View {
                 .disabled(model.busy)
                 .accessibilityLabel("\(FirewallText.remove) \(FirewallText.value(rule))")
                 .recordFrame("firewall-remove:\(rule.id)")
-            if model.hasPlaces {
+            if rule.until > 0 {
+                // A timed allow ends by itself: its end takes the switch's place (design 21).
+                let words = FirewallTimedAllow.allowedUntil(rule, now: renderNow ?? Date())
+                Text(words).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .lineLimit(1).fixedSize()
+                    .testMark("fw-rule-until:\(rule.id)", words)
+            } else if model.hasPlaces {
                 FirewallSwitch(on: !rule.off, enabled: !model.busy, label: FirewallText.ruleSwitch(rule)) { on in
                     Task { await model.setRule(id: rule.id, on: on) }
                 }

@@ -499,7 +499,7 @@ public enum OverviewText {
         case .memory: ["memory"]
         case .startup: ["startup"]
         case .system: Set(ModuleModel.overviewStorageModules + ["applications"])
-        case .threats: []
+        case .threats, .network: []
         }
     }
 
@@ -653,6 +653,25 @@ public enum OverviewText {
         }
         return c
     }
+
+    // MARK: Network
+
+    public static let networkTitle = "Network"
+    public static let networkOff = "Firewall is off"
+    public static let networkOffDetail = "Nothing is blocked."
+    public static let networkSince = "Since Preen started watching."
+    public static let networkOther = "Other"
+
+    /// The headline of the Network card while the Firewall is on: "<n> blocked", or "Nothing blocked".
+    public static func networkBlocked(_ n: Int) -> String { n == 0 ? "Nothing blocked" : "\(n) blocked" }
+
+    /// One category row of the Network card: "<Category>: <k> on, <m> blocked".
+    public static func networkRow(_ name: String, on: Int, blocked: Int) -> String {
+        "\(DisplayText.safe(name)): \(on) on, \(blocked) blocked"
+    }
+
+    /// The last row of the Network card, for blocked requests of no known blocker: "Other: <m> blocked".
+    public static func networkOtherRow(blocked: Int) -> String { "\(networkOther): \(blocked) blocked" }
 
     /// The lines of the Threats block of the Done screen.
     public static func threatDoneLines(_ t: OverviewThreatReport) -> [String] {
@@ -838,7 +857,7 @@ public struct OverviewConfirmParts: Equatable, Sendable {
 
 /// One card of the summary.
 public struct OverviewCard: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case ready, threats, look, apps, leftovers, memory, startup, system }
+    public enum Kind: String, Sendable { case ready, threats, network, look, apps, leftovers, memory, startup, system }
     public enum State: Equatable, Sendable {
         case normal
         /// The card's step did not end well: this says why, in place of figures.

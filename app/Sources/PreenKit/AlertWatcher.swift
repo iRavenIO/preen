@@ -47,6 +47,8 @@ public final class AlertWatcher {
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// The keys of the harmful items the last Protection scan found. Nil until a scan told.
     @ObservationIgnored private var threatKeys: Set<String>?
+    /// Which new cards of "Blocked" to announce.
+    @ObservationIgnored private var blockNotices: FirewallBlockNotices
 
     /// The conditions a vitals reading speaks about.
     private static let vitalsKinds: Set<AlertKind> = [.lowDisk, .memoryPressure]
@@ -57,6 +59,7 @@ public final class AlertWatcher {
         self.ticker = ticker; self.now = now
         settings = AlertSettings.load(from: store)
         state = Self.loadState(from: store)
+        blockNotices = FirewallBlockNotices(now: now)
     }
 
     // MARK: The loop
@@ -73,6 +76,7 @@ public final class AlertWatcher {
             while !Task.isCancelled {
                 guard let self else { return }
                 if self.wantsReading { await self.look() }
+                if self.settings.siteBlocked { await self.lookBlocked() }
                 do { try await self.ticker.sleep(Self.every) } catch { return }
             }
         }
@@ -81,6 +85,14 @@ public final class AlertWatcher {
     public func stop() {
         loop?.cancel()
         loop = nil
+    }
+
+    /// Reads the newest requests when no screen reads them, so a blocked site is announced while the window is
+    /// closed or shows another screen. The answer reaches `feedBlocked` the way a screen's answer does.
+    public func lookBlocked() async {
+        guard let network = app.network, network.history, let firewall = app.firewall else { return }
+        if firewall.current == nil { await firewall.load() }
+        if !network.isPolling { await network.refreshLive() }
     }
 
     /// One reading from the engine, without the Trash. An error changes nothing and posts nothing.
@@ -124,6 +136,28 @@ public final class AlertWatcher {
         let on = outcome.conditionsOn.union(keep)
         if conditionsOn != on { conditionsOn = on }
         for alert in outcome.post { await poster.post(alert) }
+    }
+
+    // MARK: Blocked sites
+
+    /// True while the Firewall screen is in front: no blocked-site notice then. The app sets it; without it, the
+    /// window's chosen screen decides.
+    @ObservationIgnored public var firewallInFront: (@MainActor () -> Bool)?
+
+    /// Takes the cards of "Blocked" the window holds now and posts a notice for each new one the rules allow. The
+    /// first time it only learns the cards there. Asks for permission the way the menu bar does, once, before the
+    /// first notice, when Preen has not asked yet.
+    public func feedBlocked() async {
+        guard let network = app.network, let firewall = app.firewall else { return }
+        let groups = firewall.blockedGroups(from: network)
+        let notices = blockNotices.take(groups, state: firewall.current, enabled: settings.siteBlocked,
+                                        firewallInFront: firewallInFront?() ?? app.firewallSelected)
+        guard !notices.isEmpty else { return }
+        if notificationsAllowed == nil { await askPermission() }
+        for n in notices {
+            await poster.post(PostedAlert(kind: .siteBlocked, title: n.title, body: n.body, target: .firewall,
+                                          detail: n.groupID))
+        }
     }
 
     // MARK: Permission

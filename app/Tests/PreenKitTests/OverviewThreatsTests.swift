@@ -362,7 +362,7 @@ private func protectRuns(_ e: ScriptedEngine) -> [(String, Bool, Int?)] {
         #expect(rows.map(\.id) == engine + extra, "the window's steps come after the engine's")
         #expect(rows.map(\.index) == Array(1...rows.count))
         let mal = try #require(rows.first { $0.id == "protection" })
-        #expect(mal.state == .running && mal.windowStep && !mal.canSkip, "the engine cannot skip a window step")
+        #expect(mal.state == .running && mal.windowStep && mal.canSkip, "a running window step is skipped with its own stop")
         #expect(m.line(for: mal) == "Looking")
         if let files = rows.first(where: { $0.id == "files" }) {
             #expect(files.state == .waiting && m.line(for: files) == "Waiting")
@@ -379,9 +379,9 @@ private func protectRuns(_ e: ScriptedEngine) -> [(String, Bool, Int?)] {
         e.script("protect_scan", [.hold])
         let again = Task { await m.scan() }
         await waitUntil("the new scan") { m.state == .scanning || m.threats?.phase == .scanning }
-        if m.state == .scanning {
-            #expect(m.scanRows.first { $0.id == "protection" }?.state == .waiting)
-        }
+        // The scan stays on screen while Malware runs: the row waits until then, and runs, never "done" from before.
+        let st = m.scanRows.first { $0.id == "protection" }?.state
+        if m.threats?.phase == .scanning { #expect(st == .running) } else if m.state == .scanning { #expect(st == .waiting) }
         await m.cancel()
         e.finishHeld()
         await again.value

@@ -158,6 +158,49 @@ public final class FirewallModel {
         await change(reason: OwnerText.firewallAdd) { c in try await c.firewallAdd(rule) }
     }
 
+    /// The clock of "Allow…": the time the allow ends is computed from it when "Allow" is pressed.
+    @ObservationIgnored public var now: @Sendable () -> Date = { Date() }
+
+    /// The card whose "Allow…" sheet is open; nil when none is.
+    public private(set) var allowing: FwBlockedGroup?
+
+    /// Opens the "Allow…" sheet of one card. Nothing for a card that cannot be allowed.
+    public func openAllow(_ group: FwBlockedGroup) {
+        guard FirewallTimedAllow.canAllow(group) else { return }
+        allowing = group
+    }
+
+    /// Opens the "Allow…" sheet of the card with this id, when the window still holds it (a click on a notification).
+    /// A card that is gone opens nothing: the screen alone shows.
+    @discardableResult
+    public func openAllow(groupID: String, from network: NetworkModel) -> Bool {
+        guard let g = blockedGroups(from: network).first(where: { $0.id == groupID }), FirewallTimedAllow.canAllow(g)
+        else { return false }
+        allowing = g
+        return true
+    }
+
+    public func closeAllow() { allowing = nil }
+
+    /// Allows one blocked card's destination for the stop's time (design 21). The owner check comes first, with its
+    /// own reason; the rule's end is computed after it, when the rule is sent.
+    @discardableResult
+    public func allow(_ group: FwBlockedGroup, stop: Int) async -> ChangeOutcome {
+        guard FirewallTimedAllow.newRule(for: group, now: now(), stop: stop) != nil else {
+            return .failed(FirewallText.noAnswer)
+        }
+        let clock = now
+        let out = await change(reason: OwnerText.firewallAllowFor) { c in
+            // After the owner check: the time the check took is not taken from the allow.
+            guard let rule = FirewallTimedAllow.newRule(for: group, now: clock(), stop: stop) else {
+                throw CancellationError()
+            }
+            return try await c.firewallAdd(rule)
+        }
+        if out == .done, allowing?.id == group.id { allowing = nil }
+        return out
+    }
+
     /// Removes one rule by its id.
     @discardableResult
     public func remove(id: String) async -> ChangeOutcome {

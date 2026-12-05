@@ -21,8 +21,9 @@ public struct OverviewStepRow: Identifiable, Equatable, Sendable {
     /// True for a step the window runs itself (Malware, Large Files): the engine cannot skip it.
     public var windowStep = false
 
-    /// True while Skip applies: an engine step that has not ended.
-    public var canSkip: Bool { !windowStep && (state == .waiting || state == .running) }
+    /// True while Skip applies: an engine step that has not ended, or a window step while it runs (Skip stops it
+    /// with the step's own stop).
+    public var canSkip: Bool { windowStep ? state == .running : (state == .waiting || state == .running) }
 
     public init(id: String, title: String, index: Int, state: OverviewStepState = .waiting) {
         self.id = id; self.title = title; self.index = index; self.state = state
@@ -300,6 +301,10 @@ public final class OverviewModel {
     public private(set) var windowStepsBegun: Set<String> = []
     /// The window's own steps that ended in this scan.
     public private(set) var windowStepsEnded: Set<String> = []
+    /// The Firewall, for the Network card of the summary. Set by the window's model only when the Firewall is on offer.
+    public internal(set) var firewall: FirewallModel?
+    /// The blocked requests the window holds now, for the Network card. Set by the window's model.
+    @ObservationIgnored var blockedRequests: @MainActor () -> [NetRequest] = { [] }
     /// The broken startup rows with their ticks.
     public private(set) var startupRows: [OverviewStartupRow] = []
     /// True once a clean has taken items out of the figures.
@@ -366,6 +371,10 @@ public final class OverviewModel {
     private var cancelRequested = false
     @ObservationIgnored private var queuedSkips: [String] = []
     @ObservationIgnored private var lastEventAt: Date?
+    /// True once the engine's part of the scan has ended: Stop then stops the window step that runs.
+    @ObservationIgnored private var engineScanEnded = false
+    /// The progress of the window step that runs, as last seen: a change counts as a scan event.
+    @ObservationIgnored private var lastWindowMark: String?
     @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
     @ObservationIgnored private var startupOutcomes: [OverviewStartupOutcome] = []
     private var executeSent = false
@@ -519,6 +528,11 @@ public final class OverviewModel {
 
     /// Recomputes `scanLooksStalled` from the clock. The view calls it every second.
     public func refreshStall() {
+        if case .scanning = state, let mark = windowStepMark, mark != lastWindowMark {
+            // A window step sends no engine event: its own progress counts as one.
+            lastWindowMark = mark
+            noteScanEvent()
+        }
         guard case .scanning = state, let t = lastEventAt else {
             if scanLooksStalled { scanLooksStalled = false }
             return
@@ -530,6 +544,21 @@ public final class OverviewModel {
     private func noteScanEvent() {
         lastEventAt = now()
         if scanLooksStalled { scanLooksStalled = false }
+    }
+
+    /// The window step that has begun and not ended, if any.
+    private var runningWindowStep: String? {
+        for id in ["protection", "files"] where windowStepsBegun.contains(id) && !windowStepsEnded.contains(id) { return id }
+        return nil
+    }
+
+    /// The progress of the window step that runs, or nil when none runs.
+    private var windowStepMark: String? {
+        switch runningWindowStep {
+        case "protection"?: "protection:" + (threats?.progressMark ?? "")
+        case "files"?: "files:" + (largeFiles?.progressMark ?? "")
+        default: nil
+        }
     }
 
     /// Runs the whole scan. `skipping` names steps to leave out before they start.
@@ -576,6 +605,7 @@ public final class OverviewModel {
                     }
                 case .scanDone(let d):
                     finished = true
+                    engineScanEnded = true
                     await finishScan(d, generation: g)
                 case .error(let e):
                     await fail(message: OverviewText.errorText(code: e.code, message: e.message), generation: g)
@@ -585,24 +615,51 @@ public final class OverviewModel {
             }
             guard g == generation else { return }
             if !finished { await fail(message: "Preen's helper ended the scan without an answer.", generation: g) }
-            else {
-                // The summary shows at once; the Threats card says it is still checking.
-                if case .summary = state, let t = threats {
-                    windowStepsBegun.insert("protection")
-                    await t.scan()
-                    windowStepsEnded.insert("protection")
-                    guard g == generation else { return }
-                }
-                // Then Large Files: a card only, never in the plan.
-                if case .summary = state, let f = largeFiles {
-                    windowStepsBegun.insert("files")
-                    await f.scan()
-                    windowStepsEnded.insert("files")
-                    guard g == generation else { return }
-                }
-            }
+            else { await runWindowSteps(generation: g) }
         } catch {
             await handle(error, generation: g)
+        }
+    }
+
+    /// After the engine's steps: Malware, then Large Files, while the scanning screen stays. The summary shows only
+    /// when both have ended (done, failed or skipped). Stop leads to the Start page; a replaced scan sets nothing.
+    private func runWindowSteps(generation g: Int) async {
+        guard case .scanning = state else { return }
+        if let t = threats, !cancelRequested {
+            await runWindowStep("protection") { await t.scan() }
+            guard g == generation else { return }
+        }
+        // Then Large Files: a card only, never in the plan.
+        if let f = largeFiles, !cancelRequested {
+            await runWindowStep("files") { await f.scan() }
+            guard g == generation else { return }
+        }
+        guard g == generation, case .scanning = state else { return }
+        if cancelRequested {
+            generation += 1
+            reset()
+            state = .start
+            return
+        }
+        state = .summary
+        onSummary?()
+    }
+
+    private func runWindowStep(_ id: String, _ run: () async -> Void) async {
+        windowStepsBegun.insert(id)
+        lastWindowMark = windowStepMark
+        noteScanEvent()
+        await run()
+        windowStepsEnded.insert(id)
+        noteScanEvent()
+    }
+
+    /// Stops a window step that runs, with the step's own stop.
+    private func stopWindowStep(_ id: String) async {
+        switch id {
+        case "protection": await threats?.stop()
+        case "files": await largeFiles?.stop()
+        default: break
         }
     }
 
@@ -667,8 +724,7 @@ public final class OverviewModel {
         }
         selection.selected = Set(storageItems.filter { $0.preselected && ModuleModel.canSelect($0) }.map(\.id))
         afterCleaning = false
-        state = .summary
-        onSummary?()
+        // The state stays .scanning: the window's steps run next, and the summary shows when they have ended.
     }
 
     /// Stops the scan at once, or a run after its current item.
@@ -680,6 +736,11 @@ public final class OverviewModel {
         // A second press changes nothing: one cancel is enough.
         guard !cancelRequested else { return }
         cancelRequested = true
+        if case .scanning = state, engineScanEnded {
+            // The engine's part has ended: stop the window step that runs, if any. The scan then goes to Start.
+            if let w = runningWindowStep { await stopWindowStep(w) }
+            return
+        }
         if let id = currentCallID { try? await client.cancel(id) }
     }
 
@@ -700,6 +761,12 @@ public final class OverviewModel {
 
     /// Skips a step that has not ended: the running one or a waiting one.
     public func skip(_ step: String) async {
+        if step == "protection" || step == "files" {
+            // A window step has no engine step: its row's Skip uses the step's own stop, while it runs.
+            guard case .scanning = state, !cancelRequested, runningWindowStep == step else { return }
+            await stopWindowStep(step)
+            return
+        }
         guard case .scanning = state, let row = steps.first(where: { $0.id == step }), row.canSkip else { return }
         guard let id = currentCallID else {
             if !queuedSkips.contains(step) { queuedSkips.append(step) }
@@ -732,7 +799,7 @@ public final class OverviewModel {
         summary = nil; startupList = nil; startupRows = []; afterCleaning = false; notice = nil
         askOn = []; leftOff = []; planShownAt = nil; systemSummary = nil
         session = ""; currentCallID = nil; cancelRequested = false; queuedSkips = []
-        lastEventAt = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
+        lastEventAt = nil; engineScanEnded = false; lastWindowMark = nil; runOutcomes = []; startupOutcomes = []; executeSent = false
         pending = nil; removedItems = []; removedRows = []
         stopPartScan(requeue: false)
         partNotChecked = []
@@ -749,6 +816,11 @@ public final class OverviewModel {
         if let t = threats {
             let c = OverviewText.threatsCard(phase: t.phase, findings: t.findings)
             if let i = cards.firstIndex(where: { $0.kind == .ready }) { cards.insert(c, at: i + 1) } else { cards.insert(c, at: 0) }
+        }
+        if let fw = firewall, let c = OverviewNetwork.card(state: fw.current, requests: blockedRequests()) {
+            // After the Threats card, else after the Ready card.
+            let after = cards.firstIndex { $0.kind == .threats } ?? cards.firstIndex { $0.kind == .ready }
+            if let i = after { cards.insert(c, at: i + 1) } else { cards.insert(c, at: 0) }
         }
         let systemIDs = Set(items.filter(\.isSystem).map(\.group))
         if let c = OverviewText.systemCard(system: systemSummary, groups: groups, systemGroupIDs: systemIDs, groupTitle: groupTitle(_:)) {

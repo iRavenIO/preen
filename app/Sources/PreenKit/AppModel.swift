@@ -42,6 +42,8 @@ public final class AppModel {
     public static let protectionID = "protection"
     /// The Network screen's model; nil when the engine does not offer `network`.
     public private(set) var network: NetworkModel?
+    /// Called after each live answer of the Network model: the app hands the blocked cards to the notices.
+    @ObservationIgnored public var onLiveBlocked: (@MainActor () -> Void)?
     /// The sidebar choice that stands for the Network screen.
     public static let networkID = "network"
     /// The Firewall screen's model; nil when the engine does not offer `firewall`.
@@ -439,11 +441,14 @@ public final class AppModel {
             protection?.helperReady = restores.helperReady
             network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences,
                                          history: h.capabilities.contains(networkHistoryCapability)) : nil
+            network?.onLive = { [weak self] in self?.onLiveBlocked?() }
             firewall = h.capabilities.contains(firewallCapability) ? FirewallModel(client: client, ownerCheck: ownerCheck, lists: h.capabilities.contains(firewallListsCapability), places: h.capabilities.contains(geoPlacesCapability)) : nil
             if h.capabilities.contains(overviewCapability) {
                 let o = OverviewModel(client: client, modules: list, now: now, preferences: preferences)
                 if let p = protection { o.threats = OverviewThreats(protection: p, client: client) }
                 if let f = files { o.largeFiles = OverviewLargeFiles(files: f) }
+                o.firewall = firewall
+                o.blockedRequests = { [weak self] in self?.network?.blocked ?? [] }
                 o.logPath = logPath
                 o.restores = restores
                 o.ownerCheck = ownerCheck

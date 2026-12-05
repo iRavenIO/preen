@@ -2,7 +2,7 @@ import Foundation
 
 /// The alerts the menu bar item can raise.
 public enum AlertKind: String, Codable, CaseIterable, Sendable {
-    case lowDisk, memoryPressure, threatFound, agentFlagged, firewallStopped
+    case lowDisk, memoryPressure, threatFound, agentFlagged, firewallStopped, siteBlocked
 }
 
 /// The screen a click on an alert opens.
@@ -16,6 +16,8 @@ public struct PostedAlert: Equatable, Sendable {
     public let title: String
     public let body: String
     public let target: AlertTarget
+    /// What the click opens within the screen: for a blocked site, the id of its card of "Blocked". Empty otherwise.
+    public var detail: String = ""
 }
 
 /// The settings of the alerts: one switch each, all on by default, and the disk threshold.
@@ -28,9 +30,24 @@ public struct AlertSettings: Codable, Equatable, Sendable {
     public var threatFound = true
     public var agentFlagged = true
     public var firewallStopped = true
+    /// "Tell me when a site is blocked" (design 21).
+    public var siteBlocked = true
     private var thresholdGB = 10
 
     public init() {}
+
+    /// A saved value without a newer switch keeps the person's other switches; the missing one takes its default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AlertSettings()
+        lowDisk = try c.decodeIfPresent(Bool.self, forKey: .lowDisk) ?? d.lowDisk
+        memoryPressure = try c.decodeIfPresent(Bool.self, forKey: .memoryPressure) ?? d.memoryPressure
+        threatFound = try c.decodeIfPresent(Bool.self, forKey: .threatFound) ?? d.threatFound
+        agentFlagged = try c.decodeIfPresent(Bool.self, forKey: .agentFlagged) ?? d.agentFlagged
+        firewallStopped = try c.decodeIfPresent(Bool.self, forKey: .firewallStopped) ?? d.firewallStopped
+        siteBlocked = try c.decodeIfPresent(Bool.self, forKey: .siteBlocked) ?? d.siteBlocked
+        thresholdGB = try c.decodeIfPresent(Int.self, forKey: .thresholdGB) ?? d.thresholdGB
+    }
 
     /// The disk threshold in GB. A value outside the choices reads as 10.
     public var diskThresholdGB: Int {
@@ -45,6 +62,7 @@ public struct AlertSettings: Codable, Equatable, Sendable {
         case .threatFound: return threatFound
         case .agentFlagged: return agentFlagged
         case .firewallStopped: return firewallStopped
+        case .siteBlocked: return siteBlocked
         }
     }
 

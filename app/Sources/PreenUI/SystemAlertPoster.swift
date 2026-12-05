@@ -4,13 +4,14 @@ import UserNotifications
 
 /// Posts the alerts as macOS notifications. A notification has only words: no
 /// button, no category, nothing that removes, frees or quits anything. A click
-/// on it calls `onOpen` with the screen the alert names.
+/// on it calls `onOpen` with the screen the alert names and its detail (for a
+/// blocked site, the id of its card of "Blocked").
 ///
 /// A process without a bundle identifier (a test, `swift run`) has no
 /// notification centre: there it never asks, says "not allowed" and posts nothing.
 public final class SystemAlertPoster: NSObject, AlertPoster, UNUserNotificationCenterDelegate, @unchecked Sendable {
     /// Called on the main actor when the person clicks an alert.
-    @MainActor public var onOpen: (@MainActor (AlertTarget) -> Void)?
+    @MainActor public var onOpen: (@MainActor (AlertTarget, String) -> Void)?
 
     private let hasBundle: Bool
 
@@ -36,7 +37,7 @@ public final class SystemAlertPoster: NSObject, AlertPoster, UNUserNotificationC
         let content = UNMutableNotificationContent()
         content.title = alert.title
         content.body = alert.body
-        content.userInfo = ["target": alert.target.rawValue]
+        content.userInfo = ["target": alert.target.rawValue, "detail": alert.detail]
         // One identifier per kind: a newer alert of the same kind takes the place of the older one.
         let request = UNNotificationRequest(identifier: "preen.\(alert.kind.rawValue)", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
@@ -45,6 +46,7 @@ public final class SystemAlertPoster: NSObject, AlertPoster, UNUserNotificationC
     public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let raw = response.notification.request.content.userInfo["target"] as? String
         guard let target = raw.flatMap(AlertTarget.init(rawValue:)) else { return }
-        await MainActor.run { onOpen?(target) }
+        let detail = response.notification.request.content.userInfo["detail"] as? String ?? ""
+        await MainActor.run { onOpen?(target, detail) }
     }
 }

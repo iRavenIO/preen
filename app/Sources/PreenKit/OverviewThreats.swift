@@ -56,6 +56,10 @@ public final class OverviewThreats {
 
     @ObservationIgnored private let protection: ProtectionModel
     @ObservationIgnored private let client: any EngineService
+    /// True once Stop or Skip was pressed for the scan that runs: it ends with no findings.
+    @ObservationIgnored private var stopRequested = false
+    /// True while the scan is this card's own, not one Protection was already running.
+    @ObservationIgnored private var ownsScan = false
 
     init(protection: ProtectionModel, client: any EngineService) {
         self.protection = protection; self.client = client
@@ -73,11 +77,23 @@ public final class OverviewThreats {
     func scan() async {
         phase = .scanning
         findings = []; ticked = []; scanID = nil
+        stopRequested = false
         if protection.phase == .scanning {
             // Protection is already scanning: wait for that scan and take its result.
-            while protection.phase == .scanning && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+            while protection.phase == .scanning && !Task.isCancelled && !stopRequested {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
         } else {
+            ownsScan = true
             await protection.scan()
+            ownsScan = false
+        }
+        if stopRequested {
+            // Stopped: an earlier list that Protection put back is not this scan's answer.
+            stopRequested = false
+            findings = []; ticked = []; scanID = nil
+            phase = .none
+            return
         }
         switch protection.phase {
         case .results:
@@ -96,6 +112,20 @@ public final class OverviewThreats {
 
     func reset() {
         phase = .none; findings = []; ticked = []; scanID = nil
+    }
+
+    /// Stops the scan that runs. A scan Protection was already running for the person is left to run; this card
+    /// only stops waiting for it.
+    func stop() async {
+        guard phase == .scanning, !stopRequested else { return }
+        stopRequested = true
+        if ownsScan { await protection.stop() }
+    }
+
+    /// The progress of the scan that runs, as text: a change means the scan is moving.
+    var progressMark: String {
+        guard let p = protection.progress else { return "" }
+        return "\(p.files)/\(p.read)/\(p.bytes)/\(p.findings)/\(p.place)"
     }
 
     // MARK: Picking

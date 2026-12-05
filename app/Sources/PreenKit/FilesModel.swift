@@ -164,7 +164,7 @@ public final class FilesModel {
     @ObservationIgnored private var cancelRequested = false
     @ObservationIgnored private var executeSent = false
     @ObservationIgnored private var runOutcomes: [ItemOutcome] = []
-    @ObservationIgnored private var lastEventAt: Date?
+    @ObservationIgnored private(set) var lastEventAt: Date?
     @ObservationIgnored private var dryRunSetting = true
     @ObservationIgnored private var runDry = true
     @ObservationIgnored private var itemsVersion = 0

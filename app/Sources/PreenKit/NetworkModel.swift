@@ -156,6 +156,9 @@ public final class NetworkModel {
         if holders.isEmpty { stopLoop() }
     }
 
+    /// True while a screen holds the loop that reads the answers.
+    public var isPolling: Bool { loop != nil }
+
     private func startLoop() {
         guard loop == nil else { return }
         if phase == .idle { phase = .loading }
@@ -274,7 +277,11 @@ public final class NetworkModel {
     private func take(_ answer: NetLiveEvent) {
         live = answer
         places.take(answer, countries: map?.countries ?? [], now: now(), random: random)
+        onLive?()
     }
+
+    /// Called after each live answer was taken: the blocked-site notices look at the new cards.
+    @ObservationIgnored public var onLive: (@MainActor () -> Void)?
 
     // MARK: The history sheet
 
