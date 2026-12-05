@@ -407,3 +407,23 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A Memory read whose stream ends with no event leaves the page on its loading state.
 - The Overview and Malware scanning pages keep their own header layout.
 - `AppModel.filesBusy` ignores the Overview's own Large Files scan.
+
+## H1, H2, I1, I2 (cities, geography rules, Blocked cards, the Network list)
+- `geo_blocked` is cut at 400 places with no flag while 2000 rules are allowed; say so in the reply.
+- A city's ranges are found by a scan of the whole table per city, and the helper keeps them all in
+  memory; index the table by city and cap the cache.
+- A new city table is used only after the helper restarts.
+- Many big cities may pass pf's limit of table entries; check the count and give the rule a reason.
+- `geo_search` runs in the request loop and folds every city name per call; build the folded names once.
+- The rule file's version stays 1, so an older Preen refuses a file that holds `off` or a city rule.
+- A replace through `fw_change` takes `off` from the client; the window only adds and removes today.
+- The engine parses the city table twice at start (the content check, then the load).
+- The relay does not check a geography list's name against the catalogue, nor that `geo_blocked` is
+  empty while the firewall is off.
+- An allow rule for a country does not take a blocked city of that country off the red layer.
+- The log's filter menu has no entry for the Geography category or its list.
+- The Add Rule sheet asks `geo_search` once more when it appears.
+- A category whose only list is unavailable reads "0 of 0 on".
+- A Blocked card names a rule by its value only; requests with no app share one "Unknown app" card.
+- "Remove…" on a Network card counts a person's own launch agent as removable by its scope alone.
+- The window steps H2, I1 and I2 had no separate review.
