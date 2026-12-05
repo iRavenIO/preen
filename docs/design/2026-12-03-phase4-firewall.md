@@ -643,3 +643,52 @@ and offers the allow.
   hour and one in a minute in all. A click opens the window with that card's sheet. Settings has
   "Tell me when a site is blocked", on at the start.
 - For plain `http` a page of Preen's could be shown; it is not built.
+
+## 22. Ask before a site stays blocked, and the names of a list (owner's decisions, 2026-12-05)
+
+What the person gets:
+
+- When a request to a site is blocked and "Ask" is on for what blocked it, a small panel opens under
+  Preen's item in the menu bar: the site, what blocked it, a choice of time (the six stops of section 21,
+  30 minutes first) and the buttons "Deny" and "Allow". "Allow" asks the owner check (Touch ID or the
+  password), then adds the timed allow of section 21. "Deny" turns Ask off for that site: it stays
+  blocked and Preen does not ask again, until the person turns Ask on for it in the Firewall screen.
+- The panel leaves by itself after 10 seconds in which the person was at the Mac (a key or pointer event
+  in the last 5 seconds). While nobody is there it waits. The pointer over the panel holds it. A panel
+  that left with no answer counts as "not now": the site stays blocked and Preen does not ask about it
+  for 24 hours.
+- Ask is a second switch beside on and off, at four levels: a category, a list, one rule, one name. The
+  narrowest level that the person set decides; with none set, Ask is on for the Content category and off
+  for every other. Turning Ask on for anything outside Content first shows a confirmation that says
+  what it means (for Security: such a site can harm the Mac or steal passwords; for Ads and trackers:
+  Preen may ask often) and that an allow still needs Touch ID or the password.
+- The Content lists stay off until the person turns them on (section 17); Ask matters only for a list
+  that is on.
+- Every list opens in a sheet that shows its names, with a search field. Each name has two switches:
+  "Block" and "Ask". "Block" off adds a lasting allow rule for that name (the same rule as "Add Rule…",
+  with the owner check); on again removes that rule. The sheet shows 200 names at a time and says how
+  many match.
+
+How it works:
+
+- pf has already refused the request when Preen learns of it, so the browser shows its own error; after
+  "Allow" the person loads the page again. The panel says so in one quiet line.
+- Ask is a matter of the window alone: the helper blocks as before and knows nothing of Ask. The choices
+  are kept in the app's settings: `ask` (keys `cat:<id>`, `list:<id>`, `rule:<id>`, `name:<host>`) and
+  `quiet` (a name and the time until which Preen does not ask). No setting of the window can allow
+  anything: only the owner check and the helper's own checks of section 21 do.
+- A panel is shown only for a card that section 21 can allow, whose app is a web browser (a list of
+  known bundle ids, and their helper processes), one at a time, at most one per site in an hour. Safari
+  loads pages through the system's WebKit process, which other apps that show web pages use too, so
+  those apps count as a browser here.
+- A choice for a name also holds for the names under it. The Lists section shows the names the person
+  denied, each with "Ask Again", which forgets the choice for that name. A card
+  that gets a panel gets no notification.
+- While Ask is on for anything that is on, the window reads the blocked requests every 3 seconds instead
+  of every 30.
+- New request `fw_list_search` (`id`, `query` of at most 100 characters, lower case, matched anywhere in
+  the name): the event `fw_list_found` with `list`, `count` (names in the list), `matched`, and at most
+  200 `names` in the list's order. The engine reads the names from the helper as the export does and
+  keeps the names of the last list it read while its version is the same.
+
+Not built: a page in the browser; Ask for a request that no browser made.
