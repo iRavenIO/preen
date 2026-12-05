@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +49,9 @@ type Service struct {
 	// already held is kept as it was. A list it does not give has no data: it
 	// blocks nothing, and its view says so.
 	Lists func() map[string]ListData
+	// ListsDir is the folder of the person's own lists; the helper passes
+	// "/Library/Application Support/Preen/lists". "" holds no own list.
+	ListsDir string
 
 	mu     sync.Mutex
 	closed bool
@@ -73,6 +75,15 @@ type Service struct {
 	lists map[string]*listEntry
 	// listBuilds counts the sets made, for the tests.
 	listBuilds int
+	// users reads the files of ListsDir; own is what it last gave, oldest
+	// first, and ownProblem the text of the files it skipped.
+	users      userStore
+	own        []*userFile
+	ownProblem string
+
+	// stageMu guards stage, the one list that comes in parts (staging.go).
+	stageMu sync.Mutex
+	stage   *listStage
 }
 
 // ListData is the data of one built-in list: its texts, its domains in
@@ -116,16 +127,16 @@ type View struct {
 	ApplyError string
 	// Lists says, for each built-in list id, whether it has data and what.
 	Lists map[string]ListInfo
+	// UserLists are the person's own lists, oldest first, without their
+	// names.
+	UserLists []UserListInfo
 }
 
-// ListIDs gives the ids of the built-in lists, sorted.
-func ListIDs() []string {
-	out := make([]string, 0, len(knownLists))
-	for id := range knownLists {
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out
+// UserListInfo is what a view says of one of the person's own lists.
+type UserListInfo struct {
+	ID, Name, Action string
+	Added            int64
+	Domains          int
 }
 
 // loadLists calls Lists once and keeps its data. A list of a version already
@@ -138,7 +149,7 @@ func (s *Service) loadLists() {
 	got := s.Lists()
 	next := make(map[string]*listEntry, len(got))
 	for id, d := range got {
-		if !knownLists[id] {
+		if !IsBuiltinID(id) {
 			continue
 		}
 		if old := s.lists[id]; old != nil && old.data.Version == d.Version {
@@ -151,9 +162,40 @@ func (s *Service) loadLists() {
 	s.lists = next
 }
 
+// loadOwn reads the person's own lists. A file that fails a check is left out
+// and its text is kept for the view.
+func (s *Service) loadOwn() {
+	s.users.dir = s.ListsDir
+	own, problems := s.users.load()
+	s.own = own
+	s.ownProblem = strings.Join(problems, "; ")
+}
+
+// ownInfo says what the service holds of the person's own lists.
+func (s *Service) ownInfo() []UserListInfo {
+	out := make([]UserListInfo, 0, len(s.own))
+	for _, f := range s.own {
+		l := f.list
+		out = append(out, UserListInfo{ID: l.ID, Name: l.Name, Action: l.Action, Added: l.Added, Domains: len(l.Domains)})
+	}
+	return out
+}
+
+// applyError is the text of the last failed Apply or Clear, with the own list
+// files that were skipped.
+func (s *Service) applyError() string {
+	switch {
+	case s.lastApply == "":
+		return s.ownProblem
+	case s.ownProblem == "":
+		return s.lastApply
+	}
+	return s.lastApply + "; " + s.ownProblem
+}
+
 // listInfo says what the service holds for each built-in list.
 func (s *Service) listInfo() map[string]ListInfo {
-	out := make(map[string]ListInfo, len(knownLists))
+	out := make(map[string]ListInfo, len(catalogue))
 	for _, id := range ListIDs() {
 		e := s.lists[id]
 		if e == nil {
@@ -184,6 +226,14 @@ func (s *Service) inputs() (Inputs, error) {
 		for id, e := range s.lists {
 			in.Lists[id] = e.data.Domains
 			in.ListSets[id] = e.set
+		}
+	}
+	if len(s.own) > 0 {
+		in.UserLists = make([]UserList, 0, len(s.own))
+		in.UserSets = make(map[string]map[string]struct{}, len(s.own))
+		for _, f := range s.own {
+			in.UserLists = append(in.UserLists, f.list)
+			in.UserSets[f.list.ID] = f.set
 		}
 	}
 	var live liveIndex
@@ -263,8 +313,8 @@ func (x liveIndex) find(name string, subdomains bool) []netip.Addr {
 }
 
 // needsNames says whether the firewall needs host names: it is on, and a
-// domain or host rule exists or a built-in list is on.
-func needsNames(st State) bool {
+// domain or host rule exists, or a built-in list or an own list is on.
+func (s *Service) needsNames(st State) bool {
 	if !st.Enabled {
 		return false
 	}
@@ -273,8 +323,13 @@ func needsNames(st State) bool {
 			return true
 		}
 	}
-	for id, on := range st.Lists {
-		if on && knownLists[id] {
+	for _, l := range catalogue {
+		if st.ListOn(l.ID) {
+			return true
+		}
+	}
+	for _, f := range s.own {
+		if st.ListOn(f.list.ID) {
 			return true
 		}
 	}
@@ -346,9 +401,11 @@ func (s *Service) View() (View, error) {
 		return View{}, err
 	}
 	s.loadLists()
+	s.loadOwn()
 	in, _ := s.inputs()
 	out := Generate(st, in)
-	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.lastApply, Lists: s.listInfo()}
+	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.applyError(), Lists: s.listInfo(),
+		UserLists: s.ownInfo()}
 	s.active(&v)
 	return v, nil
 }
@@ -418,16 +475,30 @@ func (s *Service) Enable(ctx context.Context, on bool) (View, error) {
 	})
 }
 
-// SetList turns a built-in list on or off. A list the store does not know is
-// refused by the store's checks.
+// SetList turns a list on or off: a built-in list or an own list that
+// exists. Another id is refused.
 func (s *Service) SetList(ctx context.Context, id string, on bool) (View, error) {
-	return s.change(ctx, func(st State) (State, error) {
-		lists := make(map[string]bool, len(st.Lists)+1)
-		for k, v := range st.Lists {
-			lists[k] = v
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return View{}, ErrClosed
+	}
+	if IsUserListID(id) {
+		s.loadOwn()
+		found := false
+		for _, f := range s.own {
+			found = found || f.list.ID == id
 		}
-		lists[id] = on
-		st.Lists = lists
+		if !found {
+			return View{}, ErrNoList
+		}
+	} else if !IsBuiltinID(id) {
+		return View{}, refuse("the rule file names a list that does not exist")
+	}
+	return s.changeLocked(ctx, func(st State) (State, error) {
+		st.Lists = copyLists(st)
+		s.pruneUserKeys(st.Lists)
+		st.Lists[id] = on
 		return st, nil
 	})
 }
@@ -441,12 +512,18 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 	if s.closed {
 		return View{}, ErrClosed
 	}
+	return s.changeLocked(ctx, edit)
+}
+
+// changeLocked is change under the lock the caller holds.
+func (s *Service) changeLocked(ctx context.Context, edit func(State) (State, error)) (View, error) {
 	next, err := Edit(s.Path, edit)
 	if err != nil {
 		return View{}, err
 	}
 	s.seen = next.sum()
 	s.loadLists()
+	s.loadOwn()
 	// The learned addresses are derived data: a file that fails its checks or
 	// cannot be written does not fail the change.
 	// A firewall that is off resolves nothing, so its learned addresses are
@@ -459,7 +536,7 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 	if next.Enabled {
 		_ = s.flush()
 	}
-	v := View{State: next, Status: out.Status, Cut: out.Cut, Lists: s.listInfo()}
+	v := View{State: next, Status: out.Status, Cut: out.Cut, Lists: s.listInfo(), UserLists: s.ownInfo()}
 	// Once started, pf is set to its end: a client that goes away does not
 	// leave half a rule set.
 	run := context.WithoutCancel(ctx)
@@ -470,9 +547,9 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 		err = s.PF.Clear(run)
 		s.setApplied(nil, err)
 	}
-	v.ApplyError = s.lastApply
+	v.ApplyError = s.applyError()
 	s.active(&v)
-	s.wantNames(needsNames(next))
+	s.wantNames(s.needsNames(next))
 	return v, nil
 }
 
@@ -505,7 +582,8 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	s.seen = st.sum()
-	defer s.wantNames(needsNames(st))
+	s.loadOwn()
+	defer func() { s.wantNames(s.needsNames(st)) }()
 	if !st.Enabled {
 		return nil
 	}
@@ -541,6 +619,7 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	s.loadOwn()
 	if sum := st.sum(); sum != s.seen {
 		s.seen = sum
 		if st.Enabled {
@@ -548,7 +627,7 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 		}
 		return true, s.reconcile(ctx, st)
 	}
-	if !needsNames(st) {
+	if !s.needsNames(st) {
 		return false, nil
 	}
 	s.loadLists()
@@ -584,7 +663,7 @@ func (s *Service) reconcile(ctx context.Context, st State) error {
 		err = s.PF.Clear(run)
 		s.setApplied(nil, err)
 	}
-	s.wantNames(needsNames(st))
+	s.wantNames(s.needsNames(st))
 	return errors.Join(err, ferr)
 }
 
@@ -593,4 +672,7 @@ func (s *Service) Close() {
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()
+	s.stageMu.Lock()
+	s.dropStageLocked()
+	s.stageMu.Unlock()
 }

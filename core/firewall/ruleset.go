@@ -55,6 +55,11 @@ type Inputs struct {
 	// each name seen and each parent of it, and each name kept with its
 	// subdomains. nil makes each list walk all its domains.
 	Names func() []string
+	// UserLists are the person's own lists, in the order they were added; the
+	// rule file says which are on. UserSets maps a list's id to the set of its
+	// names (ListSet); a list without a set walks all its names.
+	UserLists []UserList
+	UserSets  map[string]map[string]struct{}
 	// Keep holds addresses a name may never block: the DNS servers and the
 	// gateway of this Mac. A DNS answer is the word of whoever runs the
 	// blocked name, so it may not point a block at them.
@@ -68,11 +73,11 @@ type Output struct {
 	Status []RuleStatus
 	Cut    bool
 	// Labels says, per table, why each blocked prefix is in it: the domain or
-	// host of the first rule that blocks it, else the domain and the id of the
-	// first list as "name (id)",
-	// else the value of the first rule. It is not loaded into pf and is not
-	// part of sameSet.
-	Labels map[string]map[netip.Prefix]string
+	// host of the first rule that blocks it, else the domain and the first
+	// list as "name (id)" for a built-in list and "name (list name)" for a
+	// person's own, else the value of the first rule; with the id of that
+	// rule or list. It is not loaded into pf and is not part of sameSet.
+	Labels map[string]map[netip.Prefix]BlockedBy
 }
 
 // RuleStatus says whether pf carries out a rule, and why not.
@@ -98,7 +103,7 @@ const (
 
 // labelOf is the label of a blocked prefix and its rank.
 type labelOf struct {
-	text string
+	by   BlockedBy
 	rank int
 }
 
@@ -201,10 +206,10 @@ func Generate(s State, in Inputs) Output {
 			st.Reason = reasonNeedsFilter
 		case r.Kind == KindIP:
 			a := netip.MustParseAddr(r.Value)
-			add(r.Action, r.Direction, []netip.Prefix{netip.PrefixFrom(a, a.BitLen())}, labelOf{r.Value, rankValue})
+			add(r.Action, r.Direction, []netip.Prefix{netip.PrefixFrom(a, a.BitLen())}, labelOf{BlockedBy{Text: r.Value, Rule: r.ID}, rankValue})
 			st.Enforced = true
 		case r.Kind == KindRange:
-			add(r.Action, r.Direction, []netip.Prefix{netip.MustParsePrefix(r.Value)}, labelOf{r.Value, rankValue})
+			add(r.Action, r.Direction, []netip.Prefix{netip.MustParsePrefix(r.Value)}, labelOf{BlockedBy{Text: r.Value, Rule: r.ID}, rankValue})
 			st.Enforced = true
 		case r.Kind == KindCountry:
 			var ps []netip.Prefix
@@ -217,7 +222,7 @@ func Generate(s State, in Inputs) Output {
 				st.Reason = reasonNoRanges
 				break
 			}
-			add(r.Action, r.Direction, ps, labelOf{r.Value, rankValue})
+			add(r.Action, r.Direction, ps, labelOf{BlockedBy{Text: r.Value, Rule: r.ID}, rankValue})
 			st.Enforced = true
 		case r.Kind == KindDomain || r.Kind == KindHost:
 			ps := resolved(in, r.Value, r.Kind == KindDomain, r.Action == Block)
@@ -225,7 +230,7 @@ func Generate(s State, in Inputs) Output {
 				st.Reason = reasonNoAddress
 				break
 			}
-			add(r.Action, r.Direction, ps, labelOf{r.Value, rankName})
+			add(r.Action, r.Direction, ps, labelOf{BlockedBy{Text: r.Value, Rule: r.ID}, rankName})
 			st.Enforced = true
 			st.Reason = reasonBlocksSeen
 			if r.Action == Allow {
@@ -253,17 +258,15 @@ func Generate(s State, in Inputs) Output {
 		out.Status = append(out.Status, st)
 	}
 
-	// Built-in lists that are on: each domain blocks its addresses going out.
-	ids := make([]string, 0, len(s.Lists))
-	for id, on := range s.Lists {
-		if on && knownLists[id] {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
+	// Lists that are on, built-in ones in catalogue order, then the person's
+	// own in the order added. A block list blocks the addresses of each of
+	// its names going out, with the guards of resolved. An allow list puts
+	// the addresses of each of its names where an allow domain rule puts
+	// them, in both directions, so it wins over every block of the same or a
+	// wider target.
 	var names []string
-	for _, id := range ids {
-		if set := in.ListSets[id]; set != nil && in.Names != nil {
+	hits := func(set map[string]struct{}, domains []string) []string {
+		if set != nil && in.Names != nil {
 			// A list of 300,000 names: only the names that can give an
 			// address are looked up, in the order of the list.
 			if names == nil {
@@ -272,22 +275,42 @@ func Generate(s State, in Inputs) Output {
 					names = []string{}
 				}
 			}
-			for _, h := range listHits(set, names) {
-				add(Block, Out, resolved(in, h, true, true), labelOf{h + " (" + id + ")", rankList})
+			return listHits(set, names)
+		}
+		hs := make([]string, 0, len(domains))
+		for _, d := range domains {
+			if h, ok := canonicalHost(d); ok {
+				hs = append(hs, h)
 			}
+		}
+		return hs
+	}
+	for _, l := range catalogue {
+		if !s.ListOn(l.ID) {
 			continue
 		}
-		for _, d := range in.Lists[id] {
-			h, ok := canonicalHost(d)
-			if !ok {
-				continue
+		for _, h := range hits(in.ListSets[l.ID], in.Lists[l.ID]) {
+			add(Block, Out, resolved(in, h, true, true), labelOf{BlockedBy{Text: h + " (" + l.ID + ")", List: l.ID}, rankList})
+		}
+	}
+	for _, l := range in.UserLists {
+		if !IsUserListID(l.ID) || !s.ListOn(l.ID) {
+			continue
+		}
+		switch l.Action {
+		case ListBlock:
+			for _, h := range hits(in.UserSets[l.ID], l.Domains) {
+				add(Block, Out, resolved(in, h, true, true), labelOf{BlockedBy{Text: h + " (" + l.Name + ")", List: l.ID}, rankList})
 			}
-			add(Block, Out, resolved(in, h, true, true), labelOf{h + " (" + id + ")", rankList})
+		case ListAllow:
+			for _, h := range hits(in.UserSets[l.ID], l.Domains) {
+				add(Allow, Both, resolved(in, h, true, false), labelOf{})
+			}
 		}
 	}
 
 	out.Tables = map[string][]string{}
-	out.Labels = map[string]map[netip.Prefix]string{}
+	out.Labels = map[string]map[netip.Prefix]BlockedBy{}
 	for _, d := range []Direction{Out, In} {
 		name := TableOut
 		if d == In {
@@ -296,9 +319,9 @@ func Generate(s State, in Inputs) Output {
 		entries, cut := tables[d].entries()
 		out.Tables[name] = entries
 		out.Cut = out.Cut || cut
-		ls := make(map[netip.Prefix]string, len(labels[d]))
+		ls := make(map[netip.Prefix]BlockedBy, len(labels[d]))
 		for p, l := range labels[d] {
-			ls[p] = l.text
+			ls[p] = l.by
 		}
 		out.Labels[name] = ls
 	}

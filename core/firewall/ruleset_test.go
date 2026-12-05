@@ -151,7 +151,7 @@ func TestGenerateAllowWinsOverSameEntry(t *testing.T) {
 		rule(Allow, KindIP, "8.8.8.8", Out).withID(idN(1)),
 		rule(Block, KindCountry, "XB", Out).withID(idN(2)),
 		rule(Allow, KindRange, "8.8.4.0/24", Out).withID(idN(3)),
-	}}
+	}, Lists: listsOff()}
 	o := Generate(s, goldenInputs())
 	if got, want := o.Tables[TableOut], []string{"!8.8.4.0/24", "!8.8.8.8"}; !slices.Equal(got, want) {
 		t.Errorf("out = %v, want %v", got, want)
@@ -167,7 +167,7 @@ func TestGenerateNarrowAllowIsNegated(t *testing.T) {
 		rule(Allow, KindIP, "8.8.8.8", Out).withID(idN(1)),
 		rule(Allow, KindRange, "2001:4860:4860::/48", Both).withID(idN(2)),
 		rule(Block, KindCountry, "XA", Out).withID(idN(3)),
-	}}
+	}, Lists: listsOff()}
 	o := Generate(s, goldenInputs())
 	want := []string{"8.8.0.0/16", "!8.8.8.8", "11.0.0.0/8", "2001:4860::/32", "!2001:4860:4860::/48"}
 	if got := o.Tables[TableOut]; !slices.Equal(got, want) {
@@ -277,7 +277,7 @@ func TestGenerateAppRuleNotEnforced(t *testing.T) {
 	filtered.App = testApp()
 	port := rule(Block, KindPort, "tcp 25", Out).withID(idN(2))
 	port.App = testApp()
-	o := Generate(State{Version: 1, Enabled: true, Rules: []Rule{app, filtered, port}}, goldenInputs())
+	o := Generate(State{Version: 1, Enabled: true, Rules: []Rule{app, filtered, port}, Lists: listsOff()}, goldenInputs())
 	for _, st := range o.Status {
 		if st.Enforced || st.Reason != reasonNeedsFilter {
 			t.Errorf("status %+v", st)

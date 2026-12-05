@@ -90,6 +90,16 @@ type rootCallEvent struct {
 	App    string  `json:"app,omitempty"`
 	Before *string `json:"before,omitempty"`
 	Limit  int     `json:"limit,omitempty"`
+
+	// The list ops (phase 4, section 17.4): the name, names and part of
+	// fw_list_add, the category of fw_category, the filter of fw_log. Action
+	// (above) is block or allow there.
+	Name     string   `json:"name,omitempty"`
+	Domains  []string `json:"domains,omitempty"`
+	Part     *int     `json:"part,omitempty"`
+	Last     *bool    `json:"last,omitempty"`
+	Category string   `json:"category,omitempty"`
+	Filter   *string  `json:"filter,omitempty"`
 }
 
 // helperStateEvent answers helper_state.

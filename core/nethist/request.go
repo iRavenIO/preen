@@ -38,10 +38,21 @@ type Request struct {
 	// (a domain, a list id or a rule's value), and is empty unless Blocked.
 	Blocked   bool   `json:"blocked,omitempty"`
 	BlockedBy string `json:"blocked_by,omitempty"`
+	// BlockedList is the id of the list that blocked it, BlockedRule the id
+	// of the rule; at most one of them, and only with Blocked. Older records
+	// have neither.
+	BlockedList string `json:"blocked_list,omitempty"`
+	BlockedRule string `json:"blocked_rule,omitempty"`
 }
 
 // MaxBlockedBy is the longest BlockedBy.
 const MaxBlockedBy = maxText
+
+// The longest BlockedList and BlockedRule.
+const (
+	MaxBlockedList = 16
+	MaxBlockedRule = 64
+)
 
 const (
 	maxText = 255
@@ -105,6 +116,8 @@ func (r Request) Valid() error {
 		{"place", r.Place, maxText, false},
 		{"country_name", r.CountryName, maxText, false},
 		{"blocked_by", r.BlockedBy, maxText, false},
+		{"blocked_list", r.BlockedList, MaxBlockedList, false},
+		{"blocked_rule", r.BlockedRule, MaxBlockedRule, false},
 	} {
 		if err := checkText(f.name, f.v, f.max, f.required); err != nil {
 			return err
@@ -112,6 +125,15 @@ func (r Request) Valid() error {
 	}
 	if r.BlockedBy != "" && !r.Blocked {
 		return fmt.Errorf("%w: blocked_by without blocked", ErrInvalid)
+	}
+	if (r.BlockedList != "" || r.BlockedRule != "") && !r.Blocked {
+		return fmt.Errorf("%w: blocked_list or blocked_rule without blocked", ErrInvalid)
+	}
+	if r.BlockedList != "" && r.BlockedRule != "" {
+		return fmt.Errorf("%w: both blocked_list and blocked_rule", ErrInvalid)
+	}
+	if !plainID(r.BlockedList) || !plainID(r.BlockedRule) {
+		return fmt.Errorf("%w: blocked_list or blocked_rule holds a character that is not allowed", ErrInvalid)
 	}
 	a, err := netip.ParseAddr(r.IP)
 	if err != nil || a.Zone() != "" || a.Is4In6() || a.String() != r.IP {
@@ -149,4 +171,22 @@ func (r Request) Valid() error {
 		return fmt.Errorf("%w: ended before it began", ErrInvalid)
 	}
 	return nil
+}
+
+// BlockedIDOK says whether id fits blocked_list (max MaxBlockedList) or
+// blocked_rule (max MaxBlockedRule): not empty, at most max bytes, and only
+// lower-case letters, digits and hyphens.
+func BlockedIDOK(id string, max int) bool {
+	return id != "" && len(id) <= max && plainID(id)
+}
+
+// plainID says whether s holds only lower-case letters, digits and hyphens.
+func plainID(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }

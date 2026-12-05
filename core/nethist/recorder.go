@@ -48,6 +48,8 @@ type Flow struct {
 	// the helper sets them.
 	Blocked   bool
 	BlockedBy string
+	// BlockedList or BlockedRule is the id of what blocked it.
+	BlockedList, BlockedRule string
 }
 
 // MaxBlocked is the most blocked requests one Live gives.
@@ -200,6 +202,7 @@ func (c *Recorder) Tick(flows []Flow, sizes bool) {
 		// the mark is dropped.
 		if f.Blocked {
 			r.Blocked, r.BlockedBy = true, f.BlockedBy
+			r.BlockedList, r.BlockedRule = f.BlockedList, f.BlockedRule
 		}
 		if r.Valid() != nil {
 			c.miss(k, seenMissed)

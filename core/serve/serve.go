@@ -96,6 +96,10 @@ type job struct {
 }
 
 type server struct {
+	// fwMu guards fwIDs, the list ids of the last fw_state the window got.
+	fwMu  sync.Mutex
+	fwIDs map[string]bool
+
 	eng     Engine
 	version string
 	errw    io.Writer
@@ -360,6 +364,8 @@ func (s *server) handle(line []byte) {
 		s.protectRootExecute(req)
 	case opFwList, opFwChange, opFwEnable, opFwLists:
 		s.firewall(req)
+	case opFwListImport, opFwListRemove, opFwListExport, opFwCategory, opFwLog:
+		s.fwListRequest(req)
 	case opNetLive:
 		s.netLive(req)
 	case opNetHistory:
@@ -404,7 +410,7 @@ func (s *server) hello(req request) {
 	if _, ok := s.eng.(permissionsEngine); ok {
 		caps = append(caps, "permissions", "permissions-leftovers")
 	}
-	caps = append(caps, "firewall", "network", "network-history")
+	caps = append(caps, "firewall", "firewall-lists", "network", "network-history")
 	s.send(helloEvent{Type: "hello", RequestID: req.RequestID, Protocol: ProtocolVersion, Version: s.version, Modules: mods, LogPath: s.logPath(), Capabilities: caps})
 }
 

@@ -19,7 +19,7 @@ func TestEnsureDefaultCreatesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.Enabled || len(st.Rules) != 0 || len(st.Lists) != 1 || !st.Lists["malware"] {
+	if !st.Enabled || len(st.Rules) != 0 || len(st.Lists) != 0 || !st.ListOn("malware") || st.ListOn("trackers") {
 		t.Fatalf("state %+v", st)
 	}
 	b1, _ := os.ReadFile(s.Path)
@@ -78,7 +78,8 @@ func TestEnsureDefaultRefusesSymlink(t *testing.T) {
 
 func blockedBy(t *testing.T, s *Service, addr, dir string) (string, bool) {
 	t.Helper()
-	return s.Blocked(netip.MustParseAddr(addr), 443, "tcp", dir)
+	by, ok := s.Blocked(netip.MustParseAddr(addr), 443, "tcp", dir)
+	return by.Text, ok
 }
 
 func TestBlockedByDomainRule(t *testing.T) {
@@ -234,9 +235,9 @@ func TestLabelsNeverCauseAnApply(t *testing.T) {
 	}
 	// Two sets that differ only in their labels are the same set.
 	a := Output{Anchor: "x", Tables: map[string][]string{TableOut: {"1.2.3.4"}},
-		Labels: map[string]map[netip.Prefix]string{TableOut: {netip.MustParsePrefix("1.2.3.4/32"): "a"}}}
+		Labels: map[string]map[netip.Prefix]BlockedBy{TableOut: {netip.MustParsePrefix("1.2.3.4/32"): {Text: "a"}}}}
 	b := a
-	b.Labels = map[string]map[netip.Prefix]string{TableOut: {netip.MustParsePrefix("1.2.3.4/32"): "b"}}
+	b.Labels = map[string]map[netip.Prefix]BlockedBy{TableOut: {netip.MustParsePrefix("1.2.3.4/32"): {Text: "b"}}}
 	if !sameSet(a, b) {
 		t.Fatal("labels count in sameSet")
 	}

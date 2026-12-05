@@ -661,8 +661,8 @@ func TestServiceRefreshIdleWhenOffOrNoNameRule(t *testing.T) {
 		st   State
 	}{
 		{"off with a name rule", State{Version: 1, Enabled: false, Rules: []Rule{domainRule(KindDomain, "example.com")}}},
-		{"on without a name rule", State{Version: 1, Enabled: true, Rules: []Rule{withID(blockIP("93.184.216.34"))}}},
-		{"on, a list that is off", State{Version: 1, Enabled: true, Lists: map[string]bool{"trackers": false}}},
+		{"on without a name rule", State{Version: 1, Enabled: true, Rules: []Rule{withID(blockIP("93.184.216.34"))}, Lists: listsOff()}},
+		{"on, a list that is off", State{Version: 1, Enabled: true, Lists: listsOff()}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -700,7 +700,7 @@ func TestServiceWantNamesFollowsRules(t *testing.T) {
 	s, _, _ := namesService(t)
 	var told []bool
 	s.WantNames = func(need bool) { told = append(told, need) }
-	saveState(t, s, State{Version: 1, Enabled: true})
+	saveState(t, s, State{Version: 1, Enabled: true, Lists: listsOff()})
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

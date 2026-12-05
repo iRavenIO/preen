@@ -4,6 +4,7 @@ package helper
 
 import (
 	"encoding/json"
+	"gitlab.com/koushamad/preen/core/firewall"
 	"net/netip"
 	"strings"
 	"sync"
@@ -16,15 +17,17 @@ import (
 type fakeBlocked struct {
 	mu   sync.Mutex
 	by   map[netip.Addr]string
+	list map[netip.Addr]string
+	rule map[netip.Addr]string
 	asks []string
 }
 
-func (f *fakeBlocked) blocked(a netip.Addr, port uint16, proto, dir string) (string, bool) {
+func (f *fakeBlocked) blocked(a netip.Addr, port uint16, proto, dir string) (firewall.BlockedBy, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asks = append(f.asks, a.String()+" "+proto+" "+dir)
 	by, ok := f.by[a]
-	return by, ok
+	return firewall.BlockedBy{Text: by, List: f.list[a], Rule: f.rule[a]}, ok
 }
 
 // connRow is histRow in a TCP state, with a direction and a protocol.
@@ -162,5 +165,39 @@ func TestNetLiveCarriesBlocked(t *testing.T) {
 	}
 	if n != 1 || len(m.Events) != 2 {
 		t.Fatalf("events %s", m.Events)
+	}
+}
+
+func TestTickMarksBlockedListAndRule(t *testing.T) {
+	r := newHistRig(t, nil)
+	a, b, c, d := netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("9.9.9.9"), netip.MustParseAddr("4.4.4.4"), netip.MustParseAddr("5.5.5.5")
+	fb := &fakeBlocked{
+		by:   map[netip.Addr]string{a: "x (malware)", b: "y", c: "z", d: "w"},
+		list: map[netip.Addr]string{a: "malware", c: "Bad/List", d: strings.Repeat("a", 17)},
+		rule: map[netip.Addr]string{b: "0123456789abcdef"},
+	}
+	r.h.SetBlocked(fb.blocked)
+	r.set(synRow(50000, "8.8.8.8:443"), synRow(50001, "9.9.9.9:443"), synRow(50002, "4.4.4.4:443"), synRow(50003, "5.5.5.5:443"))
+	r.tick()
+	l := r.h.rec.Live(0)
+	if len(l.Blocked) != 4 {
+		t.Fatalf("blocked %+v", l.Blocked)
+	}
+	for _, x := range l.Blocked {
+		switch x.IP {
+		case "8.8.8.8":
+			if x.BlockedList != "malware" || x.BlockedRule != "" {
+				t.Errorf("list %+v", x)
+			}
+		case "9.9.9.9":
+			if x.BlockedRule != "0123456789abcdef" || x.BlockedList != "" {
+				t.Errorf("rule %+v", x)
+			}
+		default:
+			// An id that does not fit the record is left out, never cut.
+			if x.BlockedList != "" || x.BlockedRule != "" || !x.Blocked {
+				t.Errorf("bad id kept %+v", x)
+			}
+		}
 	}
 }

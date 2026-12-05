@@ -593,8 +593,8 @@ func (f *fakeFW) log(s string) { f.mu.Lock(); *f.events = append(*f.events, s); 
 
 func (f *fakeFW) EnsureDefault() (bool, error) { f.log("fw default"); return false, nil }
 func (f *fakeFW) Start(context.Context) error  { f.log("fw start"); return f.startErr }
-func (f *fakeFW) Blocked(netip.Addr, uint16, string, string) (string, bool) {
-	return "", false
+func (f *fakeFW) Blocked(netip.Addr, uint16, string, string) (firewall.BlockedBy, bool) {
+	return firewall.BlockedBy{}, false
 }
 func (f *fakeFW) Close() {
 	f.log("fw close")
@@ -634,6 +634,18 @@ func (f *fakeFW) Enable(context.Context, bool) (firewall.View, error) {
 	return firewall.View{}, nil
 }
 func (f *fakeFW) SetList(context.Context, string, bool) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+func (f *fakeFW) AddListPart(context.Context, string, int, bool, string, string, []string) (firewall.View, string, bool, error) {
+	return firewall.View{}, "", false, nil
+}
+func (f *fakeFW) RemoveList(context.Context, string) (firewall.View, error) {
+	return firewall.View{}, nil
+}
+func (f *fakeFW) ListNames(string) ([]string, firewall.ListInfo, error) {
+	return nil, firewall.ListInfo{}, nil
+}
+func (f *fakeFW) SetCategory(context.Context, string, bool) (firewall.View, error) {
 	return firewall.View{}, nil
 }
 

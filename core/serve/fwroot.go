@@ -28,7 +28,7 @@ const (
 	maxFwReply = 512 << 10
 	// The bounds of the helper's fw_state, as the store keeps them.
 	maxFwRules     = firewall.MaxRules
-	maxFwLists     = 64
+	maxFwLists     = 58
 	maxFwValue     = 512
 	maxFwNote      = 256
 	maxFwReason    = 256
@@ -83,6 +83,10 @@ type hwFwList struct {
 	Licence   string `json:"licence"`
 	Domains   int    `json:"domains"`
 	Version   int64  `json:"version"`
+	Category  string `json:"category"`
+	Action    string `json:"action"`
+	Builtin   bool   `json:"builtin"`
+	Default   bool   `json:"default"`
 }
 
 // maxFwListText is the longest name, source or licence of a list, in characters.
@@ -91,8 +95,37 @@ const maxFwListText = 200
 // check refuses a list whose count is out of range, whose texts are too long
 // or hold a control character, or that has no data but still names some.
 func (l *hwFwList) check() error {
-	if l.Domains < 0 || l.Domains > datafile.MaxBlocklistDomains {
-		return fmt.Errorf("domains is not between 0 and %d", datafile.MaxBlocklistDomains)
+	if !firewall.IsCategory(l.Category) {
+		return errors.New("category is not one the firewall knows")
+	}
+	if l.Action != firewall.ListBlock && l.Action != firewall.ListAllow {
+		return errors.New("action is not block or allow")
+	}
+	most := datafile.MaxBlocklistDomains
+	if l.Builtin {
+		// A built-in list is one of the catalogue, with its category and
+		// default, and it blocks.
+		spec, ok := catalogueSpec(l.ID)
+		if !ok {
+			return errors.New("not a list of the catalogue")
+		}
+		if l.Category != spec.Category || l.Default != spec.Default || l.Action != firewall.ListBlock {
+			return errors.New("the category, default or action is not the catalogue's")
+		}
+	} else {
+		if !firewall.IsUserListID(l.ID) {
+			return errors.New("not the id of your own list")
+		}
+		if l.Category != firewall.CategoryCustom || !l.Available || l.Source != "" || l.Licence != "" {
+			return errors.New("your own list has the category custom, data, and no source or licence")
+		}
+		if utf8.RuneCountInString(l.Name) > firewall.MaxUserListName {
+			return fmt.Errorf("name is over %d characters", firewall.MaxUserListName)
+		}
+		most = firewall.MaxUserListNames
+	}
+	if l.Domains < 0 || l.Domains > most {
+		return fmt.Errorf("domains is not between 0 and %d", most)
 	}
 	if l.Version < 0 {
 		return errors.New("version is below 0")
@@ -153,14 +186,13 @@ func (m *hwFwState) check() error {
 		}
 		ids[m.Rules[i].ID] = true
 	}
-	known := map[string]bool{}
-	for _, id := range firewall.ListIDs() {
-		known[id] = true
-	}
 	seen := map[string]bool{}
-	for i, l := range m.Lists {
-		if !known[l.ID] {
-			return fmt.Errorf("list %d: not a built-in list", i)
+	for i := range m.Lists {
+		l := &m.Lists[i]
+		// A helper of an earlier build names built-in lists only, without
+		// category, action, builtin and default: they are the catalogue's.
+		if spec, ok := catalogueSpec(l.ID); ok && l.Category == "" && l.Action == "" && !l.Builtin && !l.Default {
+			l.Category, l.Action, l.Builtin, l.Default = spec.Category, firewall.ListBlock, true, spec.Default
 		}
 		if seen[l.ID] {
 			return fmt.Errorf("list %d: the id is given twice", i)
@@ -236,6 +268,10 @@ type fwListBody struct {
 	Licence   string `json:"licence"`
 	Domains   int    `json:"domains"`
 	Version   int64  `json:"version"`
+	Category  string `json:"category"`
+	Action    string `json:"action"`
+	Builtin   bool   `json:"builtin"`
+	Default   bool   `json:"default"`
 }
 
 // fwStateEvent answers each of the four firewall requests.
@@ -250,6 +286,10 @@ type fwStateEvent struct {
 	Cut       bool         `json:"cut"`
 	Truncated bool         `json:"truncated"`
 	Error     string       `json:"error,omitempty"`
+	// Kept and Skipped are the names an fw_list_import took and the lines
+	// it skipped; only that answer has them.
+	Kept    *int `json:"kept,omitempty"`
+	Skipped *int `json:"skipped,omitempty"`
 }
 
 // fwCheck checks a firewall request before any relay and gives the fields of
@@ -364,6 +404,7 @@ func (s *server) firewall(req request) {
 			s.sendError(id, codeFwFailed, fwFailedText+reasonText(rcBadReply, ""))
 			return
 		}
+		s.noteFwLists(m)
 		s.send(fwStateEventOf(id, m))
 	}()
 }
@@ -371,18 +412,25 @@ func (s *server) firewall(req request) {
 // fwFailure sends the error of a firewall request that did not end with a
 // reply.
 func (s *server) fwFailure(id string, end callEnd, stopped bool) {
+	code, msg := fwFailureOf(end, stopped)
+	s.sendError(id, code, msg)
+}
+
+// fwFailureOf is the code and words of a firewall call that did not end
+// with a reply.
+func fwFailureOf(end callEnd, stopped bool) (string, string) {
 	switch {
 	case stopped:
-		s.sendError(id, codeCancelled, "the request was cancelled")
+		return codeCancelled, "the request was cancelled"
 	case end.code == rcNoHelper || end.code == "unsupported":
-		s.sendError(id, codeFwNoHelper, fwNoHelperText)
+		return codeFwNoHelper, fwNoHelperText
 	case end.code == "busy":
-		s.sendError(id, codeBusy, fwBusyText)
+		return codeBusy, fwBusyText
 	case end.code == codeBadRequest && end.msg != "":
 		// The helper refused the person's rule: its words are about the rule.
-		s.sendError(id, codeBadRequest, end.msg)
+		return codeBadRequest, end.msg
 	default:
-		s.sendError(id, codeFwFailed, fwFailedText+reasonText(end.code, end.msg))
+		return codeFwFailed, fwFailedText + reasonText(end.code, end.msg)
 	}
 }
 
@@ -396,7 +444,8 @@ func fwStateEventOf(id string, m *hwFwState) fwStateEvent {
 	}
 	for _, l := range m.Lists {
 		ev.Lists = append(ev.Lists, fwListBody{ID: l.ID, On: l.On, Available: l.Available, Name: l.Name,
-			Source: l.Source, Licence: l.Licence, Domains: l.Domains, Version: l.Version})
+			Source: l.Source, Licence: l.Licence, Domains: l.Domains, Version: l.Version, Category: l.Category,
+			Action: l.Action, Builtin: l.Builtin, Default: l.Default})
 	}
 	return ev
 }

@@ -59,6 +59,30 @@ func (s *Store) History(appKey string, before Cursor, limit int) (Page, error) {
 	if checkText("app", appKey, maxText, true) != nil {
 		return Page{}, ErrBadApp
 	}
+	return s.page(before, limit, func(r Request) bool { return r.AppKey == appKey })
+}
+
+// Blocked gives the blocked requests that match (every one when match is
+// nil), newest first across the day files, at most limit (1 to MaxPage), from
+// before the cursor (the newest when empty). Its cursor and its bound are
+// those of History: one call reads at most HistoryReadBudget bytes of day
+// files and holds one window of one file, and when the budget is spent it
+// gives the requests so far with next where it stopped. Only an empty next
+// means there is nothing older.
+func (s *Store) Blocked(before string, limit int, match func(Request) bool) (reqs []Request, next string, err error) {
+	if limit < 1 || limit > MaxPage {
+		return nil, "", ErrBadLimit
+	}
+	p, err := s.page(Cursor(before), limit, func(r Request) bool { return r.Blocked && (match == nil || match(r)) })
+	if err != nil {
+		return nil, "", err
+	}
+	return p.Requests, string(p.Next), nil
+}
+
+// page reads the day files backwards from before and keeps the requests keep
+// takes, at most limit.
+func (s *Store) page(before Cursor, limit int, keep func(Request) bool) (Page, error) {
 	startDay, startOff := "", int64(-1)
 	if before != "" {
 		m := cursorRE.FindStringSubmatch(string(before))
@@ -125,7 +149,7 @@ func (s *Store) History(appKey string, before Cursor, limit int) (Page, error) {
 				p.Unreadable++
 				continue
 			}
-			if r.AppKey != appKey {
+			if !keep(r) {
 				continue
 			}
 			p.Requests = append(p.Requests, r)

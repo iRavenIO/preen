@@ -311,8 +311,12 @@ func (h *Handler) dispatch(c *Conn, req Request, send func([]byte)) []byte {
 		return h.netHistoryClear(c, p, req)
 	case OpFwList:
 		return h.fwList(c, p, req)
-	case OpFwChange, OpFwEnable, OpFwLists:
+	case OpFwChange, OpFwEnable, OpFwLists, OpFwListAdd, OpFwListRemove, OpFwCategory:
 		return h.fwChange(c, p, req)
+	case OpFwListNames:
+		return h.fwListNames(c, p, req)
+	case OpFwLog:
+		return h.fwLog(c, p, req)
 	case OpRead:
 		// The root engine has no system reads yet (docs/plans/todo.md, Root
 		// helper). The request is decoded and checked like any other, so the

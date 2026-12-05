@@ -10,11 +10,42 @@ import (
 )
 
 // The kinds of the firewall's built-in lists. Each holds one domain list as a
-// JSON body.
+// JSON body. The two names stay for the first two lists; every list's kind is
+// BlocklistKind(id).
 const (
 	BlocklistTrackersKind = "blocklist-trackers"
 	BlocklistMalwareKind  = "blocklist-malware"
 )
+
+// blocklistIDs are the ids of the firewall's built-in lists, in the order of
+// its catalogue. datafile does not import firewall: a firewall test holds this
+// list equal to the catalogue.
+var blocklistIDs = []string{"malware", "phishing", "cryptomining", "trackers", "social", "gambling", "adult", "fakenews"}
+
+// BlocklistIDs gives the ids of the built-in lists, in catalogue order.
+func BlocklistIDs() []string { return append([]string(nil), blocklistIDs...) }
+
+// BlocklistKind gives the data kind of a built-in list id.
+func BlocklistKind(id string) string { return "blocklist-" + id }
+
+// BlocklistKinds gives the data kind of each built-in list, in catalogue order.
+func BlocklistKinds() []string {
+	out := make([]string, 0, len(blocklistIDs))
+	for _, id := range blocklistIDs {
+		out = append(out, BlocklistKind(id))
+	}
+	return out
+}
+
+// IsBlocklistKind says whether kind is the kind of a built-in list.
+func IsBlocklistKind(kind string) bool {
+	for _, id := range blocklistIDs {
+		if kind == BlocklistKind(id) {
+			return true
+		}
+	}
+	return false
+}
 
 // The limits of a blocklist.
 const (
@@ -45,7 +76,7 @@ type wireBlocklist struct {
 	Domains *[]string `json:"domains"`
 }
 
-// BlocklistSpec is the spec of the two blocklist kinds.
+// BlocklistSpec is the spec of the blocklist kinds.
 var BlocklistSpec = Spec{Encoding: EncodingBinary, Raw: BlocklistValidator}
 
 // BlocklistValidator is the content check of the blocklist kinds.
@@ -144,7 +175,7 @@ func LoadBlocklist(p Places, kind, preenVersion string) (Blocklist, int64, error
 }
 
 func loadBlocklist(p Places, kind, preenVersion string, pub ed25519.PublicKey) (Blocklist, int64, error) {
-	if kind != BlocklistTrackersKind && kind != BlocklistMalwareKind {
+	if !IsBlocklistKind(kind) {
 		return Blocklist{}, 0, fail(KindWrongKind, "not a blocklist kind: "+kind)
 	}
 	l, err := load(p, kind, preenVersion, pub, BlocklistSpec)

@@ -9,9 +9,17 @@ import (
 )
 
 // DefaultState is the rule file a helper writes when it finds none: the
-// firewall on with the malware list, no rules.
+// firewall on, no rules, and no choice of lists, so every list takes its
+// catalogue default.
 func DefaultState() State {
-	return State{Version: 1, Enabled: true, Rules: []Rule{}, Lists: map[string]bool{"malware": true}}
+	return State{Version: 1, Enabled: true, Rules: []Rule{}, Lists: map[string]bool{}}
+}
+
+// BlockedBy says what blocked an address: Text for the person (a rule's name,
+// a list's domain with the list, or a rule's value), and the id of the list
+// or of the rule that made it, never both.
+type BlockedBy struct {
+	Text, List, Rule string
 }
 
 // EnsureDefault writes DefaultState when the rule file does not exist. Only a
@@ -67,7 +75,7 @@ func existing(path string) error {
 // lengths it holds, and the labels of the blocked prefixes.
 type blockIndex struct {
 	tables map[string]*tableIndex
-	labels map[string]map[netip.Prefix]string
+	labels map[string]map[netip.Prefix]BlockedBy
 }
 
 type tableIndex struct {
@@ -169,23 +177,24 @@ func (s *Service) relabel(out Output) {
 
 // Blocked says whether the set this process last applied to pf drops traffic
 // with the remote address addr in this direction ("out" or "in"), and by what:
-// a rule's domain or host name, else a list id, else a rule's value. It is
+// a rule's domain or host name, else a list's domain with the list, else a
+// rule's value, with the id of that list or rule. It is
 // false when nothing was applied, the firewall is off or the last Apply or
 // Clear failed. It reads memory only and never waits for the service lock.
 //
 // Only the address tables are answered: a port rule is not, so a connection
 // that only a port rule drops is false. port and proto are taken for that
 // later answer.
-func (s *Service) Blocked(addr netip.Addr, port uint16, proto string, direction string) (by string, ok bool) {
+func (s *Service) Blocked(addr netip.Addr, port uint16, proto string, direction string) (by BlockedBy, ok bool) {
 	_, _ = port, proto
 	x := s.index.Load()
 	if x == nil || !addr.IsValid() {
-		return "", false
+		return BlockedBy{}, false
 	}
 	a := addr.Unmap().WithZone("")
 	// The anchor never filters on lo0.
 	if a.IsLoopback() {
-		return "", false
+		return BlockedBy{}, false
 	}
 	var name string
 	switch Direction(direction) {
@@ -194,21 +203,21 @@ func (s *Service) Blocked(addr netip.Addr, port uint16, proto string, direction 
 	case In:
 		name = TableIn
 	default:
-		return "", false
+		return BlockedBy{}, false
 	}
 	t := x.tables[name]
 	if t == nil {
-		return "", false
+		return BlockedBy{}, false
 	}
 	p, blocked := t.match(a)
 	if !blocked {
-		return "", false
+		return BlockedBy{}, false
 	}
 	by = x.labels[name][p]
-	if by == "" {
-		by = p.String()
+	if by.Text == "" {
+		by.Text = p.String()
 		if p.Bits() == p.Addr().BitLen() {
-			by = p.Addr().String()
+			by.Text = p.Addr().String()
 		}
 	}
 	return by, true
