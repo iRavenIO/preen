@@ -1,10 +1,13 @@
 import SwiftUI
 import PreenKit
 
-/// The list of the history (design 12.5): one card per app, in the engine's order, the move animated.
+/// The list of the history (design 12.5): one card per app, in the engine's order, the move animated. With the
+/// firewall's state at first only the apps with an Internet switch or blocked requests; a quiet line counts the rest.
 struct NetworkLiveList: View {
     let model: NetworkModel
     var firewall: FirewallModel? = nil
+    /// The window's model, for "Uninstall…" and "Remove…"; nil leaves them out.
+    var app: AppModel? = nil
     /// Opens the Block sheet for one request of one app; nil without the firewall.
     var block: ((NetLine, NetGroup) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,6 +16,8 @@ struct NetworkLiveList: View {
     var body: some View {
         let live = model.live
         let now = renderNow ?? Date()
+        let listed = model.listed(firewall: firewall)
+        let hidden = model.hiddenCount(firewall: firewall)
         VStack(alignment: .leading, spacing: Gap.s) {
             if let since = live?.since, live?.sizes == true, !model.apps.isEmpty {
                 HStack {
@@ -25,15 +30,20 @@ struct NetworkLiveList: View {
             if model.apps.isEmpty {
                 Text(NetworkText.nothingRecorded).font(Typo.body).foregroundStyle(Palette.secondary)
             }
-            ForEach(model.apps) { app in
-                NetworkAppCard(model: model, app: app, sizes: live?.sizes ?? false, now: now, firewall: firewall,
-                               open: model.opened.contains(app.key),
-                               toggle: { model.toggleOpen(app.key) },
-                               block: block)
+            ForEach(listed) { a in
+                NetworkAppCard(model: model, app: a, sizes: live?.sizes ?? false, now: now, firewall: firewall,
+                               open: model.opened.contains(a.key),
+                               toggle: { model.toggleOpen(a.key) },
+                               block: block, window: app)
+            }
+            if hidden > 0 {
+                Text(NetworkText.hiddenApps(hidden)).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .padding(.horizontal, Gap.m)
+                    .testMark("network-hidden", NetworkText.hiddenApps(hidden))
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: model.order)
-        .testMark("network-order", model.order.joined(separator: "|"))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: listed.map(\.key))
+        .testMark("network-order", listed.map(\.key).joined(separator: "|"))
     }
 }
 
@@ -47,6 +57,8 @@ struct NetworkAppCard: View {
     let open: Bool
     let toggle: () -> Void
     var block: ((NetLine, NetGroup) -> Void)?
+    /// The window's model, for "Uninstall…" and "Remove…"; nil leaves them out.
+    var window: AppModel? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Gap.sm) {
@@ -71,15 +83,45 @@ struct NetworkAppCard: View {
                     ForEach(app.recent.prefix(5)) { r in requestRow(r) }
                 }
                 .testMark("network-open:\(app.key)", "\(min(5, app.recent.count))")
-                Button { Task { await model.openHistory(app) } } label: { Text(NetworkText.openHistory) }
-                    .buttonStyle(ChipButtonStyle())
-                    .fixedSize()
-                    .recordFrame("network-history:\(app.key)")
+                HStack(spacing: Gap.s) {
+                    Button { Task { await model.openHistory(app) } } label: { Text(NetworkText.openHistory) }
+                        .buttonStyle(ChipButtonStyle())
+                        .fixedSize()
+                        .recordFrame("network-history:\(app.key)")
+                    if let window { cardAction(window) }
+                }
             }
         }
         .padding(Gap.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tile()
+        .task(id: open) {
+            // An open card that is not an app may need the Startup list for "Remove…": read it once, quietly.
+            if open, let window, NetworkModel.mayNeedStartup(app) { await window.readStartupForNetwork() }
+        }
+    }
+
+    /// At most one of "Uninstall…" (an app the Applications screen can remove) and "Remove…" (one startup item the
+    /// Startup screen can remove). Each only leads to that screen and its own confirmation.
+    @ViewBuilder private func cardAction(_ window: AppModel) -> some View {
+        if NetworkModel.canUninstall(app) {
+            Button { window.showInApplications(app) } label: { Text(NetworkText.uninstallApp) }
+                .buttonStyle(ChipButtonStyle())
+                .fixedSize()
+                .disabled(!window.canSwitchScreen)
+                .accessibilityLabel("\(NetworkText.uninstallApp) \(DisplayText.safe(app.name))")
+                .recordFrame("network-uninstall:\(app.key)")
+                .testMark("network-uninstall:\(app.key)", window.canSwitchScreen ? "enabled" : "disabled")
+        } else if window.startupRow(for: app) != nil {
+            let enabled = window.canSwitchScreen && window.startup?.canAsk == true
+            Button { window.removeFromStartup(app) } label: { Text(NetworkText.removeStartup) }
+                .buttonStyle(ChipButtonStyle())
+                .fixedSize()
+                .disabled(!enabled)
+                .accessibilityLabel("\(NetworkText.removeStartup) \(DisplayText.safe(app.name))")
+                .recordFrame("network-remove:\(app.key)")
+                .testMark("network-remove:\(app.key)", enabled ? "enabled" : "disabled")
+        }
     }
 
     private var header: some View {

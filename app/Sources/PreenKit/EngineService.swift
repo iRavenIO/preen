@@ -81,6 +81,10 @@ public protocol EngineService: Sendable {
     func firewallListExport(id: String, path: String) async throws -> FwExported
     func firewallCategory(_ category: String, on: Bool) async throws -> FwState
     func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage
+    /// The place requests. Only an engine that lists `geo-places` takes them; a stand-in that does not refuses.
+    func firewallRuleSet(id: String, on: Bool) async throws -> FwState
+    func geoSearch(query: String, limit: Int) async throws -> GeoPlacesPage
+    func netShapes(codes: [String]) async throws -> NetShapesPage
 }
 
 extension EngineService {
@@ -119,6 +123,9 @@ extension EngineService {
     public func firewallListExport(id: String, path: String) async throws -> FwExported { throw unsupported }
     public func firewallCategory(_ category: String, on: Bool) async throws -> FwState { throw unsupported }
     public func firewallLog(filter: String, before: String, limit: Int) async throws -> FwLogPage { throw unsupported }
+    public func firewallRuleSet(id: String, on: Bool) async throws -> FwState { throw unsupported }
+    public func geoSearch(query: String, limit: Int) async throws -> GeoPlacesPage { throw unsupported }
+    public func netShapes(codes: [String]) async throws -> NetShapesPage { throw unsupported }
 }
 
 extension EngineClient: EngineService {}

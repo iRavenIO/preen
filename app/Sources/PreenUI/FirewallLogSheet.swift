@@ -16,12 +16,29 @@ struct FirewallLogSheet: View {
         DialogOverlay(width: Self.size.width) {
             VStack(alignment: .leading, spacing: Gap.m) {
                 HStack(alignment: .center, spacing: Gap.m) {
-                    Text(FirewallText.logTitle).font(Typo.dialogTitle).foregroundStyle(Palette.text)
-                    Spacer(minLength: Gap.m)
-                    filter
+                    Text(FirewallText.logTitle).font(Typo.dialogTitle).foregroundStyle(Palette.text).fixedSize()
+                    if let g = log.group {
+                        // Narrowed to one card: the quiet words of the group and a way back to the whole log.
+                        let words = FirewallText.logFor(app: g.appName, destination: g.destination)
+                        Text(words).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                            .testMark("fw-log-group", words)
+                        Spacer(minLength: Gap.m)
+                        Button { Task { await log.showAll() } } label: { Text(FirewallText.showAll) }
+                            .buttonStyle(ChipButtonStyle())
+                            .fixedSize()
+                            .recordFrame("firewall-log-show-all")
+                    } else {
+                        Spacer(minLength: Gap.m)
+                        filter
+                    }
                 }
                 PageLoad(moduleID: AppModel.firewallID, status: FirewallText.readingLog, answered: log.phase != .loading) {
-                    Scroller { rows }
+                    VStack(alignment: .leading, spacing: Gap.xs) {
+                        // The headings stay in place while the rows scroll.
+                        if !log.rows.isEmpty { FirewallLogHeadings() }
+                        Scroller { rows }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {
@@ -89,7 +106,7 @@ struct FirewallLogSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .testMark("fw-log-failed", words)
             } else if log.rows.isEmpty {
-                let empty = FirewallText.logEmpty(filtered: !log.filter.isEmpty)
+                let empty = FirewallText.logEmpty(filtered: !log.filter.isEmpty || log.group != nil)
                 Text(empty).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .testMark("fw-log-empty", empty)
@@ -113,6 +130,37 @@ struct FirewallLogSheet: View {
     }
 }
 
+/// The widths of the log's columns, the same in the headings and in every row so they line up.
+enum FirewallLogColumns {
+    static let time: CGFloat = 118
+    static let country: CGFloat = 96
+    static let app: CGFloat = 120
+    static let by: CGFloat = 130
+}
+
+/// One quiet row of column headings above the log's rows.
+struct FirewallLogHeadings: View {
+    var body: some View {
+        let t = FirewallText.logColumns
+        HStack(alignment: .center, spacing: Gap.m) {
+            heading(t[0]).frame(width: FirewallLogColumns.time, alignment: .leading)
+            heading(t[1]).frame(maxWidth: .infinity, alignment: .leading)
+            heading(t[2]).frame(width: FirewallLogColumns.country, alignment: .leading)
+            heading(t[3]).frame(width: FirewallLogColumns.app, alignment: .leading)
+            heading(t[4]).frame(width: FirewallLogColumns.by, alignment: .leading)
+        }
+        .padding(.horizontal, Gap.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .recordFrame("fw-log-headings")
+        .testMark("fw-log-columns", t.joined(separator: "|"))
+    }
+
+    private func heading(_ s: String) -> some View {
+        Text(s).font(Typo.caption).foregroundStyle(Palette.tertiary).lineLimit(1)
+    }
+}
+
 /// One request of the log: when, the domain else the address, the country, the app with its icon, and what blocked it.
 struct FirewallLogRow: View {
     let log: FirewallLogModel
@@ -127,20 +175,20 @@ struct FirewallLogRow: View {
         let by = log.blockedBy(request) ?? ""
         HStack(alignment: .center, spacing: Gap.m) {
             Text(time).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
-                .lineLimit(1).frame(width: 118, alignment: .leading)
+                .lineLimit(1).frame(width: FirewallLogColumns.time, alignment: .leading)
             Text(what).font(Typo.rowTitle).foregroundStyle(Palette.text)
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(country).font(Typo.caption).foregroundStyle(Palette.secondary)
-                .lineLimit(1).truncationMode(.tail).frame(width: 96, alignment: .leading)
+                .lineLimit(1).truncationMode(.tail).frame(width: FirewallLogColumns.country, alignment: .leading)
             HStack(spacing: Gap.xs) {
                 AppIcon(path: network?.appPath(key: request.app) ?? "", name: app, size: TileSide.row)
                 Text(app).font(Typo.caption).foregroundStyle(Palette.secondary)
                     .lineLimit(1).truncationMode(.tail)
             }
-            .frame(width: 120, alignment: .leading)
+            .frame(width: FirewallLogColumns.app, alignment: .leading)
             Text(by).font(Typo.caption).foregroundStyle(Palette.secondary)
-                .lineLimit(1).truncationMode(.middle).frame(width: 130, alignment: .leading)
+                .lineLimit(1).truncationMode(.middle).frame(width: FirewallLogColumns.by, alignment: .leading)
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)

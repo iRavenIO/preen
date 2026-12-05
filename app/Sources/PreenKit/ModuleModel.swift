@@ -116,6 +116,9 @@ public final class ModuleModel {
     /// The search text of the app list. It only narrows the list on screen:
     /// what is ticked stays ticked. Kept here so it survives a dialog over the list.
     public var appQuery = ""
+    /// The search text the next scan keeps instead of clearing it: set when another screen sends the person here
+    /// to find one app, and used up by that scan.
+    var appQueryAfterReset: String?
     /// The search text and the sort of a group's review, kept here for the same reason.
     public var reviewQuery = ""
     public var reviewSort = ReviewSort.size
@@ -566,7 +569,8 @@ public final class ModuleModel {
         runOutcomes = []
         pending = nil; scanStage = ""; interruptedApps = []; planNotice = nil; planShownAt = nil; declinedApps = []
         settingsOff = []; uninstallRun = UninstallRun(); forceShownAt = nil; runQuits = []; runSettings = []; runAppDone = []
-        appFilter = .all; appSort = .size; expandedApps = []; appQuery = ""; reviewQuery = ""; reviewSort = .size
+        appFilter = .all; appSort = .size; expandedApps = []; reviewQuery = ""; reviewSort = .size
+        appQuery = appQueryAfterReset ?? ""; appQueryAfterReset = nil
         derived.scanPublishes = 0
         lastEventAt = nil; scanLooksStalled = false
     }

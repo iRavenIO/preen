@@ -74,10 +74,11 @@ struct FirewallListsScreenTests {
     @Test func testListsSectionByCategory() async throws {
         let (app, m, _) = await FirewallListsScenes.shown()
         #expect(m.hasLists)
+        for c in ["security", "ads", "content", "custom"] { m.toggleOpen(c) }
         let w = try await host(FirewallView(model: m))
         defer { w.close() }
         try await waitFor("the list groups") { recorder.marks["fw-list-groups"] != nil }
-        #expect(recorder.marks["fw-list-groups"] == "Security|Ads and trackers|Content|Your lists")
+        #expect(recorder.marks["fw-list-groups"] == "Security|Ads and trackers|Content|Custom")
         #expect(recorder.marks["fw-category:security"] == "on" && recorder.marks["fw-category:ads"] == "off")
         #expect(recorder.marks["fw-category:content"] == nil, "nothing to switch: no category switch")
         #expect(recorder.marks["fw-list-row:malware"] == "Malware|12,400 names · URLhaus (CC0)")
@@ -122,7 +123,7 @@ struct FirewallListsScreenTests {
         #expect(recorder.marks["fw-log-more"] == "shown")
         #expect(recorder.marks["fw-log-filter"] == "")
         let filters = try #require(recorder.marks["fw-log-filters"]).split(separator: "|").map(String.init)
-        #expect(Array(filters.prefix(6)) == ["All", "Your rules", "Security", "Ads and trackers", "Content", "Your lists"])
+        #expect(Array(filters.prefix(6)) == ["All", "Your rules", "Security", "Ads and trackers", "Content", "Custom"])
         #expect(filters.contains("Work blocks"))
         #expect(e.requestTypes.contains("fw_log"))
         try await snapshot("firewall-lists-03-log", ZStack { Backdrop(); FirewallLogSheet(log: log) {} }

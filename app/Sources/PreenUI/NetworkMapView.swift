@@ -6,7 +6,9 @@ import PreenKit
 /// the places of the recorded requests, sized by their share and fading over the map's window (design 17.6): each is
 /// brightest at its centre with a soft glow, breathes like a lamp, sends at most one soft ring every 4 seconds, and
 /// the five places called last carry their names. A place with a blocked request in the last hour is red, with red
-/// rings. It draws only what the model hands it.
+/// rings. Under the points and above the land lies the red layer of the places the firewall blocks (design 18.4): a
+/// country's outline, or a disc for a city or a country without one. It does not breathe or fade. It draws only what
+/// the models hand it.
 struct NetworkMapView: View {
     let map: NetMapEvent
     var points: [NetPoint] = []
@@ -16,6 +18,9 @@ struct NetworkMapView: View {
     var onlyBlocked = false
     /// Set by a test to stand for the system's Reduce Motion; nil follows the system.
     var reduceMotionOverride: Bool? = nil
+    /// The places the firewall blocks now, and the outlines read so far.
+    var geoBlocked: [FwGeoBlocked] = []
+    var shapes: [String: NetShape] = [:]
     static let maxHeight: CGFloat = 320
     static let popoverWidth: CGFloat = 220
     /// The map redraws at most this often while a point lives.
@@ -101,9 +106,34 @@ struct NetworkMapView: View {
         .accessibilityLabel(NetworkText.mapLabel(places?.places.count ?? points.count))
         .accessibilityIdentifier(onlyBlocked ? "firewall-map" : "network-map")
         .testMark(onlyBlocked ? "firewall-rings" : "network-rings", "\(drawnRings(at: now).count)")
-        .testMark(onlyBlocked ? "firewall-named" : "network-named", places?.named.map(\.name).joined(separator: "|") ?? "")
         .testMark(onlyBlocked ? "firewall-red" : "network-red",
                   places?.all.filter(\.isRed).map(\.key).joined(separator: "|") ?? "")
+        .testMark(onlyBlocked ? "firewall-geo" : "network-geo",
+                  NetworkMapMath.blockedLayer(geoBlocked: geoBlocked, shapes: shapes, countries: map.countries,
+                                              size: CGSize(width: 360, height: 142))
+                      .map { "\($0.kind == .shape ? "shape" : "disc"):\($0.key)" }.joined(separator: "|"))
+    }
+
+    /// The red layer, shared by both maps: the fill at 22% with the even-odd rule, and a thin line at 55%.
+    static func drawBlocked(_ layer: [BlockedShape], in ctx: GraphicsContext) {
+        let fill = Palette.blocked.opacity(NetworkMapMath.blockedFill)
+        let line = Palette.blocked.opacity(NetworkMapMath.blockedLine)
+        for b in layer {
+            var path = Path()
+            switch b.kind {
+            case .shape:
+                for ring in b.rings where ring.count >= 3 {
+                    path.move(to: ring[0])
+                    for p in ring.dropFirst() { path.addLine(to: p) }
+                    path.closeSubpath()
+                }
+            case .disc:
+                path.addEllipse(in: CGRect(x: b.center.x - b.radius, y: b.center.y - b.radius,
+                                           width: b.radius * 2, height: b.radius * 2))
+            }
+            ctx.fill(path, with: .color(fill), style: FillStyle(eoFill: true))
+            ctx.stroke(path, with: .color(line), lineWidth: 0.75)
+        }
     }
 
     private func canvas(_ fit: CGSize, _ origin: CGPoint, _ date: Date) -> some View {
@@ -156,6 +186,10 @@ struct NetworkMapView: View {
             if !first { land.closeSubpath() }
         }
         ctx.fill(land, with: .color(Palette.chip), style: FillStyle(eoFill: false))
+        if !geoBlocked.isEmpty {
+            Self.drawBlocked(NetworkMapMath.blockedLayer(geoBlocked: geoBlocked, shapes: shapes, countries: map.countries,
+                                                         size: size), in: ctx)
+        }
         guard let places = shown else {
             for point in points where NetworkMapMath.onMap(lat: point.lat) {
                 let c = NetworkMapMath.project(lon: point.lon, lat: point.lat, in: size)
@@ -184,26 +218,7 @@ struct NetworkMapView: View {
             let tint = places.places[ring.place]?.isRed == true ? Palette.blocked : Palette.purple
             ctx.stroke(circle, with: .color(tint.opacity(o)), lineWidth: 1.5)
         }
-        // The names of the five places called last, next to their points, never over another name.
-        let named = places.named.filter { NetworkMapMath.onMap(lat: $0.lat) }
-        let texts = named.map { p in
-            ctx.resolve(Text(DisplayText.safe(p.name)).font(Typo.caption).foregroundColor(Palette.secondary))
-        }
-        let boxes: [CGRect] = zip(named, texts).map { p, t in
-            let c = NetworkMapMath.project(lon: p.lon, lat: p.lat, in: size)
-            let s = t.measure(in: CGSize(width: 240, height: 40))
-            let r = CGFloat(radii[p.key] ?? NetworkPlaces.radius(share: 0))
-            return CGRect(x: c.x + r + 4, y: c.y - s.height / 2, width: s.width, height: s.height)
-        }
-        // A name never lies over another point.
-        let discs = live.map { p -> CGRect in
-            let c = NetworkMapMath.project(lon: p.lon, lat: p.lat, in: size)
-            let r = CGFloat(radii[p.key] ?? NetworkPlaces.radius(share: 0))
-            return CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-        }
-        for (i, keep) in NetworkMapMath.keepLabels(boxes, avoiding: discs).enumerated() where keep {
-            ctx.draw(texts[i], in: boxes[i])
-        }
+        // The map draws no place names (owner's decision): the box shown on pointing at a place names it.
     }
 
     /// One point: a soft glow of 2.2 times its drawn radius, then the point itself, lit at the strength's opacity to

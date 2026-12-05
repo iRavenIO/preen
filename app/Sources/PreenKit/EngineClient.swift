@@ -470,6 +470,22 @@ public actor EngineClient {
         return try await FirewallReply.log(of: open(.fwLog(filter: filter, before: before, limit: limit)))
     }
 
+    /// The place requests go out only when the engine's hello listed `geo-places`.
+    public func firewallRuleSet(id: String, on: Bool) async throws -> FwState {
+        try require(geoPlacesCapability)
+        return try await FirewallReply.state(of: open(.fwRuleSet(id: id, on: on)))
+    }
+
+    public func geoSearch(query: String, limit: Int) async throws -> GeoPlacesPage {
+        try require(geoPlacesCapability)
+        return try await FirewallReply.places(of: open(.geoSearch(query: query, limit: limit)))
+    }
+
+    public func netShapes(codes: [String]) async throws -> NetShapesPage {
+        try require(geoPlacesCapability)
+        return try await FirewallReply.shapes(of: open(.netShapes(codes: codes)))
+    }
+
     /// Writes one request that has no answer of its own: an event or a reply for a call
     /// the engine opened. The engine answers only when it refuses it, and that answer is logged.
     public func sendRoot(_ request: EngineRequest) throws {

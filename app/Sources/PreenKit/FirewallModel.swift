@@ -36,13 +36,83 @@ public final class FirewallModel {
     public private(set) var listsLine: String?
     /// True when the engine lists `firewall-lists`: own lists, the category switches, export and the log.
     public let hasLists: Bool
+    /// True when the engine lists `geo-places`: the Place search, rule switches, Geography and the red layer.
+    public let hasPlaces: Bool
+    /// The categories whose rows are open. Kept while the window lives; closed at first.
+    public private(set) var openCategories: Set<String> = []
+    /// The country outlines read so far, by code.
+    public private(set) var shapes: [String: NetShape] = [:]
 
     @ObservationIgnored private let client: any EngineService
     @ObservationIgnored private let ownerCheck: any OwnerCheck
     @ObservationIgnored private var reading = false
+    /// The codes whose outline was asked for once: a code the engine has no shape for is not asked again.
+    @ObservationIgnored private var askedShapes: Set<String> = []
 
-    public init(client: any EngineService, ownerCheck: any OwnerCheck = LocalOwnerCheck(), lists: Bool = false) {
-        self.client = client; self.ownerCheck = ownerCheck; self.hasLists = lists
+    public init(client: any EngineService, ownerCheck: any OwnerCheck = LocalOwnerCheck(), lists: Bool = false,
+                places: Bool = false) {
+        self.client = client; self.ownerCheck = ownerCheck; self.hasLists = lists; self.hasPlaces = places
+    }
+
+    /// The places blocked now, for the red layer of both maps. Empty without `geo-places`.
+    public var geoBlocked: [FwGeoBlocked] { hasPlaces ? current?.geoBlocked ?? [] : [] }
+
+    /// Opens or closes one category's row.
+    public func toggleOpen(_ category: String) {
+        if openCategories.contains(category) { openCategories.remove(category) } else { openCategories.insert(category) }
+    }
+
+    /// True when the category's row is open.
+    public func isOpen(_ category: String) -> Bool { openCategories.contains(category) }
+
+    /// How many blocked requests the Firewall screen shows; the log has the rest.
+    public static let recentCount = 10
+
+    /// The ten newest blocked requests, newest first.
+    public static func recentBlocked(_ requests: [NetRequest]) -> [NetRequest] {
+        Array(requests.filter(\.blocked).sorted { $0.seq > $1.seq }.prefix(recentCount))
+    }
+
+    /// The cards of "Blocked" that are open. Kept while the window lives; closed at first.
+    public private(set) var openBlocked: Set<String> = []
+
+    /// Opens or closes one card of "Blocked" by its group's id.
+    public func toggleBlocked(_ id: String) {
+        if openBlocked.contains(id) { openBlocked.remove(id) } else { openBlocked.insert(id) }
+    }
+
+    /// Every group of the blocked requests the Network model holds, newest first, with the apps' icons.
+    public func blockedGroups(from network: NetworkModel) -> [FwBlockedGroup] {
+        FirewallBlockedGroups.groups(from: network.blocked, limit: nil) { network.appPath(key: $0) }
+    }
+
+    /// What blocked one group, in words, with the lists and rules of the state shown.
+    public func blockerLine(_ g: FwBlockedGroup) -> String { FirewallBlockedGroups.blockerLine(group: g, state: current) }
+
+    /// A new search for the Place field of the Add Rule sheet. `sleep` is the pause before a search is sent.
+    public func makePlaceSearch(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) })
+        -> GeoSearchModel {
+        GeoSearchModel(client: client, sleep: sleep)
+    }
+
+    /// Reads the outlines of `codes` the model has not asked for yet, once each. A failure leaves the codes asked:
+    /// their countries are drawn by their points.
+    public func shapes(for codes: [String]) async {
+        guard hasPlaces else { return }
+        var want: [String] = []
+        for c in codes.map({ $0.uppercased() }) where !c.isEmpty && !askedShapes.contains(c) && !want.contains(c) {
+            want.append(c)
+        }
+        guard !want.isEmpty else { return }
+        askedShapes.formUnion(want)
+        guard let page = try? await client.netShapes(codes: Array(want.prefix(300))) else { return }
+        for s in page.shapes where !s.code.isEmpty { shapes[s.code] = s }
+    }
+
+    /// Asks for the outlines of the blocked countries of the state shown.
+    private func askShapes() async {
+        let codes = geoBlocked.filter { $0.kind != "city" }.map(\.code)
+        if !codes.isEmpty { await shapes(for: codes) }
     }
 
     /// The state shown, when there is one.
@@ -65,6 +135,7 @@ public final class FirewallModel {
         if current == nil { state = .loading }
         do {
             take(try await client.firewallState())
+            await askShapes()
         } catch {
             switch Self.split(error) {
             case (FirewallModel.noHelperCode, _):
@@ -93,6 +164,13 @@ public final class FirewallModel {
         await change(reason: OwnerText.firewallRemove) { c in try await c.firewallRemove(id: id) }
     }
 
+    /// Turns one rule on or off. Only with `geo-places`.
+    @discardableResult
+    public func setRule(id: String, on: Bool) async -> ChangeOutcome {
+        guard hasPlaces else { return .failed(FirewallText.noAnswer) }
+        return await change(reason: OwnerText.firewallRule) { c in try await c.firewallRuleSet(id: id, on: on) }
+    }
+
     /// Turns one built-in list on or off.
     @discardableResult
     public func setList(_ list: String, on: Bool) async -> ChangeOutcome {
@@ -101,6 +179,11 @@ public final class FirewallModel {
 
     /// A new log with the lists of the state shown, first page not read yet.
     public func makeLog() -> FirewallLogModel { FirewallLogModel(client: client, lists: current?.lists ?? []) }
+
+    /// A new log narrowed to one card's group, asking with the group's narrowest filter.
+    public func makeLog(group: FwBlockedGroup) -> FirewallLogModel {
+        FirewallLogModel(client: client, lists: current?.lists ?? [], group: group)
+    }
 
     /// Turns every list of one category on or off.
     @discardableResult
@@ -152,6 +235,12 @@ public final class FirewallModel {
     static let noHelperCode = "fw-no-helper"
 
     private func change(reason: String, _ send: @Sendable (any EngineService) async throws -> FwState) async -> ChangeOutcome {
+        let out = await changeOnce(reason: reason, send)
+        if out == .done { await askShapes() }
+        return out
+    }
+
+    private func changeOnce(reason: String, _ send: @Sendable (any EngineService) async throws -> FwState) async -> ChangeOutcome {
         guard !busy else { return .busy }
         busy = true
         defer { busy = false }
@@ -222,6 +311,11 @@ public final class FirewallLogModel {
     public private(set) var line: String?
     /// The lists of the last state: they name the filters and what blocked each request.
     public let lists: [FwList]
+    /// The card the log is narrowed to: only its rows are kept. Nil for the whole log.
+    public private(set) var group: FwBlockedGroup?
+
+    /// The most pages one click reads for a narrowed log while the pages give no row of its group.
+    public static let pagesPerClick = 5
 
     @ObservationIgnored private let client: any EngineService
     /// Counts the filters chosen: an answer for an older one is dropped.
@@ -229,6 +323,24 @@ public final class FirewallLogModel {
 
     public init(client: any EngineService, lists: [FwList], filter: String = "") {
         self.client = client; self.lists = lists; self.filter = filter
+    }
+
+    /// A log narrowed to one group: it asks with the group's narrowest filter.
+    public init(client: any EngineService, lists: [FwList], group: FwBlockedGroup) {
+        self.client = client; self.lists = lists; self.group = group; self.filter = group.logFilter
+    }
+
+    /// The rows of a page the log keeps: all of them, or only the group's.
+    private func kept(_ requests: [NetRequest]) -> [NetRequest] {
+        guard let group else { return requests }
+        return requests.filter { FirewallBlockedGroups.matches($0, group: group) }
+    }
+
+    /// Goes back from one group to the whole log, from the first page.
+    public func showAll() async {
+        group = nil
+        filter = ""
+        await load()
     }
 
     /// The choices of the filter menu.
@@ -247,9 +359,8 @@ public final class FirewallLogModel {
         phase = .loading
         rows = []; next = ""; line = nil; loadingMore = false
         do {
-            let p = try await client.firewallLog(filter: f, before: "", limit: Self.page)
-            guard g == generation else { return }
-            rows = p.requests; next = p.next; phase = .ready
+            guard let p = try await read(filter: f, from: "", generation: g) else { return }
+            rows = p.rows; next = p.next; phase = .ready
         } catch {
             guard g == generation else { return }
             phase = .failed(FirewallModel.split(error).1)
@@ -262,10 +373,9 @@ public final class FirewallLogModel {
         let g = generation, f = filter, cursor = next
         loadingMore = true
         do {
-            let p = try await client.firewallLog(filter: f, before: cursor, limit: Self.page)
-            guard g == generation else { return }
+            guard let p = try await read(filter: f, from: cursor, generation: g) else { return }
             let seen = Set(rows.map(\.seq))
-            rows += p.requests.filter { !seen.contains($0.seq) }
+            rows += p.rows.filter { !seen.contains($0.seq) }
             next = p.next
             line = nil
         } catch {
@@ -273,6 +383,24 @@ public final class FirewallLogModel {
             line = FirewallModel.split(error).1
         }
         loadingMore = false
+    }
+
+    /// Reads one page from `cursor` and keeps its rows. A narrowed log whose page gives no row of its group reads on
+    /// while there is a next page, at most `pagesPerClick` pages in all. Nil when a newer filter was chosen meanwhile.
+    private func read(filter f: String, from cursor: String, generation g: Int) async throws
+        -> (rows: [NetRequest], next: String)? {
+        var before = cursor
+        var pages = 0
+        while true {
+            let p = try await client.firewallLog(filter: f, before: before, limit: Self.page)
+            guard g == generation else { return nil }
+            pages += 1
+            let rows = kept(p.requests)
+            if group == nil || !rows.isEmpty || p.next.isEmpty || pages >= Self.pagesPerClick {
+                return (rows, p.next)
+            }
+            before = p.next
+        }
     }
 
     /// Chooses another filter and reads its first page.

@@ -268,7 +268,7 @@ struct ModuleHost: View {
         } else if app.protectionSelected, let protection = app.protection {
             ProtectionView(model: protection, backToOverview: app.hasOverview ? { app.backToOverview() } : nil)
         } else if app.networkSelected, let network = app.network {
-            NetworkView(model: network, firewall: app.firewall)
+            NetworkView(model: network, firewall: app.firewall, app: app)
         } else if app.firewallSelected, let firewall = app.firewall {
             FirewallView(model: firewall, network: app.network, helper: app.helper)
         } else if app.filesSelected, let files = app.files {

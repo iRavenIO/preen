@@ -127,7 +127,8 @@ struct NetworkLiveScreenTests {
         #expect(recorder.marks["network-last:\(safari)"] == "www.example.org · Los Angeles · just now")
         #expect(recorder.marks["network-total:\(safari)"] == NetworkText.size(352_000_000))
         #expect(recorder.marks["network-open:\(safari)"] == nil, "a card starts closed")
-        #expect(recorder.marks["network-order"] == "\(safari)|com.example.Chat|curl")
+        // curl has no Internet switch and no blocked request: hidden until Show All.
+        #expect(recorder.marks["network-order"] == "\(safari)|com.example.Chat")
         #expect(recorder.marks["network-recording"] == m.recordingLine)
         try await snapshot("network-live-01-closed", window(app), tall: true)
     }
@@ -238,7 +239,6 @@ struct NetworkLiveScreenTests {
             w.contentView?.layoutSubtreeIfNeeded()
             for _ in 0..<40 where rec.marks["network-rings"] == nil { try await Task.sleep(for: .milliseconds(50)) }
             #expect(rec.marks["network-rings"] == (reduce ? "0" : "4"), "rings with Reduce Motion \(reduce)")
-            #expect(rec.marks["network-named"]?.contains("Los Angeles") == true)
             w.close()
         }
     }

@@ -1,9 +1,9 @@
 import SwiftUI
 import PreenKit
 
-/// The Firewall screen: the switch and its quiet status line, the map of the blocked places and the list of the
-/// blocked requests, the rules by kind, the built-in lists. The only warning look on the page is for rules the helper
-/// could not apply: then the Mac is not protected as set.
+/// The Firewall screen (design 18.4): the switch and its quiet status line, the map of the blocked places, then
+/// "Lists" by category with the person's rules under Custom, then "Blocked" as cards by app and destination.
+/// The only warning look on the page is for rules the helper could not apply: then the Mac is not protected as set.
 struct FirewallView: View {
     let model: FirewallModel
     /// The Network screen's model: its `net_live` answers give the blocked requests. Nil without `network`.
@@ -29,8 +29,9 @@ struct FirewallView: View {
                 Scroller {
                     VStack(alignment: .leading, spacing: Gap.l) {
                         header
-                        blocked
+                        mapPart
                         content
+                        blocked
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
@@ -46,10 +47,17 @@ struct FirewallView: View {
         .onDisappear { history?.stop(for: NetworkModel.firewallScreen) }
     }
 
+    @ViewBuilder private var mapPart: some View {
+        if let history, let map = history.map, map.available {
+            NetworkMapView(map: map, places: history.places, onlyBlocked: true, geoBlocked: model.geoBlocked,
+                           shapes: model.shapes)
+        }
+    }
+
     @ViewBuilder private var blocked: some View {
         if let history {
             let canLog = model.hasLists && model.current != nil
-            FirewallBlockedPart(network: history, openLog: canLog ? { openLog() } : nil)
+            FirewallBlockedPart(network: history, firewall: model, openLog: canLog ? { openLog($0) } : nil)
         }
     }
 
@@ -68,8 +76,9 @@ struct FirewallView: View {
         }
     }
 
-    private func openLog() {
-        log = model.makeLog()
+    /// Opens the whole log, or the log narrowed to one card.
+    private func openLog(_ group: FwBlockedGroup?) {
+        log = group.map { model.makeLog(group: $0) } ?? model.makeLog()
     }
 
     /// The file panel first, then the sheet with the file's name as the list's name (design 17.5).
@@ -126,78 +135,147 @@ struct FirewallView: View {
     }
 }
 
-/// The blocked part of the Firewall screen: the world map with only the blocked places, when the map is installed,
-/// then the list "Blocked", newest first.
+/// The part "Blocked" of the Firewall screen: one card per app and destination, newest first, kept current from
+/// `net_live`, and "Open Log…" at the title. More than ten cards: a quiet line says the log has the rest.
 struct FirewallBlockedPart: View {
     let network: NetworkModel
-    /// Opens the log; nil without `firewall-lists`.
-    var openLog: (() -> Void)? = nil
+    let firewall: FirewallModel
+    /// Opens the log, whole (nil) or narrowed to one card; nil without `firewall-lists`.
+    var openLog: ((FwBlockedGroup?) -> Void)? = nil
+    @Environment(\.renderNow) private var renderNow
 
     var body: some View {
+        let all = firewall.blockedGroups(from: network)
+        let shown = Array(all.prefix(FirewallBlockedGroups.limit))
+        let now = renderNow ?? Date()
         VStack(alignment: .leading, spacing: Gap.m) {
-            if let map = network.map, map.available {
-                NetworkMapView(map: map, places: network.places, onlyBlocked: true)
-            }
             HStack {
                 SectionTitle(title: FirewallText.blockedSection,
                              count: network.blocked.isEmpty ? nil : network.blocked.count)
                 Spacer(minLength: Gap.m)
                 if let openLog {
-                    Button(action: openLog) { Text(FirewallText.openLog) }
+                    Button { openLog(nil) } label: { Text(FirewallText.openLog) }
                         .buttonStyle(ChipButtonStyle())
                         .recordFrame("firewall-open-log")
                 }
             }
-            if network.blocked.isEmpty {
+            if shown.isEmpty {
                 Text(FirewallText.nothingBlocked).font(Typo.body).foregroundStyle(Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .testMark("fw-blocked-empty", "shown")
             } else {
-                LazyVStack(alignment: .leading, spacing: Gap.xs) {
-                    ForEach(network.blocked) { r in FirewallBlockedRow(network: network, request: r) }
+                VStack(alignment: .leading, spacing: Gap.s) {
+                    ForEach(shown) { g in
+                        FirewallBlockedCard(firewall: firewall, group: g, now: now, openLog: openLog)
+                    }
+                }
+                if all.count > shown.count {
+                    Text(FirewallText.logHasRest).font(Typo.caption).foregroundStyle(Palette.secondary)
+                        .testMark("fw-blocked-rest", FirewallText.logHasRest)
                 }
             }
         }
-        .testMark("fw-blocked-list", network.blocked.map { "\($0.seq)" }.joined(separator: "|"))
+        .testMark("fw-blocked-list", shown.map { "\($0.newestSeq)" }.joined(separator: "|"))
     }
 }
 
-/// One blocked request: its time, what blocked it, its country and its app with the app's icon.
-struct FirewallBlockedRow: View {
-    let network: NetworkModel
+/// One card of "Blocked": the requests of one app to one destination. Closed, the app, the destination with its
+/// countries and when, the count in red and what blocked it; open, the five newest requests and "Open Log…".
+struct FirewallBlockedCard: View {
+    let firewall: FirewallModel
+    let group: FwBlockedGroup
+    let now: Date
+    var openLog: ((FwBlockedGroup?) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The key of the card in the test marks: the app's key and the destination.
+    static func key(_ g: FwBlockedGroup) -> String { "\(g.appKey)|\(g.destination)" }
+
+    var body: some View {
+        let open = firewall.openBlocked.contains(group.id)
+        let key = Self.key(group)
+        let summary = FirewallBlockedGroups.summary(group, now: now)
+        let by = firewall.blockerLine(group)
+        let count = FirewallText.blockedCount(group.count)
+        VStack(alignment: .leading, spacing: Gap.sm) {
+            Button {
+                withMotion(.snappy, reduce: reduceMotion) { firewall.toggleBlocked(group.id) }
+            } label: {
+                HStack(alignment: .center, spacing: Gap.s) {
+                    Image(systemName: "chevron.right").font(Typo.icon(.xs, .bold)).foregroundStyle(Palette.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 12)
+                    AppIcon(path: group.appPath, name: group.appName, size: TileSide.row)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: Gap.s) {
+                            Text(group.appName).font(Typo.heading).foregroundStyle(Palette.text).lineLimit(1)
+                            Spacer(minLength: Gap.s)
+                            Text(count).font(Typo.caption).foregroundStyle(Palette.blocked).monospacedDigit()
+                                .lineLimit(1).fixedSize()
+                        }
+                        Text(summary).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                        Text(by).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(open ? FirewallText.opened : FirewallText.closed)
+            .recordFrame("fw-blocked-card:\(key)")
+            if open {
+                VStack(alignment: .leading, spacing: Gap.xs) {
+                    ForEach(group.recent) { r in FirewallBlockedRequestRow(request: r) }
+                    if let openLog {
+                        Button { openLog(group) } label: { Text(FirewallText.openLog) }
+                            .buttonStyle(ChipButtonStyle())
+                            .fixedSize()
+                            .padding(.top, Gap.xs)
+                            .recordFrame("fw-blocked-log:\(key)")
+                    }
+                }
+                .transition(.opacity.combined(with: .offset(y: -Motion.slide)))
+                .testMark("fw-blocked-open:\(key)", group.recent.map { "\($0.seq)" }.joined(separator: "|"))
+            }
+        }
+        .padding(Gap.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tile()
+        .testMark("fw-blocked-card:\(key)", [group.appName, summary, count, by, open ? "open" : "closed"]
+            .joined(separator: "|"))
+    }
+}
+
+/// One request of an open card: when, the full address, port and protocol, direction and country. A blocked request
+/// moved no data, so it shows no size.
+struct FirewallBlockedRequestRow: View {
     let request: NetRequest
 
     var body: some View {
+        let time = NetworkText.time(request.at)
         let what = NetworkPlaces.blockedWhat(request)
+        let port = FirewallText.portProto(request.port, request.proto)
+        let direction = FirewallText.requestDirection(request.direction)
         let country = NetworkText.country(request)
-        let app = DisplayText.safe(request.name ?? "")
-        let by = NetworkPlaces.blockedBy(request).map(FirewallText.blockedBy) ?? ""
-        HStack(alignment: .center, spacing: Gap.m) {
-            Text(NetworkText.time(request.at)).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
+        HStack(alignment: .firstTextBaseline, spacing: Gap.m) {
+            Text(time).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
                 .lineLimit(1).fixedSize()
             Text(what).font(Typo.rowTitle).foregroundStyle(Palette.text)
-                .lineLimit(1).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if !country.isEmpty {
-                Text(country).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .lineLimit(1).truncationMode(.tail).frame(maxWidth: 140, alignment: .trailing)
-            }
-            HStack(spacing: Gap.xs) {
-                AppIcon(path: network.appPath(key: request.app) ?? "", name: app, size: TileSide.row)
-                Text(app).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .lineLimit(1).truncationMode(.tail)
-            }
-            .frame(maxWidth: 180, alignment: .leading)
-            if !by.isEmpty {
-                Text(by).font(Typo.caption).foregroundStyle(Palette.secondary)
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200, alignment: .leading)
-            }
+            Text(port).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
+                .lineLimit(1).fixedSize()
+            Text(direction).font(Typo.caption).foregroundStyle(Palette.secondary).lineLimit(1).fixedSize()
+            Text(country).font(Typo.caption).foregroundStyle(Palette.secondary)
+                .lineLimit(1).truncationMode(.tail).frame(maxWidth: 140, alignment: .trailing)
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .rowCard(interactive: false)
         .accessibilityElement(children: .combine)
-        .testMark("fw-blocked-row:\(request.seq)", [NetworkText.time(request.at), what, country, app, by].joined(separator: "|"))
+        .testMark("fw-blocked-req:\(request.seq)", [time, what, port, direction, country].joined(separator: "|"))
     }
 }
 
@@ -226,38 +304,8 @@ struct FirewallStateView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .testMark("fw-limits", "quiet")
             }
-            if !state.lists.isEmpty || model.hasLists {
-                FirewallListsView(model: model, state: state, addList: addList, askRemove: askRemove)
-            }
-            rules
+            FirewallListsView(model: model, state: state, addList: addList, addRule: add, askRemove: askRemove)
         }
-    }
-
-    private var rules: some View {
-        let groups = FirewallText.groups(state.rules)
-        return VStack(alignment: .leading, spacing: Gap.m) {
-            HStack {
-                SectionTitle(title: FirewallText.rulesSection, count: state.rules.isEmpty ? nil : state.rules.count)
-                Spacer(minLength: Gap.m)
-                Button(action: add) { Text(FirewallText.addRule) }
-                    .buttonStyle(ChipButtonStyle())
-                    .disabled(model.busy)
-                    .recordFrame("firewall-add")
-            }
-            if groups.isEmpty {
-                Text(FirewallText.noRules).font(Typo.body).foregroundStyle(Palette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .testMark("fw-no-rules", "shown")
-            }
-            ForEach(groups) { g in
-                VStack(alignment: .leading, spacing: Gap.xs) {
-                    Text(g.heading).font(Typo.heading).foregroundStyle(Palette.text)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(g.rules) { r in FirewallRuleRow(model: model, rule: r) }
-                }
-            }
-        }
-        .testMark("fw-groups", groups.map(\.heading).joined(separator: "|"))
     }
 }
 
@@ -293,15 +341,23 @@ struct FirewallRuleRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(rule.off ? 0.5 : 1)
             Button { Task { await model.remove(id: rule.id) } } label: { Text(FirewallText.remove) }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(model.busy)
                 .accessibilityLabel("\(FirewallText.remove) \(FirewallText.value(rule))")
                 .recordFrame("firewall-remove:\(rule.id)")
+            if model.hasPlaces {
+                FirewallSwitch(on: !rule.off, enabled: !model.busy, label: FirewallText.ruleSwitch(rule)) { on in
+                    Task { await model.setRule(id: rule.id, on: on) }
+                }
+                .recordFrame("firewall-rule:\(rule.id)")
+            }
         }
         .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .rowCard(interactive: false)
+        .testMark("fw-rule-row:\(rule.id)", "\(FirewallText.value(rule))|\(rule.off ? "off" : "on")")
     }
 }
 
@@ -368,19 +424,30 @@ struct FirewallSwitch: View {
     }
 }
 
-/// The Add Rule sheet: action, kind, value, direction. Add is off while the value is empty. A rule the engine
-/// refuses keeps the sheet open with the engine's words.
+/// The Add Rule sheet: action, kind, value, direction. Add is off while the value is empty, and for a place until
+/// one is picked from the search (design 18.4). A rule the engine refuses keeps the sheet open with the engine's words.
 struct FirewallAddSheet: View {
     let model: FirewallModel
     let close: () -> Void
     @Environment(\.staticRender) private var staticRender
     @State private var action = "block"
-    @State private var kind = "domain"
+    @State private var kind: String
     @State private var value = ""
     @State private var direction = "out"
     @State private var refusal: String?
+    /// The Place search; made when the sheet opens with `geo-places`.
+    @State private var search: GeoSearchModel?
+
+    /// `kind` and `search` let a picture open the sheet on the Place field with matches.
+    init(model: FirewallModel, kind: String = "domain", search: GeoSearchModel? = nil, close: @escaping () -> Void) {
+        self.model = model; self.close = close
+        _kind = State(initialValue: kind)
+        _search = State(initialValue: search ?? (model.hasPlaces ? model.makePlaceSearch() : nil))
+    }
 
     private var trimmed: String { value.trimmingCharacters(in: .whitespaces) }
+    private var isPlace: Bool { kind == FirewallText.placeKind }
+    private var ready: Bool { isPlace ? search?.picked != nil : !trimmed.isEmpty }
 
     var body: some View {
         DialogOverlay(width: 560) {
@@ -391,11 +458,17 @@ struct FirewallAddSheet: View {
                     ChipChoice(title: FirewallText.allow, chosen: action == "allow") { action = "allow" }
                 }
                 row(FirewallText.kindLabel) {
-                    ForEach(FirewallText.addKinds, id: \.kind) { k in
+                    ForEach(FirewallText.addKinds(places: model.hasPlaces), id: \.kind) { k in
                         ChipChoice(title: k.name, chosen: kind == k.kind) { kind = k.kind }
                     }
                 }
-                row(FirewallText.valueLabel) { field }
+                row(FirewallText.valueLabel) {
+                    if isPlace, let search {
+                        FirewallPlaceField(search: search)
+                    } else {
+                        field
+                    }
+                }
                 row(FirewallText.directionLabel) {
                     ForEach(FirewallText.directions, id: \.value) { d in
                         ChipChoice(title: d.name, chosen: direction == d.value) { direction = d.value }
@@ -414,7 +487,7 @@ struct FirewallAddSheet: View {
                         .recordFrame("firewall-add-cancel")
                     Button { Task { await submit() } } label: { Text(FirewallText.add) }
                         .buttonStyle(PillButtonStyle())
-                        .disabled(trimmed.isEmpty || model.busy)
+                        .disabled(!ready || model.busy)
                         .recordFrame("firewall-add-confirm")
                 }
             }
@@ -424,7 +497,7 @@ struct FirewallAddSheet: View {
     private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: Gap.xs) {
             Text(title).font(Typo.captionStrong).foregroundStyle(Palette.secondary)
-            HStack(spacing: Gap.xs) { content() }
+            HStack(alignment: .top, spacing: Gap.xs) { content() }
         }
     }
 
@@ -447,8 +520,10 @@ struct FirewallAddSheet: View {
     }
 
     private func submit() async {
-        guard !trimmed.isEmpty else { return }
-        let rule = FwNewRule(action: action, kind: kind, value: trimmed, direction: direction)
+        guard ready else { return }
+        let built = isPlace ? search?.rule(action: action, direction: direction)
+            : FwNewRule(action: action, kind: kind, value: trimmed, direction: direction)
+        guard let rule = built else { return }
         switch await model.add(rule) {
         case .done: close()
         case .badRequest(let words), .notApproved(let words): refusal = words

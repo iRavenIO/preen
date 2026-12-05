@@ -41,7 +41,7 @@ public enum FirewallText {
     /// The kinds in the order of the list, with their headings.
     public static let kinds: [(kind: String, heading: String)] = [
         ("domain", "Domains"), ("host", "Hosts"), ("ip", "Addresses"), ("range", "Ranges"), ("port", "Ports"),
-        ("country", "Countries"), ("app", "Apps"),
+        ("country", "Countries"), ("city", "Cities"), ("app", "Apps"),
     ]
 
     /// The rules by kind, in the list's order. A kind with no rule is left out; a kind the window does not know is
@@ -85,12 +85,22 @@ public enum FirewallText {
             let code = r.value.uppercased()
             let name = countryName(code)
             return name == code ? code : "\(name) (\(code))"
+        case "city":
+            return cityName(r.value)
         case "app":
             if let n = r.app?.name, !n.isEmpty { return DisplayText.safe(n) }
             return DisplayText.safe(r.app?.bundleID ?? r.value)
         default:
             return DisplayText.safe(r.value)
         }
+    }
+
+    /// A city rule's value "CC/Name" as "Name, Country name". A value without a slash is shown as it is.
+    public static func cityName(_ value: String, countryName given: String? = nil) -> String {
+        guard let slash = value.firstIndex(of: "/") else { return DisplayText.safe(value) }
+        let code = String(value[..<slash]).uppercased()
+        let name = DisplayText.safe(String(value[value.index(after: slash)...]))
+        return "\(name), \(countryName(code, given: given))"
     }
 
     /// "only for <app>" for a rule that is not an app rule and names an app; nil otherwise.
@@ -140,7 +150,29 @@ public enum FirewallText {
         ("domain", "Domain", "example.com"), ("host", "Host", "api.example.com"), ("ip", "Address", "203.0.113.7"),
         ("range", "Range", "203.0.113.0/24"), ("port", "Port", "tcp 443"), ("country", "Country", "DE"),
     ]
-    public static func placeholder(_ kind: String) -> String { addKinds.first { $0.kind == kind }?.placeholder ?? "" }
+    public static func placeholder(_ kind: String) -> String {
+        if kind == placeKind { return placePrompt }
+        return addKinds.first { $0.kind == kind }?.placeholder ?? ""
+    }
+    /// The kind of the sheet that stands for a country or a city picked from the search (design 18.4).
+    public static let placeKind = "place"
+    public static let placeName = "Place"
+    public static let placePrompt = "Country or city"
+    /// The quiet line when the search found nothing.
+    public static let noPlace = "No place with this name."
+    public static let clearPlace = "Clear the place"
+    /// The kinds the sheet offers: with `geo-places` the kind "Country" becomes "Place".
+    public static func addKinds(places: Bool) -> [(kind: String, name: String, placeholder: String)] {
+        guard places else { return addKinds }
+        return addKinds.map { $0.kind == "country" ? (placeKind, placeName, placePrompt) : $0 }
+    }
+    /// One match of the search: a country as its name, a city as "Name, Country name".
+    public static func placeTitle(_ p: GeoPlace) -> String {
+        let name = DisplayText.safe(p.name)
+        guard p.isCity else { return name.isEmpty ? countryName(p.value) : name }
+        let country = p.countryName.isEmpty ? countryName(p.country) : DisplayText.safe(p.countryName)
+        return "\(name), \(country)"
+    }
     public static let directions: [(value: String, name: String)] = [("out", "Outgoing"), ("in", "Incoming"), ("both", "Both ways")]
 
     // The Block sheet.
@@ -163,6 +195,10 @@ public enum FirewallText {
     public static let blockedSection = "Blocked"
     /// The list of blocked requests when it is empty.
     public static let nothingBlocked = "Nothing was blocked yet."
+    /// Under the ten newest blocked requests when there are more.
+    public static let logHasRest = "The log has the rest."
+    /// The switch of one rule, for VoiceOver.
+    public static func ruleSwitch(_ r: FwRule) -> String { "\(action(r.action)) \(value(r))" }
     /// The last column of a blocked request: what blocked it.
     public static func blockedBy(_ by: String) -> String { "by \(by)" }
 
@@ -171,7 +207,8 @@ public enum FirewallText {
     public static let categorySecurity = "Security"
     public static let categoryAds = "Ads and trackers"
     public static let categoryContent = "Content"
-    public static let categoryCustom = "Your lists"
+    public static let categoryGeography = "Geography"
+    public static let categoryCustom = "Custom"
     /// The heading of lists the window cannot place in a category.
     public static let categoryOther = "Other lists"
     /// The count next to a category's heading.
@@ -186,7 +223,12 @@ public enum FirewallText {
     public static let removeList = "Remove…"
     public static func listMenu(_ name: String) -> String { "More for \(name)" }
     /// The quiet line of a section with no own list yet.
-    public static let noOwnLists = "No lists of your own yet."
+    public static let noOwnLists = "No lists or rules of your own yet."
+    /// The quiet line of a geography list.
+    public static let geoDetail = "Blocks this country both ways."
+    /// The accessibility words of a category row's arrow.
+    public static let opened = "Open"
+    public static let closed = "Closed"
 
     // The Add List sheet.
     public static let addList = "Add List…"
@@ -224,11 +266,39 @@ public enum FirewallText {
     public static let showMore = "Show more"
     public static let done = "Done"
     public static let readingLog = "Reading the log…"
+    /// The column headings above the log's rows, in the rows' order.
+    public static let logColumns = ["Time", "Address", "Country", "App", "Blocked by"]
     /// The log with nothing in it, without and with a filter.
     public static func logEmpty(filtered: Bool) -> String { filtered ? "Nothing was blocked by this." : nothingBlocked }
     /// What blocked a request, when a list that is gone did.
     public static let removedList = "a removed list"
     public static func byRule(_ id: String) -> String { "rule \(id)" }
+
+    // The cards of "Blocked".
+    /// The name of a card whose requests name no app.
+    public static let unknownApp = "Unknown app"
+    /// What blocked a card, when its requests do not say.
+    public static let blockedByFirewall = "Blocked by the firewall."
+    /// The count at the right of a card.
+    public static func blockedCount(_ n: Int) -> String { "\(n) blocked" }
+    /// One blocker and how many more there are: "<line>, and n more".
+    public static func andMore(_ line: String, _ n: Int) -> String { "\(line), and \(n) more" }
+    /// The countries of a card: at most three names, then "and n more".
+    public static func countries(_ names: [String]) -> String {
+        let shown = names.prefix(3).joined(separator: ", ")
+        return names.count > 3 ? "\(shown) and \(names.count - 3) more" : shown
+    }
+    /// The port and protocol of a request in an open card.
+    public static func portProto(_ port: Int, _ proto: String) -> String {
+        let p = DisplayText.safe(proto.trimmingCharacters(in: .whitespaces))
+        return p.isEmpty ? "\(port)" : "\(port) \(p)"
+    }
+    /// The direction of a request in an open card.
+    public static func requestDirection(_ d: String) -> String { d == "incoming" ? "incoming" : "outgoing" }
+    /// The log narrowed to one card: "<app name> to <destination>".
+    public static func logFor(app: String, destination: String) -> String { "\(app) to \(destination)" }
+    /// The button that takes the narrowed log back to every row.
+    public static let showAll = "Show All"
 
     private static func count(_ n: Int, _ one: String, _ many: String) -> String {
         n == 1 ? "1 \(one)" : "\(n.formatted()) \(many)"

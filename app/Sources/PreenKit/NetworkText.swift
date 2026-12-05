@@ -104,7 +104,18 @@ public enum NetworkText {
     public static let noAnswer = "Preen got no answer from the engine."
     public static let sizesNotAvailable = "Sizes are not available on this Mac."
     public static let installHelperToRecord = "Install the helper to record every app, also while Preen is closed."
-    public static let openHistory = "Open…"
+    public static let openHistory = "Open Log…"
+    /// Beside "Open Log…" on an open card: leads to the Applications screen.
+    public static let uninstallApp = "Uninstall…"
+    /// Beside "Open Log…" on an open card: leads to the Startup screen and its confirmation.
+    public static let removeStartup = "Remove…"
+    /// Beside "Clear History…": the list then shows every app.
+    public static let showAll = "Show All"
+    /// The same button while every app is shown.
+    public static let showFewer = "Show Fewer"
+
+    /// The quiet line under the list while apps without an Internet switch are hidden.
+    public static func hiddenApps(_ n: Int) -> String { "\(n) more without an Internet switch." }
     public static let nothingRecorded = "Nothing recorded yet."
     public static let done = "Done"
     public static let internet = "Internet"
