@@ -448,3 +448,11 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - `AskPanelController` has no tests; no watcher test with "Tell me when a site is blocked" off.
 - Apps that show web pages through WebKit count as a browser; tell Safari apart when the engine can name the responsible app.
 - While Ask is on, the blocked requests are read every 3 seconds; measure the cost on battery.
+
+## Long lists in pages (design 23), from the review of 2026-12-05
+
+- The match count under the names search belongs to the old words until the first page of the new words comes.
+- The names search always sends `offset`, even 0; an older engine refuses the field.
+- Network history: a page with no rows but a cursor stalls; give it the "Show more" of the log.
+- Network history: reopening the same app while a page is read can mix the rows of the two reads.
+- Two UI tests failed once each in a full run and passed alone (`InteractionClickTests` plan scroll, `WaitingStateTests` stop twice).
