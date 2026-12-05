@@ -280,3 +280,32 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   note says so. Hide it, or keep it, once the network filter exists.
 - The Add Rule dialog has no app field: an app rule is made only from the Network screen.
 - Not run: the Firewall screen against a real helper and pf.
+
+## 4f review
+
+- `core/firewall/service.go` `loadLists`: each refresh and each `fw_state` reads, checks and parses both
+  list files again. Skip the load when the file's size, time and inode did not change.
+- `core/serve/fwroot.go`: the check takes `available` true with empty texts and 0 domains; refuse it.
+- `unicode.IsControl` lets U+2028 and the bidi override characters through in `netText` and
+  `datafile.oneLine`; refuse them too.
+- `preen firewall status` reads the list files itself, not what the helper holds.
+- No list data is shipped yet: the sources and licences are the owner's choice.
+
+## N1
+- `core/netmon/release_test.go` must learn `bytes_darwin.go`: skip it in the generic loop of
+  `TestReleaseGuard`, as `sockets.go` is skipped. `TestPCBFileGuard` in `bytes_test.go` holds its own check
+  (only `sysctlbyname`, read only, only the two list names, Go imports only `unsafe`).
+- Run as a person, `net.inet.tcp.pcblist_n` lists only that person's own sockets (netstat has the private
+  entitlement `com.apple.private.network.statistics`). Without the helper the engine gets sizes only for its
+  own sockets, which means none. Not checked: whether root sees every socket.
+- `AddOpen` keeps the counted-ahead bytes per app, not per request: while a request whose bytes were counted
+  ahead is still open, another request of the same app that ends can take them back, so the app's totals lag
+  until the first one ends. Exact per request needs the request's Seq in `AddOpen`.
+- `History` holds the store's lock while it reads; a page for a rare app can read up to `MaxBytes` and holds
+  `Append` back meanwhile. A page that ends exactly on the app's oldest request still gives a `Next`, which
+  leads to an empty page.
+- `History("other")` gives nothing: the requests of a folded app keep their own key.
+- A request the recorder sees but `Valid` refuses (a name too long, a bad country) is counted in `Missed`.
+- `Recorder.Clear` forgets open requests; a connection still open is recorded again as new, with its full
+  byte counts.
+- A request shorter than one tick (2 seconds) can be missed until step 4g.

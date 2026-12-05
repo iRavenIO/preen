@@ -279,6 +279,19 @@ func (l *Learned) Resolve(name string, subdomains bool, live []netip.Addr) []net
 	return out
 }
 
+// Names gives the names of the entries of this kind (with or without their
+// subdomains) that hold an address. Resolve gives nothing new for any other
+// name unless live addresses are added.
+func (l *Learned) Names(subdomains bool) []string {
+	var out []string
+	for k, e := range l.entries {
+		if k.subdomains == subdomains && len(e.addrs) > 0 {
+			out = append(out, k.name)
+		}
+	}
+	return out
+}
+
 // encodeLearned gives the one form the file is written in.
 func encodeLearned(f learnedFile) []byte {
 	b, _ := json.Marshal(f)

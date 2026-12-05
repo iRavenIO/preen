@@ -125,7 +125,7 @@ func TestSpecOfUnknownKind(t *testing.T) {
 	if _, err := LoadSpec(Places{}, "nothing", "dev"); !errors.Is(err, ErrWrongKind) {
 		t.Fatalf("%v", err)
 	}
-	if k := Kinds(); len(k) != 3 || k[1] != "geoip" || k[2] != "geomap" {
+	if k := Kinds(); len(k) != 5 || k[1] != "geoip" || k[2] != "geomap" || k[3] != BlocklistTrackersKind || k[4] != BlocklistMalwareKind {
 		t.Fatalf("%v", k)
 	}
 }

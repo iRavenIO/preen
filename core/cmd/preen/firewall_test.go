@@ -3,11 +3,16 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"gitlab.com/koushamad/preen/core/datafile"
 	"gitlab.com/koushamad/preen/core/firewall"
 )
 
@@ -16,10 +21,14 @@ import (
 func fwWorld(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	oldFile, oldDir := fwFile, fwDir
+	oldFile, oldDir, oldPlaces := fwFile, fwDir, fwListPlaces
 	fwFile = filepath.Join(dir, "Preen", "firewall.json")
 	fwDir = filepath.Join(dir, "Preen", "firewall")
-	t.Cleanup(func() { fwFile, fwDir = oldFile, oldDir })
+	data := filepath.Join(dir, "data")
+	fwListPlaces = func(kind string) datafile.Places {
+		return datafile.Places{BuiltIn: filepath.Join(data, kind+".pdat")}
+	}
+	t.Cleanup(func() { fwFile, fwDir, fwListPlaces = oldFile, oldDir, oldPlaces })
 }
 
 func fwSave(t *testing.T, st firewall.State) {
@@ -66,7 +75,7 @@ func TestFirewallStatusNeedsSudo(t *testing.T) {
 func TestFirewallStatusPrintsState(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "status")
-	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: none\n"
+	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: none\nmalware: off, no data yet\ntrackers: off, no data yet\n"
 	if r.code != exitOK || r.stdout != want {
 		t.Fatalf("empty: code %d out %q err %q", r.code, r.stdout, r.err)
 	}
@@ -88,7 +97,7 @@ func TestFirewallStatusPrintsState(t *testing.T) {
 func TestFirewallListPrintsRules(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "list")
-	if r.code != exitOK || r.stdout != "No rules.\n" {
+	if r.code != exitOK || r.stdout != "No rules.\nmalware: off, no data yet\ntrackers: off, no data yet\n" {
 		t.Fatalf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	fwSave(t, fwOneRule())
@@ -229,6 +238,60 @@ func TestFirewallRunsNoProgram(t *testing.T) {
 	for _, bad := range []string{`"os/exec"`, `"syscall"`, "pfctl\"", "core/root\""} {
 		if strings.Contains(string(b), bad) {
 			t.Errorf("firewall.go holds %s", bad)
+		}
+	}
+}
+
+func TestFirewallStatusPrintsLists(t *testing.T) {
+	fwWorld(t)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	t.Cleanup(datafile.SetForTest(pub, ""))
+	// Names in canonical, sorted form.
+	names := make([]string, 12345)
+	for i := range names {
+		names[i] = fmt.Sprintf(`"d%05d.example"`, i)
+	}
+	body := `{"name":"Trackers and ads","source":"Example hosts","licence":"MIT","domains":[` + strings.Join(names, ",") + `]}`
+	h := datafile.Header{Kind: datafile.BlocklistTrackersKind, Version: 202612051200, Created: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC), MinPreen: "0.0.0"}
+	raw, err := datafile.EncodeRaw(h, []byte(body), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := fwListPlaces(datafile.BlocklistTrackersKind).BuiltIn
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fwSave(t, fwOneRule())
+	for _, args := range [][]string{{"firewall", "status"}, {"firewall", "list"}} {
+		r := runCmd(t, opts{root: true}, args...)
+		if r.code != exitOK || !strings.Contains(r.stdout, "trackers: on, 12,345 names (Trackers and ads, MIT)\n") ||
+			!strings.Contains(r.stdout, "malware: off, no data yet\n") {
+			t.Fatalf("%v: code %d out %q err %q", args, r.code, r.stdout, r.err)
+		}
+	}
+	r := runCmd(t, opts{root: true}, "firewall", "status", "--json")
+	if r.code != exitOK || !strings.Contains(r.stdout, `"domains": 12345`) || !strings.Contains(r.stdout, `"licence": "MIT"`) {
+		t.Fatalf("json: code %d out %q err %q", r.code, r.stdout, r.err)
+	}
+	// A file signed by another key gives no data, not an error.
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	raw, _ = datafile.EncodeRaw(h, []byte(body), other)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = runCmd(t, opts{root: true}, "firewall", "status")
+	if r.code != exitOK || !strings.Contains(r.stdout, "trackers: on, no data yet\n") {
+		t.Fatalf("bad key: code %d out %q err %q", r.code, r.stdout, r.err)
+	}
+}
+
+func TestGroupDigits(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 12: "12", 999: "999", 1000: "1,000", 12345: "12,345", 300000: "300,000", 1234567: "1,234,567"} {
+		if got := groupDigits(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
 		}
 	}
 }

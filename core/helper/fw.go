@@ -42,9 +42,17 @@ type fwRuleMsg struct {
 	Reason    string        `json:"reason,omitempty"`
 }
 
+// fwListMsg is one built-in list: whether it is on, and its data. Without
+// data, available is false, the texts are empty and the numbers 0.
 type fwListMsg struct {
-	ID string `json:"id"`
-	On bool   `json:"on"`
+	ID        string `json:"id"`
+	On        bool   `json:"on"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	Licence   string `json:"licence"`
+	Domains   int    `json:"domains"`
+	Version   int64  `json:"version"`
 }
 
 // fwStateMsg is the one reply of the four firewall ops.
@@ -153,7 +161,9 @@ func fwStateReply(id string, v firewall.View) []byte {
 			Direction: string(r.Direction), App: r.App, Note: r.Note, Enforced: s.Enforced, Reason: s.Reason})
 	}
 	for _, l := range firewall.ListIDs() {
-		m.Lists = append(m.Lists, fwListMsg{ID: l, On: v.State.Lists[l]})
+		info := v.Lists[l]
+		m.Lists = append(m.Lists, fwListMsg{ID: l, On: v.State.Lists[l], Available: info.Available, Name: info.Name,
+			Source: info.Source, Licence: info.Licence, Domains: info.Domains, Version: info.Version})
 	}
 	out := marshal(m)
 	for len(out) > MaxNetReplyBytes && len(m.Rules) > 0 {

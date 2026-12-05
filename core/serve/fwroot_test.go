@@ -10,9 +10,14 @@ import (
 
 const fwRuleA = `{"id":"0123456789abcdef","action":"block","kind":"domain","value":"example.org","direction":"out","note":"ads","enforced":true}`
 
+const (
+	fwListMalware  = `{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0}`
+	fwListTrackers = `{"id":"trackers","on":true,"available":true,"name":"Trackers and ads","source":"Example hosts","licence":"MIT","domains":12345,"version":202612051200}`
+)
+
 func fwReply(rules ...string) json.RawMessage {
 	return json.RawMessage(`{"type":"fw_state","enabled":true,"engine":"pf","active":true,"rules":[` + strings.Join(rules, ",") +
-		`],"lists":[{"id":"malware","on":false},{"id":"trackers","on":true}],"cut":false,"truncated":false}`)
+		`],"lists":[` + fwListMalware + `,` + fwListTrackers + `],"cut":false,"truncated":false}`)
 }
 
 // fwServer is a server with the helper ready.
@@ -57,6 +62,14 @@ func TestFwListRelaysAndAnswers(t *testing.T) {
 	r := rules[0].(map[string]any)
 	if r["id"] != "0123456789abcdef" || r["value"] != "example.org" || r["enforced"] != true || r["note"] != "ads" {
 		t.Errorf("rule = %v", r)
+	}
+	tr := lists[1].(map[string]any)
+	if tr["id"] != "trackers" || tr["available"] != true || tr["name"] != "Trackers and ads" || tr["source"] != "Example hosts" ||
+		tr["licence"] != "MIT" || tr["domains"] != float64(12345) || tr["version"] != float64(202612051200) {
+		t.Errorf("list = %v", tr)
+	}
+	if m := lists[0].(map[string]any); m["available"] != false || m["name"] != "" || m["domains"] != float64(0) {
+		t.Errorf("list = %v", m)
 	}
 	c.finish()
 }
@@ -266,4 +279,45 @@ func TestHelloNamesFirewall(t *testing.T) {
 		t.Errorf("capabilities = %v, want firewall", caps)
 	}
 	c.finish()
+}
+
+func TestFwStateListCheck(t *testing.T) {
+	head := `{"type":"fw_state","enabled":true,"engine":"pf","active":true,"rules":[],"cut":false,"truncated":false,"lists":[`
+	entry := func(fields string) string {
+		return head + `{"id":"trackers","on":true,` + fields + `}]}`
+	}
+	data := `"available":true,"name":"Trackers","source":"Example hosts","licence":"MIT",`
+	long := strings.Repeat("é", 201)
+	cases := map[string]string{
+		"domains below 0":         entry(data + `"domains":-1,"version":1`),
+		"domains over 300000":     entry(data + `"domains":300001,"version":1`),
+		"version below 0":         entry(data + `"domains":1,"version":-1`),
+		"name over 200":           entry(`"available":true,"name":"` + long + `","source":"s","licence":"l","domains":1,"version":1`),
+		"source over 200":         entry(`"available":true,"name":"n","source":"` + long + `","licence":"l","domains":1,"version":1`),
+		"licence over 200":        entry(`"available":true,"name":"n","source":"s","licence":"` + long + `","domains":1,"version":1`),
+		"name control":            entry(`"available":true,"name":"a\u0007b","source":"s","licence":"l","domains":1,"version":1`),
+		"source control":          entry(`"available":true,"name":"n","source":"a\nb","licence":"l","domains":1,"version":1`),
+		"licence control":         entry(`"available":true,"name":"n","source":"s","licence":"a\tb","domains":1,"version":1`),
+		"unavailable with name":   entry(`"available":false,"name":"n","source":"","licence":"","domains":0,"version":0`),
+		"unavailable with source": entry(`"available":false,"name":"","source":"s","licence":"","domains":0,"version":0`),
+		"unavailable licence":     entry(`"available":false,"name":"","source":"","licence":"l","domains":0,"version":0`),
+		"unavailable domains":     entry(`"available":false,"name":"","source":"","licence":"","domains":3,"version":0`),
+		"unavailable version":     entry(`"available":false,"name":"","source":"","licence":"","domains":0,"version":4`),
+	}
+	for name, raw := range cases {
+		if _, err := decodeHelper([]byte(raw)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	at200 := strings.Repeat("é", 200)
+	goods := map[string]string{
+		"with data":    entry(data + `"domains":300000,"version":202612051200`),
+		"200 chars":    entry(`"available":true,"name":"` + at200 + `","source":"` + at200 + `","licence":"` + at200 + `","domains":0,"version":0`),
+		"without data": entry(`"available":false,"name":"","source":"","licence":"","domains":0,"version":0`),
+	}
+	for name, raw := range goods {
+		if _, err := decodeHelper([]byte(raw)); err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+	}
 }

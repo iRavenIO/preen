@@ -9,7 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"gitlab.com/koushamad/preen/core/datafile"
 	"gitlab.com/koushamad/preen/core/firewall"
+	"gitlab.com/koushamad/preen/core/helper"
 )
 
 func init() { commands = append(commands, newFirewallCmd) }
@@ -20,6 +22,70 @@ var (
 	fwFile = "/Library/Application Support/Preen/firewall.json"
 	fwDir  = "/Library/Application Support/Preen/firewall"
 )
+
+// fwListPlaces gives where the helper reads each built-in list. Tests point it
+// at a temp folder.
+var fwListPlaces = func(kind string) datafile.Places { return datafile.DefaultPlaces(kind, true) }
+
+// fwList is one built-in list as status and list show it.
+type fwList struct {
+	ID        string `json:"id"`
+	On        bool   `json:"on"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	Licence   string `json:"licence"`
+	Domains   int    `json:"domains"`
+	Version   int64  `json:"version"`
+}
+
+// fwLists gives every built-in list in the order of ListIDs, with the data the
+// helper would load for it. A list whose file does not load has no data.
+func (a *app) fwLists(st firewall.State) []fwList {
+	data := helper.FirewallLists(fwListPlaces, a.version)()
+	out := make([]fwList, 0, len(firewall.ListIDs()))
+	for _, id := range firewall.ListIDs() {
+		l := fwList{ID: id, On: st.Lists[id]}
+		if d, ok := data[id]; ok {
+			l.Available, l.Name, l.Source, l.Licence, l.Domains, l.Version = true, d.Name, d.Source, d.Licence, len(d.Domains), d.Version
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// listLine is one list in one line: "trackers: on, 12,345 names (name,
+// licence)", or "trackers: on, no data yet".
+func listLine(l fwList) string {
+	state := "off"
+	if l.On {
+		state = "on"
+	}
+	if !l.Available {
+		return l.ID + ": " + state + ", no data yet"
+	}
+	return fmt.Sprintf("%s: %s, %s names (%s, %s)", l.ID, state, groupDigits(l.Domains), l.Name, l.Licence)
+}
+
+// groupDigits writes n with a comma between each group of three digits.
+func groupDigits(n int) string {
+	s := strconv.Itoa(n)
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
+}
 
 // The lines every change prints.
 const (
@@ -115,13 +181,15 @@ func (a *app) newFwStatusCmd() *cobra.Command {
 			ps, perr := firewall.PF{Dir: fwDir}.State()
 			enforced := perr == nil && ps.Token != ""
 			on := listsOn(st)
+			lists := a.fwLists(st)
 			if asJSON {
 				return writeJSON(a.stdout, struct {
 					Enabled  bool     `json:"enabled"`
 					Enforced bool     `json:"enforced"`
 					Rules    int      `json:"rules"`
 					ListsOn  []string `json:"lists_on"`
-				}{st.Enabled, enforced, len(st.Rules), on})
+					Lists    []fwList `json:"lists"`
+				}{st.Enabled, enforced, len(st.Rules), on, lists})
 			}
 			if st.Enabled {
 				fmt.Fprintln(a.stdout, "Firewall: on")
@@ -140,6 +208,9 @@ func (a *app) newFwStatusCmd() *cobra.Command {
 				fmt.Fprintln(a.stdout, "Lists on: none")
 			} else {
 				fmt.Fprintln(a.stdout, "Lists on: "+strings.Join(on, ", "))
+			}
+			for _, l := range lists {
+				fmt.Fprintln(a.stdout, listLine(l))
 			}
 			return nil
 		},
@@ -167,20 +238,26 @@ func (a *app) newFwListCmd() *cobra.Command {
 			}
 			if len(st.Rules) == 0 {
 				fmt.Fprintln(a.stdout, "No rules.")
-				return nil
-			}
-			w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-			for _, r := range st.Rules {
-				app, note := "", ""
-				if r.App != nil {
-					app = r.App.Name
+			} else {
+				w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+				for _, r := range st.Rules {
+					app, note := "", ""
+					if r.App != nil {
+						app = r.App.Name
+					}
+					if r.Note != "" {
+						note = strconv.Quote(r.Note)
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Action, r.Kind, r.Value, r.Direction, app, note)
 				}
-				if r.Note != "" {
-					note = strconv.Quote(r.Note)
+				if err := w.Flush(); err != nil {
+					return err
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Action, r.Kind, r.Value, r.Direction, app, note)
 			}
-			return w.Flush()
+			for _, l := range a.fwLists(st) {
+				fmt.Fprintln(a.stdout, listLine(l))
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print a JSON list")

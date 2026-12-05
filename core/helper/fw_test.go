@@ -201,13 +201,13 @@ func TestFwStateReply(t *testing.T) {
 		`"app":{"bundle_id":"com.example.app","team_id":"ABCDE12345","name":"Example"},"note":"work","enforced":false,"reason":"waits for the network filter"},` +
 		`{"id":"bbbbbbbbbbbbbbbb","action":"allow","kind":"ip","value":"203.0.113.7","direction":"both","enforced":true},` +
 		`{"id":"cccccccccccccccc","action":"block","kind":"port","value":"tcp 25","direction":"in","enforced":false}],` +
-		`"lists":[{"id":"malware","on":false},{"id":"trackers","on":true}],"cut":true,"truncated":false,"error":"pf could not be turned on now"}`
+		`"lists":[{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0},{"id":"trackers","on":true,"available":false,"name":"","source":"","licence":"","domains":0,"version":0}],"cut":true,"truncated":false,"error":"pf could not be turned on now"}`
 	if got != want {
 		t.Errorf("reply\n got %s\nwant %s", got, want)
 	}
 	// An empty view: never null lists, no error field.
 	got = string(fwStateReply("", firewall.View{}))
-	want = `{"type":"fw_state","enabled":false,"engine":"pf","active":false,"rules":[],"lists":[{"id":"malware","on":false},{"id":"trackers","on":false}],"cut":false,"truncated":false}`
+	want = `{"type":"fw_state","enabled":false,"engine":"pf","active":false,"rules":[],"lists":[{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0},{"id":"trackers","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0}],"cut":false,"truncated":false}`
 	if got != want {
 		t.Errorf("empty reply\n got %s\nwant %s", got, want)
 	}
