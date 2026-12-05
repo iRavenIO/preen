@@ -31,6 +31,7 @@ const (
 	maxLiveApps    = 2000
 	maxLiveRecent  = nethist.RecentPerApp
 	maxLiveEvents  = nethist.MaxEvents
+	maxLiveBlocked = nethist.MaxBlocked
 	maxHistoryPage = nethist.MaxPage
 	// The bounds of a request of the window.
 	maxHistoryApp    = 1300
@@ -112,13 +113,19 @@ func checkLive(l *netview.Live) error {
 	if len(l.Events) > maxLiveEvents {
 		return fmt.Errorf("events holds more than %d entries", maxLiveEvents)
 	}
+	if len(l.Blocked) > maxLiveBlocked {
+		return fmt.Errorf("blocked holds more than %d entries", maxLiveBlocked)
+	}
 	for i := range l.Apps {
 		a := &l.Apps[i]
 		if err := firstErr(nonNeg("last_at", a.LastAt), nonNeg("open", int64(a.Open))); err != nil {
 			return fmt.Errorf("app %d: %w", i, err)
 		}
-		if tooBig(a.Requests, a.BytesIn, a.BytesOut) {
+		if tooBig(a.Requests, a.Blocked, a.BytesIn, a.BytesOut) {
 			return fmt.Errorf("app %d: a number is past what the window can read", i)
+		}
+		if a.Blocked > a.Requests {
+			return fmt.Errorf("app %d: blocked is above requests", i)
 		}
 		if a.Recent == nil {
 			return fmt.Errorf("app %d: recent is missing", i)
@@ -140,6 +147,18 @@ func checkLive(l *netview.Live) error {
 		if err := checkLiveRequest(withApp(r, nethist.Request{AppKey: "x", App: "x"}), l.Seq); err != nil {
 			return fmt.Errorf("event %d: %w", i, err)
 		}
+	}
+	for i, r := range l.Blocked {
+		if !r.Blocked {
+			return fmt.Errorf("blocked %d: blocked is not true", i)
+		}
+		if err := checkLiveRequest(withApp(r.LiveRequest, nethist.Request{AppKey: r.App, App: r.Name}), l.Seq); err != nil {
+			return fmt.Errorf("blocked %d: %w", i, err)
+		}
+	}
+	// A helper of an earlier build sends no list: the window gets an empty one.
+	if l.Blocked == nil {
+		l.Blocked = []netview.BlockedRequest{}
 	}
 	return nil
 }
@@ -169,7 +188,8 @@ func checkPage(p *netview.HistoryPage) error {
 func withApp(r netview.LiveRequest, app nethist.Request) nethist.Request {
 	return nethist.Request{Seq: r.Seq, At: r.At, Ended: r.Ended, AppKey: app.AppKey, App: app.App, BundleID: app.BundleID,
 		Path: app.Path, Host: r.Host, IP: r.IP, Port: r.Port, Proto: r.Proto, Direction: r.Direction, Country: r.Country,
-		CountryName: r.CountryName, Place: r.Place, Lon: r.Lon, Lat: r.Lat, BytesIn: r.BytesIn, BytesOut: r.BytesOut}
+		CountryName: r.CountryName, Place: r.Place, Lon: r.Lon, Lat: r.Lat, BytesIn: r.BytesIn, BytesOut: r.BytesOut,
+		Blocked: r.Blocked, BlockedBy: r.BlockedBy}
 }
 
 // placeholder fills the request fields of app with good values, so that

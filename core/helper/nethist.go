@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"gitlab.com/koushamad/preen/core/nethist"
 	"gitlab.com/koushamad/preen/core/netmon"
@@ -49,6 +51,9 @@ type HistorySource struct {
 	// Names gives the host names the reader holds. The recorder never starts
 	// it: a reader that does not run gives no names.
 	Names NameSource
+	// Blocked says whether the firewall drops a connection to addr and by what
+	// (firewall.Service.Blocked); nothing is marked when nil.
+	Blocked func(addr netip.Addr, port uint16, proto, direction string) (by string, ok bool)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Log takes one line for the helper's log; none when nil.
@@ -101,7 +106,55 @@ func (h *History) Tick(ctx context.Context) {
 		g = h.src.Geo()
 	}
 	flows, sizes := netview.ToFlows(rows, bytes, g, h.hosts(rows))
+	h.markBlocked(flows)
 	h.rec.Tick(flows, sizes)
+}
+
+// SetBlocked sets the source's Blocked. It is called before Run.
+func (h *History) SetBlocked(f func(addr netip.Addr, port uint16, proto, direction string) (string, bool)) {
+	h.mu.Lock()
+	h.src.Blocked = f
+	h.mu.Unlock()
+}
+
+// markBlocked sets Blocked and BlockedBy on each outgoing flow the firewall
+// drops. A connection pf drops never connects: its socket stays in SYN-SENT,
+// which the source returns, so the tick sees it. The recorder takes the marks
+// only when it first sees a flow, so a flow first seen connected is never
+// marked later.
+func (h *History) markBlocked(flows []nethist.Flow) {
+	h.mu.Lock()
+	blocked := h.src.Blocked
+	h.mu.Unlock()
+	if blocked == nil {
+		return
+	}
+	for i := range flows {
+		f := &flows[i]
+		// pf drops new packets only: an incoming socket exists because pf let
+		// its first packet in, and a TCP connection that connected got
+		// through. Only an outgoing attempt still connecting, or outgoing UDP,
+		// can be one pf drops.
+		if f.Direction != "outgoing" || !(f.Proto == "UDP" || f.Proto == "TCP" && f.Connecting) {
+			continue
+		}
+		by, ok := blocked(f.Remote.Addr(), f.Remote.Port(), strings.ToLower(f.Proto), "out")
+		if !ok {
+			continue
+		}
+		f.Blocked, f.BlockedBy = true, cutText(by, nethist.MaxBlockedBy)
+	}
+}
+
+// cutText cuts s to at most max bytes on a rune border.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
 }
 
 // hosts looks up the names of the rows' addresses once, and gives the ones
@@ -245,7 +298,8 @@ func (h *Handler) netHistoryClear(c *Conn, p root.Person, req Request) []byte {
 
 // liveReply makes the net_live reply within MaxNetReplyBytes. A larger one
 // first drops the last requests of the apps listed last, then the older
-// half of the events, then the apps listed last, again, until it fits, and
+// half of the events, then the older half of the blocked requests, then the
+// apps listed last, again, until it fits, and
 // says truncated.
 func liveReply(id string, l netview.Live) []byte {
 	m := netLiveMsg{head: head{ID: id, Type: OpNetLive}, Live: l}
@@ -257,6 +311,9 @@ func liveReply(id string, l netview.Live) []byte {
 		case len(m.Events) > 0:
 			// The newer half stays; the last one goes too.
 			m.Events = m.Events[(len(m.Events)+1)/2:]
+		case len(m.Blocked) > 0:
+			// Newest first: the newer half stays.
+			m.Blocked = m.Blocked[:len(m.Blocked)/2]
 		case len(m.Apps) > 0:
 			m.Apps = m.Apps[:len(m.Apps)/2]
 		default:

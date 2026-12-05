@@ -79,6 +79,8 @@ type AppTotal struct {
 	Requests uint64 `json:"requests"`
 	BytesIn  uint64 `json:"bytes_in"`
 	BytesOut uint64 `json:"bytes_out"`
+	// Blocked counts the requests the firewall dropped; never above Requests.
+	Blocked uint64 `json:"blocked,omitempty"`
 }
 
 // Totals is what every app did since recording began. Apps is sorted by key.
@@ -432,6 +434,9 @@ func (s *Store) count(r Request, takeAhead bool) {
 	a.First = min(a.First, r.At)
 	a.Last = max(a.Last, r.At)
 	a.Requests++
+	if r.Blocked {
+		a.Blocked++
+	}
 	a.BytesIn += in
 	a.BytesOut += out
 	s.requests++
@@ -469,6 +474,7 @@ func (s *Store) fold() {
 		o.First = min(o.First, old.First)
 		o.Last = max(o.Last, old.Last)
 		o.Requests += old.Requests
+		o.Blocked += old.Blocked
 		o.BytesIn += old.BytesIn
 		o.BytesOut += old.BytesOut
 	}
@@ -709,7 +715,7 @@ func checkTotals(t totalsFile) error {
 	for _, a := range t.Apps {
 		if seen[a.Key] || checkText("key", a.Key, maxText, true) != nil || checkText("name", a.Name, maxText, true) != nil ||
 			checkText("bundle_id", a.BundleID, maxText, false) != nil || checkText("path", a.Path, maxPath, false) != nil ||
-			a.First <= 0 || a.Last < a.First {
+			a.First <= 0 || a.Last < a.First || a.Blocked > a.Requests {
 			return bad
 		}
 		seen[a.Key] = true

@@ -30,6 +30,16 @@ type LiveRequest struct {
 	Lat         *float64 `json:"lat,omitempty"`
 	BytesIn     uint64   `json:"bytes_in"`
 	BytesOut    uint64   `json:"bytes_out"`
+	Blocked     bool     `json:"blocked,omitempty"`
+	BlockedBy   string   `json:"blocked_by,omitempty"`
+}
+
+// BlockedRequest is one blocked request of net_live's list Blocked, with the
+// key and the name of its app.
+type BlockedRequest struct {
+	LiveRequest
+	App  string `json:"app"`
+	Name string `json:"name"`
 }
 
 // LiveApp is one app with its totals since recording began and its last
@@ -41,6 +51,7 @@ type LiveApp struct {
 	Path     string        `json:"path,omitempty"`
 	LastAt   int64         `json:"last_at"`
 	Requests uint64        `json:"requests"`
+	Blocked  uint64        `json:"blocked,omitempty"`
 	BytesIn  uint64        `json:"bytes_in"`
 	BytesOut uint64        `json:"bytes_out"`
 	Open     int           `json:"open"`
@@ -63,6 +74,9 @@ type Live struct {
 	Truncated  bool          `json:"truncated,omitempty"`
 	Apps       []LiveApp     `json:"apps"`
 	Events     []LiveRequest `json:"events"`
+	// Blocked holds the blocked requests since the recorder started, newest
+	// first, at most nethist.MaxBlocked.
+	Blocked []BlockedRequest `json:"blocked"`
 }
 
 // HistoryPage is the body of net_history: one page of an app's requests,
@@ -87,7 +101,7 @@ func NewEpoch() string {
 func RequestOf(r nethist.Request) LiveRequest {
 	return LiveRequest{Seq: r.Seq, At: r.At, Ended: r.Ended, Host: r.Host, IP: r.IP, Port: r.Port, Proto: r.Proto,
 		Direction: r.Direction, Country: r.Country, CountryName: r.CountryName, Place: r.Place, Lon: r.Lon, Lat: r.Lat,
-		BytesIn: r.BytesIn, BytesOut: r.BytesOut}
+		BytesIn: r.BytesIn, BytesOut: r.BytesOut, Blocked: r.Blocked, BlockedBy: r.BlockedBy}
 }
 
 func requestsOf(rs []nethist.Request) []LiveRequest {
@@ -102,10 +116,13 @@ func requestsOf(rs []nethist.Request) []LiveRequest {
 func LiveOf(l nethist.Live) Live {
 	out := Live{Epoch: l.Epoch, Seq: l.Seq, Since: l.Since, TotalIn: l.BytesIn, TotalOut: l.BytesOut, Recording: true,
 		Sizes: l.Sizes, Unreadable: l.Unreadable, Missed: l.Missed, Apps: make([]LiveApp, 0, len(l.Apps)),
-		Events: requestsOf(l.Events)}
+		Events: requestsOf(l.Events), Blocked: make([]BlockedRequest, 0, len(l.Blocked))}
+	for _, r := range l.Blocked {
+		out.Blocked = append(out.Blocked, BlockedRequest{LiveRequest: RequestOf(r), App: r.AppKey, Name: r.App})
+	}
 	for _, a := range l.Apps {
 		out.Apps = append(out.Apps, LiveApp{Key: a.Key, Name: a.Name, BundleID: a.BundleID, Path: a.Path, LastAt: a.Last,
-			Requests: a.Requests, BytesIn: a.BytesIn, BytesOut: a.BytesOut, Open: a.Open, Recent: requestsOf(a.Recent)})
+			Requests: a.Requests, Blocked: a.Blocked, BytesIn: a.BytesIn, BytesOut: a.BytesOut, Open: a.Open, Recent: requestsOf(a.Recent)})
 	}
 	return out
 }
@@ -113,7 +130,7 @@ func LiveOf(l nethist.Live) Live {
 // NotRecording is the net_live of a program that does not record: no
 // history, and recording false, under the given epoch.
 func NotRecording(epoch string) Live {
-	return Live{Epoch: epoch, Apps: []LiveApp{}, Events: []LiveRequest{}}
+	return Live{Epoch: epoch, Apps: []LiveApp{}, Events: []LiveRequest{}, Blocked: []BlockedRequest{}}
 }
 
 // PageOf is the wire form of a page of the store.

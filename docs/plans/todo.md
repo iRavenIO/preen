@@ -348,3 +348,32 @@ Findings from reviews that were not fixed in their step. Each line names the ste
   good: nothing records. Decide against design 12.2 whether the engine should record its own apps then.
 - The helper's `net_history` reply is not cut to 512 KiB as `net_live` is.
 - `requests` of an app counts only ended requests.
+
+## F1
+- `Service.Blocked` answers for the address tables only. A connection that only a port rule drops reads as not
+  blocked. Port lines (`block drop ... proto tcp port N`) could be matched from the applied anchor; not done.
+- The flow source does return a TCP connection still connecting: `netmon` keeps every socket with a remote
+  address, and `SYN-SENT` is one, so a dropped attempt is seen while it retries. Not exercised against real pf
+  (hand test H-F-2).
+- `blocked` of an app counts ended requests only, as `requests` does: an attempt still retrying is in the list
+  `blocked` but not yet in the app's count.
+- Only outgoing flows are marked: TCP still connecting (`SYN-SENT`) and UDP. An incoming flow and a TCP flow
+  first seen past connecting are never marked, as pf let them through. An outgoing UDP flow that began before
+  its address was blocked still reads as blocked, since UDP has no state to tell them apart.
+- The marks are taken when a flow is first seen. A rule added while a connection is open does not mark it, and a
+  rule removed does not unmark it.
+- A Mac's own interface address in a block table would read as blocked though pf passes it on `lo0`; only
+  loopback addresses are left out.
+- An engine with a helper of an earlier build gets no `blocked` list and sends the window an empty one.
+- `EnsureDefault`, H-F-1 and H-F-3: built, not run on a real helper.
+
+## F2
+- The Firewall row on the Protection page shows only on the start page and the results page, not while a scan runs.
+- A blocked row's app icon is found by the app's name in `net_live`'s apps; a blocked request has no path of its
+  own, so an app no longer in that list shows the letter tile.
+- A blocked row shows the time only (as the cards do); requests from an earlier day show no date.
+- The Firewall screen also asks `net_snapshot` every two seconds while it is open, since it shares the Network
+  screen's loop; it uses only `net_live`.
+- `AppIcon` now gives a process outside a bundle the icon of its file, so Memory's process rows show that icon (or
+  the macOS tile) instead of the process tile once it loads.
+- H-F-2 (a red point and a Firewall row for a blocked test domain): built, not run.

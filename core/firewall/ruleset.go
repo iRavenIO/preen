@@ -67,6 +67,12 @@ type Output struct {
 	Tables map[string][]string
 	Status []RuleStatus
 	Cut    bool
+	// Labels says, per table, why each blocked prefix is in it: the domain or
+	// host of the first rule that blocks it, else the domain and the id of the
+	// first list as "name (id)",
+	// else the value of the first rule. It is not loaded into pf and is not
+	// part of sameSet.
+	Labels map[string]map[netip.Prefix]string
 }
 
 // RuleStatus says whether pf carries out a rule, and why not.
@@ -80,6 +86,20 @@ type RuleStatus struct {
 type portLine struct {
 	dir Direction // Out or In
 	p   port
+}
+
+// The ranks of a label: the lower wins when two rules or lists block the same
+// prefix.
+const (
+	rankName = iota
+	rankList
+	rankValue
+)
+
+// labelOf is the label of a blocked prefix and its rank.
+type labelOf struct {
+	text string
+	rank int
 }
 
 // tableSet collects the entries of one table.
@@ -114,7 +134,10 @@ func Generate(s State, in Inputs) Output {
 		Out: {block: map[netip.Prefix]bool{}, allow: map[netip.Prefix]bool{}},
 		In:  {block: map[netip.Prefix]bool{}, allow: map[netip.Prefix]bool{}},
 	}
-	add := func(a Action, d Direction, ps []netip.Prefix) {
+	// labels holds, per direction, the label of each blocked prefix. A name
+	// label (domain or host rule) wins over a list id, which wins over a value.
+	labels := map[Direction]map[netip.Prefix]labelOf{Out: {}, In: {}}
+	add := func(a Action, d Direction, ps []netip.Prefix, l labelOf) {
 		for _, dd := range dirs(d) {
 			t := tables[dd]
 			for _, p := range ps {
@@ -122,6 +145,10 @@ func Generate(s State, in Inputs) Output {
 					t.allow[p] = true
 				} else {
 					t.block[p] = true
+					k := p.Masked()
+					if old, ok := labels[dd][k]; !ok || l.rank < old.rank {
+						labels[dd][k] = l
+					}
 				}
 			}
 		}
@@ -174,10 +201,10 @@ func Generate(s State, in Inputs) Output {
 			st.Reason = reasonNeedsFilter
 		case r.Kind == KindIP:
 			a := netip.MustParseAddr(r.Value)
-			add(r.Action, r.Direction, []netip.Prefix{netip.PrefixFrom(a, a.BitLen())})
+			add(r.Action, r.Direction, []netip.Prefix{netip.PrefixFrom(a, a.BitLen())}, labelOf{r.Value, rankValue})
 			st.Enforced = true
 		case r.Kind == KindRange:
-			add(r.Action, r.Direction, []netip.Prefix{netip.MustParsePrefix(r.Value)})
+			add(r.Action, r.Direction, []netip.Prefix{netip.MustParsePrefix(r.Value)}, labelOf{r.Value, rankValue})
 			st.Enforced = true
 		case r.Kind == KindCountry:
 			var ps []netip.Prefix
@@ -190,7 +217,7 @@ func Generate(s State, in Inputs) Output {
 				st.Reason = reasonNoRanges
 				break
 			}
-			add(r.Action, r.Direction, ps)
+			add(r.Action, r.Direction, ps, labelOf{r.Value, rankValue})
 			st.Enforced = true
 		case r.Kind == KindDomain || r.Kind == KindHost:
 			ps := resolved(in, r.Value, r.Kind == KindDomain, r.Action == Block)
@@ -198,7 +225,7 @@ func Generate(s State, in Inputs) Output {
 				st.Reason = reasonNoAddress
 				break
 			}
-			add(r.Action, r.Direction, ps)
+			add(r.Action, r.Direction, ps, labelOf{r.Value, rankName})
 			st.Enforced = true
 			st.Reason = reasonBlocksSeen
 			if r.Action == Allow {
@@ -246,7 +273,7 @@ func Generate(s State, in Inputs) Output {
 				}
 			}
 			for _, h := range listHits(set, names) {
-				add(Block, Out, resolved(in, h, true, true))
+				add(Block, Out, resolved(in, h, true, true), labelOf{h + " (" + id + ")", rankList})
 			}
 			continue
 		}
@@ -255,11 +282,12 @@ func Generate(s State, in Inputs) Output {
 			if !ok {
 				continue
 			}
-			add(Block, Out, resolved(in, h, true, true))
+			add(Block, Out, resolved(in, h, true, true), labelOf{h + " (" + id + ")", rankList})
 		}
 	}
 
 	out.Tables = map[string][]string{}
+	out.Labels = map[string]map[netip.Prefix]string{}
 	for _, d := range []Direction{Out, In} {
 		name := TableOut
 		if d == In {
@@ -268,6 +296,11 @@ func Generate(s State, in Inputs) Output {
 		entries, cut := tables[d].entries()
 		out.Tables[name] = entries
 		out.Cut = out.Cut || cut
+		ls := make(map[netip.Prefix]string, len(labels[d]))
+		for p, l := range labels[d] {
+			ls[p] = l.text
+		}
+		out.Labels[name] = ls
 	}
 
 	var lines []portLine

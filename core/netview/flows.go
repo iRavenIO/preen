@@ -85,6 +85,7 @@ func ToFlows(rows []FlowRow, bytes map[netmon.FlowKey]netmon.Bytes, g Geo, host 
 			continue
 		}
 		f := nethist.Flow{PID: r.PID, Proto: strings.ToUpper(r.Proto), Local: r.Local, Remote: r.Remote, Direction: r.Direction}
+		f.Connecting = f.Proto == "TCP" && r.State == "syn-sent"
 		f.App = cleanText(r.App, flowText)
 		if f.App == "" {
 			f.App = "process " + strconv.Itoa(r.PID)
