@@ -485,3 +485,127 @@ newest rows and the button "Open Log…"; "Lists"; "Rules" as section 14 says.
 ### 17.7 Not in this step
 
 Lists from a server (phase 8). Adblock rules that are more than a name. A list of addresses or ranges.
+
+## 18. Cities, geography rules, and the screen in three parts (owner's decisions, 2026-12-05)
+
+### 18.1 City data
+
+- New data kind `geocity`: address ranges to a city. Its body is Preen's own table `PCTY`, version 1, big
+  endian: magic, version byte, 8 ASCII bytes with the month, `u32` city count, `u32` pool size, `u32` IPv4
+  count, `u32` IPv6 count; the cities, 12 bytes each (country, 2 letters; `u32` offset of the name in the
+  pool; longitude and latitude as `i16` in hundredths of a degree, `-32768` for none), sorted by country and
+  then name; the pool (a length byte and UTF-8 bytes per name, the empty name at offset 0); the IPv4 starts
+  (`u32`, strictly rising, the first 0) and their city numbers (3 bytes each); the IPv6 starts (the top 64
+  bits, `u64`) and their city numbers (3 bytes each). City 0 is "unknown". The body has exactly the size the
+  header gives; every offset, number and point is checked.
+- `preen-data build --kind geocity --source <geocity.bin>` makes it from the city table of the owner's other
+  app (format `AVGC`, made from DB-IP City Lite, CC BY 4.0). It joins places of one country and one city
+  name (the region is dropped; the point is that of the place with the most addresses) and joins
+  neighbouring ranges of one city. About 180 thousand cities, 60 MB.
+- The file is not in git (`.gitignore`); `make data GEO_CITY_SRC=<file>` builds it and the app bundles it
+  when it is there. Without it everything works by country, as before.
+- A file this large is read through a read-only memory map, after its signature is checked, so the helper
+  and the engine do not each hold 60 MB.
+- A request gets its city's point (`lon`, `lat`) and the city's name in `place`; a request whose city is
+  unknown keeps the country's point. The map draws points only and writes no place names.
+- Credit line, unchanged: "IP geolocation by DB-IP (db-ip.com), CC BY 4.0."
+
+### 18.2 Country shapes
+
+- New data kind `geoshapes`: the outline of each country, from Natural Earth 110m `admin_0_countries`
+  (public domain), simplified as the land outline is. Body `PGSH`, version 1: `u16` country count; per
+  country the code (2 letters, sorted, each once), `u16` ring count, per ring a `u16` point count and the
+  points as two `i16` (hundredths of a degree). At most 300 countries, 4,096 rings, 400,000 points.
+  It is in git (small). A country Natural Earth does not draw has no shape and is shown by its point.
+- Request `net_shapes {codes}` (at most 300 codes) answers `{type:"net_shapes", shapes:[{code, rings}]}`,
+  each ring a flat list `lon, lat, …` in degrees. Capability `geo-places`.
+
+### 18.3 Rules by place
+
+- New rule kind `city`. Its value is `CC/Name`: the country code and the city's name exactly as the city
+  table has it (at most 64 bytes of name, no control characters). The ruleset turns it into the city's
+  ranges, as a country rule does. Without the city table, or for a city it does not have, the rule's
+  reason is "No ranges known for this city."
+- A rule can be off: field `off` (left out when false). An off rule stays in the list and enforces
+  nothing. Request `fw_rule_set {id, on}` (helper op of the same name) answers `fw_state`.
+- Request `geo_search {query, limit}` (query 1 to 64 bytes, limit at most 20) answers
+  `{type:"geo_places", places:[{kind, value, name, country, country_name, lon, lat}]}`: countries first
+  (`kind` "country", `value` the code), then cities (`kind` "city", `value` `CC/Name`). A name that starts
+  with the query comes before one that only holds it; no case, no accents. Read only, by the engine.
+- The catalogue gains the category `geography` ("Geography"), after Content. Its lists are countries: id
+  `geo-` and the code in lower case, `country` set, no data file. The first one is `geo-kp`, "North Korea",
+  off by default. A geography list that is on blocks its country both ways; it is available when the
+  country table is loaded. A request it blocks carries `blocked_list`.
+- The category `custom` covers the person's lists and the person's rules: `fw_category {category:"custom"}`
+  turns every own list and every rule on or off.
+- `fw_state` gains `geo_blocked`: the places that are blocked now by a block rule that is on or by a
+  geography list that is on, each once: `{kind:"country", code, name}` or
+  `{kind:"city", value, name, country, lon, lat}`. Empty when the firewall is off.
+
+### 18.4 The screen, top to bottom
+
+1. The map. A blocked country is filled in calm red and stays so while it is blocked; a blocked city is a
+   red disc at its point; a blocked country without a shape is a red disc at its point. Both maps (Network
+   and Firewall) show this layer, under the living points.
+2. "Lists": one row per category (Security, Ads and trackers, Content, Geography, Custom), closed at first.
+   A row shows the name, "n of m on", an arrow and the category's switch. A click opens it and shows its
+   lists, each with its switch. Custom holds the person's lists and then the person's rules, each with a
+   switch, and the two buttons "Add List…" and "Add Rule…". Which rows are open is kept while the window
+   lives.
+3. "Blocked": the ten newest blocked requests, kept current as requests come in, and "Open Log…" for all.
+- "Add a Rule": the kind "Country" becomes "Place". Its value is a search field: typing lists matching
+  countries and cities under it (the name, and for a city its country); the person picks one with the
+  mouse or the arrow keys and Return. Nothing is added without a pick.
+
+### 18.5 Limits
+
+- A city's ranges are those the table gives; an address the table puts elsewhere is not blocked.
+- pf blocks addresses. A site that moves to another city or country is no longer blocked there.
+
+## 19. The log's headings, the short Network list, and Blocked as cards (owner's decisions, 2026-12-05)
+
+### 19.1 The maps
+
+- The maps (Network and Firewall) draw no place names. The box shown on pointing at a place stays.
+
+### 19.2 The Firewall Log sheet
+
+- One quiet row of headings above the rows, in place while the rows scroll: Time, Address, Country, App,
+  Blocked by.
+- Opened from a Blocked card, the sheet lists only that group: the title line gains "<app> to
+  <destination>", and "Show All" takes the place of the filter menu and goes back to the whole log. The
+  sheet asks the engine with the narrowest filter it has (`list:<id>`, `rules`, else all) and keeps only
+  the group's rows. A page with no row of the group loads the next one, at most five pages per click.
+
+### 19.3 "Blocked" on the Firewall screen
+
+- A list of cards in the look of a Network card, one per group. A group is the same app and the same
+  destination: the blocked name when the request carries one, else the host name, else the address.
+  Requests with no app form the group "Unknown app". Newest group first, at most ten cards.
+- A closed card shows the app's icon and name, the destination, the countries (at most three, then "and
+  n more"), when the newest was, "n blocked", and always what blocked it: "<Category>: <list>",
+  "Custom: <own list>", "Custom: rule <value>", or "Blocked by the firewall." when unknown. More than
+  one blocker: the newest, then ", and n more".
+- An open card lists the five newest requests (time, full address, port and protocol, direction,
+  country) and "Open Log…" for the group. No size is shown: a blocked request moved no data.
+
+### 19.4 The Network list
+
+- With the firewall's state known, the list shows the apps that have the Internet switch and every app
+  with blocked requests. "Show All", left of "Clear History…", shows every app and then reads "Show
+  Fewer". A quiet line under the list says how many are left out. The choice lasts while the window lives.
+- The Internet switch needs a bundle id, because the rule it writes names the app. pf itself cannot
+  filter by app; such a rule takes effect with the network filter of step 4g.
+- An open card: "Open…" reads "Open Log…". Beside it, at most one of:
+  - "Uninstall…" for an app with a bundle id that is not Apple's or Preen's, at a path that ends in
+    `.app` and is not the system's. It shows the Applications screen with the app's name in the search.
+  - "Remove…" for another program when the Startup list has exactly one item with that program that the
+    Startup screen may remove. It shows the Startup screen and opens that screen's own confirmation.
+- Neither button removes anything itself, and neither shows for a path under `/System`, `/usr` (but
+  `/usr/local` is allowed), `/bin`, `/sbin` or `/Library/Apple`.
+
+### 19.5 The malware scan: a login item that is a bundle
+
+- When the program of a candidate is a bundle folder, the scan reads the bundle's signature and judges
+  it as it judges a file's. An Apple-signed login item with a `com.apple.` label is no imitation.
+- No list of trusted names or paths is added, and a place under `/System` gives no pass.
