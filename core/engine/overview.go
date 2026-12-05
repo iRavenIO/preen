@@ -106,7 +106,17 @@ type OverviewOptions struct {
 	Skip []string
 	// Control, when set, lets the caller skip steps while the Overview runs.
 	Control *OverviewControl
+	// Only and Base go together (design section 22). Only names the steps to
+	// scan again; every other step is carried from Base, the session of an
+	// earlier Overview that a plan could still be made from. A step of Only
+	// that does not end done keeps its part of Base. When the scan succeeds,
+	// Base is dropped and the new session takes its place.
+	Only []string
+	Base string
 }
+
+// overviewAux are the two steps that follow the scan steps.
+var overviewAux = []string{overview.StepMemory, overview.StepStartup}
 
 // OverviewHooks are the calls an Overview makes while it runs. Every field
 // may be nil. All are called on one goroutine at a time.
@@ -154,7 +164,18 @@ type overviewState struct {
 // ovSession is what the engine keeps of one finished Overview.
 type ovSession struct {
 	snapshot string // id of the startup snapshot, "" when none
-	at       time.Time
+	// at is the session's end time: the oldest scan time of any of its parts.
+	at time.Time
+	// parts holds when each step's part was scanned; a step that is not in it
+	// counts as scanned at at.
+	parts map[string]time.Time
+	// The readings and records of memory and startup, for an Overview that
+	// carries them (design section 22).
+	mem      *memory.Snapshot
+	memErr   error
+	start    *startup.Snapshot
+	startErr error
+	aux      map[string]scanner.StepRecord
 }
 
 // OverviewModules lists the modules the Overview has a step for: every ready
@@ -199,9 +220,30 @@ func (e *Engine) pruneOverview() {
 // skipped is recorded and the next one runs. Cancelling ctx ends the whole
 // Overview; the result then has Cancelled set and the error is ctx.Err().
 func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks OverviewHooks) (*OverviewResult, error) {
-	e.pruneOverview()
 	mods := e.OverviewModules()
 	ids := append(append([]string{}, mods...), overview.StepMemory, overview.StepStartup)
+	// The base is looked at before anything is pruned or scanned, with the
+	// checks a plan makes (design section 22, rules 1 and 2).
+	if err := checkOnlyShape(opts, ids); err != nil {
+		return nil, err
+	}
+	var (
+		base *scanner.Session
+		bov  ovSession
+	)
+	if opts.Base != "" {
+		var err error
+		if base, bov, err = e.overviewBase(opts.Base); err != nil {
+			return nil, err
+		}
+	}
+	only := map[string]bool{}
+	for _, id := range opts.Only {
+		only[id] = true
+	}
+	// scanned says whether the step is scanned; a step that is not is carried.
+	scanned := func(id string) bool { return base == nil || only[id] }
+	e.pruneOverview()
 	known := map[string]bool{}
 	for _, id := range ids {
 		known[id] = true
@@ -224,7 +266,9 @@ func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks Overv
 	e.mu.Lock()
 	for _, m := range mods {
 		st := scanner.Step{Module: m, Limit: storageLimit}
-		if e.busy && e.running[m] {
+		if !scanned(m) {
+			st.Carry = true
+		} else if e.busy && e.running[m] {
 			st.Busy = true
 		} else {
 			e.scanning[m]++
@@ -235,7 +279,7 @@ func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks Overv
 	defer func() {
 		e.mu.Lock()
 		for _, st := range steps {
-			if st.Busy {
+			if st.Busy || st.Carry {
 				continue
 			}
 			if e.scanning[st.Module]--; e.scanning[st.Module] <= 0 {
@@ -300,7 +344,11 @@ func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks Overv
 	}
 
 	res := &OverviewResult{}
-	sess, err := e.scanner.ScanSteps(ctx, steps, hooks.Item, scanner.StepHooks{
+	var carry *scanner.Carry
+	if base != nil {
+		carry = &scanner.Carry{Base: base}
+	}
+	sess, err := e.scanner.ScanStepsCarry(ctx, steps, carry, hooks.Item, scanner.StepHooks{
 		Session: func(s *scanner.Session) { live = s },
 		Stage:   hooks.Stage,
 		Skip:    ctl.skipped,
@@ -351,12 +399,32 @@ func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks Overv
 		}
 		publishAux(rec, mem, memErr, st, stErr)
 	}
-	mv, merr := e.runAux(ctx, ctl, overview.StepMemory, memLimit, auxPublish, func(c context.Context) (any, error) {
-		return memTake(c)
-	})
-	res.MemoryErr = merr
-	if s, ok := mv.(*memory.Snapshot); ok {
-		res.Memory = s
+	// fell holds the steps of Only whose part of the base is kept because they
+	// did not end done.
+	fell := map[string]bool{}
+	// A carried memory or startup step is published, with the base's record, in
+	// its place: after the scan steps, memory before startup.
+	publishCarried := func(id string) {
+		rec, ok := bov.aux[id]
+		if !ok {
+			rec = scanner.StepRecord{ID: id, State: scanner.StepSkipped}
+		}
+		publishAux(rec, bov.mem, bov.memErr, bov.start, bov.startErr)
+	}
+	if !scanned(overview.StepMemory) {
+		publishCarried(overview.StepMemory)
+	} else {
+		mv, merr := e.runAux(ctx, ctl, overview.StepMemory, memLimit, auxPublish, func(c context.Context) (any, error) {
+			return memTake(c)
+		})
+		res.MemoryErr = merr
+		if s, ok := mv.(*memory.Snapshot); ok {
+			res.Memory = s
+		}
+	}
+	if base != nil && (!scanned(overview.StepMemory) || auxRecs[overview.StepMemory].State != scanner.StepDone) {
+		fell[overview.StepMemory] = scanned(overview.StepMemory)
+		res.Memory, res.MemoryErr = bov.mem, bov.memErr
 	}
 	if ctx.Err() != nil {
 		cancelRest(overview.StepMemory, overview.StepStartup)
@@ -364,12 +432,20 @@ func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks Overv
 		res.Steps = e.finalSteps(sess, auxRecs)
 		return res, ctx.Err()
 	}
-	sv, serr := e.runAux(ctx, ctl, overview.StepStartup, startLimit, auxPublish, func(c context.Context) (any, error) {
-		return startTake(c)
-	})
-	res.StartupErr = serr
-	if s, ok := sv.(*startup.Snapshot); ok {
-		res.Startup = s
+	if !scanned(overview.StepStartup) {
+		publishCarried(overview.StepStartup)
+	} else {
+		sv, serr := e.runAux(ctx, ctl, overview.StepStartup, startLimit, auxPublish, func(c context.Context) (any, error) {
+			return startTake(c)
+		})
+		res.StartupErr = serr
+		if s, ok := sv.(*startup.Snapshot); ok {
+			res.Startup = s
+		}
+	}
+	if base != nil && (!scanned(overview.StepStartup) || auxRecs[overview.StepStartup].State != scanner.StepDone) {
+		fell[overview.StepStartup] = scanned(overview.StepStartup)
+		res.Startup, res.StartupErr = bov.start, bov.startErr
 	}
 	if ctx.Err() != nil {
 		cancelRest(overview.StepStartup)
@@ -393,14 +469,43 @@ func (e *Engine) Overview(ctx context.Context, opts OverviewOptions, hooks Overv
 	if res.Startup != nil {
 		snapID = res.Startup.ID
 	}
+	// When each part was scanned: a carried part keeps the base's time, so the
+	// session's time, which a plan judges, is that of its oldest part.
+	parts := sess.PartTimes()
+	for _, m := range mods {
+		if _, ok := parts[m]; !ok {
+			parts[m] = sess.EndedAt()
+		}
+	}
+	for _, id := range overviewAux {
+		if _, ok := fell[id]; ok {
+			parts[id] = bov.partTime(id)
+			sess.Backdate(parts[id])
+		} else {
+			parts[id] = auxRecs[id].Ended
+		}
+	}
+	aux := map[string]scanner.StepRecord{}
+	for _, id := range overviewAux {
+		if _, ok := fell[id]; ok && !fell[id] {
+			aux[id] = bov.aux[id] // carried as it was
+			continue
+		}
+		aux[id] = auxRecs[id]
+	}
 	// The session becomes known to plans only now that every step is over.
 	e.sessions.Add(sess)
 	e.ov.mu.Lock()
 	if e.ov.sessions == nil {
 		e.ov.sessions = map[string]ovSession{}
 	}
-	e.ov.sessions[sess.ID()] = ovSession{snapshot: snapID, at: e.now()}
+	e.ov.sessions[sess.ID()] = ovSession{snapshot: snapID, at: sess.EndedAt(), parts: parts,
+		mem: res.Memory, memErr: res.MemoryErr, start: res.Startup, startErr: res.StartupErr, aux: aux}
 	e.ov.mu.Unlock()
+	if base != nil {
+		// The new session takes the base's place.
+		e.dropOverviewBase(base.ID())
+	}
 	return res, nil
 }
 

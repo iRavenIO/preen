@@ -10,7 +10,6 @@ import (
 	"gitlab.com/koushamad/preen/core/executor"
 	"gitlab.com/koushamad/preen/core/overview"
 	"gitlab.com/koushamad/preen/core/plan"
-	"gitlab.com/koushamad/preen/core/scanner"
 	"gitlab.com/koushamad/preen/core/startup"
 )
 
@@ -122,24 +121,17 @@ func (e *Engine) PlanOverview(req OverviewPlanRequest) (*OverviewPlan, error) {
 	if len(req.Items) == 0 && len(rows) == 0 {
 		return nil, plan.ErrEmpty
 	}
-	sess, ok := e.sessions.Get(req.Session)
-	if !ok {
-		return nil, plan.ErrUnknownSession
+	// The same checks decide whether an Overview may carry parts of a session
+	// (overviewBase, design section 22).
+	// An unknown session is refused before the prune, as it always was.
+	_, ovs, err := e.overviewBase(req.Session)
+	if !errors.Is(err, plan.ErrUnknownSession) {
+		e.pruneOverview()
 	}
-	e.ov.mu.Lock()
-	ovs, isOv := e.ov.sessions[req.Session]
+	if err != nil {
+		return nil, err
+	}
 	snapID := ovs.snapshot
-	e.ov.mu.Unlock()
-	e.pruneOverview()
-	if !isOv {
-		return nil, ErrNotOverviewSession
-	}
-	if st := sess.State(); st != scanner.Finished {
-		return nil, fmt.Errorf("%w (scan is %s)", plan.ErrScanNotFinished, st)
-	}
-	if age := e.now().Sub(sess.EndedAt()); age < 0 || age > plan.ScanTTL {
-		return nil, fmt.Errorf("%w (ended %s ago, limit %s)", plan.ErrScanExpired, age.Round(time.Second), plan.ScanTTL)
-	}
 
 	out := &OverviewPlan{}
 	var accepted []StartupRowRef

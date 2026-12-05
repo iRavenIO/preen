@@ -225,6 +225,11 @@ type run struct {
 	// unowned holds the modules of a step-mode scan whose step ended skipped,
 	// failed or timed out. The app source does not leave paths to them.
 	unowned map[string]bool
+	// carriedPaths holds the paths of the items a carrying scan takes from its
+	// base, with the module of each. A carried module owns these paths and no
+	// other: a path its rules would match but no carried item holds is not
+	// hidden behind it.
+	carriedPaths map[string]string
 
 	onItem func(Item) // called for each item as it is added to the session; step mode counts with it
 }

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitlab.com/koushamad/preen/core/catalogue"
@@ -146,6 +147,9 @@ type rootState struct {
 	startups     map[string]*rootStartup
 	startupOrder []string
 	seq          int
+	// itemSeq numbers the root items of every scan for the life of the engine,
+	// so that an id never names two paths, also across a scan of some parts.
+	itemSeq atomic.Uint64
 }
 
 func newRootState() rootState {
@@ -286,7 +290,7 @@ func (rs *rootScan) onEvent(m helperMsg) error {
 		if !neverCleanable(v.Blocked) {
 			sess.choosable++
 		}
-		id := "r" + strconv.Itoa(sess.received)
+		id := "r" + strconv.FormatUint(rs.s.root.itemSeq.Add(1), 10)
 		it := &rootItem{id: id, helperID: v.Item, path: v.Path, rule: v.Rule, module: v.Module, group: v.Group,
 			title: v.Title, size: v.Size, blocked: v.Blocked, raw: v}
 		it.app, it.appName, it.appPath, it.part, it.match = v.App, v.AppName, v.AppPath, v.Part, v.Match
