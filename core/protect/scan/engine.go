@@ -92,6 +92,7 @@ type cand struct {
 	gone      bool
 	matches   []rules.Match
 	noFile    bool // an extension with no file or folder: Path stays empty
+	bundle    bool // the path is a bundle folder; sig is the bundle's signature
 	forced    bool // reached by an item or a process, so judged for suspicion
 }
 
@@ -515,6 +516,21 @@ func (s *scanner) program(path, label, bundleID string) *cand {
 	if c.bundleID == "" {
 		c.bundleID = bundleID
 	}
+	if mapped, ok := s.bundleDir(path); ok {
+		// The program is a bundle folder, such as a login item that is an
+		// app: its signature is the bundle's, read through the same cache and
+		// within the same bound as a program's. A folder has no bytes to match.
+		// A bundle whose signature cannot be read counts as not opened, as
+		// before: the scan cannot say it is clean.
+		c.bundle = true
+		if sg, ok := s.sigFor(mapped, true); ok {
+			v := sg
+			c.sig = &v
+		} else {
+			s.counts.Unreadable++
+		}
+		return c
+	}
 	f, mapped, err := s.openAbs(path)
 	if err != nil {
 		if errors.Is(err, unix.ENOENT) {
@@ -550,6 +566,42 @@ func (s *scanner) program(path, label, bundleID string) *cand {
 		c.sig = &v
 	}
 	return c
+}
+
+// bundleExts are the folder names whose signature is read as a bundle's.
+var bundleExts = []string{".app", ".appex", ".xpc", ".bundle", ".framework"}
+
+// bundleDir says whether path is a folder with a bundle's name, looked at
+// with no link followed in any part of the path. It returns the path mapped as
+// openAbs maps it.
+func (s *scanner) bundleDir(path string) (string, bool) {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || !bundleName(path) {
+		return "", false
+	}
+	mapped, err := s.mapSystemLink(filepath.Clean(path))
+	if err != nil || !bundleName(mapped) {
+		return "", false
+	}
+	d, err := fsx.OpenRoot(s.disk(filepath.Dir(mapped)))
+	if err != nil {
+		return "", false
+	}
+	defer d.Close()
+	_, st, err := d.Lstat(filepath.Base(mapped))
+	if err != nil || uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR {
+		return "", false
+	}
+	return mapped, true
+}
+
+func bundleName(path string) bool {
+	name := strings.ToLower(filepath.Base(path))
+	for _, ext := range bundleExts {
+		if strings.HasSuffix(name, ext) && len(name) > len(ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // note registers a file the walk found a rule match for. A walked file with
