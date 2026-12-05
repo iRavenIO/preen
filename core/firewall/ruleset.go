@@ -30,6 +30,7 @@ const (
 	reasonCancelled   = "An allow rule cancels it."
 	reasonCancels     = "Cancels the matching block rule."
 	reasonInvalid     = "The rule is not valid."
+	reasonExpired     = "Its end time has passed."
 )
 
 const anchorHead = "# Preen firewall. Written by Preen; do not edit.\n" +
@@ -70,6 +71,9 @@ type Inputs struct {
 	// gateway of this Mac. A DNS answer is the word of whoever runs the
 	// blocked name, so it may not point a block at them.
 	Keep []netip.Addr
+	// Now is the time in seconds since 1970 a timed rule is judged by; 0 asks
+	// the package's clock.
+	Now int64
 }
 
 // Output is the pf rule set made from a rule file.
@@ -211,11 +215,17 @@ func Generate(s State, in Inputs) Output {
 
 	// An off rule is left out of every table and port line: valid is false
 	// for it and its status has no reason.
+	// A timed rule past its end time is left out the same way, even when it
+	// is still in memory.
+	now := in.Now
+	if now == 0 {
+		now = nowUnix()
+	}
 	rules := make([]Rule, len(s.Rules))
 	valid := make([]bool, len(s.Rules))
 	for i, r := range s.Rules {
 		n, err := r.Normalized()
-		rules[i], valid[i] = n, err == nil && !r.Off
+		rules[i], valid[i] = n, err == nil && !r.Off && !n.Expired(now)
 		if err != nil {
 			rules[i] = Rule{ID: r.ID}
 		}
@@ -253,6 +263,8 @@ func Generate(s State, in Inputs) Output {
 		st := RuleStatus{ID: r.ID}
 		switch {
 		case !valid[i] && r.Off:
+		case !valid[i] && r.Expired(now):
+			st.Reason = reasonExpired
 		case !valid[i]:
 			st.Reason = reasonInvalid
 		case r.App != nil:

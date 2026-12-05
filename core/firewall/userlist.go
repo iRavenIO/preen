@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf8"
 )
 
@@ -520,6 +519,3 @@ func CategoryOf(id string) string {
 	}
 	return ""
 }
-
-// nowUnix is the time a list is added. Tests change it.
-var nowUnix = func() int64 { return time.Now().Unix() }

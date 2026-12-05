@@ -168,8 +168,8 @@ func TestFwListExportWritesHosts(t *testing.T) {
 
 func TestFwStateRelayCheckLists(t *testing.T) {
 	set := func(l, k, v string) string { return strings.Replace(l, k, v, 1) }
-	many := make([]string, 0, 60)
-	for i := 0; i < 60; i++ {
+	many := make([]string, 0, maxFwLists+1)
+	for i := 0; i <= maxFwLists; i++ {
 		many = append(many, set(fwListOwn, "u-0123456789ab", fmt.Sprintf("u-%012x", i)))
 	}
 	for _, tc := range []struct {
@@ -189,7 +189,7 @@ func TestFwStateRelayCheckLists(t *testing.T) {
 		{"own not custom", []string{set(fwListOwn, `"custom"`, `"security"`)}, false},
 		{"own name too long", []string{set(fwListOwn, `"Work"`, `"`+strings.Repeat("w", 61)+`"`)}, false},
 		{"twice", []string{fwListOwn, fwListOwn}, false},
-		{"60 lists", many, false},
+		{"one list over maxFwLists", many, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := fwServer(t)

@@ -587,7 +587,10 @@ type fakeFW struct {
 	refreshes  int
 	refreshErr error
 	closed     bool
+	timerAt    int64
 }
+
+func (f *fakeFW) TimerAt() int64 { f.mu.Lock(); defer f.mu.Unlock(); return f.timerAt }
 
 func (f *fakeFW) log(s string) { f.mu.Lock(); *f.events = append(*f.events, s); f.mu.Unlock() }
 
@@ -923,4 +926,25 @@ func TestRunWithoutTheHistoryStoreGoesOn(t *testing.T) {
 		t.Fatalf("%s %v", b, err)
 	}
 	r.exit(c)
+}
+
+func TestRunStaysWhileATimedAllowWaits(t *testing.T) {
+	r, f := fwRig(t, "00000100")
+	f.timerAt = 1
+	r.start(context.Background())
+	c := r.dial(100)
+	hello(t, c)
+	c.Close()
+	r.clk.add(helper.IdleTime + time.Second)
+	select {
+	case <-r.result:
+		t.Fatal("run ended while a timed allow waits for its end")
+	case <-time.After(60 * time.Millisecond):
+	}
+	f.mu.Lock()
+	f.timerAt = 0
+	f.mu.Unlock()
+	if err := r.wait(); err != nil {
+		t.Errorf("run: %v", err)
+	}
 }

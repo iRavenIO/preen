@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // The errors of the service. A rule the store refuses is returned as the
@@ -80,6 +81,13 @@ type Service struct {
 	users      userStore
 	own        []*userFile
 	ownProblem string
+
+	// timer is the one timer of the timed rules, set for the earliest end
+	// time (timerAt) of the rule file as last loaded or saved; nil when no
+	// rule has one. It is set again after every change and at Start, and
+	// stopped by Close.
+	timer   *time.Timer
+	timerAt int64
 
 	// stageMu guards stage, the one list that comes in parts (staging.go).
 	stageMu sync.Mutex
@@ -457,7 +465,19 @@ func (s *Service) Add(ctx context.Context, r Rule) (View, error) {
 		return View{}, refuse("a new rule has no id")
 	}
 	r.ID = NewID()
-	return s.change(ctx, func(st State) (State, error) { return st.Add(r) })
+	return s.change(ctx, func(st State) (State, error) {
+		if r.Timed() {
+			// The shape first, then the end time by the helper's own clock,
+			// under the lock: the client's clock is never asked.
+			if _, err := r.Normalized(); err != nil {
+				return st, err
+			}
+			if err := CheckUntilAhead(r.Until, nowUnix()); err != nil {
+				return st, err
+			}
+		}
+		return st.Add(r)
+	})
 }
 
 // Replace puts r in place of the rule with its id; an unknown id is ErrNoRule.
@@ -502,6 +522,9 @@ func (s *Service) SetRule(ctx context.Context, id string, on bool) (View, error)
 		rules := st.copyRules()
 		for i := range rules {
 			if rules[i].ID == id {
+				if rules[i].Timed() {
+					return st, refuse(TextUntilNoOff)
+				}
 				rules[i].Off = !on
 				st.Rules = rules
 				return st, nil
@@ -558,6 +581,7 @@ func (s *Service) changeLocked(ctx context.Context, edit func(State) (State, err
 		return View{}, err
 	}
 	s.seen = next.sum()
+	s.arm(next)
 	s.loadLists()
 	s.loadOwn()
 	// The learned addresses are derived data: a file that fails its checks or
@@ -619,6 +643,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	s.seen = st.sum()
+	s.arm(st)
 	s.loadOwn()
 	defer func() { s.wantNames(s.needsNames(st)) }()
 	if !st.Enabled {
@@ -656,6 +681,8 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// A timed rule the command line added is timed from here.
+	s.arm(st)
 	s.loadOwn()
 	if sum := st.sum(); sum != s.seen {
 		s.seen = sum
@@ -704,10 +731,60 @@ func (s *Service) reconcile(ctx context.Context, st State) error {
 	return errors.Join(err, ferr)
 }
 
+// arm sets the timer for the earliest end time of st, under the lock. A timer
+// already set for that time is kept; no end time stops it.
+func (s *Service) arm(st State) {
+	at := st.nextUntil()
+	if s.closed {
+		at = 0
+	}
+	if at == s.timerAt && (at == 0) == (s.timer == nil) {
+		return
+	}
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.timerAt = at
+	if at == 0 {
+		return
+	}
+	d := time.Duration(at-nowUnix()) * time.Second
+	s.timer = afterFunc(max(d, 0), s.expire)
+}
+
+// TimerAt is the end time the timer is set for, 0 when it is not set.
+func (s *Service) TimerAt() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.timerAt
+}
+
+// expire is what the timer runs: as a rule removal does, under the same lock,
+// it saves the rule file without every timed rule past its end time (Load
+// leaves them out) and loads the rule set again, which sets the timer for the
+// next end time. A timer that fired early is set again.
+func (s *Service) expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.timer, s.timerAt = nil, 0
+	if s.closed {
+		return
+	}
+	// A failure leaves pf as it was; the next Refresh loads the file, which
+	// leaves out the rules past their time, and sets pf without them.
+	_, _ = s.changeLocked(context.Background(), func(st State) (State, error) { return st, nil })
+}
+
 // Close waits for the call that holds the lock; later calls give ErrClosed.
+// It stops the timer of the timed rules.
 func (s *Service) Close() {
 	s.mu.Lock()
 	s.closed = true
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer, s.timerAt = nil, 0
+	}
 	s.mu.Unlock()
 	s.stageMu.Lock()
 	s.dropStageLocked()

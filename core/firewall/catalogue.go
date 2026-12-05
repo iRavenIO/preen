@@ -26,7 +26,8 @@ const (
 )
 
 // catalogue is the table of section 17.2 of the firewall design, in its order,
-// then the geography lists of section 18.3.
+// then the geography lists of section 18.3. The security lists and the
+// geography lists are on for a person who never chose; the others are off.
 var catalogue = []ListSpec{
 	{ID: "malware", Category: CategorySecurity, Default: true},
 	{ID: "phishing", Category: CategorySecurity, Default: true},
@@ -36,7 +37,8 @@ var catalogue = []ListSpec{
 	{ID: "gambling", Category: CategoryContent},
 	{ID: "adult", Category: CategoryContent},
 	{ID: "fakenews", Category: CategoryContent},
-	{ID: "geo-kp", Category: CategoryGeography, Name: "North Korea", Country: "KP"},
+	{ID: "geo-kp", Category: CategoryGeography, Name: "North Korea", Country: "KP", Default: true},
+	{ID: "geo-ir", Category: CategoryGeography, Name: "Iran", Country: "IR", Default: true},
 }
 
 // Catalogue gives the built-in lists in catalogue order.

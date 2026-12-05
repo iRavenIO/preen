@@ -6,11 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gitlab.com/koushamad/preen/core/firewall"
 )
 
 const (
 	fwListGeoKP = `{"id":"geo-kp","on":true,"available":true,"name":"North Korea","source":"","licence":"","domains":0,"version":0,` +
-		`"category":"geography","action":"block","builtin":true,"default":false,"country":"KP"}`
+		`"category":"geography","action":"block","builtin":true,"default":true,"country":"KP"}`
+	fwListGeoIR = `{"id":"geo-ir","on":true,"available":true,"name":"Iran","source":"","licence":"","domains":0,"version":0,` +
+		`"category":"geography","action":"block","builtin":true,"default":true,"country":"IR"}`
 	fwRuleOffCity = `{"id":"00000000000000aa","action":"block","kind":"city","value":"SE/Stockholm","direction":"both","off":true,"enforced":false}`
 	geoCountryKP  = `{"kind":"country","code":"KP","name":"North Korea"}`
 	geoCitySthlm  = `{"kind":"city","value":"SE/Stockholm","name":"Stockholm","country":"SE","lon":18.07,"lat":59.33}`
@@ -94,7 +98,10 @@ func TestFwStateRelayCheckGeography(t *testing.T) {
 		{"not builtin", nil, []string{set(fwListGeoKP, `"builtin":true`, `"builtin":false`)}, nil, false, 0, false},
 		{"lower-case code", nil, []string{set(fwListGeoKP, `"KP"`, `"kp"`)}, nil, false, 0, false},
 		{"geography with domains", nil, []string{set(fwListGeoKP, `"domains":0`, `"domains":5`)}, nil, false, 0, false},
-		{"geography wrong default", nil, []string{set(fwListGeoKP, `"default":false`, `"default":true`)}, nil, false, 0, false},
+		{"geography wrong default", nil, []string{set(fwListGeoKP, `"default":true`, `"default":false`)}, nil, false, 0, false},
+		{"iran", nil, []string{fwListMalwareNew, fwListGeoKP, fwListGeoIR}, nil, true, 0, true},
+		{"iran wrong default", nil, []string{set(fwListGeoIR, `"default":true`, `"default":false`)}, nil, false, 0, false},
+		{"iran wrong code", nil, []string{set(fwListGeoIR, `"IR"`, `"IQ"`)}, nil, false, 0, false},
 		{"unknown kind", nil, ok, []string{set(geoCountryKP, `"country"`, `"region"`)}, false, 0, false},
 		{"401 places", nil, ok, many, false, 0, false},
 		{"bad city value", nil, ok, []string{set(set(geoCitySthlm, `"SE/Stockholm"`, `"se/Stockholm"`), `"country":"SE"`, `"country":"se"`)}, false, 0, false},
@@ -148,6 +155,46 @@ func TestFwStateRelayCheckGeography(t *testing.T) {
 		t.Fatalf("geo_blocked = %v", e["geo_blocked"])
 	}
 	c.finish()
+}
+
+// TestCatalogueFitsMaxFwLists: an fw_state with every built-in list and every
+// own list a person can have passes the check, and one more is refused.
+func TestCatalogueFitsMaxFwLists(t *testing.T) {
+	if want := len(firewall.Catalogue()) + firewall.MaxUserLists; maxFwLists != want {
+		t.Fatalf("maxFwLists %d, the catalogue and the own lists need %d", maxFwLists, want)
+	}
+	var lists []string
+	for _, l := range firewall.Catalogue() {
+		if l.Category == firewall.CategoryGeography {
+			lists = append(lists, fmt.Sprintf(`{"id":%q,"on":true,"available":true,"name":%q,"source":"","licence":"","domains":0,"version":0,`+
+				`"category":"geography","action":"block","builtin":true,"default":%v,"country":%q}`, l.ID, l.Name, l.Default, l.Country))
+			continue
+		}
+		lists = append(lists, fmt.Sprintf(`{"id":%q,"on":true,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,`+
+			`"category":%q,"action":"block","builtin":true,"default":%v}`, l.ID, l.Category, l.Default))
+	}
+	for i := 0; i < firewall.MaxUserLists; i++ {
+		lists = append(lists, strings.Replace(fwListOwn, "u-0123456789ab", fmt.Sprintf("u-%012x", i), 1))
+	}
+	for _, tc := range []struct {
+		name  string
+		lists []string
+		good  bool
+	}{
+		{"full", lists, true},
+		{"one over", append(append([]string(nil), lists...), strings.Replace(fwListOwn, "u-0123456789ab", "u-ffffffffffff", 1)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := fwServer(t)
+			c.send(`{"type":"fw_list","request_id":"f1"}`)
+			fwAnswer(c, nextCall(t, c, "fw_list"), fwStateGeo(nil, tc.lists, nil))
+			e := fwEndOf(t, c, "f1")
+			if got := e.str("type") == "fw_state"; got != tc.good {
+				t.Fatalf("answer = %v", e)
+			}
+			c.finish()
+		})
+	}
 }
 
 func TestGeographyExportRefused(t *testing.T) {

@@ -43,6 +43,18 @@ func geoInputs() Inputs {
 	}
 }
 
+// geoOff turns the geography lists off, which are on by default, for a test
+// about something else.
+func geoOff() map[string]bool {
+	off := map[string]bool{}
+	for _, l := range Catalogue() {
+		if l.Category == CategoryGeography {
+			off[l.ID] = false
+		}
+	}
+	return off
+}
+
 func cityRule(id, v string, d Direction) Rule {
 	return Rule{ID: id, Action: Block, Kind: KindCity, Value: v, Direction: d}
 }
@@ -72,7 +84,7 @@ func TestCityRuleValue(t *testing.T) {
 }
 
 func TestCityRuleBecomesPrefixes(t *testing.T) {
-	st := State{Version: 1, Enabled: true, Rules: []Rule{cityRule(idN(0), "SE/Stockholm", Both), cityRule(idN(1), "US/A/B", In)}}
+	st := State{Version: 1, Enabled: true, Lists: geoOff(), Rules: []Rule{cityRule(idN(0), "SE/Stockholm", Both), cityRule(idN(1), "US/A/B", In)}}
 	out := Generate(st, geoInputs())
 	// The local range of the city is left out, as for a country.
 	if got := out.Tables[TableOut]; !reflect.DeepEqual(got, []string{"81.224.0.0/16", "2001:2002::/32"}) {
@@ -90,7 +102,7 @@ func TestCityRuleBecomesPrefixes(t *testing.T) {
 		t.Errorf("label %+v", by)
 	}
 	// An allow city rule cancels a country block.
-	st = State{Version: 1, Enabled: true, Rules: []Rule{
+	st = State{Version: 1, Enabled: true, Lists: geoOff(), Rules: []Rule{
 		{ID: idN(0), Action: Block, Kind: KindCountry, Value: "SE", Direction: Out},
 		{ID: idN(1), Action: Allow, Kind: KindCity, Value: "SE/Stockholm", Direction: Out},
 	}}
@@ -125,7 +137,7 @@ func TestOffRuleEnforcesNothing(t *testing.T) {
 	in := geoInputs()
 	in.Resolved = func(string, bool) []netip.Addr { return addrs("93.184.216.34") }
 	for _, enabled := range []bool{true, false} {
-		out := Generate(State{Version: 1, Enabled: enabled, Rules: rules}, in)
+		out := Generate(State{Version: 1, Enabled: enabled, Lists: geoOff(), Rules: rules}, in)
 		if len(out.Tables[TableOut]) != 0 || len(out.Tables[TableIn]) != 0 || len(out.Places) != 0 {
 			t.Errorf("enabled %v: %v %v", enabled, out.Tables, out.Places)
 		}
@@ -243,13 +255,46 @@ func TestGeographyListBlocksCountryBothWays(t *testing.T) {
 	}
 }
 
-func TestGeographyListOffByDefault(t *testing.T) {
+// geoInputsIR is geoInputs with ranges for Iran as well.
+func geoInputsIR() Inputs {
+	in := geoInputs()
+	kp := in.Country
+	in.Country = func(code string) []netip.Prefix {
+		if code == "IR" {
+			return prefixes("5.22.0.0/17")
+		}
+		return kp(code)
+	}
+	return in
+}
+
+// placeCodes gives the country codes of places, in order.
+func placeCodes(ps []GeoPlace) []string {
+	var out []string
+	for _, p := range ps {
+		if p.Kind == KindCountry {
+			out = append(out, p.Code+"="+p.Name)
+		}
+	}
+	return out
+}
+
+func TestGeographyListsAreOnByDefault(t *testing.T) {
 	spec, ok := GeographyList("geo-kp")
-	if !ok || spec.Name != "North Korea" || spec.Country != "KP" || spec.Default || spec.Category != CategoryGeography || !IsBuiltinID("geo-kp") {
+	if !ok || spec.Name != "North Korea" || spec.Country != "KP" || !spec.Default || spec.Category != CategoryGeography || !IsBuiltinID("geo-kp") {
 		t.Fatalf("%+v %v", spec, ok)
 	}
-	if DefaultState().ListOn("geo-kp") {
-		t.Error("on by default")
+	n := 0
+	for _, l := range Catalogue() {
+		if l.Category == CategoryGeography {
+			n++
+			if !l.Default || !DefaultState().ListOn(l.ID) {
+				t.Errorf("%s is not on by default", l.ID)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d geography lists", n)
 	}
 	if got := Categories(); !reflect.DeepEqual(got, []string{"security", "ads", "content", "geography", "custom"}) {
 		t.Errorf("categories %v", got)
@@ -260,9 +305,16 @@ func TestGeographyListOffByDefault(t *testing.T) {
 	if _, ok := GeographyList("malware"); ok {
 		t.Error("malware is a geography list")
 	}
-	out := Generate(DefaultState(), geoInputs())
-	if len(out.Tables[TableOut]) != 0 || len(out.Tables[TableIn]) != 0 {
-		t.Errorf("tables %v", out.Tables)
+	// With no choice stored, both countries are in the rule set and in the
+	// places, both ways.
+	out := Generate(DefaultState(), geoInputsIR())
+	for _, tbl := range []string{TableOut, TableIn} {
+		if got := out.Tables[tbl]; !reflect.DeepEqual(got, []string{"5.22.0.0/17", "175.45.176.0/22"}) {
+			t.Errorf("%s %v", tbl, got)
+		}
+	}
+	if got := placeCodes(out.Places); !reflect.DeepEqual(got, []string{"IR=Iran", "KP=North Korea"}) {
+		t.Errorf("places %v", got)
 	}
 	// Available when the country table is loaded, with no names.
 	s, _ := newService(t)
@@ -271,14 +323,18 @@ func TestGeographyListOffByDefault(t *testing.T) {
 	if err != nil || v.Lists["geo-kp"] != (ListInfo{}) {
 		t.Fatalf("%v %+v", err, v.Lists["geo-kp"])
 	}
-	s.Inputs = geoInputs
+	s.Inputs = geoInputsIR
 	v, _ = s.View()
-	if v.Lists["geo-kp"] != (ListInfo{Available: true, Name: "North Korea"}) {
-		t.Errorf("%+v", v.Lists["geo-kp"])
+	if v.Lists["geo-kp"] != (ListInfo{Available: true, Name: "North Korea"}) || v.Lists["geo-ir"] != (ListInfo{Available: true, Name: "Iran"}) {
+		t.Errorf("%+v %+v", v.Lists["geo-kp"], v.Lists["geo-ir"])
 	}
 	v, _ = s.Enable(context.Background(), false)
 	if v.Lists["geo-kp"] != (ListInfo{Available: true, Name: "North Korea"}) {
 		t.Errorf("off: %+v", v.Lists["geo-kp"])
+	}
+	// A firewall that is off blocks no country, though the lists are on.
+	if len(v.GeoBlocked) != 0 {
+		t.Errorf("off blocks %+v", v.GeoBlocked)
 	}
 	// A geography list has no names to export, and a data list of that id is
 	// never taken.
@@ -289,11 +345,111 @@ func TestGeographyListOffByDefault(t *testing.T) {
 	if v, _ := s.View(); v.Lists["geo-kp"].Domains != 0 {
 		t.Errorf("data taken %+v", v.Lists["geo-kp"])
 	}
-	// The category turns it on.
-	v, err = s.SetCategory(context.Background(), CategoryGeography, true)
-	if err != nil || !v.State.ListOn("geo-kp") || v.State.ListOn("trackers") {
+	// The category turns them off, and the choice is stored.
+	v, err = s.SetCategory(context.Background(), CategoryGeography, false)
+	if err != nil || v.State.ListOn("geo-kp") || v.State.ListOn("geo-ir") || !v.State.ListOn("malware") {
 		t.Errorf("%v %+v", err, v.State.Lists)
 	}
+	if st, err := Load(s.Path); err != nil || st.Lists["geo-kp"] || st.Lists["geo-ir"] {
+		t.Errorf("stored %v %+v", err, st.Lists)
+	} else if _, ok := st.Lists["geo-ir"]; !ok {
+		t.Errorf("geo-ir off not stored %+v", st.Lists)
+	}
+}
+
+func TestIranIsABuiltInGeographyList(t *testing.T) {
+	spec, ok := GeographyList("geo-ir")
+	want := ListSpec{ID: "geo-ir", Category: CategoryGeography, Name: "Iran", Country: "IR", Default: true}
+	if !ok || spec != want || !IsBuiltinID("geo-ir") || CategoryOf("geo-ir") != CategoryGeography {
+		t.Fatalf("%+v %v", spec, ok)
+	}
+	ids := ListIDs()
+	if i := slices.Index(ids, "geo-ir"); i < 1 || ids[i-1] != "geo-kp" {
+		t.Errorf("order %v", ids)
+	}
+	if slices.Contains(DataListIDs(), "geo-ir") {
+		t.Error("geo-ir has a data file")
+	}
+	st := State{Version: 1, Enabled: true, Rules: []Rule{}, Lists: map[string]bool{"geo-kp": false}}
+	out := Generate(st, geoInputsIR())
+	for _, tbl := range []string{TableOut, TableIn} {
+		if got := out.Tables[tbl]; !reflect.DeepEqual(got, []string{"5.22.0.0/17"}) {
+			t.Errorf("%s %v", tbl, got)
+		}
+		if by := out.Labels[tbl][netip.MustParsePrefix("5.22.0.0/17")]; by.List != "geo-ir" || by.Text != "Iran (geo-ir)" {
+			t.Errorf("%s label %+v", tbl, by)
+		}
+	}
+}
+
+func TestStoredOffWinsOverGeographyDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lists map[string]bool
+		want  []string
+	}{
+		{"none stored", map[string]bool{}, []string{"5.22.0.0/17", "175.45.176.0/22"}},
+		{"kp off", map[string]bool{"geo-kp": false}, []string{"5.22.0.0/17"}},
+		{"ir off", map[string]bool{"geo-ir": false}, []string{"175.45.176.0/22"}},
+		{"both off", map[string]bool{"geo-kp": false, "geo-ir": false}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := State{Version: 1, Enabled: true, Rules: []Rule{}, Lists: tc.lists}
+			for id, on := range tc.lists {
+				if st.ListOn(id) != on {
+					t.Errorf("%s on %v", id, !on)
+				}
+			}
+			out := Generate(st, geoInputsIR())
+			if got := out.Tables[TableOut]; !slices.Equal(got, tc.want) {
+				t.Errorf("out %v", got)
+			}
+			if len(out.Places) != len(tc.want) {
+				t.Errorf("places %+v", out.Places)
+			}
+		})
+	}
+	// Through the service: a stored off survives a start, and a firewall the
+	// person turned off blocks no country.
+	ctx := context.Background()
+	s, _ := newService(t)
+	s.Inputs = geoInputsIR
+	saveState(t, s, State{Version: 1, Enabled: true, Rules: []Rule{}, Lists: map[string]bool{"geo-kp": false}})
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if by, ok := s.Blocked(netip.MustParseAddr("175.45.177.1"), 443, "tcp", "out"); ok {
+		t.Errorf("KP blocked though stored off: %+v", by)
+	}
+	if by, ok := s.Blocked(netip.MustParseAddr("5.22.0.1"), 443, "tcp", "out"); !ok || by.List != "geo-ir" {
+		t.Errorf("IR: %+v %v", by, ok)
+	}
+	v, err := s.View()
+	if err != nil || v.State.ListOn("geo-kp") || !v.State.ListOn("geo-ir") {
+		t.Fatalf("%v %+v", err, v.State.Lists)
+	}
+	off := newServiceOff(t)
+	if err := off.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := off.View(); v.State.Enabled || len(v.GeoBlocked) != 0 {
+		t.Errorf("off firewall %v %+v", v.State.Enabled, v.GeoBlocked)
+	}
+	if _, ok := off.Blocked(netip.MustParseAddr("5.22.0.1"), 443, "tcp", "out"); ok {
+		t.Error("an off firewall blocks IR")
+	}
+	if created, err := off.EnsureDefault(); created || err != nil {
+		t.Errorf("an off firewall was rewritten: %v %v", created, err)
+	}
+}
+
+// newServiceOff gives a service whose rule file says the person turned the
+// firewall off.
+func newServiceOff(t *testing.T) *Service {
+	s, _ := newService(t)
+	s.Inputs = geoInputsIR
+	saveState(t, s, State{Version: 1, Enabled: false, Rules: []Rule{}, Lists: map[string]bool{}})
+	return s
 }
 
 func TestCustomCategorySetsListsAndRules(t *testing.T) {

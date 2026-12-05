@@ -28,7 +28,8 @@ func TestFwStateListFields(t *testing.T) {
 			`{"id":"phishing","on":true,`,
 		`{"id":"trackers","on":true,"available":true,"name":"Trackers and ads","source":"Example hosts","licence":"MIT","domains":12345,"version":202612051200,"category":"ads","action":"block","builtin":true,"default":false}`,
 		`{"id":"fakenews","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":"content","action":"block","builtin":true,"default":false},` +
-			`{"id":"geo-kp","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":false,"country":"KP"},` +
+			`{"id":"geo-kp","on":true,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":true,"country":"KP"},` +
+			`{"id":"geo-ir","on":true,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":true,"country":"IR"},` +
 			`{"id":"u-0123456789ab","on":false,"available":true,"name":"Work","source":"","licence":"","domains":3,"version":1764950400,"category":"custom","action":"allow","builtin":false,"default":true},` +
 			`{"id":"u-ba9876543210","on":true,"available":true,"name":"Kids","source":"","licence":"","domains":2,"version":1764950500,"category":"custom","action":"block","builtin":false,"default":true}]`,
 	} {
@@ -56,7 +57,7 @@ func TestFwStateListFields(t *testing.T) {
 	}
 }
 
-func TestFwStateAtMost59Lists(t *testing.T) {
+func TestFwStateAtMost60Lists(t *testing.T) {
 	var v firewall.View
 	for i := 0; i < firewall.MaxUserLists+5; i++ {
 		v.UserLists = append(v.UserLists, firewall.UserListInfo{ID: "u-" + strings.Repeat("0", 10) + string(rune('a'+i%6)) + string(rune('a'+i/6)), Name: "L", Action: "block"})
@@ -65,7 +66,7 @@ func TestFwStateAtMost59Lists(t *testing.T) {
 	if err := json.Unmarshal(fwStateReply("r", v), &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Lists) != 59 {
+	if len(m.Lists) != 60 || len(m.Lists) != len(firewall.Catalogue())+firewall.MaxUserLists {
 		t.Fatalf("%d lists", len(m.Lists))
 	}
 }

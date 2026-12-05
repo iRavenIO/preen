@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -22,6 +23,21 @@ var (
 	fwFile = "/Library/Application Support/Preen/firewall.json"
 	fwDir  = "/Library/Application Support/Preen/firewall"
 )
+
+// fwNow is the clock of --for. Tests change it.
+var fwNow = time.Now
+
+// The shortest and the longest --for.
+const (
+	fwForMin = 30 * time.Minute
+	fwForMax = 24 * time.Hour
+)
+
+// untilText is the end time of a timed allow as list shows it:
+// "until 2026-12-05 14:30", in local time.
+func untilText(until int64) string {
+	return "until " + time.Unix(until, 0).Local().Format("2006-01-02 15:04")
+}
 
 // fwListPlaces gives where the helper reads each built-in list. Tests point it
 // at a temp folder.
@@ -167,6 +183,9 @@ func ruleLine(r firewall.Rule) string {
 	if r.Off {
 		parts = append(parts, "off")
 	}
+	if r.Until > 0 {
+		parts = append(parts, untilText(r.Until))
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -258,14 +277,17 @@ func (a *app) newFwListCmd() *cobra.Command {
 			} else {
 				w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 				for _, r := range st.Rules {
-					app, note := "", ""
+					app, note, until := "", "", ""
 					if r.App != nil {
 						app = r.App.Name
 					}
 					if r.Note != "" {
 						note = strconv.Quote(r.Note)
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Action, r.Kind, r.Value, r.Direction, app, note)
+					if r.Until > 0 {
+						until = untilText(r.Until)
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Action, r.Kind, r.Value, r.Direction, app, note, until)
 				}
 				if err := w.Flush(); err != nil {
 					return err
@@ -284,18 +306,26 @@ func (a *app) newFwListCmd() *cobra.Command {
 func (a *app) newFwAddCmd() *cobra.Command {
 	var action, kind, value, direction, bundle, appName, note string
 	var apply bool
+	var forTime time.Duration
 	cmd := &cobra.Command{
 		Use:   "add",
 		Short: "Add one firewall rule (a dry run unless --apply)",
 		Long: "Add one rule. --action is block or allow; --kind is domain, host, ip, range, port, country, city or app;\n" +
-			"--direction is out (the default), in or both. Without --apply it only says what it would add and\n" +
-			"needs no root.",
+			"--direction is out (the default), in or both. --for 30m to 24h makes an allow rule for a domain or\n" +
+			"an ip end after that time; the helper then removes it. Without --apply it only says what it would\n" +
+			"add and needs no root.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := firewall.Rule{Action: firewall.Action(action), Kind: firewall.Kind(kind), Value: value,
 				Direction: firewall.Direction(direction), Note: note}
 			if bundle != "" || appName != "" {
 				r.App = &firewall.App{BundleID: bundle, Name: appName}
+			}
+			if cmd.Flags().Changed("for") {
+				if forTime < fwForMin || forTime > fwForMax {
+					return usageErr("--for is 30m to 24h")
+				}
+				r.Until = fwNow().Add(forTime).Unix()
 			}
 			// Normalized wants an id; the real one is made when it is saved.
 			r.ID = firewall.NewID()
@@ -328,6 +358,7 @@ func (a *app) newFwAddCmd() *cobra.Command {
 	f.StringVar(&bundle, "app", "", "the bundle id of the app the rule is about")
 	f.StringVar(&appName, "app-name", "", "the name of that app")
 	f.StringVar(&note, "note", "", "a note for you")
+	f.DurationVar(&forTime, "for", 0, "end an allow rule for a domain or an ip after this time, 30m to 24h")
 	f.BoolVar(&apply, "apply", false, "save the rule")
 	return cmd
 }

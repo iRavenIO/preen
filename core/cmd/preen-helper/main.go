@@ -127,6 +127,9 @@ type fwService interface {
 	Refresh(context.Context) (bool, error)
 	Blocked(addr netip.Addr, port uint16, proto, direction string) (firewall.BlockedBy, bool)
 	NeedsNames() bool
+	// TimerAt is the end time the timer of the timed rules is set for, 0
+	// when it is not set.
+	TimerAt() int64
 	Close()
 }
 
@@ -514,7 +517,9 @@ func run(ctx context.Context, d deps) error {
 		case <-t.C:
 			// Expired, then no new job, then a last look at what holds the
 			// helper: a request that came in between keeps it running.
-			if h.Idle().Expired() && h.TryClose() {
+			// A timed allow that waits for its end holds the helper too: with
+			// no helper, pf would keep the allow past its time.
+			if h.Idle().Expired() && (fw == nil || fw.TimerAt() == 0) && h.TryClose() {
 				return finish(nil)
 			}
 		}

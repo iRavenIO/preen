@@ -62,7 +62,7 @@ func TestCatalogueMatchesDataKinds(t *testing.T) {
 	if got := strings.Join(Categories(), ","); got != "security,ads,content,geography,custom" {
 		t.Fatalf("categories %s", got)
 	}
-	if got := strings.Join(ListIDs(), ","); got != "malware,phishing,cryptomining,trackers,social,gambling,adult,fakenews,geo-kp" {
+	if got := strings.Join(ListIDs(), ","); got != "malware,phishing,cryptomining,trackers,social,gambling,adult,fakenews,geo-kp,geo-ir" {
 		t.Fatalf("order %s", got)
 	}
 	for id, want := range map[string]bool{"u-0123456789ab": true, "u-0123456789AB": false, "u-0123456789a": false,
@@ -83,7 +83,8 @@ func TestListOnDefaults(t *testing.T) {
 			t.Errorf("%s on %v", l.ID, !l.Default)
 		}
 	}
-	if !st.ListOn("malware") || !st.ListOn("phishing") || !st.ListOn("cryptomining") || st.ListOn("trackers") || st.ListOn("adult") {
+	if !st.ListOn("malware") || !st.ListOn("phishing") || !st.ListOn("cryptomining") || st.ListOn("trackers") || st.ListOn("adult") ||
+		!st.ListOn("geo-kp") || !st.ListOn("geo-ir") {
 		t.Fatal("defaults are not those of the catalogue")
 	}
 	if !st.ListOn("u-0123456789ab") {
@@ -136,9 +137,8 @@ func TestUserListStoreRoundTrip(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 || !fi.Mode().IsRegular() {
 		t.Fatalf("file %v %v", fi, err)
 	}
-	oldNow := nowUnix
-	nowUnix = func() int64 { return oldNow() + 5 }
-	defer func() { nowUnix = oldNow }()
+	later := time.Now().Unix() + 5
+	defer setClock(func() int64 { return later }, nil)()
 	_, id2, err := s.AddList(ctx, "Allowed", ListAllow, []string{"c.example"})
 	if err != nil {
 		t.Fatal(err)

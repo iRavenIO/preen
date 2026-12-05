@@ -28,7 +28,7 @@ const (
 	maxFwReply = 512 << 10
 	// The bounds of the helper's fw_state, as the store keeps them.
 	maxFwRules     = firewall.MaxRules
-	maxFwLists     = 59
+	maxFwLists     = 60
 	maxGeoBlocked  = 400
 	maxFwValue     = 512
 	maxFwNote      = 256
@@ -72,6 +72,7 @@ type hwFwRule struct {
 	App       *firewall.App `json:"app"`
 	Note      string        `json:"note"`
 	Off       bool          `json:"off"`
+	Until     int64         `json:"until"`
 	Enforced  bool          `json:"enforced"`
 	Reason    string        `json:"reason"`
 }
@@ -320,7 +321,7 @@ func (r *hwFwRule) check() error {
 // rule is the rule without what the rule set made of it.
 func (r *hwFwRule) rule() firewall.Rule {
 	return firewall.Rule{ID: r.ID, Action: firewall.Action(r.Action), Kind: firewall.Kind(r.Kind), Value: r.Value,
-		Direction: firewall.Direction(r.Direction), App: r.App, Note: r.Note, Off: r.Off}
+		Direction: firewall.Direction(r.Direction), App: r.App, Note: r.Note, Off: r.Off, Until: r.Until}
 }
 
 // fwRuleBody is one rule the window shows.
@@ -333,6 +334,7 @@ type fwRuleBody struct {
 	App       *firewall.App `json:"app,omitempty"`
 	Note      string        `json:"note,omitempty"`
 	Off       bool          `json:"off,omitempty"`
+	Until     int64         `json:"until,omitempty"`
 	Enforced  bool          `json:"enforced"`
 	Reason    string        `json:"reason,omitempty"`
 }
@@ -532,7 +534,7 @@ func fwStateEventOf(id string, m *hwFwState) fwStateEvent {
 		Truncated: m.Truncated, Error: m.Error}
 	for _, r := range m.Rules {
 		ev.Rules = append(ev.Rules, fwRuleBody{ID: r.ID, Action: r.Action, Kind: r.Kind, Value: r.Value,
-			Direction: r.Direction, App: r.App, Note: r.Note, Off: r.Off, Enforced: r.Enforced, Reason: r.Reason})
+			Direction: r.Direction, App: r.App, Note: r.Note, Off: r.Off, Until: r.Until, Enforced: r.Enforced, Reason: r.Reason})
 	}
 	for _, l := range m.Lists {
 		ev.Lists = append(ev.Lists, fwListBody{ID: l.ID, On: l.On, Available: l.Available, Name: l.Name,

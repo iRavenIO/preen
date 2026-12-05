@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 )
 
@@ -73,7 +74,39 @@ func Load(path string) (State, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return State{}, refuse("the rule file has data after its end")
 	}
-	return s.checked()
+	c, err := s.checked()
+	if err != nil {
+		return State{}, err
+	}
+	return c.withoutExpired(nowUnix()), nil
+}
+
+// withoutExpired leaves out every timed rule that reached its end time at
+// now: such a rule is never enforced, and the next save writes the file
+// without it.
+func (s State) withoutExpired(now int64) State {
+	if !slices.ContainsFunc(s.Rules, func(r Rule) bool { return r.Expired(now) }) {
+		return s
+	}
+	out := s
+	out.Rules = make([]Rule, 0, len(s.Rules))
+	for _, r := range s.Rules {
+		if !r.Expired(now) {
+			out.Rules = append(out.Rules, r)
+		}
+	}
+	return out
+}
+
+// nextUntil is the earliest end time of a timed rule, 0 when none has one.
+func (s State) nextUntil() int64 {
+	var at int64
+	for _, r := range s.Rules {
+		if r.Until > 0 && (at == 0 || r.Until < at) {
+			at = r.Until
+		}
+	}
+	return at
 }
 
 // checked checks a whole state and gives it in canonical form.
@@ -289,6 +322,11 @@ func (s State) Replace(r Rule) (State, error) {
 	k := keyOf(n)
 	for i, o := range s.Rules {
 		if o.ID == n.ID {
+			// A timed allow is never edited, and a rule never gets an end
+			// time later: the end time is checked only when it is added.
+			if o.Timed() || n.Timed() {
+				return s, refuse(TextUntilNoEdit)
+			}
 			at = i
 			continue
 		}

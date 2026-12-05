@@ -75,7 +75,7 @@ func TestFirewallStatusNeedsSudo(t *testing.T) {
 func TestFirewallStatusPrintsState(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "status")
-	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: malware, phishing, cryptomining\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\ngeo-kp (geography): off, the country KP\n"
+	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: malware, phishing, cryptomining, geo-kp, geo-ir\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\ngeo-kp (geography): on, the country KP\ngeo-ir (geography): on, the country IR\n"
 	if r.code != exitOK || r.stdout != want {
 		t.Fatalf("empty: code %d out %q err %q", r.code, r.stdout, r.err)
 	}
@@ -85,7 +85,7 @@ func TestFirewallStatusPrintsState(t *testing.T) {
 	}
 	r = runCmd(t, opts{root: true}, "firewall", "status")
 	if r.code != exitOK || !strings.Contains(r.stdout, "Firewall: on\n") || !strings.Contains(r.stdout, "Rules: 1\n") ||
-		!strings.Contains(r.stdout, "Lists on: malware, phishing, cryptomining, trackers\n") {
+		!strings.Contains(r.stdout, "Lists on: malware, phishing, cryptomining, trackers, geo-kp, geo-ir\n") {
 		t.Fatalf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	r = runCmd(t, opts{root: true}, "firewall", "status", "--json")
@@ -97,7 +97,7 @@ func TestFirewallStatusPrintsState(t *testing.T) {
 func TestFirewallListPrintsRules(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "list")
-	if r.code != exitOK || r.stdout != "No rules.\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\ngeo-kp (geography): off, the country KP\n" {
+	if r.code != exitOK || r.stdout != "No rules.\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\ngeo-kp (geography): on, the country KP\ngeo-ir (geography): on, the country IR\n" {
 		t.Fatalf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	fwSave(t, fwOneRule())
@@ -293,5 +293,71 @@ func TestGroupDigits(t *testing.T) {
 		if got := groupDigits(n); got != want {
 			t.Errorf("%d: %q, want %q", n, got, want)
 		}
+	}
+}
+
+func TestFirewallAddFor(t *testing.T) {
+	fwWorld(t)
+	now := time.Now().Truncate(time.Second)
+	old := fwNow
+	fwNow = func() time.Time { return now }
+	t.Cleanup(func() { fwNow = old })
+	until := now.Add(2 * time.Hour).Unix()
+	shown := "until " + time.Unix(until, 0).Local().Format("2006-01-02 15:04")
+
+	// A dry run says the end time and saves nothing.
+	r := runCmd(t, opts{}, "firewall", "add", "--action", "allow", "--kind", "domain", "--value", "example.org", "--for", "2h")
+	if r.code != exitOK || r.stdout != "Would add: allow domain example.org out "+shown+"\n"+fwNothingChanged+"\n" {
+		t.Fatalf("dry run: code %d out %q err %q", r.code, r.stdout, r.err)
+	}
+	// Out of 30m to 24h, or on another kind or action, is refused before
+	// anything is written.
+	for _, args := range [][]string{
+		{"--action", "allow", "--kind", "domain", "--value", "example.org", "--for", "29m"},
+		{"--action", "allow", "--kind", "domain", "--value", "example.org", "--for", "24h1s"},
+		{"--action", "allow", "--kind", "domain", "--value", "example.org", "--for", "-1h"},
+		{"--action", "block", "--kind", "domain", "--value", "example.org", "--for", "1h"},
+		{"--action", "allow", "--kind", "range", "--value", "203.0.113.0/24", "--for", "1h"},
+		{"--action", "allow", "--kind", "country", "--value", "SE", "--for", "1h"},
+		{"--action", "allow", "--kind", "domain", "--value", "example.org", "--app", "com.example.a", "--app-name", "A", "--for", "1h"},
+	} {
+		r := runCmd(t, opts{root: true}, append(append([]string{"firewall", "add"}, args...), "--apply")...)
+		if r.code != exitUsage || r.stdout != "" {
+			t.Errorf("%v: code %d out %q err %q", args, r.code, r.stdout, r.err)
+		}
+	}
+	if r := runCmd(t, opts{root: true}, "firewall", "add", "--action", "block", "--kind", "ip", "--value", "203.0.113.7", "--for", "1h", "--apply"); !strings.Contains(r.err, firewall.TextUntilShape) {
+		t.Errorf("words: %q", r.err)
+	}
+	if r := runCmd(t, opts{root: true}, "firewall", "add", "--action", "allow", "--kind", "ip", "--value", "203.0.113.7", "--for", "10m", "--apply"); !strings.Contains(r.err, "--for is 30m to 24h") {
+		t.Errorf("words: %q", r.err)
+	}
+	if _, err := os.Lstat(fwFile); !os.IsNotExist(err) {
+		t.Fatalf("a refused rule wrote the file: %v", err)
+	}
+	// The edges and an address are taken, and list shows the end time.
+	for _, args := range [][]string{
+		{"--action", "allow", "--kind", "domain", "--value", "example.org", "--for", "2h"},
+		{"--action", "allow", "--kind", "ip", "--value", "203.0.113.7", "--for", "30m"},
+		{"--action", "allow", "--kind", "ip", "--value", "203.0.113.8", "--for", "24h"},
+	} {
+		r := runCmd(t, opts{root: true}, append(append([]string{"firewall", "add"}, args...), "--apply")...)
+		if r.code != exitOK {
+			t.Fatalf("%v: code %d out %q err %q", args, r.code, r.stdout, r.err)
+		}
+	}
+	st := fwLoaded(t)
+	if len(st.Rules) != 3 || st.Rules[0].Until != until || st.Rules[1].Until != now.Add(30*time.Minute).Unix() ||
+		st.Rules[2].Until != now.Add(24*time.Hour).Unix() {
+		t.Fatalf("rules %+v", st.Rules)
+	}
+	r = runCmd(t, opts{root: true}, "firewall", "list")
+	if r.code != exitOK || !strings.Contains(r.stdout, "example.org  out") || !strings.Contains(r.stdout, shown+"\n") {
+		t.Fatalf("list: code %d out %q err %q", r.code, r.stdout, r.err)
+	}
+	// A rule without --for has no end time.
+	r = runCmd(t, opts{root: true}, "firewall", "add", "--action", "allow", "--kind", "ip", "--value", "203.0.113.9", "--apply")
+	if st := fwLoaded(t); r.code != exitOK || st.Rules[3].Until != 0 {
+		t.Fatalf("code %d err %q rules %+v", r.code, r.err, st.Rules)
 	}
 }

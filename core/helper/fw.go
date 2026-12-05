@@ -47,6 +47,7 @@ type fwRuleMsg struct {
 	App       *firewall.App `json:"app,omitempty"`
 	Note      string        `json:"note,omitempty"`
 	Off       bool          `json:"off,omitempty"`
+	Until     int64         `json:"until,omitempty"`
 	Enforced  bool          `json:"enforced"`
 	Reason    string        `json:"reason,omitempty"`
 }
@@ -246,7 +247,7 @@ func fwStateReply(id string, v firewall.View) []byte {
 	for _, r := range v.State.Rules {
 		s := status[r.ID]
 		m.Rules = append(m.Rules, fwRuleMsg{ID: r.ID, Action: string(r.Action), Kind: string(r.Kind), Value: r.Value,
-			Direction: string(r.Direction), App: r.App, Note: r.Note, Off: r.Off, Enforced: s.Enforced, Reason: s.Reason})
+			Direction: string(r.Direction), App: r.App, Note: r.Note, Off: r.Off, Until: r.Until, Enforced: s.Enforced, Reason: s.Reason})
 	}
 	for _, l := range firewall.Catalogue() {
 		info := v.Lists[l.ID]

@@ -97,11 +97,69 @@ func TestBlockedByGeographyList(t *testing.T) {
 	v, _ := s.View()
 	b := fwStateReply("r", v)
 	for _, want := range []string{
-		`"id":"geo-kp","on":true,"available":true,"name":"North Korea","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":false,"country":"KP"`,
+		`"id":"geo-kp","on":true,"available":true,"name":"North Korea","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":true,"country":"KP"`,
 		`"geo_blocked":[{"kind":"country","code":"KP","name":"North Korea"}]`,
 	} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("reply %s\nwant %s", b, want)
 		}
+	}
+}
+
+// TestFirstRunBlocksDefaultCountries: a helper that finds no rule file turns
+// the firewall on with every default list, so the rule set and geo_blocked
+// hold North Korea and Iran.
+func TestFirstRunBlocksDefaultCountries(t *testing.T) {
+	s, _ := realFirewall(t)
+	s.Inputs = func() firewall.Inputs {
+		return firewall.Inputs{Country: func(cc string) []netip.Prefix {
+			switch cc {
+			case "KP":
+				return []netip.Prefix{netip.MustParsePrefix("175.45.176.0/22")}
+			case "IR":
+				return []netip.Prefix{netip.MustParsePrefix("5.22.0.0/17")}
+			}
+			return nil
+		}}
+	}
+	created, err := s.EnsureDefault()
+	if err != nil || !created {
+		t.Fatalf("%v %v", created, err)
+	}
+	ctx := context.Background()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ addr, list string }{{"175.45.177.1", "geo-kp"}, {"5.22.0.1", "geo-ir"}} {
+		for _, d := range []string{"out", "in"} {
+			by, ok := s.Blocked(netip.MustParseAddr(tc.addr), 443, "tcp", d)
+			if !ok || by.List != tc.list {
+				t.Errorf("%s %s: %+v %v", tc.addr, d, by, ok)
+			}
+		}
+	}
+	v, err := s.View()
+	if err != nil || !v.State.Enabled || len(v.State.Lists) != 0 {
+		t.Fatalf("%v %+v", err, v.State)
+	}
+	b := string(fwStateReply("r", v))
+	for _, want := range []string{
+		`"geo_blocked":[{"kind":"country","code":"IR","name":"Iran"},{"kind":"country","code":"KP","name":"North Korea"}]`,
+		`"id":"geo-kp","on":true,"available":true,"name":"North Korea","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":true,"country":"KP"`,
+		`"id":"geo-ir","on":true,"available":true,"name":"Iran","source":"","licence":"","domains":0,"version":0,"category":"geography","action":"block","builtin":true,"default":true,"country":"IR"`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("reply %s\nwant %s", b, want)
+		}
+	}
+	// A second start finds the file and keeps the person's later choice.
+	if _, err := s.SetList(ctx, "geo-ir", false); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := s.EnsureDefault(); created || err != nil {
+		t.Fatalf("rewritten: %v %v", created, err)
+	}
+	if _, ok := s.Blocked(netip.MustParseAddr("5.22.0.1"), 443, "tcp", "out"); ok {
+		t.Error("Iran blocked after the person turned it off")
 	}
 }

@@ -66,6 +66,46 @@ type Rule struct {
 	Note      string    `json:"note,omitempty"`
 	// Off keeps the rule in the list without enforcing it.
 	Off bool `json:"off,omitempty"`
+	// Until is the end of a timed allow, in seconds since 1970; 0 for none.
+	// Only an allow rule for a domain or an address, with no app, has one.
+	// From that time the rule is never enforced and the helper removes it.
+	Until int64 `json:"until,omitempty"`
+}
+
+// The words of a refused end time. TextUntilShape is also the words of the
+// command line and of the engine.
+const (
+	TextUntilShape   = "Only an allow rule for a domain or an address can have an end time."
+	TextUntilSoon    = "The end time is too soon."
+	TextUntilFar     = "The end time is more than 24 hours ahead."
+	TextUntilNoOff   = "A timed allow cannot be turned off. Remove it."
+	TextUntilNoEdit  = "A timed allow cannot be changed. Remove it."
+	textUntilInvalid = "The end time is not valid."
+)
+
+// The nearest and the farthest end time of a new timed allow, in seconds
+// from now.
+const (
+	MinUntilAhead = 60
+	MaxUntilAhead = 24 * 60 * 60
+)
+
+// Timed says whether the rule has an end time.
+func (r Rule) Timed() bool { return r.Until != 0 }
+
+// Expired says whether a timed rule has reached its end time at now.
+func (r Rule) Expired(now int64) bool { return r.Until > 0 && r.Until <= now }
+
+// CheckUntilAhead checks the end time of a new timed allow against now: at
+// least MinUntilAhead and at most MaxUntilAhead seconds ahead.
+func CheckUntilAhead(until, now int64) error {
+	switch {
+	case until < now+MinUntilAhead:
+		return refuse(TextUntilSoon)
+	case until > now+MaxUntilAhead:
+		return refuse(TextUntilFar)
+	}
+	return nil
 }
 
 // App names an app a rule is about.
@@ -114,6 +154,12 @@ func (r Rule) Normalized() (Rule, error) {
 	}
 	if r.Kind == KindApp && r.App == nil {
 		return Rule{}, refuse("an app rule needs an app")
+	}
+	if r.Until < 0 {
+		return Rule{}, refuse(textUntilInvalid)
+	}
+	if r.Until > 0 && (r.Action != Allow || (r.Kind != KindDomain && r.Kind != KindIP) || r.App != nil) {
+		return Rule{}, refuse(TextUntilShape)
 	}
 	out.Value = v
 	return out, nil
