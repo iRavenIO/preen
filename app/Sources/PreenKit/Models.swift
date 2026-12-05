@@ -1513,6 +1513,9 @@ public enum EngineEvent: Sendable, Equatable {
     /// The Network screen's answers.
     case netSnapshot(NetSnapshotEvent)
     case netMap(NetMapEvent)
+    /// The live map and list (`net_live`, also the answer to `net_history_clear`) and one page of an app's history.
+    case netLive(NetLiveEvent)
+    case netHistory(NetHistoryEvent)
     /// The one answer of each of the four firewall requests.
     case fwState(FwState)
     /// A type this app does not know yet (a later additive engine).
@@ -1561,6 +1564,8 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectRootExecuteDone(let e): e.requestID
         case .netSnapshot(let e): e.requestID
         case .netMap(let e): e.requestID
+        case .netLive(let e): e.requestID
+        case .netHistory(let e): e.requestID
         case .fwState(let e): e.requestID
         case .unknown(_, let id): id
         }
@@ -1574,7 +1579,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectScanDone, .protectPlanDone, .protectExecuteDone, .protectIgnoreDone: true
         case .protectRootPlanDone, .protectRootExecuteDone: true
         case .protectRootResult: false
-        case .netSnapshot, .netMap, .fwState: true
+        case .netSnapshot, .netMap, .fwState, .netLive, .netHistory: true
         case .protectProgress, .protectResult: false
         case .progress, .item, .node, .result, .step, .startupResult, .unknown, .appQuit, .quitPending, .settingsDone, .appDone: false
         }
@@ -1627,6 +1632,8 @@ public enum EngineEvent: Sendable, Equatable {
             return .protectRootExecuteDone(try decoder.decode(ProtectRootExecuteDoneEvent.self, from: line))
         case "net_snapshot": return .netSnapshot(try decoder.decode(NetSnapshotEvent.self, from: line))
         case "net_map": return .netMap(try decoder.decode(NetMapEvent.self, from: line))
+        case "net_live": return .netLive(try decoder.decode(NetLiveEvent.self, from: line))
+        case "net_history": return .netHistory(try decoder.decode(NetHistoryEvent.self, from: line))
         case "fw_state": return .fwState(try decoder.decode(FwState.self, from: line))
         default: return .unknown(type: env.type, requestID: env.request_id ?? "")
         }
@@ -1747,6 +1754,14 @@ public enum EngineRequest: Sendable, Equatable {
     case netSnapshot
     /// The world map and the country table, asked once. Reads only.
     case netMap
+    /// The live map and list: the requests that began after `after` (0 at first). Reads only. Only for an engine
+    /// that lists `network-history`.
+    case netLive(after: Int)
+    /// One page of one app's recorded requests, newest first: `app` is a key from `net_live`, `before` the cursor
+    /// (empty at first), `limit` 1 to 200. Reads only.
+    case netHistory(app: String, before: String, limit: Int)
+    /// Clears the network history, after the window's confirmation.
+    case netHistoryClear
     /// The firewall's rules, lists and state. Reads only. Only for an engine that lists `firewall`.
     case fwList
     /// Adds (`change` "add", with `rule`) or removes (`change` "remove", with `ruleID`) one rule.
@@ -1797,6 +1812,9 @@ public enum EngineRequest: Sendable, Equatable {
         case .protectIgnoreList, .protectIgnoreRemove: "protect_ignore"
         case .netSnapshot: "net_snapshot"
         case .netMap: "net_map"
+        case .netLive: "net_live"
+        case .netHistory: "net_history"
+        case .netHistoryClear: "net_history_clear"
         case .fwList: "fw_list"
         case .fwChange: "fw_change"
         case .fwEnable: "fw_enable"
@@ -1912,7 +1930,11 @@ public enum EngineRequest: Sendable, Equatable {
             if !entry.path.isEmpty { e["path"] = entry.path }
             if !entry.key.isEmpty { e["key"] = entry.key }
             o["entry"] = e
-        case .fwList: break
+        case .fwList, .netHistoryClear: break
+        case .netLive(let after):
+            o["after"] = max(0, after)
+        case .netHistory(let app, let before, let limit):
+            o["app"] = app; o["before"] = before; o["limit"] = min(200, max(1, limit))
         case .fwChange(let change, let rule, let ruleID):
             o["change"] = change
             if let rule { o["rule"] = try Self.object(JSONEncoder().encode(rule)) }

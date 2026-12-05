@@ -192,6 +192,11 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     // Network: one script each.
     func netSnapshot(names: Bool) async throws -> EngineCall { open("net_snapshot") }
     func netMap() async throws -> EngineCall { open("net_map") }
+    func netLive(after: Int) async throws -> NetLiveEvent { try await NetHistoryReply.live(of: open("net_live")) }
+    func netHistory(app: String, before: String, limit: Int) async throws -> NetHistoryEvent {
+        try await NetHistoryReply.history(of: open("net_history"))
+    }
+    func netHistoryClear() async throws -> NetLiveEvent { try await NetHistoryReply.live(of: open("net_history_clear")) }
     // The firewall: one script per request type.
     func firewallState() async throws -> FwState { try await FirewallReply.state(of: open("fw_list")) }
     func firewallAdd(_ rule: FwNewRule) async throws -> FwState { try await FirewallReply.state(of: open("fw_change")) }
