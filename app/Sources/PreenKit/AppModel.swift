@@ -348,9 +348,8 @@ public final class AppModel {
     /// Hides the first-launch screen until the app is started again.
     public func continueWithoutAccess() { continuedWithoutAccess = true }
 
-    /// Tells every screen that the helper became ready or stopped being ready. A screen whose scan had no root part
-    /// scans again by itself, once, when the person changed no tick and nothing is on screen to answer (the Overview only while its
-    /// summary is shown); the others say so in a quiet line.
+    /// Tells every screen that the helper became ready or stopped being ready. No screen scans by itself: a screen
+    /// whose scan had no root part says so in a quiet line with its Scan Again button.
     public func helperReadinessChanged(ready: Bool) async {
         for m in modules { await m.helperReadinessChanged(ready: ready) }
         await overview?.helperReadinessChanged(ready: ready)
@@ -427,8 +426,9 @@ public final class AppModel {
                 o.supportsRootUninstall = rootUninstall
                 o.helperReady = restores.helperReady
                 o.onRestart = { [weak self] in await self?.restartEngine() }
-                o.summaryIsShown = { [weak self] in self?.overviewSelected == true }
                 o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
+                o.onSummary = { [weak self] in self?.overviewScanEnded() }
+                for m in modules { m.fullScanRunning = { [weak o] in if let o, case .scanning = o.state { true } else { false } } }
                 startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }
                 overview = o
             } else {
@@ -589,6 +589,7 @@ public final class AppModel {
     /// Over, a failure or a scan that is too old): the modules that show it go back to Start.
     private func releaseModulesFromOverview() {
         for m in modules where m.isFromOverview { m.leaveOverview() }
+        startup?.overviewListReleased()
     }
 
     private static func describe(_ e: EngineError) -> String {

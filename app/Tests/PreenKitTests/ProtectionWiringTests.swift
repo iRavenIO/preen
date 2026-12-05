@@ -51,9 +51,9 @@ private func protectionApp(_ e: ScriptedEngine, caps: [String]) async -> AppMode
         #expect(!app.anyBusy)
         let t = Task { await m.scan() }
         await waitUntil("the progress") { m.progress != nil }
-        #expect(app.anyBusy && !app.canSwitchScreen)
-        #expect(app.switchBlockedReason == "A scan is running. Stop it or wait until it ends to switch screens.")
-        #expect(!app.chooseScreen("cleanup"))
+        // Busy for the menu bar, but a scan never blocks the sidebar.
+        #expect(app.anyBusy && app.canSwitchScreen && app.switchBlockedReason == nil)
+        #expect(app.screenIsScanning(AppModel.protectionID))
         // The Stop command stops the Protection scan.
         #expect(app.canStop)
         await app.stopCurrent()

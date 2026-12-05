@@ -954,10 +954,12 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         await s.screenAppeared()
         #expect(!e.requests.contains(.startup), "no new read")
         #expect(s.removableBrokenRows.map(\.id) == ["r4", "r5", "r6", "r7"] || Set(s.removableBrokenRows.map(\.id)) == ["r4", "r5", "r6", "r7"])
-        // The next time the screen appears it reads, as it always does.
+        // The next time the screen appears it keeps the Overview's list; Refresh reads.
         e.script("startup", [.event(.startup(StartupEvent(requestID: "x", snapshot: "fresh", rows: [])))])
         s.screenLeft()
         await s.screenAppeared()
+        #expect(!e.requests.contains(.startup) && s.fromOverviewAt != nil)
+        await s.load()
         #expect(e.requests.filter { $0 == .startup }.count == 1 && s.fromOverviewAt == nil)
     }
 

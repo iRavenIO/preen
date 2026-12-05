@@ -385,10 +385,10 @@ private func text(_ r: EngineRequest) throws -> String { String(decoding: try r.
         #expect(await t.value == false)
         #expect(!m.inBackground)
 
-        // A scan the person started holds the sidebar, as before.
+        // A scan the person started counts as busy; it does not block the sidebar.
         let own = Task { await m.scan() }
         await waitUntil("the person's scan") { m.phase == .scanning }
-        #expect(!m.inBackground && app.anyBusy && !app.canSwitchScreen)
+        #expect(!m.inBackground && app.anyBusy && app.canSwitchScreen)
         e.onCancel = [cancelledError()]
         e.push(.protectProgress(ProtectProgressEvent(requestID: "x", place: "Apps")))
         await waitUntil("the person's progress") { m.progress != nil }

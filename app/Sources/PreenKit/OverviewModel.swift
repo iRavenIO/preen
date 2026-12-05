@@ -271,24 +271,10 @@ public final class OverviewModel {
         default: return false
         }
     }
-    /// Set by the window's model: true while the Overview's own summary is the screen shown. The Overview scans again
-    /// by itself only then (design 10, rule 25). Without it, never.
-    @ObservationIgnored public var summaryIsShown: @MainActor () -> Bool = { false }
-    /// True once the Overview scanned again by itself for the helper's present state.
-    @ObservationIgnored private var scannedByItself = false
-    /// Called by the window's model when the helper's readiness changes: the first of the two moments at which the
-    /// Overview may scan again by itself (the second is the end of a scan).
+    /// Called by the window's model when the helper's readiness changes. The Overview never scans by itself: when the
+    /// helper became ready after a scan with no root part, the summary's quiet line offers Scan Again.
     func helperReadinessChanged(ready: Bool) async {
         helperReady = ready
-        scannedByItself = false
-        await scanAgainByItselfIfDue()
-    }
-    /// The one decision (design 10, rule 25), as the Applications module makes it. An open confirmation, question or
-    /// run is not the summary, so it holds the scan back.
-    func scanAgainByItselfIfDue() async {
-        guard rootPartMissing, !selection.changedByPerson, !scannedByItself, summaryIsShown() else { return }
-        scannedByItself = true
-        await scan()
     }
     public private(set) var groups: [GroupBody] = []
     public private(set) var free = FreeBody()
@@ -334,6 +320,8 @@ public final class OverviewModel {
     /// a run, Start Over, a failure or a scan that is too old), so modules that
     /// show it return to Start.
     @ObservationIgnored var onRelease: (@MainActor () -> Void)?
+    /// Called when a scan has ended in the summary, so the screen shown at its Start page takes the result at once.
+    @ObservationIgnored var onSummary: (@MainActor () -> Void)?
 
     // MARK: Private
 
@@ -530,7 +518,6 @@ public final class OverviewModel {
                     await t.scan()
                     guard g == generation else { return }
                 }
-                await scanAgainByItselfIfDue()
             }
         } catch {
             await handle(error, generation: g)
@@ -597,6 +584,7 @@ public final class OverviewModel {
         selection.selected = Set(storageItems.filter { $0.preselected && ModuleModel.canSelect($0) }.map(\.id))
         afterCleaning = false
         state = .summary
+        onSummary?()
     }
 
     /// Stops the scan at once, or a run after its current item.

@@ -6,6 +6,8 @@ import PreenKit
 struct OverviewFromLine: View {
     let text: String
     var back: (() -> Void)?
+    /// Scans this screen's module alone. Nil where the screen offers no Scan Again.
+    var scanAgain: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: Gap.s) {
@@ -13,6 +15,11 @@ struct OverviewFromLine: View {
                 .foregroundStyle(Palette.lilac).accessibilityHidden(true)
             Text(text).font(Typo.caption).foregroundStyle(Palette.secondary).lineLimit(1)
             Spacer(minLength: Gap.s)
+            if let scanAgain {
+                Button(OverviewText.scanAgain, action: scanAgain)
+                    .buttonStyle(ChipButtonStyle())
+                    .recordFrame("from-overview-scan-again")
+            }
             if let back {
                 Button(action: back) {
                     HStack(spacing: Gap.tight) {
@@ -35,9 +42,10 @@ struct OverviewFromLine: View {
 extension View {
     /// Puts the "From the Overview scan" line above a screen while `text` is
     /// given and `show` is true. Without it the screen is unchanged.
-    func fromOverviewLine(_ text: String?, show: Bool = true, back: (() -> Void)?) -> some View {
+    func fromOverviewLine(_ text: String?, show: Bool = true, back: (() -> Void)?,
+                          scanAgain: (() -> Void)? = nil) -> some View {
         VStack(spacing: 0) {
-            if let text, show { OverviewFromLine(text: text, back: back) }
+            if let text, show { OverviewFromLine(text: text, back: back, scanAgain: scanAgain) }
             self.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

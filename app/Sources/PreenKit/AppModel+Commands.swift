@@ -23,52 +23,104 @@ extension AppModel {
         ModuleNames.name(for: id, fallback: modules.first { $0.id == id }?.title ?? id)
     }
 
-    /// Why the sidebar cannot switch screens now, in a sentence, or nil when it can.
-    public var switchBlockedReason: String? {
-        guard anyBusy else { return nil }
-        var running = false, scanning = false
-        func note(_ module: ModuleModel) {
-            switch module.state {
-            case .running: running = true
-            case .scanning: scanning = true
-            default: break
+    /// True while a clean (a change to the Mac) is running on any screen: a module, the Overview, Startup's batch or
+    /// one change, Files, Protection, or a Restore of the helper.
+    private var cleanRunning: Bool {
+        if modules.contains(where: { if case .running = $0.state { true } else { false } }) { return true }
+        if let o = overview, case .running = o.state { return true }
+        if let su = startup {
+            switch su.activity {
+            case .changing, .removingBroken, .resetting: return true
+            case .idle, .reading: break
             }
         }
-        modules.forEach(note)
-        if let o = overview {
-            switch o.state {
-            case .running: running = true
-            case .scanning: scanning = true
-            default: break
-            }
-        }
-        if startup?.isRemovingBroken == true { running = true }
+        if let f = files, case .running = f.state { return true }
         switch protection?.phase {
-        case .running: running = true
-        case .scanning: scanning = true
+        case .planning, .running: return true
         default: break
         }
-        if let f = files {
-            switch f.state {
-            case .running: running = true
-            case .scanning: scanning = true
-            default: break
+        return restores.working != nil
+    }
+
+    /// True while a confirmation or a question waits for the person's answer on any screen.
+    private var questionWaits: Bool {
+        if modules.contains(where: { m in
+            switch m.state {
+            case .confirmPlan, .confirmPermanent, .confirmRoot: return true
+            default: return m.cleanPrompt != nil || !m.pendingConfirmations.isEmpty
             }
-        }
-        if running { return "A clean is running. Stop it or wait until it ends to switch screens." }
-        if scanning { return "A scan is running. Stop it or wait until it ends to switch screens." }
+        }) { return true }
+        if let o = overview, case .confirm = o.state { return true }
+        if let su = startup, su.pending != nil || su.batchPending != nil || su.resetPending { return true }
+        if let f = files, case .confirm = f.state { return true }
+        if protection?.phase == .confirming { return true }
+        return restores.question != nil
+    }
+
+    /// True while the sidebar and its menu items are blocked: only a clean that is running and a question that waits
+    /// block them. A scan never does (design overview, owner's decision of 2026-12-04, rule 1). The menu bar, the
+    /// schedules and Free Up keep using `anyBusy`.
+    public var switchBlocked: Bool { cleanRunning || questionWaits }
+
+    /// Why the sidebar cannot switch screens now, in a sentence, or nil when it can.
+    public var switchBlockedReason: String? {
+        guard switchBlocked else { return nil }
+        if cleanRunning { return "A clean is running. Stop it or wait until it ends to switch screens." }
         return "A question is waiting. Answer it to switch screens."
     }
 
     /// True when the sidebar may switch screens.
-    public var canSwitchScreen: Bool { !anyBusy }
+    public var canSwitchScreen: Bool { !switchBlocked }
 
-    /// Shows a screen of the sidebar. Nothing happens while the sidebar is blocked.
+    /// True while the screen of this sidebar row scans: its row shows a small spinner. A scan the schedule started
+    /// in the background does not count.
+    public func screenIsScanning(_ id: String) -> Bool {
+        switch id {
+        case Self.overviewID: if let o = overview, case .scanning = o.state { return true }
+        case Self.filesID: if let f = files, case .scanning = f.state { return true }
+        case Self.protectionID: return protection?.phase == .scanning && protection?.inBackground != true
+        case Self.memoryID, Self.startupID, Self.networkID: return false
+        default: if let m = modules.first(where: { $0.id == id }), case .scanning = m.state { return true }
+        }
+        return false
+    }
+
+    /// Shows a screen of the sidebar. Nothing happens while the sidebar is blocked. A module or Startup at its
+    /// Start page takes the Overview's finished scan, as the Overview's card does.
     @discardableResult
     public func chooseScreen(_ id: String) -> Bool {
         guard canSwitchScreen, sidebarOrder.contains(id) else { return false }
         selectedModuleID = id
+        adoptOverviewResult(into: id)
         return true
+    }
+
+    /// Gives a screen the Overview's finished scan with no new scan (rules 11 and 12): only while the Overview shows
+    /// its summary, the screen's step of that scan is done, and the screen is at its Start page (a module with no
+    /// result of its own and nothing going; Startup with no list of its own read). Otherwise nothing changes and
+    /// nothing is said. Memory, Large Files, Protection and Network never take it here.
+    func adoptOverviewResult(into id: String) {
+        guard let o = overview, case .summary = o.state, let session = o.moduleSession,
+              o.startSteps.contains(where: { $0.id == id }),
+              o.steps.first(where: { $0.id == id })?.state == .done else { return }
+        switch id {
+        case Self.memoryID, Self.overviewID: return
+        case Self.startupID:
+            guard let su = startup, let list = o.startupList, su.canTakeOverviewList(scannedAt: session.scannedAt) else { return }
+            su.adopt(snapshot: list, at: session.scannedAt)
+        default:
+            guard let m = modules.first(where: { $0.id == id }), m.state == .start, !m.isBusy else { return }
+            let shared: OverviewSelection? = ModuleModel.overviewStorageModules.contains(id) ? o.selection : nil
+            m.adopt(session, selection: shared) { [weak o] outcomes, dry in
+                o?.applyModuleResults(outcomes, dryRun: dry)
+            }
+        }
+    }
+
+    /// The Overview's scan ended in its summary: the screen shown, when it is at its Start page, takes it at once.
+    func overviewScanEnded() {
+        guard let id = selectedModuleID, id != Self.overviewID else { return }
+        adoptOverviewResult(into: id)
     }
 
     // MARK: Scan Again
@@ -98,7 +150,7 @@ extension AppModel {
         if startupSelected, let su = startup {
             return !su.busy && su.pending == nil && su.batchPending == nil && su.engineGone == nil
         }
-        if let m = shownModule { return !m.isBusy }
+        if let m = shownModule { return !m.isBusy && !m.fullScanRuns }
         return false
     }
 

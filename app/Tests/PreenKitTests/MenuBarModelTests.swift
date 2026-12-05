@@ -306,15 +306,15 @@ private func menuOpen(_ menu: MenuBarModel, _ e: ScriptedEngine, reads: Int = 1)
         #expect(app.selectedModuleID == AppModel.memoryID, "Settings changes no screen")
     }
 
-    @Test func aBusyWindowKeepsItsScreen() async {
+    @Test func aScanningWindowStillSwitchesScreens() async {
         let e = ScriptedEngine()
         e.script("scan", [.hold])
         let (app, menu) = await menuSetup(e)
         let t = Task { await app.overview?.scan() }
         await waitUntil("the scan to run") { if case .scanning = app.overview?.state { true } else { false } }
-        let before = app.selectedModuleID
+        // A scan never blocks a switch (owner's decision of 2026-12-04); it goes on behind the other screen.
         menu.choose(.memory)
-        #expect(app.selectedModuleID == before)
+        #expect(app.selectedModuleID == AppModel.memoryID)
         e.finishHeld()
         await t.value
     }

@@ -476,7 +476,7 @@ struct InteractionClickTests {
 
     // MARK: 5. The sidebar during a scan
 
-    @Test func theSidebarIsDimmedWhileAScanRunsAndTakesNoClickAndOpensAgainAfterIt() async throws {
+    @Test func theSidebarStaysFreeWhileAScanRunsAndItsRowShowsASpinner() async throws {
         let e = ScreenEngine()
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
         e.script("scan", [.hold])
@@ -488,18 +488,19 @@ struct InteractionClickTests {
         try await waitUntil("the scan") { if case .scanning = first.state { true } else { false } }
         let w = try await host(RootView(app: app, autoStart: false, plainSidebar: true), size: NSSize(width: 1100, height: 720))
         defer { w.close() }
-        #expect(recorder.marks["sidebar-dim:developer"] == "dimmed" && recorder.marks["sidebar-dim:cleanup"] == "dimmed")
-        #expect(app.switchBlockedReason?.hasPrefix("A scan is running") == true)
+        #expect(recorder.marks["sidebar-dim:developer"] == "clear" && recorder.marks["sidebar-dim:cleanup"] == "clear")
+        #expect(app.switchBlockedReason == nil)
+        // The row of the screen that scans has its spinner; the others have none.
+        #expect(recorder.marks["sidebar-scanning:cleanup"] == "shown" && recorder.marks["sidebar-scanning:developer"] == nil)
+        try await snapshot("w3a-01-sidebar-scanning", window(app))
         let row = try #require(frame(w, "sidebar:developer"))
         try await click(w, at: NSPoint(x: row.midX, y: row.midY))
-        #expect(app.selectedModuleID == "cleanup", "a blocked row takes the click and changes nothing")
-        try await snapshot("r2b-02-sidebar-blocked", window(app))
+        #expect(app.selectedModuleID == "developer", "a scan never blocks the sidebar")
+        // The scan goes on while its screen is hidden; back on it, Stop acts on it.
+        #expect(first.state == .scanning(items: 0, bytes: 0))
+        #expect(app.chooseScreen(first.id))
         await app.stopCurrent()
         await t.value
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(recorder.marks["sidebar-dim:developer"] == "clear")
-        try await click(w, at: NSPoint(x: row.midX, y: row.midY))
-        #expect(app.selectedModuleID == "developer")
     }
 
     // MARK: 6. Feedback while waiting

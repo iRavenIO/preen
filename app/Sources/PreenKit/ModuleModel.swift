@@ -151,29 +151,20 @@ public final class ModuleModel {
     @ObservationIgnored private var helperReadyAtScan = false
     /// True once the person ticked or unticked something since the last scan began. Ticks the scan set are no change.
     @ObservationIgnored private(set) var personChangedTick = false
-    /// True once the module scanned again by itself for the helper's present state. It ends when the helper's
-    /// readiness changes, so a scan that still has no root part is not repeated.
-    @ObservationIgnored private var scannedByItself = false
     /// True when the helper became ready after a scan that had no root part: the window says so, quietly, and offers
     /// Scan Again. Only the applications module has a root part.
     public var rootPartMissing: Bool {
         isApplications && supportsRootUninstall && helperReady && scanHadNoRootPart && showsResults
     }
-    /// Called by the window's model when the helper's readiness changes: the first of the two moments at which the
-    /// module may scan again by itself (the second is the end of a scan).
+    /// Called by the window's model when the helper's readiness changes. The module never scans by itself: the quiet
+    /// root-part line offers Scan Again.
     func helperReadinessChanged(ready: Bool) async {
         helperReady = ready
-        scannedByItself = false
-        await scanAgainByItselfIfDue()
     }
-    /// The one decision (design 10, rule 25): scan again once when the last scan had no root part, the helper is ready,
-    /// the person changed no tick since that scan began, and nothing is open or running. The module that shows the
-    /// Overview's scan never scans by itself.
-    func scanAgainByItselfIfDue() async {
-        guard rootPartMissing, canScanAgainByItself, !scannedByItself else { return }
-        scannedByItself = true
-        await scan()
-    }
+    /// Set by the window's model: true while the Overview's full scan runs. The module's own Scan waits for it.
+    @ObservationIgnored var fullScanRunning: @MainActor () -> Bool = { false }
+    /// True while the Overview's full scan runs: the Start page's Scan button is off and says why.
+    public var fullScanRuns: Bool { fullScanRunning() }
     /// Records a tick of the person's own, here and in the Overview's selection when this module shares it.
     func notePersonChangedTick() {
         personChangedTick = true
@@ -185,10 +176,6 @@ public final class ModuleModel {
         case .results, .review: true
         default: false
         }
-    }
-    /// True when nothing is ticked, no question is open and nothing is running: a scan may start without asking.
-    var canScanAgainByItself: Bool {
-        showsResults && adoption == nil && !personChangedTick && cleanPrompt == nil && pendingConfirmations.isEmpty && pending == nil
     }
     /// The permissions of the apps, for the applications module when the
     /// engine offers `permissions`.
@@ -672,9 +659,6 @@ public final class ModuleModel {
             publish(batch, generation: g)
             if !finished {
                 await fail(message: "Preen's helper ended the scan without an answer.", generation: g)
-            } else {
-                // The second moment of rule 25: a scan has ended.
-                await scanAgainByItselfIfDue()
             }
         } catch {
             publish(batch, generation: g)
