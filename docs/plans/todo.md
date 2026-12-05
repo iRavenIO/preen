@@ -437,3 +437,14 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - The alert watcher asks the firewall state every 30 seconds while there is no helper.
 - A port block rule wins over a timed allow. No page in the browser for a blocked plain http site.
 - The window steps K1 and K4 had the engine client reviewed, not their layout.
+
+## Ask before allow (design 22), from the review of 2026-12-05
+- A name in two lists asks by the newest blocker only; decide by every blocker.
+- Hand-prove that the owner check shows in front when "Allow" is pressed in the panel while Preen is not active.
+- The countdown runs if the pointer already rests over the panel when the next card shows; test the pointer place in the tick.
+- A queued card is shown even if Ask was turned off for it meanwhile; check again before showing.
+- The panel's view is rebuilt four times a second; rebuild only when the progress changed.
+- The engine keeps the names of the last searched list for its whole life, and two searches at once both read the list.
+- `AskPanelController` has no tests; no watcher test with "Tell me when a site is blocked" off.
+- Apps that show web pages through WebKit count as a browser; tell Safari apart when the engine can name the responsible app.
+- While Ask is on, the blocked requests are read every 3 seconds; measure the cost on battery.
