@@ -75,7 +75,7 @@ func TestFirewallStatusNeedsSudo(t *testing.T) {
 func TestFirewallStatusPrintsState(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "status")
-	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: none\nmalware: off, no data yet\ntrackers: off, no data yet\n"
+	want := "Firewall: off\nEnforced by pf: no\nRules: 0\nLists on: malware, phishing, cryptomining\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\n"
 	if r.code != exitOK || r.stdout != want {
 		t.Fatalf("empty: code %d out %q err %q", r.code, r.stdout, r.err)
 	}
@@ -85,7 +85,7 @@ func TestFirewallStatusPrintsState(t *testing.T) {
 	}
 	r = runCmd(t, opts{root: true}, "firewall", "status")
 	if r.code != exitOK || !strings.Contains(r.stdout, "Firewall: on\n") || !strings.Contains(r.stdout, "Rules: 1\n") ||
-		!strings.Contains(r.stdout, "Lists on: trackers\n") {
+		!strings.Contains(r.stdout, "Lists on: malware, phishing, cryptomining, trackers\n") {
 		t.Fatalf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	r = runCmd(t, opts{root: true}, "firewall", "status", "--json")
@@ -97,7 +97,7 @@ func TestFirewallStatusPrintsState(t *testing.T) {
 func TestFirewallListPrintsRules(t *testing.T) {
 	fwWorld(t)
 	r := runCmd(t, opts{root: true}, "firewall", "list")
-	if r.code != exitOK || r.stdout != "No rules.\nmalware: off, no data yet\ntrackers: off, no data yet\n" {
+	if r.code != exitOK || r.stdout != "No rules.\nmalware (security): on, no data yet\nphishing (security): on, no data yet\ncryptomining (security): on, no data yet\ntrackers (ads): off, no data yet\nsocial (content): off, no data yet\ngambling (content): off, no data yet\nadult (content): off, no data yet\nfakenews (content): off, no data yet\n" {
 		t.Fatalf("code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 	fwSave(t, fwOneRule())
@@ -267,8 +267,8 @@ func TestFirewallStatusPrintsLists(t *testing.T) {
 	fwSave(t, fwOneRule())
 	for _, args := range [][]string{{"firewall", "status"}, {"firewall", "list"}} {
 		r := runCmd(t, opts{root: true}, args...)
-		if r.code != exitOK || !strings.Contains(r.stdout, "trackers: on, 12,345 names (Trackers and ads, MIT)\n") ||
-			!strings.Contains(r.stdout, "malware: off, no data yet\n") {
+		if r.code != exitOK || !strings.Contains(r.stdout, "trackers (ads): on, 12,345 names (Trackers and ads, MIT)\n") ||
+			!strings.Contains(r.stdout, "malware (security): on, no data yet\n") {
 			t.Fatalf("%v: code %d out %q err %q", args, r.code, r.stdout, r.err)
 		}
 	}
@@ -283,7 +283,7 @@ func TestFirewallStatusPrintsLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = runCmd(t, opts{root: true}, "firewall", "status")
-	if r.code != exitOK || !strings.Contains(r.stdout, "trackers: on, no data yet\n") {
+	if r.code != exitOK || !strings.Contains(r.stdout, "trackers (ads): on, no data yet\n") {
 		t.Fatalf("bad key: code %d out %q err %q", r.code, r.stdout, r.err)
 	}
 }

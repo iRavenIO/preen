@@ -1,0 +1,9 @@
+id	name	source	licence
+malware	Malware	URLhaus by way of malware-filter	CC0-1.0
+phishing	Phishing	Phishing.Database, active domains	MIT
+cryptomining	Cryptomining	NoCoin	MIT
+trackers	Ads and trackers	Steven Black, unified hosts	MIT
+social	Social networks	Steven Black, social only	MIT
+gambling	Gambling	Steven Black, gambling only	MIT
+adult	Adult	Steven Black, adult only	MIT
+fakenews	Fake news	Steven Black, fake news only	MIT

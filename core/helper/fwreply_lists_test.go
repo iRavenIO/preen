@@ -3,6 +3,7 @@
 package helper
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -11,21 +12,59 @@ import (
 
 func TestFwStateListFields(t *testing.T) {
 	v := firewall.View{
-		State: firewall.State{Version: 1, Lists: map[string]bool{"trackers": true}},
+		State: firewall.State{Version: 1, Lists: map[string]bool{"trackers": true, "malware": false, "u-0123456789ab": false}},
 		Lists: map[string]firewall.ListInfo{
 			"trackers": {Available: true, Name: "Trackers and ads", Source: "Example hosts", Licence: "MIT", Domains: 12345, Version: 202612051200},
 			"malware":  {},
 		},
+		UserLists: []firewall.UserListInfo{
+			{ID: "u-0123456789ab", Name: "Work", Action: "allow", Added: 1764950400, Domains: 3},
+			{ID: "u-ba9876543210", Name: "Kids", Action: "block", Added: 1764950500, Domains: 2},
+		},
 	}
 	got := string(fwStateReply("r1", v))
-	want := `"lists":[{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0},` +
-		`{"id":"trackers","on":true,"available":true,"name":"Trackers and ads","source":"Example hosts","licence":"MIT","domains":12345,"version":202612051200}]`
-	if !strings.Contains(got, want) {
-		t.Fatalf("reply\n got %s\nwant %s", got, want)
+	for _, want := range []string{
+		`"lists":[{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":"security","action":"block","builtin":true,"default":true},` +
+			`{"id":"phishing","on":true,`,
+		`{"id":"trackers","on":true,"available":true,"name":"Trackers and ads","source":"Example hosts","licence":"MIT","domains":12345,"version":202612051200,"category":"ads","action":"block","builtin":true,"default":false}`,
+		`{"id":"fakenews","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":"content","action":"block","builtin":true,"default":false},` +
+			`{"id":"u-0123456789ab","on":false,"available":true,"name":"Work","source":"","licence":"","domains":3,"version":1764950400,"category":"custom","action":"allow","builtin":false,"default":true},` +
+			`{"id":"u-ba9876543210","on":true,"available":true,"name":"Kids","source":"","licence":"","domains":2,"version":1764950500,"category":"custom","action":"block","builtin":false,"default":true}]`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("reply\n got %s\nwant %s", got, want)
+		}
 	}
-	// A view without list data says every list is unavailable.
+	// The catalogue order, then the own lists.
+	var m fwStateMsg
+	if err := json.Unmarshal([]byte(got), &m); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, l := range m.Lists {
+		ids = append(ids, l.ID)
+	}
+	want := append(firewall.ListIDs(), "u-0123456789ab", "u-ba9876543210")
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Fatalf("order %v", ids)
+	}
+	// A view without list data says every built-in list is unavailable.
 	got = string(fwStateReply("r2", firewall.View{}))
-	if strings.Count(got, `"available":false,"name":"","source":"","licence":"","domains":0,"version":0`) != 2 {
+	if strings.Count(got, `"available":false,"name":"","source":"","licence":"","domains":0,"version":0`) != len(firewall.ListIDs()) {
 		t.Fatalf("reply %s", got)
+	}
+}
+
+func TestFwStateAtMost58Lists(t *testing.T) {
+	var v firewall.View
+	for i := 0; i < firewall.MaxUserLists+5; i++ {
+		v.UserLists = append(v.UserLists, firewall.UserListInfo{ID: "u-" + strings.Repeat("0", 10) + string(rune('a'+i%6)) + string(rune('a'+i/6)), Name: "L", Action: "block"})
+	}
+	var m fwStateMsg
+	if err := json.Unmarshal(fwStateReply("r", v), &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Lists) != 58 {
+		t.Fatalf("%d lists", len(m.Lists))
 	}
 }

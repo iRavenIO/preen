@@ -30,6 +30,7 @@ var fwListPlaces = func(kind string) datafile.Places { return datafile.DefaultPl
 // fwList is one built-in list as status and list show it.
 type fwList struct {
 	ID        string `json:"id"`
+	Category  string `json:"category"`
 	On        bool   `json:"on"`
 	Available bool   `json:"available"`
 	Name      string `json:"name"`
@@ -39,13 +40,16 @@ type fwList struct {
 	Version   int64  `json:"version"`
 }
 
-// fwLists gives every built-in list in the order of ListIDs, with the data the
-// helper would load for it. A list whose file does not load has no data.
+// fwLists gives every built-in list in catalogue order, on or off as the
+// helper takes it (the person's choice, else the catalogue default), with
+// the data the helper would load for it. A list whose file does not load has
+// no data. The person's own lists are in the helper's folder, which only root
+// reads, so they are not shown here.
 func (a *app) fwLists(st firewall.State) []fwList {
 	data := fwlists.Lists(fwListPlaces, a.version)()
 	out := make([]fwList, 0, len(firewall.ListIDs()))
 	for _, id := range firewall.ListIDs() {
-		l := fwList{ID: id, On: st.Lists[id]}
+		l := fwList{ID: id, Category: firewall.CategoryOf(id), On: st.ListOn(id)}
 		if d, ok := data[id]; ok {
 			l.Available, l.Name, l.Source, l.Licence, l.Domains, l.Version = true, d.Name, d.Source, d.Licence, len(d.Domains), d.Version
 		}
@@ -54,17 +58,18 @@ func (a *app) fwLists(st firewall.State) []fwList {
 	return out
 }
 
-// listLine is one list in one line: "trackers: on, 12,345 names (name,
-// licence)", or "trackers: on, no data yet".
+// listLine is one list in one line: "trackers (ads): on, 12,345 names
+// (name, licence)", or "trackers (ads): on, no data yet".
 func listLine(l fwList) string {
 	state := "off"
 	if l.On {
 		state = "on"
 	}
+	head := l.ID + " (" + l.Category + ")"
 	if !l.Available {
-		return l.ID + ": " + state + ", no data yet"
+		return head + ": " + state + ", no data yet"
 	}
-	return fmt.Sprintf("%s: %s, %s names (%s, %s)", l.ID, state, groupDigits(l.Domains), l.Name, l.Licence)
+	return fmt.Sprintf("%s: %s, %s names (%s, %s)", head, state, groupDigits(l.Domains), l.Name, l.Licence)
 }
 
 // groupDigits writes n with a comma between each group of three digits.
@@ -153,11 +158,11 @@ func ruleLine(r firewall.Rule) string {
 	return strings.Join(parts, " ")
 }
 
-// listsOn gives the built-in lists that are on, in the order of ListIDs.
+// listsOn gives the built-in lists that are on, in catalogue order.
 func listsOn(st firewall.State) []string {
 	on := []string{}
 	for _, id := range firewall.ListIDs() {
-		if st.Lists[id] {
+		if st.ListOn(id) {
 			on = append(on, id)
 		}
 	}

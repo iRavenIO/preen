@@ -87,6 +87,25 @@ const (
 	OpFwChange = "fw_change"
 	OpFwEnable = "fw_enable"
 	OpFwLists  = "fw_lists"
+	// The list ops (phase 4, section 17.4). fw_list_add saves a person's own
+	// list from its name, action and names, in parts when it does not fit one
+	// message; fw_list_remove removes one; fw_list_names gives the names of a
+	// list, in parts; fw_category turns every list of a category on or off;
+	// fw_log is one page of the blocked requests of the history store. None
+	// takes a path: the lists folder is the helper's own.
+	OpFwListAdd    = "fw_list_add"
+	OpFwListRemove = "fw_list_remove"
+	OpFwListNames  = "fw_list_names"
+	OpFwCategory   = "fw_category"
+	OpFwLog        = "fw_log"
+)
+
+// Bounds of the list ops. A part of fw_list_add holds at most MaxIDs names;
+// MaxListParts parts hold the most names a list may have.
+const (
+	MaxListParts = firewall.MaxUserListNames
+	maxListName  = 253
+	maxFilter    = 64
 )
 
 // The changes of fw_change.
@@ -180,6 +199,17 @@ type Request struct {
 	App    string
 	Before string
 	Limit  int
+	// The fields of the list ops. Name is the name of a new list, Action
+	// (shared with startup_change) is block or allow there, Domains are the
+	// names of one part, Part counts from 0 and Last ends the list. Category
+	// is one of firewall.Categories; Filter is "", "rules", "cat:<category>" or
+	// "list:<id>". List names a built-in list or a person's own.
+	Name     string
+	Domains  []string
+	Part     int
+	Last     bool
+	Category string
+	Filter   string
 }
 
 // Error is a refusal with a code of the protocol.
@@ -225,6 +255,12 @@ type wire struct {
 	App       *string          `json:"app"`
 	Before    *string          `json:"before"`
 	Limit     *int             `json:"limit"`
+	Name      *string          `json:"name"`
+	Domains   *[]string        `json:"domains"`
+	Part      *int             `json:"part"`
+	Last      *bool            `json:"last"`
+	Category  *string          `json:"category"`
+	Filter    *string          `json:"filter"`
 }
 
 // spec says which fields an op takes. Required ones must be present.
@@ -259,6 +295,11 @@ var specs = map[string]spec{
 	OpFwChange:        {required: []string{"change"}, optional: []string{"rule", "rule_id"}}, // checked below by change
 	OpFwEnable:        {required: []string{"on"}},
 	OpFwLists:         {required: []string{"list", "on"}},
+	OpFwListAdd:       {required: []string{"name", "action", "domains", "part", "last"}},
+	OpFwListRemove:    {required: []string{"list"}},
+	OpFwListNames:     {required: []string{"list", "part"}},
+	OpFwCategory:      {required: []string{"category", "on"}},
+	OpFwLog:           {required: []string{"before", "limit", "filter"}},
 }
 
 // Ops lists the ops the protocol knows, sorted.
@@ -398,6 +439,18 @@ func isNull(w *wire, f string) bool {
 		return w.Before == nil
 	case "limit":
 		return w.Limit == nil
+	case "name":
+		return w.Name == nil
+	case "domains":
+		return w.Domains == nil
+	case "part":
+		return w.Part == nil
+	case "last":
+		return w.Last == nil
+	case "category":
+		return w.Category == nil
+	case "filter":
+		return w.Filter == nil
 	}
 	return false
 }
@@ -510,7 +563,11 @@ func (r *Request) fill(w *wire) *Error {
 	if r.Action, e = str("action", w.Action, MaxString); e != nil {
 		return e
 	}
-	if w.Action != nil && r.Action != "disable" && r.Action != "enable" && r.Action != "remove" {
+	if r.Op == OpFwListAdd {
+		if r.Action != firewall.ListBlock && r.Action != firewall.ListAllow {
+			return bad("action is block or allow")
+		}
+	} else if w.Action != nil && r.Action != "disable" && r.Action != "enable" && r.Action != "remove" {
 		return bad("action is disable, enable or remove")
 	}
 	if r.Read, e = str("read", w.Read, MaxString); e != nil {
@@ -535,10 +592,49 @@ func (r *Request) fill(w *wire) *Error {
 		return e
 	}
 	if w.List != nil {
-		if !listText(*w.List) {
-			return bad("list is 1 to 32 lower-case letters")
+		if !listText(*w.List) && !firewall.IsUserListID(*w.List) {
+			return bad("list is 1 to 32 lower-case letters, or the id of your own list")
 		}
 		r.List = *w.List
+	}
+	if w.Name != nil {
+		if err := firewall.CheckUserListName(*w.Name); err != nil {
+			return bad("name is 1 to %d characters on one line", firewall.MaxUserListName)
+		}
+		r.Name = *w.Name
+	}
+	if w.Domains != nil {
+		if len(*w.Domains) > MaxIDs {
+			return bad("a part holds at most %d names", MaxIDs)
+		}
+		r.Domains = make([]string, 0, len(*w.Domains))
+		for _, d := range *w.Domains {
+			if c, ok := firewall.CanonicalName(d); !ok || c != d || len(d) > maxListName {
+				return bad("a name is a plain host name in lower case")
+			}
+			r.Domains = append(r.Domains, d)
+		}
+	}
+	if w.Part != nil {
+		if *w.Part < 0 || *w.Part >= MaxListParts {
+			return bad("part is 0 to %d", MaxListParts-1)
+		}
+		r.Part = *w.Part
+	}
+	if w.Last != nil {
+		r.Last = *w.Last
+	}
+	if w.Category != nil {
+		if !firewall.IsCategory(*w.Category) {
+			return bad("category is security, ads, content or custom")
+		}
+		r.Category = *w.Category
+	}
+	if w.Filter != nil {
+		if !FilterOK(*w.Filter) {
+			return bad("filter is \"\", rules, cat:<category> or list:<id>")
+		}
+		r.Filter = *w.Filter
 	}
 	if w.On != nil {
 		r.On = *w.On
@@ -658,6 +754,24 @@ func decodeRule(raw []byte) (firewall.Rule, error) {
 		return firewall.Rule{}, fmt.Errorf("data after the object")
 	}
 	return rule, nil
+}
+
+// FilterOK says whether f is a filter of fw_log: "", "rules",
+// "cat:<category>" or "list:<id>" of a built-in list or a person's own.
+func FilterOK(f string) bool {
+	if len(f) > maxFilter {
+		return false
+	}
+	if f == "" || f == "rules" {
+		return true
+	}
+	if c, ok := strings.CutPrefix(f, "cat:"); ok {
+		return firewall.IsCategory(c)
+	}
+	if id, ok := strings.CutPrefix(f, "list:"); ok {
+		return firewall.IsBuiltinID(id) || firewall.IsUserListID(id)
+	}
+	return false
 }
 
 // listText says whether s is 1 to 32 lower-case letters.

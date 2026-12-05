@@ -189,7 +189,7 @@ func withApp(r netview.LiveRequest, app nethist.Request) nethist.Request {
 	return nethist.Request{Seq: r.Seq, At: r.At, Ended: r.Ended, AppKey: app.AppKey, App: app.App, BundleID: app.BundleID,
 		Path: app.Path, Host: r.Host, IP: r.IP, Port: r.Port, Proto: r.Proto, Direction: r.Direction, Country: r.Country,
 		CountryName: r.CountryName, Place: r.Place, Lon: r.Lon, Lat: r.Lat, BytesIn: r.BytesIn, BytesOut: r.BytesOut,
-		Blocked: r.Blocked, BlockedBy: r.BlockedBy}
+		Blocked: r.Blocked, BlockedBy: r.BlockedBy, BlockedList: r.BlockedList, BlockedRule: r.BlockedRule}
 }
 
 // placeholder fills the request fields of app with good values, so that

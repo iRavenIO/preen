@@ -17,10 +17,8 @@ const MaxRules = 2000
 // maxFile is the largest rule file Load reads.
 const maxFile = 4 << 20
 
-// knownLists are the ids of the built-in lists.
-var knownLists = map[string]bool{"trackers": true, "malware": true}
-
-// State is the whole rule file.
+// State is the whole rule file. Lists holds what the person chose for each
+// list; a list it does not name is on or off by ListOn.
 type State struct {
 	Version int             `json:"version"`
 	Enabled bool            `json:"enabled"`
@@ -99,8 +97,11 @@ func (s State) checked() (State, error) {
 		ids[n.ID] = true
 		out.Rules = append(out.Rules, n)
 	}
+	if len(s.Lists) > len(catalogue)+MaxUserLists {
+		return State{}, refuse("the rule file names more lists than there can be")
+	}
 	for id, on := range s.Lists {
-		if !knownLists[id] {
+		if !IsBuiltinID(id) && !IsUserListID(id) {
 			return State{}, refuse("the rule file names a list that does not exist")
 		}
 		out.Lists[id] = on

@@ -125,8 +125,14 @@ func TestSpecOfUnknownKind(t *testing.T) {
 	if _, err := LoadSpec(Places{}, "nothing", "dev"); !errors.Is(err, ErrWrongKind) {
 		t.Fatalf("%v", err)
 	}
-	if k := Kinds(); len(k) != 5 || k[1] != "geoip" || k[2] != "geomap" || k[3] != BlocklistTrackersKind || k[4] != BlocklistMalwareKind {
+	if k := Kinds(); len(k) != 11 || k[1] != "geoip" || k[2] != "geomap" || k[3] != BlocklistMalwareKind || k[6] != BlocklistTrackersKind || k[10] != "blocklist-fakenews" {
 		t.Fatalf("%v", k)
+	}
+	if _, ok := SpecOf("blocklist-nope"); ok {
+		t.Fatal("an unknown blocklist kind has a spec")
+	}
+	if _, ok := SpecOf(BlocklistKind("phishing")); !ok {
+		t.Fatal("blocklist-phishing has no spec")
 	}
 }
 

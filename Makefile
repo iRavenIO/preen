@@ -65,9 +65,9 @@ vet:
 # flag or variable. Run by hand before a release; the result is committed in data/built/.
 # GEO_SRC is the folder that holds GeoIP.dataset/geoip.bin and GeoMap.dataset/geomap.bin. When it is
 # set, the geoip and geomap files are built too. There is no default. Each build gets its own pipe.
-# BLOCK_SRC is a folder that holds trackers.txt and malware.txt (hosts files or bare names, downloaded
-# by hand). When it holds both, the two firewall lists are built too, with TRACKERS_NAME,
-# TRACKERS_SOURCE, TRACKERS_LICENCE, MALWARE_NAME, MALWARE_SOURCE and MALWARE_LICENCE.
+# BLOCK_SRC is a folder of firewall list sources (hosts files or bare names, downloaded by hand), one
+# <id>.txt per built-in list. Each <id>.txt that exists is built as blocklist-<id>, with the name,
+# source and licence of its row in data/blocklists.tsv (id, name, source, licence; tab separated).
 data:
 	vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind malware --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --rules ../data/malware-rules.json --out ../data/built/malware.pdat)
 	if [ -n "$(GEO_SRC)" ]; then \
@@ -75,13 +75,12 @@ data:
 		vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind geoip --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$G/GeoIP.dataset/geoip.bin" --out ../data/built/geoip.pdat) && \
 		vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind geomap --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$G/GeoMap.dataset/geomap.bin" --out ../data/built/geomap.pdat); \
 	fi
-	if [ -n "$(BLOCK_SRC)" ] && [ -f "$(BLOCK_SRC)/trackers.txt" ] && [ -f "$(BLOCK_SRC)/malware.txt" ]; then \
-		if [ -z "$(TRACKERS_NAME)" ] || [ -z "$(TRACKERS_SOURCE)" ] || [ -z "$(TRACKERS_LICENCE)" ] || [ -z "$(MALWARE_NAME)" ] || [ -z "$(MALWARE_SOURCE)" ] || [ -z "$(MALWARE_LICENCE)" ]; then \
-			echo "BLOCK_SRC needs TRACKERS_NAME, TRACKERS_SOURCE, TRACKERS_LICENCE, MALWARE_NAME, MALWARE_SOURCE and MALWARE_LICENCE"; exit 1; \
-		fi; \
-		B=$$(cd "$(BLOCK_SRC)" && pwd) && \
-		vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind blocklist-trackers --name "$(TRACKERS_NAME)" --source-name "$(TRACKERS_SOURCE)" --licence "$(TRACKERS_LICENCE)" --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$B/trackers.txt" --out ../data/built/blocklist-trackers.pdat) && \
-		vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind blocklist-malware --name "$(MALWARE_NAME)" --source-name "$(MALWARE_SOURCE)" --licence "$(MALWARE_LICENCE)" --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$B/malware.txt" --out ../data/built/blocklist-malware.pdat); \
+	if [ -n "$(BLOCK_SRC)" ]; then \
+		B=$$(cd "$(BLOCK_SRC)" && pwd) && T=$$(pwd)/data/blocklists.tsv && \
+		tail -n +2 "$$T" | while IFS="$$(printf '\t')" read -r id name src lic; do \
+			[ -f "$$B/$$id.txt" ] || continue; \
+			vault kv get -field=seed kv/preen/data-signing | (cd core && go run ./cmd/preen-data build --kind "blocklist-$$id" --name "$$name" --source-name "$$src" --licence "$$lic" --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$B/$$id.txt" --out "../data/built/blocklist-$$id.pdat") || exit 1; \
+		done; \
 	fi
 
 app: build helper swift-app

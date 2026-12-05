@@ -32,6 +32,8 @@ type LiveRequest struct {
 	BytesOut    uint64   `json:"bytes_out"`
 	Blocked     bool     `json:"blocked,omitempty"`
 	BlockedBy   string   `json:"blocked_by,omitempty"`
+	BlockedList string   `json:"blocked_list,omitempty"`
+	BlockedRule string   `json:"blocked_rule,omitempty"`
 }
 
 // BlockedRequest is one blocked request of net_live's list Blocked, with the
@@ -88,6 +90,22 @@ type HistoryPage struct {
 	Unreadable    int           `json:"unreadable,omitempty"`
 }
 
+// LogPage is the body of fw_log: blocked requests with their app, newest
+// first. Next is empty at the end.
+type LogPage struct {
+	Requests []BlockedRequest `json:"requests"`
+	Next     string           `json:"next"`
+}
+
+// LogOf is the wire form of a page of blocked requests.
+func LogOf(reqs []nethist.Request, next string) LogPage {
+	out := LogPage{Requests: make([]BlockedRequest, 0, len(reqs)), Next: next}
+	for _, r := range reqs {
+		out.Requests = append(out.Requests, BlockedRequest{LiveRequest: RequestOf(r), App: r.AppKey, Name: r.App})
+	}
+	return out
+}
+
 // NewEpoch is a new random epoch: 16 lower-case hex characters.
 func NewEpoch() string {
 	var b [8]byte
@@ -101,7 +119,8 @@ func NewEpoch() string {
 func RequestOf(r nethist.Request) LiveRequest {
 	return LiveRequest{Seq: r.Seq, At: r.At, Ended: r.Ended, Host: r.Host, IP: r.IP, Port: r.Port, Proto: r.Proto,
 		Direction: r.Direction, Country: r.Country, CountryName: r.CountryName, Place: r.Place, Lon: r.Lon, Lat: r.Lat,
-		BytesIn: r.BytesIn, BytesOut: r.BytesOut, Blocked: r.Blocked, BlockedBy: r.BlockedBy}
+		BytesIn: r.BytesIn, BytesOut: r.BytesOut, Blocked: r.Blocked, BlockedBy: r.BlockedBy,
+		BlockedList: r.BlockedList, BlockedRule: r.BlockedRule}
 }
 
 func requestsOf(rs []nethist.Request) []LiveRequest {

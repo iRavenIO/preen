@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gitlab.com/koushamad/preen/core/firewall"
 	"gitlab.com/koushamad/preen/core/nethist"
 	"gitlab.com/koushamad/preen/core/netmon"
 	"gitlab.com/koushamad/preen/core/netview"
@@ -53,7 +54,7 @@ type HistorySource struct {
 	Names NameSource
 	// Blocked says whether the firewall drops a connection to addr and by what
 	// (firewall.Service.Blocked); nothing is marked when nil.
-	Blocked func(addr netip.Addr, port uint16, proto, direction string) (by string, ok bool)
+	Blocked func(addr netip.Addr, port uint16, proto, direction string) (by firewall.BlockedBy, ok bool)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Log takes one line for the helper's log; none when nil.
@@ -111,13 +112,13 @@ func (h *History) Tick(ctx context.Context) {
 }
 
 // SetBlocked sets the source's Blocked. It is called before Run.
-func (h *History) SetBlocked(f func(addr netip.Addr, port uint16, proto, direction string) (string, bool)) {
+func (h *History) SetBlocked(f func(addr netip.Addr, port uint16, proto, direction string) (firewall.BlockedBy, bool)) {
 	h.mu.Lock()
 	h.src.Blocked = f
 	h.mu.Unlock()
 }
 
-// markBlocked sets Blocked and BlockedBy on each outgoing flow the firewall
+// markBlocked sets Blocked, BlockedBy and the list or rule id on each outgoing flow the firewall
 // drops. A connection pf drops never connects: its socket stays in SYN-SENT,
 // which the source returns, so the tick sees it. The recorder takes the marks
 // only when it first sees a flow, so a flow first seen connected is never
@@ -142,7 +143,15 @@ func (h *History) markBlocked(flows []nethist.Flow) {
 		if !ok {
 			continue
 		}
-		f.Blocked, f.BlockedBy = true, cutText(by, nethist.MaxBlockedBy)
+		f.Blocked, f.BlockedBy = true, cutText(by.Text, nethist.MaxBlockedBy)
+		// An id that does not fit the record is left out, never cut: a cut id
+		// would name another list or rule.
+		switch {
+		case nethist.BlockedIDOK(by.List, nethist.MaxBlockedList):
+			f.BlockedList = by.List
+		case by.List == "" && nethist.BlockedIDOK(by.Rule, nethist.MaxBlockedRule):
+			f.BlockedRule = by.Rule
+		}
 	}
 }
 

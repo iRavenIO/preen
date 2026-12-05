@@ -16,7 +16,7 @@ func TestHelloOffersMemory(t *testing.T) {
 	c.send(`{"type":"hello","request_id":"1","protocol":1}`)
 	e := c.next()
 	caps, _ := e["capabilities"].([]any)
-	if e.str("type") != "hello" || len(caps) != 12 || caps[0] != "memory" || caps[1] != "startup" || caps[2] != "delete-permanently" || caps[3] != "root-helper" || caps[4] != "startup-root" || caps[5] != "uninstall-root" || caps[6] != "vitals" || caps[7] != "protect" || caps[8] != "protect-root" || caps[9] != "firewall" || caps[10] != "network" || caps[11] != "network-history" {
+	if e.str("type") != "hello" || len(caps) != 13 || caps[0] != "memory" || caps[1] != "startup" || caps[2] != "delete-permanently" || caps[3] != "root-helper" || caps[4] != "startup-root" || caps[5] != "uninstall-root" || caps[6] != "vitals" || caps[7] != "protect" || caps[8] != "protect-root" || caps[9] != "firewall" || caps[10] != "firewall-lists" || caps[11] != "network" || caps[12] != "network-history" {
 		t.Errorf("hello = %v", e)
 	}
 	if err := c.finish(); err != nil {

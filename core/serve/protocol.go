@@ -218,6 +218,14 @@ type request struct {
 	After  *uint64 `json:"after"`
 	Before *string `json:"before"`
 	Limit  *int    `json:"limit"`
+
+	// The list requests (phase 4, section 17.4): ID names a list, Name and
+	// Action (above) are those of a new list, Path (above) the file of an
+	// import or an export, Category a category, Filter the filter of fw_log.
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Category string  `json:"category"`
+	Filter   *string `json:"filter"`
 }
 
 // groupRef names a group of a module.

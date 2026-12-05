@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -124,7 +125,7 @@ type fwService interface {
 	EnsureDefault() (bool, error)
 	Start(context.Context) error
 	Refresh(context.Context) (bool, error)
-	Blocked(addr netip.Addr, port uint16, proto, direction string) (string, bool)
+	Blocked(addr netip.Addr, port uint16, proto, direction string) (firewall.BlockedBy, bool)
 	NeedsNames() bool
 	Close()
 }
@@ -165,7 +166,10 @@ func newHistory(dir, version string, nr helper.NameSource) (*helper.History, err
 func newFirewall(nr nameReader, runner firewall.Runner, file, dir, learned, version string) *firewall.Service {
 	s := &firewall.Service{Path: file, PF: firewall.PF{Runner: runner, Dir: dir}, Inputs: countryInputs(version),
 		Learned: &firewall.Learned{Path: learned}, Keep: netmon.KeepAddrs,
-		Lists: fwlists.Lists(func(kind string) datafile.Places { return datafile.DefaultPlaces(kind, true) }, version)}
+		// The person's own lists live next to the rule file: under the
+		// helper's folder, "/Library/Application Support/Preen/lists".
+		ListsDir: filepath.Join(filepath.Dir(file), "lists"),
+		Lists:    fwlists.Lists(func(kind string) datafile.Places { return datafile.DefaultPlaces(kind, true) }, version)}
 	if nr != nil {
 		s.Live = func() []firewall.Seen {
 			snap := nr.Snapshot()

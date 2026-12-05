@@ -33,7 +33,7 @@ var (
 
 // Kinds lists every kind of data file this version knows.
 func Kinds() []string {
-	return []string{MalwareKind, GeoIPKind, GeoMapKind, BlocklistTrackersKind, BlocklistMalwareKind}
+	return append([]string{MalwareKind, GeoIPKind, GeoMapKind}, BlocklistKinds()...)
 }
 
 // SpecOf gives the spec of a known kind. The caller chooses the spec; a file
@@ -46,7 +46,8 @@ func SpecOf(kind string) (Spec, bool) {
 		return GeoIPSpec, true
 	case GeoMapKind:
 		return GeoMapSpec, true
-	case BlocklistTrackersKind, BlocklistMalwareKind:
+	}
+	if IsBlocklistKind(kind) {
 		return BlocklistSpec, true
 	}
 	return Spec{}, false

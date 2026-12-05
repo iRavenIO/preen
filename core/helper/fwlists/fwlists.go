@@ -7,10 +7,15 @@ import (
 	"gitlab.com/koushamad/preen/core/firewall"
 )
 
-// Kinds maps each built-in list id to the data kind it reads.
-var Kinds = map[string]string{
-	"trackers": datafile.BlocklistTrackersKind,
-	"malware":  datafile.BlocklistMalwareKind,
+// Kinds maps each built-in list id of the catalogue to the data kind it reads.
+var Kinds = kinds()
+
+func kinds() map[string]string {
+	out := map[string]string{}
+	for _, id := range firewall.ListIDs() {
+		out[id] = datafile.BlocklistKind(id)
+	}
+	return out
 }
 
 // Lists gives the Lists func of the firewall service: each built-in

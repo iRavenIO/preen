@@ -24,6 +24,11 @@ type fakeFirewall struct {
 	err   error
 	// ctxErr is the Err of the context of the last changing call.
 	ctxErr error
+	// parts is the next part AddListPart waits for, owners the owner of
+	// each part, and names what ListNames gives.
+	parts  int
+	owners []string
+	names  []string
 }
 
 func (f *fakeFirewall) note(ctx context.Context, s string) (firewall.View, error) {
@@ -57,6 +62,34 @@ func (f *fakeFirewall) Enable(ctx context.Context, on bool) (firewall.View, erro
 }
 func (f *fakeFirewall) SetList(ctx context.Context, id string, on bool) (firewall.View, error) {
 	return f.note(ctx, fmt.Sprintf("list %s %v", id, on))
+}
+func (f *fakeFirewall) AddListPart(ctx context.Context, owner string, part int, last bool, name, action string, domains []string) (firewall.View, string, bool, error) {
+	v, err := f.note(ctx, fmt.Sprintf("part %d %v %s %s %d", part, last, name, action, len(domains)))
+	f.mu.Lock()
+	gap := f.parts != part
+	f.parts = part + 1
+	if gap || !last && err != nil {
+		f.parts = 0
+	}
+	f.owners = append(f.owners, owner)
+	f.mu.Unlock()
+	if gap {
+		return firewall.View{}, "", false, errors.New("firewall: a part of the list is missing; send the list again from the start")
+	}
+	if err != nil || !last {
+		return firewall.View{}, "", false, err
+	}
+	return v, "u-0123456789ab", true, nil
+}
+func (f *fakeFirewall) RemoveList(ctx context.Context, id string) (firewall.View, error) {
+	return f.note(ctx, "remove list "+id)
+}
+func (f *fakeFirewall) ListNames(id string) ([]string, firewall.ListInfo, error) {
+	_, err := f.note(nil, "names "+id)
+	return f.names, firewall.ListInfo{Available: true, Name: "N", Version: 7}, err
+}
+func (f *fakeFirewall) SetCategory(ctx context.Context, category string, on bool) (firewall.View, error) {
+	return f.note(ctx, fmt.Sprintf("category %s %v", category, on))
 }
 
 const fwRuleID = "0123456789abcdef"
@@ -201,16 +234,30 @@ func TestFwStateReply(t *testing.T) {
 		`"app":{"bundle_id":"com.example.app","team_id":"ABCDE12345","name":"Example"},"note":"work","enforced":false,"reason":"waits for the network filter"},` +
 		`{"id":"bbbbbbbbbbbbbbbb","action":"allow","kind":"ip","value":"203.0.113.7","direction":"both","enforced":true},` +
 		`{"id":"cccccccccccccccc","action":"block","kind":"port","value":"tcp 25","direction":"in","enforced":false}],` +
-		`"lists":[{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0},{"id":"trackers","on":true,"available":false,"name":"","source":"","licence":"","domains":0,"version":0}],"cut":true,"truncated":false,"error":"pf could not be turned on now"}`
+		`"lists":` + emptyLists("trackers") + `,"cut":true,"truncated":false,"error":"pf could not be turned on now"}`
 	if got != want {
 		t.Errorf("reply\n got %s\nwant %s", got, want)
 	}
 	// An empty view: never null lists, no error field.
 	got = string(fwStateReply("", firewall.View{}))
-	want = `{"type":"fw_state","enabled":false,"engine":"pf","active":false,"rules":[],"lists":[{"id":"malware","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0},{"id":"trackers","on":false,"available":false,"name":"","source":"","licence":"","domains":0,"version":0}],"cut":false,"truncated":false}`
+	want = `{"type":"fw_state","enabled":false,"engine":"pf","active":false,"rules":[],"lists":` + emptyLists() + `,"cut":false,"truncated":false}`
 	if got != want {
 		t.Errorf("empty reply\n got %s\nwant %s", got, want)
 	}
+}
+
+// emptyLists is the lists of fw_state without list data: the catalogue in
+// its order, the security lists on by default, and also the lists named on.
+func emptyLists(on ...string) string {
+	var parts []string
+	for _, l := range firewall.Catalogue() {
+		o := l.Default
+		for _, x := range on {
+			o = o || x == l.ID
+		}
+		parts = append(parts, fmt.Sprintf(`{"id":%q,"on":%v,"available":false,"name":"","source":"","licence":"","domains":0,"version":0,"category":%q,"action":"block","builtin":true,"default":%v}`, l.ID, o, l.Category, l.Default))
+	}
+	return "[" + strings.Join(parts, ",") + "]"
 }
 
 func TestFwStateTruncates(t *testing.T) {
