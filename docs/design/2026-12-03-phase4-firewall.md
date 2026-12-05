@@ -609,3 +609,37 @@ Lists from a server (phase 8). Adblock rules that are more than a name. A list o
 - When the program of a candidate is a bundle folder, the scan reads the bundle's signature and judges
   it as it judges a file's. An Apple-signed login item with a `com.apple.` label is no imitation.
 - No list of trusted names or paths is added, and a place under `/System` gives no pass.
+
+## 20. Geography on by default, and Iran (owner's decision, 2026-12-05)
+
+- The built-in geography lists are on by default, as the security lists are. The catalogue holds two:
+  North Korea (`geo-kp`) and Iran (`geo-ir`).
+- "On by default" means what it means for the security lists: a helper that finds no rule file turns the
+  firewall on with them, and a rule file that holds no choice for a list gets the default. A person who
+  turned a list, the category or the firewall off keeps it off.
+- After an update from a version without this rule, both countries are blocked for a person who never
+  chose. The Firewall screen shows them under Geography, on, and on the map in red.
+
+## 21. Allow a blocked destination for a while (owner's decision, 2026-12-05)
+
+The owner asked for a page in the browser. `pf` cuts a connection and cannot show a page for HTTPS without
+a root certificate that opens all traffic, which Preen will not install. So Preen itself tells the person
+and offers the allow.
+
+- A rule may carry `until`, a time in whole seconds since 1970 (UTC). Only an allow rule of the kind
+  domain or address may carry it, with no app. It is at least one minute and at most 24 hours ahead when
+  the rule is added. It cannot be edited later; the rule can be removed at any time.
+- The helper enforces such a rule until that time. At that time it removes the rule from the rule file
+  and loads the rule set again, by itself. A rule file read after the time (a restart) drops the rule
+  before anything is enforced. The helper trusts its own clock only.
+- The timed allow wins over what blocked the destination: a list, a rule of the person, a country or a
+  city. Nothing else is opened: not the list, not the country.
+- The window offers "Allow…" on a card of "Blocked". The sheet names the destination and what blocked
+  it, has a slider with the stops 30 minutes (the start), 1, 2, 4, 8 and 24 hours, says until when, and
+  has "Allow" and "Close". "Allow" asks the owner check (Touch ID, else the login password) and then
+  adds the rule. The rule shows in the rule list as "Allowed until <time>".
+- Preen posts a notification when a destination is blocked for the first time, except for the category
+  Ads and trackers: "<destination> was blocked" and what blocked it. At most one per destination in an
+  hour and one in a minute in all. A click opens the window with that card's sheet. Settings has
+  "Tell me when a site is blocked", on at the start.
+- For plain `http` a page of Preen's could be shown; it is not built.

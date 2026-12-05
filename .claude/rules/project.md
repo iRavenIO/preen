@@ -36,7 +36,8 @@ app, and resetting an app (remove its data, keep the app).
   a client hands it. The window itself does not run as root. Later parts build on this helper: watching files as
   they change and holding back harmful ones, as security tools do.
 - The firewall is part of Protection and is on by default (owner's decision, 2026-12-05): a helper that finds
-  no rule file turns it on with the security lists (malware, phishing, cryptomining). Every other list is off until the person turns it on. A person who turned it off keeps it off. Every blocked
+  no rule file turns it on with the security lists (malware, phishing, cryptomining) and the built-in
+  geography lists (North Korea, Iran). Every other list is off until the person turns it on. A person who turned it off keeps it off. Every blocked
   request is shown on the world map in red, with its domain when known, else its address.
 - The window stays calm (owner's decision, 2026-11-18). A warning look (yellow, a triangle, a boxed banner) is
   only for something that costs the person data or that failed and changed the Mac. Everything else is a quiet
