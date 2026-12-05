@@ -99,6 +99,8 @@ type server struct {
 	// fwMu guards fwIDs, the list ids of the last fw_state the window got.
 	fwMu  sync.Mutex
 	fwIDs map[string]bool
+	// fwNamesCache keeps the names of the last list fw_list_search read.
+	fwNamesCache fwNamesCache
 
 	eng     Engine
 	version string
@@ -368,7 +370,7 @@ func (s *server) handle(line []byte) {
 		s.protectRootExecute(req)
 	case opFwList, opFwChange, opFwEnable, opFwLists:
 		s.firewall(req)
-	case opFwListImport, opFwListRemove, opFwListExport, opFwCategory, opFwLog, opFwRuleSet:
+	case opFwListImport, opFwListRemove, opFwListExport, opFwCategory, opFwLog, opFwRuleSet, opFwListSearch:
 		s.fwListRequest(req)
 	case opNetLive:
 		s.netLive(req)

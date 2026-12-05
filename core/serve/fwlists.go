@@ -58,6 +58,7 @@ const (
 	fwExportTooMany = "This list holds more than 300,000 names."
 	fwListGoneText  = "The list changed while it was read. Try again."
 	fwGeoExportText = "A geography list has no names to save."
+	fwGeoSearchText = "A geography list has no names to show."
 )
 
 func init() {
@@ -224,6 +225,7 @@ func fwListCheck(req request) string {
 		opFwCategory:   {"category", "on"},
 		opFwLog:        {"before", "limit", "filter"},
 		opFwRuleSet:    {"id", "on"},
+		opFwListSearch: {"id", "query"},
 	}[req.Type]
 	for f, given := range has {
 		if given && !containsString(allowed, f) {
@@ -253,6 +255,14 @@ func fwListCheck(req request) string {
 			return fwGeoExportText
 		}
 		return pathCheck(req.Path)
+	case opFwListSearch:
+		if !firewall.IsBuiltinID(req.ID) && !firewall.IsUserListID(req.ID) {
+			return "id is not a list"
+		}
+		if _, geo := firewall.GeographyList(req.ID); geo {
+			return fwGeoSearchText
+		}
+		return searchQueryCheck(req.Query)
 	case opFwCategory:
 		if !firewall.IsCategory(req.Category) {
 			return "category is security, ads, content, geography or custom"
@@ -318,6 +328,8 @@ func (s *server) fwListRequest(req request) {
 			s.fwExport(ctx, o, req)
 		case opFwLog:
 			s.fwLog(ctx, o, req)
+		case opFwListSearch:
+			s.fwSearch(ctx, o, req)
 		default:
 			ev := rootCallEvent{List: req.ID}
 			switch req.Type {
@@ -453,46 +465,8 @@ func (s *server) fwImport(o *fwOut, req request) {
 // fwExport reads the names of the list from the helper, part by part, and
 // writes them as a hosts file.
 func (s *server) fwExport(ctx context.Context, o *fwOut, req request) {
-	var names []string
-	var first *hwFwListNames
-	for part := 0; ; part++ {
-		if part == maxNamesParts {
-			o.fail(codeBadRequest, fwExportTooMany)
-			return
-		}
-		p := part
-		call := s.relayBegin(opFwListNames, o.id, rootCallEvent{List: req.ID, Part: &p}, s.relay.shortWait, nil, nil)
-		end := s.relayAwait(ctx, call)
-		if end.failed() {
-			o.failure(end, ctx.Err() != nil)
-			return
-		}
-		m, good := end.reply.v.(*hwFwListNames)
-		if !good || m.List != req.ID || m.Part != part {
-			o.fail(codeFwFailed, fwFailedText+reasonText(rcBadReply, ""))
-			return
-		}
-		if first == nil {
-			first = m
-		} else if m.Version != first.Version || m.Count != first.Count {
-			o.fail(codeFwFailed, fwListGoneText)
-			return
-		}
-		if len(names) > 0 && len(m.Domains) > 0 && m.Domains[0] <= names[len(names)-1] {
-			o.fail(codeFwFailed, fwFailedText+reasonText(rcBadReply, ""))
-			return
-		}
-		names = append(names, m.Domains...)
-		if len(names) > maxExportNames {
-			o.fail(codeBadRequest, fwExportTooMany)
-			return
-		}
-		if m.Last {
-			break
-		}
-	}
-	if len(names) != first.Count {
-		o.fail(codeFwFailed, fwListGoneText)
+	names, first, ok := s.fwNames(ctx, o, req.ID)
+	if !ok {
 		return
 	}
 	info := firewall.ListInfo{Available: true, Name: first.Name, Source: first.Source, Licence: first.Licence}
@@ -501,6 +475,76 @@ func (s *server) fwExport(ctx context.Context, o *fwOut, req request) {
 		return
 	}
 	o.ev = fwExportedEvent{Type: fwExportedType, RequestID: o.id, Count: len(names)}
+}
+
+// fwNames reads all the names of list id from the helper, part by part. It
+// gives the names and the first part; on false the failure is in o.
+func (s *server) fwNames(ctx context.Context, o *fwOut, id string) ([]string, *hwFwListNames, bool) {
+	first, ok := s.fwNamesPart(ctx, o, id, 0)
+	if !ok {
+		return nil, nil, false
+	}
+	names, ok := s.fwNamesAfter(ctx, o, id, first)
+	return names, first, ok
+}
+
+// fwNamesPart reads one part of the names of list id and checks that it is
+// that part of that list.
+func (s *server) fwNamesPart(ctx context.Context, o *fwOut, id string, part int) (*hwFwListNames, bool) {
+	p := part
+	call := s.relayBegin(opFwListNames, o.id, rootCallEvent{List: id, Part: &p}, s.relay.shortWait, nil, nil)
+	end := s.relayAwait(ctx, call)
+	if end.failed() {
+		o.failure(end, ctx.Err() != nil)
+		return nil, false
+	}
+	m, good := end.reply.v.(*hwFwListNames)
+	if !good || m.List != id || m.Part != part {
+		o.fail(codeFwFailed, fwFailedText+reasonText(rcBadReply, ""))
+		return nil, false
+	}
+	return m, true
+}
+
+// fwNamesAfter reads the parts after first, which is part 0, and checks them
+// all: the same version and count, names strictly rising, at most
+// maxExportNames, and as many names as the count says.
+func (s *server) fwNamesAfter(ctx context.Context, o *fwOut, id string, first *hwFwListNames) ([]string, bool) {
+	var names []string
+	m := first
+	for part := 0; ; part++ {
+		if part == maxNamesParts {
+			o.fail(codeBadRequest, fwExportTooMany)
+			return nil, false
+		}
+		if part > 0 {
+			var ok bool
+			if m, ok = s.fwNamesPart(ctx, o, id, part); !ok {
+				return nil, false
+			}
+			if m.Version != first.Version || m.Count != first.Count {
+				o.fail(codeFwFailed, fwListGoneText)
+				return nil, false
+			}
+		}
+		if len(names) > 0 && len(m.Domains) > 0 && m.Domains[0] <= names[len(names)-1] {
+			o.fail(codeFwFailed, fwFailedText+reasonText(rcBadReply, ""))
+			return nil, false
+		}
+		names = append(names, m.Domains...)
+		if len(names) > maxExportNames {
+			o.fail(codeBadRequest, fwExportTooMany)
+			return nil, false
+		}
+		if m.Last {
+			break
+		}
+	}
+	if len(names) != first.Count {
+		o.fail(codeFwFailed, fwListGoneText)
+		return nil, false
+	}
+	return names, true
 }
 
 // writeHostsFile writes the hosts file at path as the person: the folder must
