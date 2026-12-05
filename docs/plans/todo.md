@@ -377,3 +377,33 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - `AppIcon` now gives a process outside a bundle the icon of its file, so Memory's process rows show that icon (or
   the macOS tile) instead of the process tile once it loads.
 - H-F-2 (a red point and a Firewall row for a blocked test domain): built, not run.
+
+## F2, after the review
+- The "by ..." text of a Blocked row is cut in the middle when it is long; give it its own line.
+- Zoom and a point per city on the map, as Aviary has: waits for the owner's answer.
+
+## G1
+- The window must relay the new helper ops `fw_list_add`, `fw_list_remove`, `fw_list_names`, `fw_category` and `fw_log` (app side, other builder).
+- A list sent in parts is staged one at a time, owned by the helper connection; a part 0 from another connection drops the old staging. Decide whether that is enough.
+- `preen firewall` on the command line does not show own lists, because it cannot read the root lists folder.
+- `ParseListFile` counts a comment line as skipped; the import answer's `skipped` then counts comments too. Decide whether it should.
+- A helper reply that the engine refuses (for example unsorted names in `fw_list_names`) ends as an error to the window, and the engine's request waits for its timeout.
+
+### G1, after the review
+- `firewall-lists` is announced whatever the helper's version; an older helper answers the new requests
+  with "unknown op" and the window shows that text.
+- A list in parts is not dropped when its connection closes; it stays up to 60 seconds.
+- A hosts line that starts with any address is taken; design 17.3 names only `0.0.0.0` and `127.0.0.1`.
+- Names with letters outside ASCII are skipped on import, counted, and not named to the person.
+- `TestAllowListKeepsGuards`: the allow list's name resolves to nothing, so only the block half is tested
+  (`TestAllowListWinsOverBlockList` covers the allow rule).
+- An `fw_log` request that names a removed list passes with its id; the window says "A removed list".
+
+## G3 and G4
+- The log names a rule by its id ("by rule 0123…"); show the rule's value (the domain or address) instead.
+- Overview: the Malware and Large Files rows mostly show "Waiting" because the summary replaces the
+  scanning screen before those steps run; keep the scanning screen until they end.
+- An own list shows no date: `fw_state` carries none.
+- A Memory read whose stream ends with no event leaves the page on its loading state.
+- The Overview and Malware scanning pages keep their own header layout.
+- `AppModel.filesBusy` ignores the Overview's own Large Files scan.
