@@ -145,4 +145,25 @@ public enum FirewallText {
     public static let appliedByPf = "Applied by pf."
     public static let offSaved = "The firewall is off. The rule is saved and applies when you turn it on."
     public static let blocked = "Blocked. See Firewall for the rule."
+
+    // MARK: Blocked requests and the row on the Protection page (design section 16)
+
+    /// The title of the list of blocked requests.
+    public static let blockedSection = "Blocked"
+    /// The list of blocked requests when it is empty.
+    public static let nothingBlocked = "Nothing was blocked yet."
+    /// The last column of a blocked request: what blocked it.
+    public static func blockedBy(_ by: String) -> String { "by \(by)" }
+    /// The state on the Firewall row of the Protection page: the status line of the Firewall screen's header, the
+    /// apply error line when pf is not carrying out the rules, or the line the screen shows instead of its state.
+    public static func rowState(_ state: FirewallModel.State) -> String {
+        switch state {
+        case .ready(let s):
+            if let line = status(s) { return line }
+            return errorLine(DisplayText.safe((s.error ?? "").trimmingCharacters(in: .whitespaces)))
+        case .noHelper: return noHelper
+        case .loading: return loading
+        case .failed(let words): return words
+        }
+    }
 }

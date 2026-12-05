@@ -1,5 +1,17 @@
 import Foundation
 
+/// One blocked request of a place, as its popover names it.
+public struct NetBlockedItem: Equatable, Sendable {
+    /// The request's host, else its address.
+    public var what: String
+    /// The app's name; empty when not known.
+    public var app: String
+    /// When the request was made: the item goes when it is an hour old.
+    public var at: Date
+
+    public init(what: String, app: String, at: Date) { self.what = what; self.app = app; self.at = at }
+}
+
 /// One place of the live map: the point of the requests to one city, or to one country when the city is not known.
 public struct NetPlace: Equatable, Identifiable, Sendable {
     /// "lon,lat", rounded to 0.1 degree.
@@ -13,18 +25,26 @@ public struct NetPlace: Equatable, Identifiable, Sendable {
     public var apps: [String]
     /// The time of its last request.
     public var last: Date
+    /// The times of its blocked requests in the last hour, oldest first.
+    public var blocked: [Date]
+    /// Its blocked requests, newest first, at most five.
+    public var blockedItems: [NetBlockedItem]
 
     public var id: String { key }
 
-    public init(key: String, name: String, lon: Double, lat: Double, times: [Date] = [], apps: [String] = [], last: Date) {
+    public init(key: String, name: String, lon: Double, lat: Double, times: [Date] = [], apps: [String] = [], last: Date,
+                blocked: [Date] = [], blockedItems: [NetBlockedItem] = []) {
         self.key = key; self.name = name; self.lon = lon; self.lat = lat; self.times = times; self.apps = apps
-        self.last = last
+        self.last = last; self.blocked = blocked; self.blockedItems = blockedItems
     }
+
+    /// True when a request to it was blocked in the last hour: its point and rings are red.
+    public var isRed: Bool { !blocked.isEmpty }
 
     /// The size of its point: 3 plus 2 per doubling of the requests in the last hour, 3 to 14.
     public var radius: Double { NetworkPlaces.radius(requests: times.count) }
 
-    /// How strong its point is at `now`: 1 at a request, then a straight fall to 0.15 at 10 minutes.
+    /// How strong its point is at `now`: 1 at a request, a straight fall to 0.15 at 10 minutes, then to 0 at an hour.
     public func strength(at now: Date) -> Double { NetworkPlaces.strength(since: now.timeIntervalSince(last)) }
 }
 
@@ -92,11 +112,27 @@ public struct NetworkPlaces: Equatable, Sendable {
         return min(14, max(3, 3 + 2 * log2(Double(requests))))
     }
 
-    /// 1 at a request, falling in a straight line to 0.15 at 10 minutes, then 0.15.
+    /// 1 at a request, falling in a straight line to 0.15 at 10 minutes, then in a straight line to 0 at an hour,
+    /// and 0 after.
     public static func strength(since seconds: TimeInterval) -> Double {
         if seconds <= 0 { return 1 }
-        if seconds >= fade { return floor }
+        if seconds >= window { return 0 }
+        if seconds >= fade { return floor * (window - seconds) / (window - fade) }
         return 1 - (1 - floor) * seconds / fade
+    }
+
+    /// What a blocked request is named by: its host, else its address.
+    public static func blockedWhat(_ r: NetRequest) -> String {
+        if let t = r.host?.trimmingCharacters(in: .whitespaces), !t.isEmpty { return DisplayText.safe(t) }
+        return DisplayText.safe(r.ip)
+    }
+
+    /// What blocked a request, as its own quiet text; nil when the engine does not say or it says the same as
+    /// `blockedWhat`.
+    public static func blockedBy(_ r: NetRequest) -> String? {
+        guard let t = r.blockedBy?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
+        let by = DisplayText.safe(t)
+        return by == blockedWhat(r) ? nil : by
     }
 
     /// The key of a point: "lon,lat" rounded to 0.1 degree.
@@ -141,8 +177,8 @@ public struct NetworkPlaces: Equatable, Sendable {
         after = max(0, live.seq)
     }
 
-    /// Takes one live answer. The first answer (`first`) fills the places from the apps' recent requests and the
-    /// events, without rings; a later one adds its events, each with one ring.
+    /// Takes one live answer. The first answer (`first`) fills the places from the apps' recent requests, the
+    /// blocked requests and the events, without rings; a later one adds its events, each with one ring.
     public mutating func add(_ live: NetLiveEvent, countries: [NetMapCountry], first: Bool, now: Date,
                              random: () -> Double) {
         let table = Dictionary(countries.map { ($0.code.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
@@ -152,6 +188,8 @@ public struct NetworkPlaces: Equatable, Sendable {
         if first {
             let seen = Set(requests.map(\.seq))
             for a in live.apps { for r in a.recent where !seen.contains(r.seq) { requests.append(r) } }
+            let more = Set(requests.map(\.seq))
+            for r in live.blocked where !more.contains(r.seq) { requests.append(r) }
         }
         var taken = Set<Int>()
         for r in requests.sorted(by: { ($0.at, $0.seq) < ($1.at, $1.seq) }) where taken.insert(r.seq).inserted {
@@ -163,6 +201,12 @@ public struct NetworkPlaces: Equatable, Sendable {
                 p.apps.removeAll { $0 == app }
                 p.apps.insert(app, at: 0)
                 if p.apps.count > Self.named { p.apps.removeLast(p.apps.count - Self.named) }
+            }
+            if r.blocked {
+                if now.timeIntervalSince(r.at) < Self.window { p.blocked.append(r.at) }
+                let app = appOf[r.seq] ?? r.name ?? ""
+                p.blockedItems.insert(NetBlockedItem(what: Self.blockedWhat(r), app: app, at: r.at), at: 0)
+                if p.blockedItems.count > Self.named { p.blockedItems.removeLast(p.blockedItems.count - Self.named) }
             }
             p.last = max(p.last, r.at)
             places[spot.key] = p
@@ -178,11 +222,17 @@ public struct NetworkPlaces: Equatable, Sendable {
         prune(now: now)
     }
 
-    /// Lets go of the times older than an hour and the rings that have ended; keeps at most 60 rings, the newest.
+    /// Lets go of the places at strength 0, the times older than an hour and the rings that have ended; keeps at
+    /// most 60 rings, the newest.
     public mutating func prune(now: Date) {
         for (k, var p) in places {
+            if p.strength(at: now) <= 0 { places[k] = nil; continue }
             let kept = p.times.filter { now.timeIntervalSince($0) < Self.window }
-            if kept.count != p.times.count { p.times = kept; places[k] = p }
+            let held = p.blocked.filter { now.timeIntervalSince($0) < Self.window }
+            let items = p.blockedItems.filter { now.timeIntervalSince($0.at) < Self.window }
+            if kept.count != p.times.count || held.count != p.blocked.count || items.count != p.blockedItems.count {
+                p.times = kept; p.blocked = held; p.blockedItems = items; places[k] = p
+            }
         }
         rings.removeAll { $0.end < now }
         if rings.count > Self.maxRings { rings.removeFirst(rings.count - Self.maxRings) }
@@ -195,6 +245,17 @@ public struct NetworkPlaces: Equatable, Sendable {
 
     /// Every place, in a fixed order.
     public var all: [NetPlace] { places.values.sorted { $0.key < $1.key } }
+
+    /// The same places with only the red ones kept, and only the rings of those: the Firewall screen's map.
+    public var onlyBlocked: NetworkPlaces {
+        var c = self
+        c.places = places.filter { $0.value.isRed }
+        c.rings = rings.filter { c.places[$0.place] != nil }
+        return c
+    }
+
+    /// True while a place is still drawn at `now`: the map redraws so its fade is seen.
+    public func placeAlive(at now: Date) -> Bool { places.values.contains { $0.strength(at: now) > 0 } }
 
     /// True while a ring has not ended at `now`.
     public func ringAlive(at now: Date) -> Bool { rings.contains { $0.end >= now } }

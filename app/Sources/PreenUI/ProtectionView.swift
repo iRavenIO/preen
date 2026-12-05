@@ -8,6 +8,10 @@ struct ProtectionView: View {
     let model: ProtectionModel
     /// Set by the window when the Overview exists.
     var backToOverview: (() -> Void)? = nil
+    /// The firewall, when the engine offers it: the page then has its quiet row.
+    var firewall: FirewallModel? = nil
+    /// Opens the Firewall screen.
+    var openFirewall: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -19,11 +23,22 @@ struct ProtectionView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            // The Firewall row says whether it is on.
+            if let firewall, firewall.current == nil { await firewall.screenAppeared() }
+        }
+    }
+
+    /// The quiet Firewall row, when the engine offers the firewall.
+    @ViewBuilder private var firewallRow: some View {
+        if let firewall, let openFirewall {
+            ProtectionFirewallRow(firewall: firewall, open: openFirewall)
+        }
     }
 
     @ViewBuilder private var screen: some View {
         switch model.phase {
-        case .idle: ProtectionStartView(model: model)
+        case .idle: ProtectionStartView(model: model) { firewallRow.frame(maxWidth: 480) }
         case .scanning: ProtectionScanningView(model: model)
         default: page
         }
@@ -46,6 +61,7 @@ struct ProtectionView: View {
                 VStack(alignment: .leading, spacing: Gap.l) {
                     header
                     content
+                    firewallRow
                 }
                 .padding(.horizontal, Gap.xl).padding(.vertical, Gap.l)
             }
@@ -111,11 +127,45 @@ struct ProtectionView: View {
     }
 }
 
+// MARK: The Firewall row
+
+/// One quiet row of the Protection page: "Firewall" and its state. It opens the Firewall screen.
+struct ProtectionFirewallRow: View {
+    let firewall: FirewallModel
+    let open: () -> Void
+
+    var body: some View {
+        let state = FirewallText.rowState(firewall.state)
+        Button(action: open) {
+            HStack(spacing: Gap.m) {
+                Text(FirewallText.title).font(Typo.rowTitle).foregroundStyle(Palette.text).lineLimit(1)
+                Spacer(minLength: Gap.m)
+                Text(state).font(Typo.caption).foregroundStyle(Palette.secondary)
+                    .lineLimit(2).multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.right").font(Typo.caption).foregroundStyle(Palette.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, Gap.m).padding(.vertical, Gap.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .rowCard(interactive: true)
+        .accessibilityLabel(FirewallText.title)
+        .accessibilityValue(state)
+        .testMark("protection-firewall", state)
+        .recordFrame("protection-firewall")
+    }
+}
+
 // MARK: The start page
 
 /// As a module's start page: the picture, the title, one sentence, the round Scan button, and the last scan.
-struct ProtectionStartView: View {
+struct ProtectionStartView<Extra: View>: View {
     let model: ProtectionModel
+    /// Drawn under the last scan: the Firewall row.
+    @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         VStack(spacing: Gap.l) {
@@ -140,6 +190,7 @@ struct ProtectionStartView: View {
                     .accessibilityIdentifier("protection-last-scan")
             }
             if let f = model.keepFailure { Banner(kind: .note, text: f).frame(maxWidth: 480) }
+            extra()
             Spacer(minLength: 0)
         }
         .padding(Gap.xl)

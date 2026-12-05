@@ -87,11 +87,19 @@ struct NetworkAppCard: View {
             AppIcon(path: app.path ?? "", name: app.name, size: TileSide.row)
             VStack(alignment: .leading, spacing: 2) {
                 Text(DisplayText.safe(app.name)).font(Typo.heading).foregroundStyle(Palette.text).lineLimit(1)
-                if let last = app.recent.first {
-                    let text = NetworkText.lastRequest(last, now: now)
-                    Text(text).font(Typo.caption).foregroundStyle(Palette.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                        .testMark("network-last:\(app.key)", text)
+                HStack(spacing: Gap.s) {
+                    if let last = app.recent.first {
+                        let text = NetworkText.lastRequest(last, now: now)
+                        Text(text).font(Typo.caption).foregroundStyle(Palette.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .testMark("network-last:\(app.key)", text)
+                    }
+                    if app.blocked > 0 {
+                        let text = NetworkText.blockedCount(app.blocked)
+                        Text(text).font(Typo.caption).foregroundStyle(Palette.blocked)
+                            .lineLimit(1).fixedSize()
+                            .testMark("network-blocked:\(app.key)", text)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -131,9 +139,16 @@ struct NetworkAppCard: View {
                            countryName: r.countryName, port: r.port, proto: r.proto, direction: r.direction, count: 1)
         let group = NetGroup(key: app.key, name: app.name, bundleID: app.bundle, rows: [])
         return HStack(alignment: .center, spacing: Gap.m) {
-            Text(NetworkText.hostOrAddress(r)).font(Typo.rowTitle)
-                .foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Gap.s) {
+                Text(NetworkText.hostOrAddress(r)).font(Typo.rowTitle)
+                    .foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
+                if r.blocked {
+                    Text(NetworkText.blocked).font(Typo.caption).foregroundStyle(Palette.blocked)
+                        .lineLimit(1).fixedSize()
+                        .testMark("network-row-blocked:\(app.key):\(r.seq)", NetworkText.blocked)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if sizes {
                 Text(NetworkText.size(r.bytes)).font(Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
                     .lineLimit(1).frame(width: NetworkColumns.port, alignment: .trailing)

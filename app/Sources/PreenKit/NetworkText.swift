@@ -234,4 +234,18 @@ public enum NetworkText {
         }
         return out
     }
+
+    // MARK: Blocked requests (design section 16)
+
+    /// The quiet word after the host of a blocked request.
+    public static let blocked = "Blocked"
+
+    /// "<N> blocked" in an app card's header line.
+    public static func blockedCount(_ n: Int) -> String { "\(n) blocked" }
+
+    /// One blocked request in a place's popover: "<what> · <app>", or only what when the app is not known.
+    public static func blockedItem(_ item: NetBlockedItem) -> String {
+        let app = DisplayText.safe(item.app).trimmingCharacters(in: .whitespaces)
+        return app.isEmpty ? item.what : "\(item.what) · \(app)"
+    }
 }
