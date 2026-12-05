@@ -401,8 +401,6 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 
 ## G3 and G4
 - The log names a rule by its id ("by rule 0123…"); show the rule's value (the domain or address) instead.
-- Overview: the Malware and Large Files rows mostly show "Waiting" because the summary replaces the
-  scanning screen before those steps run; keep the scanning screen until they end.
 - An own list shows no date: `fw_state` carries none.
 - A Memory read whose stream ends with no event leaves the page on its loading state.
 - The Overview and Malware scanning pages keep their own header layout.
@@ -427,3 +425,15 @@ Findings from reviews that were not fixed in their step. Each line names the ste
 - A Blocked card names a rule by its value only; requests with no app share one "Unknown app" card.
 - "Remove…" on a Network card counts a person's own launch agent as removable by its scope alone.
 - The window steps H2, I1 and I2 had no separate review.
+- A timed allow from a host card is sent as a domain, so its subdomains open too; pf matches by address, so
+  every name at that address opens. Let `until` take the kind host and say in the sheet that the address opens.
+- A timed allow lasts past its end while the helper does not run (a crash, the `exit` request) or the Mac
+  sleeps over the end; the next start or Refresh takes it out.
+- The timer of the timed rules: a timer that fires while a change holds the lock can leave a second timer,
+  which costs one extra save.
+- A rule row can show "Allowed until" after that time, until the next state arrives.
+- A blocked notice: the first read after a start with no data yet can announce old history; `seen` grows
+  without limit.
+- The alert watcher asks the firewall state every 30 seconds while there is no helper.
+- A port block rule wins over a timed allow. No page in the browser for a blocked plain http site.
+- The window steps K1 and K4 had the engine client reviewed, not their layout.

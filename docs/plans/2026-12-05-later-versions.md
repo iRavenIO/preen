@@ -10,7 +10,6 @@ phases are those of `2026-12-03-whole-system.md`; the small items are in `todo.m
 |---|---|---|
 | 4g, the Network Extension | Real blocking by app. Today pf cannot tell apps apart: an `app` rule and the "Internet" switch are saved and say "Needs the network filter. Turn it on in Settings.", and nothing is blocked for them. Also exact flows: no request shorter than 2 seconds is missed, and sizes are exact | Apple's entitlement, the Apple account, a system extension the person approves |
 | 4h, strict mode | Each new connection waits for Allow or Block in the menu bar panel, with "always" | 4g |
-| City data | A point per city instead of per country, and the city's name on the map. New signed data kind `geocity` (address ranges to a place with a name, a country and a point), built by `preen-data` from DB-IP City Lite (CC BY 4.0, credit line as today) | The owner's yes to download the source; the data feed |
 | "Record network history" setting | A switch to stop and start the recorder. Today recording is always on and "Clear History…" removes it | An engine request for the setting |
 | List data feed | The tracker and malware lists ship with data built on 2026-12-05 (phase 4 design, section 16). They get newer only with a new release | The data feed of phase 8 |
 | Recording after a restart | See `todo.md` "## N1": whether the helper starts at boot decides when recording begins | A check as root |
@@ -20,7 +19,8 @@ phases are those of `2026-12-03-whole-system.md`; the small items are in `todo.m
 
 | Phase | Left to build |
 |---|---|
-| 5. Agent memory check | Step 5b and what follows it in the phase 5 design |
+| 5. Agent memory check | Built: the engine package that reads agent files and applies the rules (step 5a). Left: the `agent-rules` data file, the `agents_scan` and `agents_ignore` requests, `preen agents scan`, the screen under Protection, the second opinion of Apple's on-device model, and the choices Show in Finder, Move to Trash, Keep. Not designed yet: automations that send data away on a schedule (scheduled tasks, hooks, cron and launchd jobs an agent set up) |
+| Block page for plain http | Built: the timed allow (30 minutes to 24 hours, after Touch ID or the password) from a Preen notice and from a Blocked card (firewall design, section 21). Not built: a page in the browser. pf cannot show a page for HTTPS without a root certificate, so a page could only serve plain http sites |
 | 6. Cleanup parity | Similar photos, Photos junk (only the Photos caches are built), Space Lens as a map (folder sizes are a tree today), the Privacy module, the Maintenance screen, the Extensions manager, the app updater, Cloud cleanup |
 | 7. Menu bar and health | Steps 7a to 7f are built (CPU, battery, network and Trash in the panel). Check the phase 7 plan for any tile or alert left |
 | 8. Updates and server | Not built until the update server exists (owner's decision, 2026-12-05) |
