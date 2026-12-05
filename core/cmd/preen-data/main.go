@@ -75,12 +75,15 @@ func readSeed(r io.Reader) (ed25519.PrivateKey, error) {
 func (t *tool) build(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(t.stderr)
-	kind := fs.String("kind", "", "kind of data (malware, geoip or geomap)")
+	kind := fs.String("kind", "", "kind of data (malware, geoip, geomap, blocklist-trackers or blocklist-malware)")
 	version := fs.Int64("version", 0, "version number, above zero")
 	minPreen := fs.String("min-preen", "", "oldest Preen that may read the file, X.Y.Z")
 	rules := fs.String("rules", "", "Preen's rule file (JSON array)")
 	bazaar := fs.String("bazaar", "", "MalwareBazaar CSV export")
-	source := fs.String("source", "", "geoip.bin or geomap.bin (kinds geoip and geomap)")
+	source := fs.String("source", "", "geoip.bin or geomap.bin, or the hosts or domain file of a blocklist")
+	name := fs.String("name", "", "the name of a blocklist, as the window shows it")
+	sourceName := fs.String("source-name", "", "where a blocklist comes from, as the window shows it")
+	licence := fs.String("licence", "", "the licence of a blocklist's source")
 	out := fs.String("out", "", "file to write")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -88,11 +91,20 @@ func (t *tool) build(args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("unexpected argument " + fs.Arg(0))
 	}
+	if *kind == datafile.BlocklistTrackersKind || *kind == datafile.BlocklistMalwareKind {
+		if *rules != "" || *bazaar != "" {
+			return errors.New("--rules and --bazaar are for the malware kind")
+		}
+		return t.buildBlocklist(*kind, *version, *minPreen, *source, *name, *sourceName, *licence, *out)
+	}
+	if *name != "" || *sourceName != "" || *licence != "" {
+		return errors.New("--name, --source-name and --licence are for the blocklist kinds")
+	}
 	if *kind == datafile.GeoIPKind || *kind == datafile.GeoMapKind {
 		return t.buildGeo(*kind, *version, *minPreen, *source, *rules, *bazaar, *out)
 	}
 	if *kind != datafile.MalwareKind {
-		return errors.New("--kind must be malware, geoip or geomap")
+		return errors.New("--kind must be malware, geoip, geomap, blocklist-trackers or blocklist-malware")
 	}
 	if *source != "" {
 		return errors.New("--source is for the geoip and geomap kinds")
@@ -367,6 +379,19 @@ func (t *tool) verify(args []string) error {
 			return err
 		}
 		fmt.Fprintf(t.stdout, "kind: %s\nversion: %d\ncreated: %s\ncount: %d\n", h.Kind, h.Version, h.Created.Format(time.RFC3339), h.Count)
+		return nil
+	}
+	if *kind == datafile.BlocklistTrackersKind || *kind == datafile.BlocklistMalwareKind {
+		h, body, err := datafile.DecodeRaw(raw, *kind, t.pub, "dev")
+		if err != nil {
+			return err
+		}
+		b, err := datafile.DecodeBlocklist(body)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(t.stdout, "kind: %s\nversion: %d\ncreated: %s\nname: %s\nsource: %s\nlicence: %s\ndomains: %d\n",
+			h.Kind, h.Version, h.Created.Format(time.RFC3339), b.Name, b.Source, b.Licence, len(b.Domains))
 		return nil
 	}
 	h, entries, err := datafile.Decode(raw, *kind, t.pub, "dev")

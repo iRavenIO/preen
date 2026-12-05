@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
+	"gitlab.com/koushamad/preen/core/datafile"
 	"gitlab.com/koushamad/preen/core/firewall"
 )
 
@@ -73,8 +75,40 @@ type hwFwRule struct {
 }
 
 type hwFwList struct {
-	ID string `json:"id"`
-	On bool   `json:"on"`
+	ID        string `json:"id"`
+	On        bool   `json:"on"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	Licence   string `json:"licence"`
+	Domains   int    `json:"domains"`
+	Version   int64  `json:"version"`
+}
+
+// maxFwListText is the longest name, source or licence of a list, in characters.
+const maxFwListText = 200
+
+// check refuses a list whose count is out of range, whose texts are too long
+// or hold a control character, or that has no data but still names some.
+func (l *hwFwList) check() error {
+	if l.Domains < 0 || l.Domains > datafile.MaxBlocklistDomains {
+		return fmt.Errorf("domains is not between 0 and %d", datafile.MaxBlocklistDomains)
+	}
+	if l.Version < 0 {
+		return errors.New("version is below 0")
+	}
+	for _, t := range []struct{ name, s string }{{"name", l.Name}, {"source", l.Source}, {"licence", l.Licence}} {
+		if utf8.RuneCountInString(t.s) > maxFwListText {
+			return fmt.Errorf("%s is over %d characters", t.name, maxFwListText)
+		}
+		if err := netText(t.name, t.s, 4*maxFwListText); err != nil {
+			return err
+		}
+	}
+	if !l.Available && (l.Name != "" || l.Source != "" || l.Licence != "" || l.Domains != 0 || l.Version != 0) {
+		return errors.New("a list without data names some")
+	}
+	return nil
 }
 
 // hwFwState is the one reply of the four firewall ops.
@@ -132,6 +166,9 @@ func (m *hwFwState) check() error {
 			return fmt.Errorf("list %d: the id is given twice", i)
 		}
 		seen[l.ID] = true
+		if err := m.Lists[i].check(); err != nil {
+			return fmt.Errorf("list %d: %w", i, err)
+		}
 	}
 	return netText("error", m.Error, maxFwError)
 }
@@ -191,8 +228,14 @@ type fwRuleBody struct {
 }
 
 type fwListBody struct {
-	ID string `json:"id"`
-	On bool   `json:"on"`
+	ID        string `json:"id"`
+	On        bool   `json:"on"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	Licence   string `json:"licence"`
+	Domains   int    `json:"domains"`
+	Version   int64  `json:"version"`
 }
 
 // fwStateEvent answers each of the four firewall requests.
@@ -352,7 +395,8 @@ func fwStateEventOf(id string, m *hwFwState) fwStateEvent {
 			Direction: r.Direction, App: r.App, Note: r.Note, Enforced: r.Enforced, Reason: r.Reason})
 	}
 	for _, l := range m.Lists {
-		ev.Lists = append(ev.Lists, fwListBody{ID: l.ID, On: l.On})
+		ev.Lists = append(ev.Lists, fwListBody{ID: l.ID, On: l.On, Available: l.Available, Name: l.Name,
+			Source: l.Source, Licence: l.Licence, Domains: l.Domains, Version: l.Version})
 	}
 	return ev
 }

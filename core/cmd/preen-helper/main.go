@@ -131,7 +131,8 @@ const (
 // from here.
 func newFirewall(nr nameReader, runner firewall.Runner, file, dir, learned, version string) *firewall.Service {
 	s := &firewall.Service{Path: file, PF: firewall.PF{Runner: runner, Dir: dir}, Inputs: countryInputs(version),
-		Learned: &firewall.Learned{Path: learned}, Keep: netmon.KeepAddrs}
+		Learned: &firewall.Learned{Path: learned}, Keep: netmon.KeepAddrs,
+		Lists: helper.FirewallLists(func(kind string) datafile.Places { return datafile.DefaultPlaces(kind, true) }, version)}
 	if nr != nil {
 		s.Live = func() []firewall.Seen {
 			snap := nr.Snapshot()

@@ -45,6 +45,11 @@ type Service struct {
 	// WantNames is told, after each Start and each saved change, whether the
 	// firewall needs host names; nil tells nobody.
 	WantNames func(bool)
+	// Lists gives the data of the built-in lists by list id; nil gives none. It
+	// is called at most once per call of the service. A list with the version
+	// already held is kept as it was. A list it does not give has no data: it
+	// blocks nothing, and its view says so.
+	Lists func() map[string]ListData
 
 	mu     sync.Mutex
 	closed bool
@@ -61,6 +66,33 @@ type Service struct {
 	// it; zero before the first. A Refresh that loads another sum takes a
 	// change saved beside the service (by the command line).
 	seen [32]byte
+	// lists is the data of the built-in lists as Lists last gave it, with the
+	// set of each list's domains, made once per version.
+	lists map[string]*listEntry
+	// listBuilds counts the sets made, for the tests.
+	listBuilds int
+}
+
+// ListData is the data of one built-in list: its texts, its domains in
+// canonical form, sorted, and the version of its data file.
+type ListData struct {
+	Name, Source, Licence string
+	Domains               []string
+	Version               int64
+}
+
+// ListInfo is what a view says of a built-in list. Without data, Available is
+// false and the rest is empty.
+type ListInfo struct {
+	Available             bool
+	Name, Source, Licence string
+	Domains               int
+	Version               int64
+}
+
+type listEntry struct {
+	data ListData
+	set  map[string]struct{}
 }
 
 // Seen is one address the helper saw given for a name.
@@ -80,6 +112,8 @@ type View struct {
 	// ApplyError is "" or the text of the last failed Apply or Clear: of this
 	// call, or of an earlier call or the start when nothing has worked since.
 	ApplyError string
+	// Lists says, for each built-in list id, whether it has data and what.
+	Lists map[string]ListInfo
 }
 
 // ListIDs gives the ids of the built-in lists, sorted.
@@ -92,8 +126,46 @@ func ListIDs() []string {
 	return out
 }
 
+// loadLists calls Lists once and keeps its data. A list of a version already
+// held keeps its data and its set; a new version gets a new set; a list Lists
+// no longer gives is dropped. Ids that are not built-in lists are ignored.
+func (s *Service) loadLists() {
+	if s.Lists == nil {
+		return
+	}
+	got := s.Lists()
+	next := make(map[string]*listEntry, len(got))
+	for id, d := range got {
+		if !knownLists[id] {
+			continue
+		}
+		if old := s.lists[id]; old != nil && old.data.Version == d.Version {
+			next[id] = old
+			continue
+		}
+		next[id] = &listEntry{data: d, set: ListSet(d.Domains)}
+		s.listBuilds++
+	}
+	s.lists = next
+}
+
+// listInfo says what the service holds for each built-in list.
+func (s *Service) listInfo() map[string]ListInfo {
+	out := make(map[string]ListInfo, len(knownLists))
+	for _, id := range ListIDs() {
+		e := s.lists[id]
+		if e == nil {
+			out[id] = ListInfo{}
+			continue
+		}
+		out[id] = ListInfo{Available: true, Name: e.data.Name, Source: e.data.Source, Licence: e.data.Licence,
+			Domains: len(e.data.Domains), Version: e.data.Version}
+	}
+	return out
+}
+
 // inputs takes the inputs of one Generate, under the lock: Inputs, then Keep,
-// then the names. With Learned, the file is loaded again (Begin) and each name
+// the lists loadLists kept, then the names. With Learned, the file is loaded again (Begin) and each name
 // resolves to its kept addresses with what Live holds now added. The error is
 // that of Begin; the work goes on with an empty set.
 func (s *Service) inputs() (Inputs, error) {
@@ -104,6 +176,14 @@ func (s *Service) inputs() (Inputs, error) {
 	if s.Keep != nil {
 		in.Keep = s.Keep()
 	}
+	if s.Lists != nil {
+		in.Lists = make(map[string][]string, len(s.lists))
+		in.ListSets = make(map[string]map[string]struct{}, len(s.lists))
+		for id, e := range s.lists {
+			in.Lists[id] = e.data.Domains
+			in.ListSets[id] = e.set
+		}
+	}
 	var live liveIndex
 	if s.Live != nil {
 		live = indexLive(s.Live())
@@ -111,6 +191,7 @@ func (s *Service) inputs() (Inputs, error) {
 	if s.Learned == nil {
 		if s.Live != nil {
 			in.Resolved = live.find
+			in.Names = live.names
 		}
 		return in, nil
 	}
@@ -119,6 +200,7 @@ func (s *Service) inputs() (Inputs, error) {
 	in.Resolved = func(name string, subdomains bool) []netip.Addr {
 		return l.Resolve(name, subdomains, live.find(name, subdomains))
 	}
+	in.Names = func() []string { return append(live.names(), l.Names(true)...) }
 	return in, err
 }
 
@@ -159,6 +241,16 @@ func indexLive(seen []Seen) liveIndex {
 		}
 	}
 	return x
+}
+
+// names gives every name the index holds with its subdomains: each name seen
+// and each parent of it.
+func (x liveIndex) names() []string {
+	out := make([]string, 0, len(x.under))
+	for n := range x.under {
+		out = append(out, n)
+	}
+	return out
 }
 
 func (x liveIndex) find(name string, subdomains bool) []netip.Addr {
@@ -249,9 +341,10 @@ func (s *Service) View() (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	s.loadLists()
 	in, _ := s.inputs()
 	out := Generate(st, in)
-	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.lastApply}
+	v := View{State: st, Status: out.Status, Cut: out.Cut, ApplyError: s.lastApply, Lists: s.listInfo()}
 	s.active(&v)
 	return v, nil
 }
@@ -349,6 +442,7 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 		return View{}, err
 	}
 	s.seen = next.sum()
+	s.loadLists()
 	// The learned addresses are derived data: a file that fails its checks or
 	// cannot be written does not fail the change.
 	// A firewall that is off resolves nothing, so its learned addresses are
@@ -361,7 +455,7 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 	if next.Enabled {
 		_ = s.flush()
 	}
-	v := View{State: next, Status: out.Status, Cut: out.Cut}
+	v := View{State: next, Status: out.Status, Cut: out.Cut, Lists: s.listInfo()}
 	// Once started, pf is set to its end: a client that goes away does not
 	// leave half a rule set.
 	run := context.WithoutCancel(ctx)
@@ -411,6 +505,7 @@ func (s *Service) Start(ctx context.Context) error {
 	if !st.Enabled {
 		return nil
 	}
+	s.loadLists()
 	in, berr := s.inputs()
 	out := Generate(st, in)
 	ferr := s.flush()
@@ -444,11 +539,15 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	}
 	if sum := st.sum(); sum != s.seen {
 		s.seen = sum
+		if st.Enabled {
+			s.loadLists()
+		}
 		return true, s.reconcile(ctx, st)
 	}
 	if !needsNames(st) {
 		return false, nil
 	}
+	s.loadLists()
 	// Said again at each refresh: a snapshot that raced a change may have
 	// stopped the reader after the change asked for it.
 	s.wantNames(true)

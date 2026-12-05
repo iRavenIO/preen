@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -45,6 +46,15 @@ type Inputs struct {
 	Resolved func(name string, subdomains bool) []netip.Addr
 	// Lists maps a built-in list id to its domains; may be nil.
 	Lists map[string][]string
+	// ListSets maps a built-in list id to the set of its domains in canonical
+	// form, made once per data version (ListSet). With Names set, a list that
+	// has a set is matched by walking the names that hold addresses instead of
+	// every domain of the list; the tables are the same.
+	ListSets map[string]map[string]struct{}
+	// Names gives every name Resolved may give an address for with subdomains:
+	// each name seen and each parent of it, and each name kept with its
+	// subdomains. nil makes each list walk all its domains.
+	Names func() []string
 	// Keep holds addresses a name may never block: the DNS servers and the
 	// gateway of this Mac. A DNS answer is the word of whoever runs the
 	// blocked name, so it may not point a block at them.
@@ -224,7 +234,22 @@ func Generate(s State, in Inputs) Output {
 		}
 	}
 	sort.Strings(ids)
+	var names []string
 	for _, id := range ids {
+		if set := in.ListSets[id]; set != nil && in.Names != nil {
+			// A list of 300,000 names: only the names that can give an
+			// address are looked up, in the order of the list.
+			if names == nil {
+				names = in.Names()
+				if names == nil {
+					names = []string{}
+				}
+			}
+			for _, h := range listHits(set, names) {
+				add(Block, Out, resolved(in, h, true, true))
+			}
+			continue
+		}
 		for _, d := range in.Lists[id] {
 			h, ok := canonicalHost(d)
 			if !ok {
@@ -272,6 +297,32 @@ func Generate(s State, in Inputs) Output {
 	}
 	out.Anchor = sb.String()
 	return out
+}
+
+// ListSet makes the set of a list's domains in canonical form, for
+// Inputs.ListSets. A domain that is not valid is left out, as Generate leaves
+// it out of the list.
+func ListSet(domains []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(domains))
+	for _, d := range domains {
+		if h, ok := canonicalHost(d); ok {
+			set[h] = struct{}{}
+		}
+	}
+	return set
+}
+
+// listHits gives the names that are in set, sorted, each once: the order a
+// sorted list asks for them.
+func listHits(set map[string]struct{}, names []string) []string {
+	var hit []string
+	for _, n := range names {
+		if _, ok := set[n]; ok {
+			hit = append(hit, n)
+		}
+	}
+	sort.Strings(hit)
+	return slices.Compact(hit)
 }
 
 // resolved gives the addresses learned for a name as host prefixes, leaving
