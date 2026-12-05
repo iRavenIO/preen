@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 
+	"gitlab.com/koushamad/preen/core/firewall"
 	"gitlab.com/koushamad/preen/core/protect/ignore"
 )
 
@@ -195,6 +196,16 @@ type request struct {
 	ErrorCode string          `json:"error"`
 	Message   string          `json:"message"`
 	Record    string          `json:"record"`
+
+	// The firewall requests fw_list, fw_change, fw_enable and fw_lists. Change
+	// is add, replace or remove; Rule is the rule of add and replace, RuleID the
+	// rule of remove; List names a built-in list; On is the new state of
+	// fw_enable and fw_lists.
+	Change string         `json:"change"`
+	Rule   *firewall.Rule `json:"rule"`
+	RuleID string         `json:"rule_id"`
+	List   string         `json:"list"`
+	On     *bool          `json:"on"`
 }
 
 // groupRef names a group of a module.
@@ -223,7 +234,8 @@ type helloEvent struct {
 	// modules. "memory" means the requests memory, quit and free, and
 	// "startup" the requests startup and startup_change, "vitals" the request
 	// vitals, "network" the requests net_snapshot and net_map, "protect" the requests protect_scan and protect_ignore,
-	// "protect-root" the requests protect_root_plan and protect_root_execute.
+	// "protect-root" the requests protect_root_plan and protect_root_execute,
+	// "firewall" the requests fw_list, fw_change, fw_enable and fw_lists.
 	Capabilities []string `json:"capabilities"`
 }
 

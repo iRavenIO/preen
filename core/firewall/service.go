@@ -57,6 +57,10 @@ type Service struct {
 	applied *Output
 	// needNames is what WantNames was last told; read without the lock.
 	needNames atomic.Bool
+	// seen is the sum of the rule file as this service last loaded or saved
+	// it; zero before the first. A Refresh that loads another sum takes a
+	// change saved beside the service (by the command line).
+	seen [32]byte
 }
 
 // Seen is one address the helper saw given for a name.
@@ -340,26 +344,11 @@ func (s *Service) change(ctx context.Context, edit func(State) (State, error)) (
 	if s.closed {
 		return View{}, ErrClosed
 	}
-	st, err := s.load()
+	next, err := Edit(s.Path, edit)
 	if err != nil {
 		return View{}, err
 	}
-	next, err := edit(st)
-	if err != nil {
-		return View{}, err
-	}
-	// The store's checks first, so that a refused state is told apart from a
-	// file that could not be written.
-	next, err = next.checked()
-	if err != nil {
-		return View{}, err
-	}
-	if err := ensureFolder(s.Path, 0o755); err != nil {
-		return View{}, fmt.Errorf("%w: %v", ErrSave, err)
-	}
-	if err := Save(s.Path, next); err != nil {
-		return View{}, fmt.Errorf("%w: %v", ErrSave, err)
-	}
+	s.seen = next.sum()
 	// The learned addresses are derived data: a file that fails its checks or
 	// cannot be written does not fail the change.
 	// A firewall that is off resolves nothing, so its learned addresses are
@@ -417,6 +406,7 @@ func (s *Service) Start(ctx context.Context) error {
 		s.wantNames(false)
 		return err
 	}
+	s.seen = st.sum()
 	defer s.wantNames(needsNames(st))
 	if !st.Enabled {
 		return nil
@@ -437,6 +427,11 @@ func (s *Service) Start(ctx context.Context) error {
 // the anchor or a table differs from the set this process last applied.
 // applied says Apply ran; err is its failure or that of saving the learned
 // addresses.
+//
+// A rule file that differs from the one the service last loaded or saved was
+// saved beside it (by the command line): Refresh then sets pf as a change
+// does, Apply when the file says on and Clear when it says off, and applied
+// is true.
 func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -446,6 +441,10 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	st, err := s.load()
 	if err != nil {
 		return false, err
+	}
+	if sum := st.sum(); sum != s.seen {
+		s.seen = sum
+		return true, s.reconcile(ctx, st)
 	}
 	if !needsNames(st) {
 		return false, nil
@@ -462,6 +461,26 @@ func (s *Service) Refresh(ctx context.Context) (applied bool, err error) {
 	err = s.PF.Apply(context.WithoutCancel(ctx), out)
 	s.setApplied(&out, err)
 	return true, errors.Join(err, ferr)
+}
+
+// reconcile sets pf to a rule file saved beside the service, as change does
+// after its save. Its error is that of Apply or Clear, or of saving the learned
+// addresses.
+func (s *Service) reconcile(ctx context.Context, st State) error {
+	run := context.WithoutCancel(ctx)
+	var err, ferr error
+	if st.Enabled {
+		in, _ := s.inputs()
+		out := Generate(st, in)
+		ferr = s.flush()
+		err = s.PF.Apply(run, out)
+		s.setApplied(&out, err)
+	} else {
+		err = s.PF.Clear(run)
+		s.setApplied(nil, err)
+	}
+	s.wantNames(needsNames(st))
+	return errors.Join(err, ferr)
 }
 
 // Close waits for the call that holds the lock; later calls give ErrClosed.

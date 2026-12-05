@@ -92,7 +92,10 @@ Touch ID check.
 | `fw_enable` | `fw_enable` | Turn the firewall on or off |
 | `fw_lists` | `fw_lists` | Turn a built-in list on or off |
 
-Command line: `preen firewall status|list|add|remove|on|off`.
+Command line: `preen firewall status|list|add|remove|on|off`. The rule file belongs to root, so every command
+needs `sudo`. `add`, `remove`, `on` and `off` are a dry run without `--apply`; `add`, `on` and `off` then need no
+root. With `--apply` the command saves the rule file and nothing else: the helper takes the saved change at
+its next refresh, within 15 seconds. The command line never runs `pfctl`.
 
 ## 7. Tests
 
@@ -243,3 +246,30 @@ memory for an hour and goes with the helper, so the helper now keeps those addre
   reader of DNS answers starts. While the firewall needs names the reader stays on even when "Show host names"
   is off. No name leaves the helper then: a snapshot without names carries no host. Each refresh asks for the
   reader again, so a snapshot that stopped it at the moment of a change does not leave it off.
+
+## 13. Built in step 4d: the window's requests and the command line
+
+The window reaches the four ops through the engine's relay. The engine checks each request before it relays it.
+
+- **The requests.** `fw_list`, `fw_change`, `fw_enable` and `fw_lists`, with the fields of the ops: `change`,
+  `rule`, `rule_id`, `list`, `on`. A field that does not belong to the request, a change that is not add,
+  replace or remove, a missing rule, rule id, list or `on`, a new rule with an id, and a rule that
+  `Normalized` refuses are bad requests, and nothing is relayed. The engine sends the normalized rule.
+- **No helper.** Without a ready helper, and when the helper says `no-helper` or `unsupported`, the answer is
+  `fw-no-helper`: "The firewall needs Preen's helper. Switch it on in Settings." Busy is `busy`: "Preen's
+  helper is busy. Try again in a moment." A rule the helper refuses is `bad-request` with the helper's words.
+  Every other failure is `fw-failed`: "The firewall did not answer: " and the reason.
+- **Limits and cancel.** `fw_list` waits the short limit and follows a cancel. A change waits the change limit
+  and is never cancelled at the helper: a cancel of the window's request is not relayed, and the engine still
+  sends the reply.
+- **The reply.** The helper's `fw_state` (at most 512 KiB) is checked strictly: the engine `pf`, rules and lists
+  present, at most 2,000 rules and 64 lists, each rule of a known action, kind and direction and already in
+  its normalized form, no id twice, only built-in lists, no control character in any text. A reply that fails
+  is `fw-failed`. The window gets `fw_state` with `rules` and `lists` always lists.
+- **Capability.** The hello names `firewall`.
+- **The lock.** The helper and the command line change the rule file through `Edit`: it makes the folder,
+  takes an exclusive lock on `firewall.json.lock`, loads, changes, checks and saves. The lock file is opened
+  without following a link, must be a regular file and, as root, owned by root. It is never removed.
+- **A change saved beside the helper.** The service keeps the SHA-256 of the rule file as it last loaded or
+  saved it. When a refresh loads a different file, it sets `pf` as a change does: `Apply` when the file says
+  on, `Clear` when it says off. When the file is the same, the refresh does what section 12 says.

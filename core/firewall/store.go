@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -107,6 +108,57 @@ func (s State) checked() (State, error) {
 	return out, nil
 }
 
+// Edit changes the rule file under its lock: it makes the folder when it is
+// missing, takes the lock, loads the file, runs edit, checks the new state with
+// the store's checks and saves it. It returns the saved state. A file that
+// cannot be read is ErrLoad and nothing is saved; a refused state is the
+// store's own error; a folder, lock or write that fails is ErrSave. The helper
+// and the command line both change the file through Edit, so a change of one
+// never undoes a change of the other.
+func Edit(path string, edit func(State) (State, error)) (State, error) {
+	if err := ensureFolder(path, 0o755); err != nil {
+		return State{}, fmt.Errorf("%w: %v", ErrSave, err)
+	}
+	unlock, err := lockFile(path)
+	if err != nil {
+		return State{}, fmt.Errorf("%w: %v", ErrSave, err)
+	}
+	defer unlock()
+	st, err := Load(path)
+	if err != nil {
+		return State{}, fmt.Errorf("%w: %v", ErrLoad, err)
+	}
+	next, err := edit(st)
+	if err != nil {
+		return State{}, err
+	}
+	// The store's checks first, so that a refused state is told apart from a
+	// file that could not be written.
+	next, err = next.checked()
+	if err != nil {
+		return State{}, err
+	}
+	if err := Save(path, next); err != nil {
+		return State{}, fmt.Errorf("%w: %v", ErrSave, err)
+	}
+	return next, nil
+}
+
+// encode gives the bytes Save writes for a checked state.
+func (s State) encode() ([]byte, error) {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// sum is the SHA-256 of a checked state as Save writes it.
+func (s State) sum() [32]byte {
+	b, _ := s.encode()
+	return sha256.Sum256(b)
+}
+
 // Save checks the state and writes it: a new temporary file in the same
 // folder (0600), flushed to disk, then renamed over the rule file. It does not
 // make the folder.
@@ -118,11 +170,10 @@ func Save(path string, s State) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := c.encode()
 	if err != nil {
 		return fmt.Errorf("firewall: %w", err)
 	}
-	b = append(b, '\n')
 	dir := filepath.Dir(path)
 	tmp := filepath.Join(dir, "."+filepath.Base(path)+"."+NewID()+".tmp")
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
