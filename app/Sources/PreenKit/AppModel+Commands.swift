@@ -76,7 +76,9 @@ extension AppModel {
     /// in the background does not count.
     public func screenIsScanning(_ id: String) -> Bool {
         switch id {
-        case Self.overviewID: if let o = overview, case .scanning = o.state { return true }
+        case Self.overviewID:
+            if let o = overview, case .scanning = o.state { return true }
+            if let o = overview, !o.partScanning.isEmpty { return true }
         case Self.filesID: if let f = files, case .scanning = f.state { return true }
         case Self.protectionID: return protection?.phase == .scanning && protection?.inBackground != true
         case Self.memoryID, Self.startupID, Self.networkID: return false
@@ -112,15 +114,51 @@ extension AppModel {
             guard let m = modules.first(where: { $0.id == id }), m.state == .start, !m.isBusy else { return }
             let shared: OverviewSelection? = ModuleModel.overviewStorageModules.contains(id) ? o.selection : nil
             m.adopt(session, selection: shared) { [weak o] outcomes, dry in
-                o?.applyModuleResults(outcomes, dryRun: dry)
+                o?.applyModuleResults(outcomes, dryRun: dry, module: id)
             }
         }
     }
 
-    /// The Overview's scan ended in its summary: the screen shown, when it is at its Start page, takes it at once.
+    /// The Overview's scan ended in its summary: the screens that show its result take the new session, and the
+    /// screen shown, when it is at its Start page, takes it at once.
     func overviewScanEnded() {
+        readoptOverviewResult()
         guard let id = selectedModuleID, id != Self.overviewID else { return }
         adoptOverviewResult(into: id)
+    }
+
+    /// After a scan of a part again the Overview holds a new session: every module that shows the Overview's result,
+    /// with no question open and nothing going, takes it, on the page it was on, with its ticks where the items are
+    /// still there. Startup does when it shows the Overview's list. A module on its Done page is left alone; it takes
+    /// the result when the person leaves that page.
+    func readoptOverviewResult() {
+        guard let o = overview, case .summary = o.state, let session = o.moduleSession else { return }
+        for m in modules where m.isFromOverview && !m.isBusy && m.adoption?.sessionID != session.id {
+            let group: String?
+            switch m.state {
+            case .results: group = nil
+            case .review(let g):
+                if m.isApplications {
+                    group = m.appFilter == .unused ? "unused" : (m.appFilter == .leftovers ? "leftovers" : nil)
+                } else {
+                    group = g
+                }
+            default: continue
+            }
+            let id = m.id
+            let shared: OverviewSelection? = ModuleModel.overviewStorageModules.contains(id) ? o.selection : nil
+            let oldTicks = m.ownSelected, oldIDs = Set(m.items.map(\.id))
+            m.adopt(session, selection: shared, group: group) { [weak o] outcomes, dry in
+                o?.applyModuleResults(outcomes, dryRun: dry, module: id)
+            }
+            if shared == nil {
+                let now = Set(m.items.map(\.id))
+                m.ownSelected = m.ownSelected.subtracting(oldIDs).union(oldTicks.intersection(now))
+            }
+        }
+        if let su = startup, su.showsOverviewList, let list = o.startupList {
+            su.adopt(snapshot: list, at: session.scannedAt, openOnBroken: su.filter == .broken)
+        }
     }
 
     // MARK: Scan Again

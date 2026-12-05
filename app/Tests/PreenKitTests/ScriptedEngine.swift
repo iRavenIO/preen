@@ -228,6 +228,10 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     // The Overview requests. They are recorded like the others; a skip of one
     // step only records itself and ends nothing.
     func scanOverview(skip: [String]) async throws -> EngineCall { try open(.overviewScan(skip: skip)) }
+    func scanOverview(skip: [String], only: [String], base: String) async throws -> EngineCall {
+        guard !only.isEmpty, !base.isEmpty else { return try open(.overviewScan(skip: skip)) }
+        return try open(.overviewScanPart(only: only, base: base))
+    }
     func planOverview(session: String, items: [String], confirmed: [String: Bool],
                       startup: OverviewStartupRequest?) async throws -> EngineCall {
         try open(.overviewPlan(session: session, items: items, confirmed: confirmed, startup: startup))

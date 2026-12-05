@@ -428,8 +428,17 @@ public final class AppModel {
                 o.onRestart = { [weak self] in await self?.restartEngine() }
                 o.onRelease = { [weak self] in self?.releaseModulesFromOverview() }
                 o.onSummary = { [weak self] in self?.overviewScanEnded() }
-                for m in modules { m.fullScanRunning = { [weak o] in if let o, case .scanning = o.state { true } else { false } } }
+                o.supportsPartScan = h.capabilities.contains(overviewOnlyCapability)
+                o.sessionInUse = { [weak self] in self?.modules.contains { $0.isFromOverview && $0.isBusy } ?? false }
+                for m in modules {
+                    m.fullScanRunning = { [weak o] in if let o, case .scanning = o.state { true } else { false } }
+                    // A real clean of the module's own scan: the Overview scans that part again (section 22).
+                    m.onCleaned = { [weak o] id in o?.wantPartScan([id]) }
+                    m.onOverviewRunStarts = { [weak o] in o?.overviewRunStarts() }
+                    m.onLeftOverviewDone = { [weak self] id in self?.adoptOverviewResult(into: id) }
+                }
                 startup?.onBatchRemoved = { [weak o] snapshot, rows in o?.startupRowsRemoved(snapshot: snapshot, rows: rows) }
+                startup?.onRemoved = { [weak o] in o?.wantPartScan(["startup"]) }
                 overview = o
             } else {
                 overview = nil
@@ -572,7 +581,7 @@ public final class AppModel {
             guard let m = modules.first(where: { $0.id == id }) else { return .unavailable }
             let shared: OverviewSelection? = ModuleModel.overviewStorageModules.contains(id) ? o.selection : nil
             let adopted = m.adopt(session, selection: shared, group: group) { [weak o] outcomes, dry in
-                o?.applyModuleResults(outcomes, dryRun: dry)
+                o?.applyModuleResults(outcomes, dryRun: dry, module: id)
             }
             guard adopted else { return refuse(ModuleNames.name(for: id, fallback: m.title)) }
             selectedModuleID = id

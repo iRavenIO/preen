@@ -167,7 +167,7 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
         let root = try #require(ovRoot(), "repo root not found")
         let dir = root.appendingPathComponent("core/serve/testdata/overview")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".in.jsonl") }.sorted()
-        #expect(names.count == 8)
+        #expect(names.count == 9)
         var checked = 0
         for n in names {
             let text = try String(contentsOf: dir.appendingPathComponent(n), encoding: .utf8)
@@ -176,6 +176,8 @@ private func ovCleanReal(_ m: OverviewModel, _ clock: Clock) async {
                 let id = o["request_id"] as? String ?? ""
                 let req: EngineRequest?
                 switch o["type"] as? String {
+                case "scan" where o["overview"] as? Bool == true && o["modules"] == nil && o["only"] != nil:
+                    req = .overviewScanPart(only: o["only"] as? [String] ?? [], base: o["base"] as? String ?? "")
                 case "scan" where o["overview"] as? Bool == true && o["modules"] == nil:
                     req = .overviewScan(skip: o["skip"] as? [String] ?? [])
                 case "cancel" where o["step"] != nil:

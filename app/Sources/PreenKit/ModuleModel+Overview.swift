@@ -11,6 +11,11 @@ public final class OverviewSelection {
     /// True once the person ticked or unticked something since the Overview's scan began. Ticks the scan set are no
     /// change. The Overview and a module that shares this selection both set it.
     public internal(set) var changedByPerson = false
+    /// The groups in which the person ticked or unticked something since the Overview's full scan began. After a scan
+    /// of a part again, a new item of such a group stays unticked. `startupKey` stands for the broken startup rows.
+    public internal(set) var changedGroups: Set<String> = []
+    /// The key in `changedGroups` for the broken startup rows of the Overview.
+    nonisolated public static let startupKey = "#startup"
     /// True while the ticks may change: the Overview is on its summary with no
     /// question pending. A module screen opened from the Overview checks it.
     public internal(set) var isOpen: Bool
