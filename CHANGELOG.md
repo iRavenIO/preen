@@ -1,5 +1,11 @@
 # Changelog
 
+## After 0.3.2
+
+- Licence: the source code is under the Functional Source License, Version 1.1, ALv2 Future License
+  (`FSL-1.1-Apache-2.0`), licensor iRaven. Preen is source-available. The app and its installer keep their own
+  terms in `LICENSE-APP.md`. Versions up to 0.3.2 keep the terms they were released with.
+
 ## 0.3.2
 
 The first version with Protection, the Firewall and the Network screen. 0.3.0 and 0.3.1 were not published.

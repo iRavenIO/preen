@@ -4,8 +4,8 @@ Preen is a Mac cleaner. It scans, shows what it found with sizes, lets you choos
 reports. It is made for a developer's Mac, so it knows the caches, logs, reports and leftovers
 that pile up there. It hides no finding.
 
-Preen is a preview (version 0.3.2). It is free to install and use, and its source can be read; the
-terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
+Preen is a preview (version 0.3.2). It is source-available: free to install and use, and its source can be
+read; the terms are in the section Licence. It needs macOS 14 or later and runs on Apple silicon and Intel Macs.
 
 New in 0.3.2 (see `CHANGELOG.md` for the whole list):
 
@@ -638,3 +638,5 @@ Preen is source-available: it is free to install and use, and its source can be 
   commercial product or service. Two years after a version is made available, that version can also be
   used under the Apache License, Version 2.0. See `LICENSE`.
 - Parts made by others keep their own licences. See `THIRD-PARTY-NOTICES`.
+
+These terms apply to the versions after 0.3.2. Each earlier version keeps the terms it was released with.
