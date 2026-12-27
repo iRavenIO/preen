@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/iRavenIO/preen/core/agentlog"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func on(kind agentlog.Kind, target string) func(*agentlog.Action) {
@@ -387,7 +388,7 @@ func TestFilesAndContextSpeed(t *testing.T) {
 		}
 		t.Logf("%s: %v", name, least)
 		if least > limit {
-			t.Errorf("%s: %v", name, least)
+			speedtest.Slow(t, "%s: %v", name, least)
 		}
 	}
 	best("files", func() { k.e.files(keyS, Span{}) })

@@ -11,6 +11,7 @@ import (
 
 	"github.com/iRavenIO/preen/core/agentlog"
 	watcher "github.com/iRavenIO/preen/core/agentlog/seen"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // cachedEnv gives e's store again with a cache.
@@ -159,6 +160,6 @@ func TestProgramFactsAreQuickWhenKept(t *testing.T) {
 	}
 	t.Logf("first %v, after 10 new lines %v, the whole list %v", cold, warm, time.Since(began))
 	if warm > 500*time.Millisecond && !raceOn {
-		t.Errorf("after 10 new lines it took %v", warm)
+		speedtest.Slow(t, "after 10 new lines it took %v", warm)
 	}
 }

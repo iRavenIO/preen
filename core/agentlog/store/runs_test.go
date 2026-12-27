@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/preen/core/agentlog"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func (e *env) runs(f RunFilter) []Run {
@@ -464,7 +465,7 @@ func TestRunsSpeed(t *testing.T) {
 		}
 		t.Logf("%s: %v", name, least)
 		if least > limit {
-			t.Errorf("%s: %v", name, least)
+			speedtest.Slow(t, "%s: %v", name, least)
 		}
 	}
 	best("first time", 6*time.Second, ask) // about 1 s alone, more on a shared build Mac

@@ -10,6 +10,7 @@ import (
 
 	"github.com/iRavenIO/preen/core/agentlog"
 	watcher "github.com/iRavenIO/preen/core/agentlog/seen"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func seenFile(path, op string, sec int) watcher.FileSeen {
@@ -143,9 +144,12 @@ func TestFilesOfFiveThousandLines(t *testing.T) {
 	files(t, k)
 	from := time.Now()
 	got := files(t, k)
-	if took := time.Since(from); len(got) != 5000 || took > 2*time.Second && !raceOn {
-		t.Fatalf("%d files in %v", len(got), took)
-	} else {
-		t.Logf("%d files in %v", len(got), took)
+	took := time.Since(from)
+	t.Logf("%d files in %v", len(got), took)
+	if len(got) != 5000 {
+		t.Fatalf("%d files", len(got))
+	}
+	if took > 2*time.Second && !raceOn {
+		speedtest.Slow(t, "5,000 files took %v", took)
 	}
 }

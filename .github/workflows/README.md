@@ -42,6 +42,12 @@ The Mac jobs run on `macos-26`, a Mac with Apple silicon. When GitHub has none f
 it later. The jobs that build the window (`swift`, `extensions`, `sign`) have their own variable, `MAC_IMAGE_APP`,
 because an Intel Mac there builds Swift much more slowly. The build makes both architectures on either Mac.
 
+## Tests that measure a time
+
+A shared Mac is often slow. In the jobs that must pass, a time over its limit is only logged; what the code returned
+still counts. The job `engine speed (a report)` runs these tests with their limits. When it is red, look whether the
+code became slower. It blocks no pull request, and a release does not run it. See `core/speedtest`.
+
 ## City table
 
 The release needs a release with the tag `data-<version>` that holds `geocity.pdat`. The version and the

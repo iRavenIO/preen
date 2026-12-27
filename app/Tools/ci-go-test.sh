@@ -1,14 +1,33 @@
 #!/bin/sh
 # Runs one part of the engine's tests, so that a build server can run the parts side by side.
 # Usage: ci-go-test.sh plain|tagged|race rest|executor|scanner
+#        ci-go-test.sh speed all
 # plain and tagged (tag preentest) run every package of the part. race runs the packages of the
-# part that start goroutines or use sync: elsewhere there is nothing to race. The tests run under
+# part that start goroutines or use sync: elsewhere there is nothing to race. In these three a time
+# over its limit is only logged (PREEN_SPEED=report), because a shared build Mac is often slow.
+# speed runs the tests that measure a time, one package after the other, and there it fails: its job
+# reports and blocks nothing. The tests run under
 # safe-test.sh, so none can write into the real home.
 set -eu
 fail() { echo "ci-go-test: $1" >&2; exit 1; }
-[ $# -eq 2 ] || fail "usage: ci-go-test.sh plain|tagged|race rest|executor|scanner"
+[ $# -eq 2 ] || fail "usage: ci-go-test.sh plain|tagged|race rest|executor|scanner, or speed all"
 mode=$1
 part=$2
+if [ "$mode $part" = "speed all" ]; then
+	here=$(cd "$(dirname "$0")" && pwd)
+	cd "$here/../../core"
+	files=$(grep -rl --include='*_test.go' 'speedtest\.Slow(' . | sort)
+	[ -n "$files" ] || fail "no test measures a time"
+	# shellcheck disable=SC2086 # one word for each file; no name here holds a blank
+	names=$(awk '/^func Test/ { n = $2; sub(/\(.*/, "", n) } /speedtest\.Slow\(/ { print n }' $files | sort -u | paste -sd '|' -)
+	# shellcheck disable=SC2086
+	pkgs=$(for f in $files; do dirname "$f"; done | sort -u)
+	unset PREEN_SPEED
+	# shellcheck disable=SC2086
+	exec "$here/safe-test.sh" go test -v -count=1 -p 1 -timeout 30m -tags preentest -run "^($names)\$" $pkgs
+fi
+PREEN_SPEED=report
+export PREEN_SPEED
 case "$mode" in plain|tagged|race) ;; *) fail "no such mode: $mode" ;; esac
 case "$part" in rest|executor|scanner) ;; *) fail "no such part: $part" ;; esac
 here=$(cd "$(dirname "$0")" && pwd)

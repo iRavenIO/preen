@@ -217,6 +217,12 @@ grep -q -- '-tags preentest m/scanner$' "$state/calls" || bad "go: tagged scanne
 gotest race rest || bad "go: race rest failed"
 grep -q -- '-race m/b m/c$' "$state/calls" || bad "go: race rest"
 if gotest race nothing; then bad "go: an unknown part passed"; fi
+if gotest speed all; then bad "go: speed without a test that measures passed"; fi
+mkdir -p "$repo/core/x/y"
+printf 'package y\n\nfunc TestA(t *testing.T) {\n\tt.Log(1)\n}\n\nfunc TestB(t *testing.T) {\n\tspeedtest.Slow(t, "x")\n}\n' >"$repo/core/x/y/y_test.go"
+gotest speed all || bad "go: speed failed"
+grep -q -- '-run ^(TestB)\$ ./x/y$' "$state/calls" || bad "go: speed runs other tests"
+if gotest speed rest; then bad "go: a part of speed passed"; fi
 
 [ "$failed" = 0 ] || { tail -n 10 "$tmp/out"; exit 1; }
 echo "ci-test: ok"

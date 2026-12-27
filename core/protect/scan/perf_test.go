@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // budget20k is the most processor time 20 000 small files may take.
@@ -71,12 +73,12 @@ func TestPerformanceScalesLinearly(t *testing.T) {
 	t1 := bestOf2(t, x, 20000)
 	t.Logf("20 000 files: %v", t1)
 	if t1 > budget20k {
-		t.Fatalf("20 000 files took %v, budget %v", t1, budget20k)
+		speedtest.Slow(t, "20 000 files took %v, budget %v", t1, budget20k)
 	}
 	fillTree(t, x, "Desktop", 20000)
 	t2 := bestOf2(t, x, 40000)
 	t.Logf("40 000 files: %v", t2)
 	if t2 > 3*t1+time.Second {
-		t.Errorf("twice the files took %v, more than about twice %v", t2, t1)
+		speedtest.Slow(t, "twice the files took %v, more than about twice %v", t2, t1)
 	}
 }

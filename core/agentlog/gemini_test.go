@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func itoa(i int) string { return strconv.Itoa(i) }
@@ -290,7 +292,7 @@ func TestGeminiManyListsAreQuick(t *testing.T) {
 	began := time.Now()
 	readWith(t, NewGemini(), home, geminiRel, Cursor{}, Everything)
 	if took := time.Since(began); took > 3*time.Second {
-		t.Errorf("took %v", took)
+		speedtest.Slow(t, "took %v", took)
 	}
 }
 
