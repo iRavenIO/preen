@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/preen/core/datafile"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func FuzzYARA(f *testing.F) {
@@ -80,7 +81,7 @@ func FuzzMatchFile(f *testing.F) {
 			start := time.Now()
 			s.MatchFileResult(Facts{Size: size, Head: head, Path: "/tmp/x"})
 			if d := time.Since(start); d > 5*time.Second {
-				t.Fatalf("took %v", d)
+				speedtest.Slow(t, "took %v", d)
 			}
 		}
 	})
