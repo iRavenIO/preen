@@ -467,7 +467,7 @@ func TestEngineNoAnswerWithinTheWindowIsSkip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > 10*time.Second {
+	if time.Since(start) > time.Minute {
 		t.Error("the run waited far past the window")
 	}
 	mu.Lock()

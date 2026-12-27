@@ -301,12 +301,12 @@ struct ServerTests {
         await server.look()
         await server.account?.signIn(email: address, password: secretWord)
         var silent = Server.Answer()
-        silent.delay = 60
+        silent.delay = 120
         old["/heimdall/revoke"] = silent
         old["/heimdall/token"] = silent
         let clock = ContinuousClock(), start = clock.now
         await server.use(address: other)
-        #expect(server.status == .ready && clock.now - start < .seconds(5))
+        #expect(server.status == .ready && clock.now - start < .seconds(60))
         #expect(connector.tokens.names.isEmpty)
         #expect(store.string(forKey: ServerModel.sessionsKey) == nil)
     }

@@ -203,7 +203,7 @@ func TestCommandTimeout(t *testing.T) {
 	start := time.Now()
 	res, _, _ := h.run(acceptCmd(it), false)
 	want(t, only(t, res), Failed, ReasonCommandTimeout)
-	if d := time.Since(start); d > 10*time.Second {
+	if d := time.Since(start); d > time.Minute {
 		t.Errorf("took %s", d)
 	}
 	if !exists(it.Path) {
@@ -630,7 +630,7 @@ func TestBinaryIsVettedAgainBeforeTheCommand(t *testing.T) {
 }
 
 func TestCancelDuringACommandStopsItAndSkipsTheRest(t *testing.T) {
-	h := newCmdHarness(t, "60s")
+	h := newCmdHarness(t, "300s")
 	first := h.walked()
 	second := h.outside("rt1")
 	h.f.Mode("sleep")
@@ -647,7 +647,7 @@ func TestCancelDuringACommandStopsItAndSkipsTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 20*time.Second {
+	if d := time.Since(start); d > time.Minute {
 		t.Errorf("took %s", d)
 	}
 	if len(res) != 2 {

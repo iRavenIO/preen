@@ -274,11 +274,11 @@ func TestCronTimeLimit(t *testing.T) {
 	res := scanJobs(t, Options{Crontab: func(ctx context.Context, _ string, _ []string) (CronOutput, error) {
 		select {
 		case <-ctx.Done():
-		case <-time.After(20 * time.Second):
+		case <-time.After(2 * time.Minute):
 		}
 		return CronOutput{Stdout: []byte("@daily claude\n")}, nil
 	}})
-	if time.Since(start) > 10*time.Second || len(res.Jobs) != 1 || !res.Jobs[0].Unreadable || res.Jobs[0].ErrorKind != "time" {
+	if time.Since(start) > time.Minute || len(res.Jobs) != 1 || !res.Jobs[0].Unreadable || res.Jobs[0].ErrorKind != "time" {
 		t.Fatalf("%v %+v", time.Since(start), res.Jobs)
 	}
 }

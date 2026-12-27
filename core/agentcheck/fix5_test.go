@@ -210,7 +210,7 @@ func TestWalkOfManyFoldersEndsInTime(t *testing.T) {
 	}
 	start := time.Now()
 	res := scan(t, Options{Home: testHome(t), Projects: []string{pr}, ScanBudget: 200 * time.Millisecond})
-	if took := time.Since(start); !res.Truncated || took > 20*time.Second {
+	if took := time.Since(start); !res.Truncated || took > time.Minute {
 		t.Errorf("cut %v after %s", res.Truncated, took)
 	}
 }

@@ -47,7 +47,12 @@ because an Intel Mac there builds Swift much more slowly. The build makes both a
 A shared Mac is often slow. In the jobs that must pass, a time over its limit is only logged; what the code returned
 still counts. The job `engine speed (a report)` runs these tests with their limits. When it is red, look whether the
 code became slower. It blocks no pull request, and a release does not run it.
-The repository variable `SPEED_REPORT` with the value `off` holds it back, for a day when Macs are short. See
+
+The job `window tests (a report)` runs `PreenUITests`, the tests that draw the window: a shared Mac has no screen
+session of its own. It blocks nothing either. Run them on your Mac before a change of the window:
+`app/Tools/safe-test.sh swift test --package-path app --filter '^PreenUITests\.'`.
+
+The repository variable `SPEED_REPORT` with the value `off` holds both back, for a day when Macs are short. See
 `core/speedtest`.
 
 ## City table

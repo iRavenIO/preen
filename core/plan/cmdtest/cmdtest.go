@@ -43,7 +43,7 @@ rm)
 	keep) exit 0 ;;
 	fail) echo "boom" >&2; exit 1 ;;
 	signal) kill -9 $$ ;;
-	sleep) sleep 30 ;;
+	sleep) sleep 120 ;;
 	utf8) printf 'bad \377\376 "quoted" back\\slash\n' >&2; exit 1 ;;
 	cut) { printf '\303\251'; head -c 4095 /dev/zero | tr '\0' x; } >&2; exit 1 ;;
 	noisy) head -c 10000 /dev/zero | tr '\0' x >&2; echo END >&2; exit 1 ;;

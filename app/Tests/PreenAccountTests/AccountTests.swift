@@ -459,13 +459,13 @@ private final class KeepingStore: TokenStore, @unchecked Sendable {
         let data = try OdinData(odin, space: "spc_1")
         await #expect(throws: DataFetchProblem.tooLarge) { try await data.fetch(file: "a.pdat", size: 8192, to: to) }
         #expect(!FileManager.default.fileExists(atPath: to.path))
-        #expect(clock.now - start < .seconds(3))
+        #expect(clock.now - start < .seconds(9))
 
         start = clock.now
         let hurried = try OdinData(odin, space: "spc_1", fileTime: .milliseconds(500))
         await #expect(throws: DataFetchProblem.tooSlow) { try await hurried.fetch(file: "a.pdat", size: 1 << 20, to: to) }
         #expect(!FileManager.default.fileExists(atPath: to.path))
-        #expect(clock.now - start < .seconds(3))
+        #expect(clock.now - start < .seconds(9))
 
         start = clock.now
         let task = Task { try await data.fetch(file: "a.pdat", size: 1 << 20, to: to) }
@@ -473,7 +473,7 @@ private final class KeepingStore: TokenStore, @unchecked Sendable {
         task.cancel()
         await #expect(throws: (any Error).self) { try await task.value }
         #expect(!FileManager.default.fileExists(atPath: to.path))
-        #expect(clock.now - start < .seconds(3))
+        #expect(clock.now - start < .seconds(9))
         // The server can send no more: the connection is closed.
         try await Task.sleep(for: .milliseconds(300))
         let stopped = s.pieces

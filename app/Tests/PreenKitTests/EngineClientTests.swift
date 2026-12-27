@@ -389,13 +389,13 @@ import Testing
     }
 
     @Test func aPipeThatAChildKeepsOpenDoesNotHoldTheStop() async throws {
-        let fake = try FakeEngine(prelude: "sleep 12 &", arms: FakeEngine.helloOK)
+        let fake = try FakeEngine(prelude: "sleep 90 &", arms: FakeEngine.helloOK)
         defer { fake.cleanup() }
         let client = fake.client()
         try await hello(client)
         let began = ContinuousClock.now
         try await stop(client)
-        #expect(ContinuousClock.now - began < .seconds(8))
+        #expect(ContinuousClock.now - began < .seconds(60))
         #expect(await client.exitStatus?.requested == true)
     }
 

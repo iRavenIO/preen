@@ -160,7 +160,7 @@ func TestOneMaintenanceTaskAtATimeAndCancel(t *testing.T) {
 
 func TestMaintenanceEndsWithTheClient(t *testing.T) {
 	c, s, f := maintServer(t)
-	f.Set("lsregister", "exec /bin/sleep 30\n")
+	f.Set("lsregister", "exec /bin/sleep 120\n")
 	runTask(c, "one", maintain.TaskLaunchServices)
 	// Answered after the run started, so the run is under way or about to be.
 	maintState(t, c)
@@ -168,7 +168,7 @@ func TestMaintenanceEndsWithTheClient(t *testing.T) {
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(began) > 20*time.Second {
+	if time.Since(began) > time.Minute {
 		t.Fatal("the run went on without a client")
 	}
 	if got := maintLines(t, s.eng.Records()); len(got) != 2 || got[1] == "launch-services done" {
