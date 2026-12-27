@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/binary"
+	"errors"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
@@ -25,6 +26,10 @@ func TestRealXProtectFiles(t *testing.T) {
 	}
 	for name, fn := range files {
 		b, err := readRuleFile(filepath.Join(XProtectDir, name))
+		if name == "XPScripts.yr" && errors.Is(err, os.ErrNotExist) {
+			t.Logf("%s: this Mac does not have it; LoadXProtect leaves it out too", name)
+			continue
+		}
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

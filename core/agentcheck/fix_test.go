@@ -263,9 +263,10 @@ func TestLargeClaudeJSON(t *testing.T) {
 	h := testHome(t)
 	pad := strings.Repeat(`"x",`, 1<<20) // about 4 MiB outside the MCP part
 	put(t, h, ".claude.json", `{"history":[`+pad+`"y"],"mcpServers":{"a":{"command":"/tmp/x"}}}`)
-	f := scan(t, Options{Home: h, Rules: loadRules(t)}).Files[0]
-	if f.TooLarge {
-		t.Fatal("a 4 MiB .claude.json was not read")
+	// The time for one file grows with the race detector, which slows the reading.
+	f := scan(t, Options{Home: h, Rules: loadRules(t), FileBudget: 5 * time.Second * raceSlowdown, ScanBudget: 60 * time.Second * raceSlowdown}).Files[0]
+	if f.TooLarge || f.Incomplete {
+		t.Fatalf("a 4 MiB .claude.json was not read: too large %v, incomplete %v", f.TooLarge, f.Incomplete)
 	}
 	if _, ok := has(f.Findings, "chk-mcp-temp"); !ok {
 		t.Errorf("%+v", f.Findings)
