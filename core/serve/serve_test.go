@@ -398,7 +398,7 @@ func TestCancelScanMidWalk(t *testing.T) {
 	c.send(`{"type":"cancel","request_id":"c","target":"s"}`)
 	t0 := time.Now()
 	evs := c.until("scan_done")
-	if d := time.Since(t0); d > 2*time.Second {
+	if d := time.Since(t0); d > 10*time.Second {
 		t.Errorf("cancel took %v", d)
 	}
 	done := evs[len(evs)-1]

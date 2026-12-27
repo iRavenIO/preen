@@ -431,7 +431,11 @@ func TestShippedRulesStayWithinBudget(t *testing.T) {
 	before := took(mustPreen(t, shippedEntries(t)[0]))
 	after := took(shippedSet(t))
 	t.Logf("4 MiB script: %v with the test file rule alone, %v with all shipped rules", before, after)
-	if after > DefaultBudget/2 {
+	limit := DefaultBudget / 2
+	if raceOn {
+		limit *= 10 // the race detector slows the search many times
+	}
+	if after > limit {
 		t.Errorf("took %v", after)
 	}
 }

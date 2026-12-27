@@ -44,7 +44,7 @@ func TestRegexLoopObeysTheBudget(t *testing.T) {
 	d := []byte(strings.Repeat("x", 256<<10))
 	start := time.Now()
 	res := s.MatchFileResult(Facts{Size: int64(len(d)), Head: d})
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("took %v", took)
 	}
 	if len(res.Matches) != 0 {

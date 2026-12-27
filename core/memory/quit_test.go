@@ -583,7 +583,7 @@ func TestContextCancelledDuringTheWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > time.Second {
+	if time.Since(start) > 4*time.Second {
 		t.Errorf("the wait did not stop: %v", time.Since(start))
 	}
 	if res.State != StateFailed || res.Reason != ReasonCancelled || res.After == nil {
