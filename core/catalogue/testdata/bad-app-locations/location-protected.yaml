@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Mail/V10
+    part: support
+    forms: [{form: id}]

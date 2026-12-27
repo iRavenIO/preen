@@ -1,0 +1,11 @@
+{"type":"filter_hello","team":"AAAAAAAAAA","identifiers":["dev.koushamad.preen","dev.koushamad.preen.engine","dev.koushamad.preen.helper","dev.koushamad.preen.monitor","dev.koushamad.preen.network"]}
+{"type":"filter_rules","generation":1,"part":0,"last":true,"strict":false,"ask":false,"rules":[{"id":"0000000000000001","action":"block","kind":"app","value":"","direction":"both","bundle_id":"com.example.app","team":"ABCDE12345"},{"id":"0000000000000002","action":"allow","kind":"app","value":"","direction":"both","bundle_id":"com.example.other"},{"id":"0000000000000003","action":"block","kind":"port","value":"udp 1900-1910","direction":"in","bundle_id":"com.example.app","team":"ABCDE12345"},{"id":"0000000000000004","action":"block","kind":"port","value":"tcp 25","direction":"out","bundle_id":"com.example.app","team":"ABCDE12345"},{"id":"0000000000000005","action":"block","kind":"ip","value":"192.0.2.1","direction":"both","bundle_id":"com.example.app","team":"ABCDE12345"},{"id":"0000000000000006","action":"block","kind":"ip","value":"2001:db8::1","direction":"both","bundle_id":"com.example.app","team":"ABCDE12345"},{"id":"0000000000000007","action":"block","kind":"range","value":"198.51.100.0/24","direction":"both","bundle_id":"com.example.app","team":"ABCDE12345"},{"id":"0000000000000008","action":"block","kind":"range","value":"2001:db8::/32","direction":"both","bundle_id":"com.example.app","team":"ABCDE12345"}]}
+{"type":"filter_records_ok","batch":9}
+{"type":"error","code":"bad-request","message":"a field of the message is missing, not known or not valid"}
+{"type":"filter_rules","generation":2,"part":0,"last":true,"strict":true,"ask":false,"rules":[]}
+{"type":"filter_present","present":true}
+{"type":"filter_answer","question":3,"answer":"allow"}
+{"type":"error","code":"failed","message":"the question is open already","question":4}
+{"type":"cuts","revision":0,"part":0,"last":true,"procs":[]}
+{"type":"cuts","revision":1,"part":0,"last":true,"procs":[{"pid":100,"version":1},{"pid":101,"version":2}]}
+{"type":"cut_answer","id":1,"pid":100,"version":1,"cut":true}

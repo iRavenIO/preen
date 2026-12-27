@@ -1,0 +1,115 @@
+# The tests. They run on a pull request, on a push to main and before a release. They need no secret.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine:
+    name: engine ${{ matrix.mode }} ${{ matrix.part }}
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, tagged, race]
+        part: [rest, executor, scanner]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('core/go.sum') }}
+      - run: app/Tools/ci-go-test.sh "$MODE" "$PART"
+        env:
+          MODE: ${{ matrix.mode }}
+          PART: ${{ matrix.part }}
+
+  swift:
+    name: swift tests and notices
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/.build/repositories
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('app/Package.swift') }}
+      - run: swift package resolve --package-path app
+      - run: app/Tools/safe-test.sh swift test --package-path app
+      - run: make check
+
+  extensions:
+    name: system extensions
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/.build/repositories
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('app/Package.swift') }}
+      - run: make monitor filter APP_SDK=
+      - run: app/Tools/check-monitor-test.sh
+
+  scripts:
+    name: scripts and source checks
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: app/Tools/check-sources.sh
+      - run: app/Tools/check-sources-test.sh
+      - run: app/Tools/check-profile-test.sh
+      - run: app/Tools/check-bundle-test.sh
+      - run: app/Tools/release-test.sh
+      - run: app/Tools/get-city-table-test.sh
+      - run: app/Tools/ci-test.sh
+      - run: app/Tools/ci-workflows-test.sh
+      - run: app/Tools/safe-test-test.sh
+      - run: python3 app/Tools/demo/test_engine.py
+
+  vet:
+    name: go vet and gofmt
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache: false
+      - run: cd core && go vet ./...
+      - run: cd core && go vet -tags preentest ./...
+      - run: |
+          cd core
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "gofmt needed:"
+            echo "$out"
+            exit 1
+          fi

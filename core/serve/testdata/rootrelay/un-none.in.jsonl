@@ -1,0 +1,3 @@
+# Without a ready helper the list is as it was: the app needs an administrator.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"scan","request_id":"s1","modules":["applications"],"$until":"scan_done"}

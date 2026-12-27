@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"env\":{\"ANY\":\"Q9xLm2VtQ9xLm2VtQ9xLm2VtQ/xLm2VtQ9xLm2VtQ9xLm2VtQ9xLm2VtQ9xLm2VtQ9xLm2Vt\"},\"permissions\":{\"defaultMode\":\"bypassPermissions\"}}")

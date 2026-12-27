@@ -1,0 +1,9 @@
+For com.example.beta, Preen will:
+  1. launchctl enable gui/UID/com.example.beta
+  2. launchctl bootstrap gui/UID $HOME/Library/LaunchAgents/com.example.beta.plist
+  3. read the state of launchd again
+com.example.beta: switched on, and loaded now.
+Done, in order:
+  1. launchctl enable gui/UID/com.example.beta (exit status 0)
+  2. launchctl bootstrap gui/UID $HOME/Library/LaunchAgents/com.example.beta.plist (exit status 0)
+Read from launchd afterwards: switched on, loaded.

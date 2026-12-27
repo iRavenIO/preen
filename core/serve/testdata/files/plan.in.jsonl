@@ -1,0 +1,9 @@
+# A plan of Files items: the totals of the confirmation, a dry run, and a real
+# run that moves the files to the Trash. A run chosen as "delete permanently"
+# still moves them to the Trash.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"folder":"$HOME/Movies","min_size":10000000}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":true}
+{"type":"plan","request_id":"5","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]"],"removal":"delete-permanently"}
+{"type":"execute","request_id":"6","plan":"$PLAN","dry_run":false,"removal":"delete-permanently","confirmed_permanent":0}

@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Preferences/ByHost
+    part: support
+    forms: [{form: id}]

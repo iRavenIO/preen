@@ -1,0 +1,3 @@
+# The applications scan of an app that runs: its bundle is blocked, owner-running.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.koushamad.preen.network</string>
+	<key>CFBundleExecutable</key>
+	<string>dev.koushamad.preen.network</string>
+	<key>CFBundleName</key>
+	<string>Preen Network Filter</string>
+	<key>CFBundleDisplayName</key>
+	<string>Preen Network Filter</string>
+	<key>CFBundlePackageType</key>
+	<string>SYSX</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD_NUMBER@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright 2026 iRaven. Licensed under the Apache License 2.0.</string>
+	<key>NSSystemExtensionUsageDescription</key>
+	<string>Preen Network Filter lets you block an app from the network. It sees which app connects and where to, never what is sent.</string>
+	<key>NetworkExtension</key>
+	<dict>
+		<key>NEMachServiceName</key>
+		<string>@TEAM@.dev.koushamad.preen.network</string>
+		<key>NEProviderClasses</key>
+		<dict>
+			<key>com.apple.networkextension.filter-data</key>
+			<string>PreenFilterProvider</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

@@ -1,0 +1,15 @@
+- id: cleanup.crash-reports.diagnostic
+  module: cleanup
+  group: crash-reports
+  title: Diagnostic reports
+  paths: ["~/Library/Logs/DiagnosticReports/*"]
+  risk: safe
+  remove: delete
+
+- id: cleanup.crash-reports.crashreporter
+  module: cleanup
+  group: crash-reports
+  title: Crash reporter logs
+  paths: ["~/Library/Logs/CrashReporter/*"]
+  risk: safe
+  remove: delete

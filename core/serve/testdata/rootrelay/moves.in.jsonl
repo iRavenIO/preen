@@ -1,0 +1,14 @@
+# The list of what root moved, and a restore, relayed.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"root_moves","request_id":"m1","$until":"root_call"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"moves","moves":[{"record":"m-1","time":"2026-11-17T08:00:00Z","path":"/Library/Caches/a","trashed_to":"/Users/person/.Trash/a","status":"done","entries":3,"can_restore":true,"can_finish":false}]},"$until":"root_moves"}
+{"type":"root_restore","request_id":"t1","record":"m-1","dry_run":true,"$until":"root_call"}
+{"type":"root_reply","request_id":"r2","call":"c2","reply":{"id":"c2","type":"restore_done","record":"m-1","dry_run":true,"state":"would-restore","entries":3,"restorable":true,"left":0,"steps":["a"]},"$until":"root_restore_done"}
+{"type":"root_restore","request_id":"t2","record":"m-1","dry_run":false,"$until":"root_call"}
+{"type":"root_reply","request_id":"r3","call":"c3","reply":{"id":"c3","type":"restore_done","record":"m-2","dry_run":false,"state":"done","entries":3,"restorable":true,"left":0,"steps":[]},"$until":"error"}
+{"type":"root_restore","request_id":"t4","record":"m-1","dry_run":false,"$until":"root_call"}
+{"type":"root_reply","request_id":"r5","call":"c4","reply":{"id":"c4","type":"restore_done","record":"m-1","dry_run":false,"state":"done","path":"/Library/Caches/a","entries":3,"restorable":true,"left":0,"steps":[]},"$until":"root_restore_done"}
+{"type":"root_restore","request_id":"t3","dry_run":false,"$until":"error"}
+{"type":"root_moves","request_id":"m2","$until":"root_call"}
+{"type":"root_reply","request_id":"r6","call":"c5","error":"no-helper","$until":"error"}

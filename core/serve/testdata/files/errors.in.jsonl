@@ -1,0 +1,15 @@
+# The options of a files scan are checked before anything is scanned. Each of these
+# is a bad request, and none starts a scan.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"folder":"/etc"}
+{"type":"scan","request_id":"3","modules":["files"],"folder":"$HOME/.hidden"}
+{"type":"scan","request_id":"4","modules":["files"],"folder":"$HOME/Nowhere"}
+{"type":"scan","request_id":"5","modules":["files"],"min_size":5000000}
+{"type":"scan","request_id":"6","modules":["files"],"min_size":100000000001}
+{"type":"scan","request_id":"7","modules":["files"],"min_size":-1}
+{"type":"scan","request_id":"8","modules":["files"],"recent_days":91}
+{"type":"scan","request_id":"9","modules":["files"],"recent_days":-3}
+{"type":"scan","request_id":"10","modules":["cleanup"],"folder":"$HOME"}
+{"type":"scan","request_id":"11","modules":["cleanup"],"min_size":10000000}
+{"type":"scan","request_id":"12","overview":true,"recent_days":7}
+{"type":"scan","request_id":"13","modules":["files"],"folder":"relative/path"}

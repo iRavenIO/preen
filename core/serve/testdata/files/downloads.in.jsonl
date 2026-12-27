@@ -1,0 +1,8 @@
+# The Downloads review. The folder picked is Movies, and Downloads is still looked
+# at, entry by entry, each with its source (Safari, Mail, AirDrop, Other). The movie
+# in Downloads is one item, also in large-old. A plan of two entries moves them to
+# the Trash.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"folder":"$HOME/Movies","min_size":10000000}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false}

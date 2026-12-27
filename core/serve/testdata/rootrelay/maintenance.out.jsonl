@@ -1,0 +1,9 @@
+{"build":"1","request_id":"h","state":"ready","type":"helper_state"}
+{"note":"","request_id":"1","snapshots":[{"date":"2026-01-01-000001","id":"$SNAPS-0"},{"date":"2026-01-02-000002","id":"$SNAPS-1"}],"spotlight":"on","type":"maintenance_state"}
+{"call":"c1","op":"maintenance_run","request_id":"2","task":"dns","type":"root_call"}
+{"message":"The DNS cache is flushed.","request_id":"2","state":"done","task":"dns","type":"maintenance_done"}
+{"call":"c2","op":"maintenance_run","request_id":"4","task":"spotlight","type":"root_call"}
+{"message":"Spotlight is turned off for this disk, so there is no index to build.","request_id":"4","state":"refused","task":"spotlight","type":"maintenance_done"}
+{"call":"c3","dates":["2026-01-01-000001","2026-01-02-000002"],"op":"snapshots_delete","request_id":"6","type":"root_call"}
+{"request_id":"6","results":[{"date":"2026-01-01-000001","id":"$SNAPS-0","message":"The snapshot is deleted.","state":"gone"},{"date":"2026-01-02-000002","id":"$SNAPS-1","message":"The snapshot is still there.","state":"still_there"}],"type":"snapshots_delete_done"}
+{"code":"unknown-local-snapshot","message":"there is no current list of snapshots: list them again","request_id":"8","type":"error"}

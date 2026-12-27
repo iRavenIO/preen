@@ -1,0 +1,12 @@
+# The app stays twice. After Try Again the second question has its own number: an answer to the first one, or one without a number, is refused, and the answer with the right number ends the run. The second question reports what is left of the window.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[2]","$ITEM[4]","$ITEM[5]"],"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false,"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"],"$until":"quit_pending"}
+{"type":"quit_decision","request_id":"5","plan":"$PLAN","app_key":"$APP[0]","pending":1,"decision":"try-again","$until":"quit_decision"}
+{"$wait":"quit_pending"}
+{"type":"quit_decision","request_id":"6","plan":"$PLAN","app_key":"$APP[0]","pending":1,"decision":"skip"}
+{"type":"quit_decision","request_id":"7","plan":"$PLAN","app_key":"$APP[0]","decision":"skip"}
+{"type":"quit_decision","request_id":"8","plan":"$PLAN","app_key":"$APP[0]","pending":3,"decision":"skip"}
+{"type":"quit_decision","request_id":"9","plan":"$PLAN","app_key":"$APP[0]","pending":2,"decision":"skip"}
+{"$wait":"run_done"}

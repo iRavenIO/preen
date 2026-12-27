@@ -1,0 +1,10 @@
+- id: x.t
+  module: applications
+  group: installed-apps
+  title: T
+  scope: root
+  paths: ["/Applications/*Apple*.app"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+  tie: app-bundle

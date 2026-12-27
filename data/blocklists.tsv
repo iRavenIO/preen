@@ -1,0 +1,9 @@
+id	name	source	licence
+malware	Malware	URLhaus by way of malware-filter	CC0-1.0
+phishing	Phishing	Phishing.Database, active domains	MIT
+cryptomining	Cryptomining	NoCoin	MIT
+trackers	Ads and trackers	Steven Black's own list, FadeMind (2o7Net, Dead, Risk, Spam, UncheckyAds), Badd Boyz, hostsVN, minecraft-hosts, AdAway, Tiuxo	MIT; CC0-1.0 (minecraft-hosts); CC BY 3.0 (AdAway); CC BY 4.0 (Tiuxo)
+social	Social networks	Sinfonietta	MIT
+gambling	Gambling	hostsVN, Sinfonietta	MIT
+adult	Adult	hostsVN, Sinfonietta, pornhosts, brijrajparmar27, Tiuxo	MIT; CC BY 4.0 (brijrajparmar27, Tiuxo)
+fakenews	Fake news	marktron/fakenews	MIT

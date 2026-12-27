@@ -1,0 +1,5 @@
+{"build":"1","request_id":"h","state":"ready","type":"helper_state"}
+{"device":"en1","networks":[{"current":"no","id":"$WIFI-0","name":"\\u{20}Cafe 😀","reason":"","selectable":true},{"current":"yes","id":"$WIFI-1","name":"Home","reason":"this Mac is on this network","selectable":false},{"current":"no","id":"$WIFI-2","name":"-option","reason":"the name starts with a hyphen, which the system tool would read as an option","selectable":false},{"current":"no","id":"$WIFI-3","name":"evil\\u{202e}name","reason":"the name holds a control or direction-changing character","selectable":false}],"note":"","request_id":"1","type":"wifi_list"}
+{"call":"c1","device":"en1","networks":["IENhZmUg8J+YgA=="],"op":"wifi_forget","request_id":"2","type":"root_call"}
+{"request_id":"2","results":[{"id":"$WIFI-0","message":"It is still there. It may have come back from iCloud or from a profile of an organization.","name":"\\u{20}Cafe 😀","state":"still_there"}],"type":"wifi_forget_done"}
+{"code":"unknown-network","message":"there is no current list of networks: list them again","request_id":"4","type":"error"}

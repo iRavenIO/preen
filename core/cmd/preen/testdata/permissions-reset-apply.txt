@@ -1,0 +1,3 @@
+Applying: the permissions of Acme Foo are reset.
+
+  Camera                       reset and checked

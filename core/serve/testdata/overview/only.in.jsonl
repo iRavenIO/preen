@@ -1,0 +1,6 @@
+# One module scanned again, the rest carried from the session of the first scan.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","overview":true}
+{"type":"scan","request_id":"3","overview":true,"only":["developer"],"base":"$SESSION"}
+# The plan is made from the new session and takes a carried item.
+{"type":"plan","request_id":"4","session":"$SESSION","items":["$ITEM[1]"],"scope":"overview"}

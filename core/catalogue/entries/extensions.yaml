@@ -1,0 +1,20 @@
+# Plug-ins in the folders of the person's Library. Code
+# finds them by one table of folders and suffixes (core/paths/plugin.go).
+- id: extensions.plug-ins
+  module: extensions
+  group: plug-ins
+  title: Plug-ins
+  source: plug-ins
+  risk: never-auto
+  remove: trash
+# The same folders in /Library. Only the root engine acts there, one plug-in at
+# a time, by the same table.
+- id: extensions.system-plug-ins
+  module: extensions
+  group: plug-ins
+  title: Plug-ins
+  scope: root
+  source: plug-ins
+  risk: never-auto
+  remove: trash
+  expected_owners: [any]

@@ -1,0 +1,6 @@
+# execute restates other apps whose settings are handled: settings-mismatch, nothing runs, the plan is spent.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[2]","$ITEM[4]","$ITEM[5]"],"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false,"quit_apps":["$APP[0]"]}
+{"type":"execute","request_id":"5","plan":"$PLAN","dry_run":false,"quit_apps":["$APP[0]"],"settings_apps":["$APP[0]"]}

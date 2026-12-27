@@ -1,0 +1,14 @@
+preen:            v0.0.0-test
+Go: VALUE
+macOS: VALUE
+Architecture: VALUE
+Full Disk Access: granted
+Trash:              not present
+Mail downloads:     not present
+iOS device backups: readable
+Your privacy list: not found
+  File:   not found
+  Result: not read: not-found
+The Mac's privacy list: not found
+  File:   not found
+  Result: not read: not-found

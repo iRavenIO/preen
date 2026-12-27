@@ -1,0 +1,10 @@
+{"action":"block","app":{"bundle_id":"com.example.mail","name":"Mail"},"direction":"both","kind":"app","value":""}
+{"action":"allow","app":{"bundle_id":"com.example.mail","name":"Mail","team_id":"ABCDE12345"},"direction":"out","kind":"app","value":""}
+{"action":"block","app":{"bundle_id":"com.example.mail","name":"Mail","team_id":"ABCDE12345"},"direction":"out","kind":"app","value":""}
+{"action":"allow","app":{"bundle_id":"com.example.mail","name":"Mail","team_id":"ABCDE12345"},"direction":"in","kind":"app","value":""}
+{"action":"block","app":{"bundle_id":"com.example.mail","name":"Mail","team_id":"ABCDE12345"},"direction":"in","kind":"app","value":""}
+{"action":"block","direction":"out","kind":"domain","value":"ads.example"}
+{"action":"allow","direction":"out","kind":"domain","note":"work","scope":"host","until":1893456000,"value":"www.example.org"}
+{"action":"block","direction":"both","kind":"country","value":"KP"}
+{"action":"block","app":{"bundle_id":"com.example.mail","name":"Mail","team_id":"ABCDE12345"},"direction":"out","kind":"domain","value":"example.com"}
+{"action":"allow","app":{"bundle_id":"com.example.mail","name":"Mail","team_id":"ABCDE12345"},"direction":"out","kind":"ip","value":"9.9.9.9"}

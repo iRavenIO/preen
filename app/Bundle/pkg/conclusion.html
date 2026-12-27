@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preen is installed</title>
+<style>
+	/* Colours: text and text-2 of Preen in design/iraven/tokens/tokens.json, light and dark.
+	   The page has no ground of its own: the Installer window lies behind it.
+	   The title is in the font of the name where the Mac has it, else in the font of the system. */
+	:root { color-scheme: light dark; }
+	body { font: 15px -apple-system, sans-serif; line-height: 1.5; margin: 24px; color: #24102f; }
+	h1 { font-family: "Schibsted Grotesk", -apple-system, sans-serif; font-size: 24px; font-weight: 700; line-height: 1.25; margin: 0 0 12px; }
+	p { margin: 0 0 12px; }
+	ol { margin: 0 0 12px; padding-left: 24px; }
+	li { margin: 0 0 8px; }
+	.quiet { font-size: 13px; margin-top: 24px; color: #5e4b68; }
+	@media (prefers-color-scheme: dark) {
+		body { color: #f5eff7; }
+		.quiet { color: #c2b2cb; }
+	}
+</style>
+</head>
+<body>
+<h1>Preen is installed</h1>
+<p>It is in your Applications folder and opens by itself. On its first start it leads you through this, one step at a time:</p>
+<ol>
+<li><strong>Full Disk Access.</strong> Lets Preen read folders that macOS protects. Nothing is removed until you confirm it. Press Open System Settings, find Preen in the list and switch it on. If macOS asks, choose Quit &amp; Reopen.</li>
+<li><strong>Administrator helper.</strong> Lets Preen scan and clean system files. Press Install Helper, find Preen under Allow in the Background and switch it on. macOS asks for an administrator password.</li>
+<li><strong>Your first scan.</strong> Press Start Your First Scan. A scan removes nothing.</li>
+</ol>
+<p>To leave out step 1 or 2, press Continue Without It. You can come back to both in Settings.</p>
+<p class="quiet">If Preen does not open, open it from your Applications folder.</p>
+</body>
+</html>

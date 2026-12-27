@@ -1,0 +1,10 @@
+at least   856.1 kB  $HOME/Work/
+    409.6 kB  big.bin
+    204.8 kB  Tool.app/  (package)
+    122.9 kB  mid.bin
+     61.4 kB  .hidden.bin
+     32.8 kB  small.bin
+     24.6 kB  Sub/
+       16.4 kB  inner.bin
+        8.2 kB  Deeper/
+  at least        0 B  Locked/

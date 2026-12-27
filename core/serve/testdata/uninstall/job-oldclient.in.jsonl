@@ -1,0 +1,5 @@
+# An old window client asks for no quit and no settings. The launch agent of the app still has a loaded job: it is stopped through launchd before its plist moves, and nothing is said about it in the stream.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false}

@@ -1,0 +1,10 @@
+{"type":"hello","request_id":"0","protocol":1}
+{"type":"helper_state","request_id":"h","state":"ready","build":"1"}
+{"type":"maintenance_state","request_id":"1"}
+{"type":"maintenance_run","request_id":"2","task":"dns","$until":"root_call"}
+{"type":"root_reply","request_id":"3","call":"c1","reply":{"id":"c1","type":"maintenance_done","state":"done"},"$until":"maintenance_done"}
+{"type":"maintenance_run","request_id":"4","task":"spotlight","$until":"root_call"}
+{"type":"root_reply","request_id":"5","call":"c2","reply":{"id":"c2","type":"maintenance_done","state":"refused","reason":"spotlight-off"},"$until":"maintenance_done"}
+{"type":"snapshots_delete","request_id":"6","items":["$SNAPS-0","$SNAPS-1"],"$until":"root_call"}
+{"type":"root_reply","request_id":"7","call":"c3","reply":{"id":"c3","type":"snapshots_delete_done","states":["gone","still_there"]},"$until":"snapshots_delete_done"}
+{"type":"snapshots_delete","request_id":"8","items":["$SNAPS-0"]}

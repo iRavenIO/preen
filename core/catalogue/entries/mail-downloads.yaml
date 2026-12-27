@@ -1,0 +1,8 @@
+- id: cleanup.mail-downloads
+  module: cleanup
+  group: mail-downloads
+  title: Mail downloads
+  paths: ["~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads/*"]
+  risk: review
+  remove: trash
+  owners: ["com.apple.mail"]

@@ -1,0 +1,5 @@
+# The helper answers with a note and no rows: the person's own rows of the two folders stay.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"startup","request_id":"s1","$until":"root_call"}
+{"type":"root_reply","request_id":"rc1","call":"c1","reply":{"id":"c1","type":"startup_rows","snapshot":"RS1","rows":[],"notes":["/Library/LaunchDaemons could not be opened."]},"$until":"startup"}

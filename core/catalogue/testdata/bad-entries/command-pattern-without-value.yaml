@@ -1,0 +1,10 @@
+- id: x.cmd
+  module: dev
+  group: g
+  title: T
+  paths: ["~/a/b"]
+  risk: review
+  remove: command
+  tool: t
+  args: ["clean"]
+  value_pattern: "^[a-z]+$"

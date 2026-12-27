@@ -1,0 +1,6 @@
+kinds:
+  video: [.mp4]
+packages: [.app]
+app_libraries: [.lrcat]
+virtual_machines: [.utm]
+extra: [.x]

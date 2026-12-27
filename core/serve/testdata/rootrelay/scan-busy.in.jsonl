@@ -1,0 +1,6 @@
+# The helper answers busy.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","modules":["cleanup"],"$until":"root_call"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"error","code":"busy","message":"another scan or run is going on"},"$until":"quiet"}
+{"$gate":true,"$until":"scan_done"}

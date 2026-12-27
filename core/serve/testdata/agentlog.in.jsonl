@@ -1,0 +1,22 @@
+{"type":"agentlog_state","request_id":"1"}
+{"type":"agentlog_set","request_id":"2","keep":"everything"}
+{"type":"agentlog_set","request_id":"3","on":true,"keep":"everything"}
+# The collector runs here.
+$collect
+{"type":"agentlog_list","request_id":"4","limit":2}
+{"type":"agentlog_list","request_id":"5","limit":200,"result":"failed"}
+{"type":"agentlog_entries","request_id":"6","session":"s1","limit":3}
+{"type":"agentlog_sessions","request_id":"7"}
+{"type":"agentlog_sessions","request_id":"7r","runs":true,"limit":10}
+{"type":"agentlog_usage","request_id":"7a","session":"s1","limit":1}
+{"type":"agentlog_usage","request_id":"7b","session":"s1","limit":200}
+{"type":"agentlog_activity","request_id":"8"}
+{"type":"agentlog_session","request_id":"8a","agent":"Claude Code","session":"s1"}
+{"type":"agentlog_lanes","request_id":"8b","agent":"Claude Code","session":"s1"}
+{"type":"agentlog_steps","request_id":"8c","agent":"Claude Code","session":"s1","limit":3}
+{"type":"agentlog_step","request_id":"8d","agent":"Claude Code","session":"s1","id":"claude-code:s1:c2"}
+{"type":"agentlog_files","request_id":"8e","agent":"Claude Code","session":"s1"}
+{"type":"agentlog_context","request_id":"8f","agent":"Claude Code","session":"s1"}
+{"type":"agentlog_export","request_id":"9","format":"json","path":"$HOME/actions.jsonl"}
+{"type":"agentlog_clear","request_id":"10"}
+{"type":"agentlog_list","request_id":"11","limit":200}

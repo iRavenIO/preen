@@ -1,0 +1,4 @@
+# The applications module: items carry the app fields, and the scan ends with the
+# notes and the two groups of the module.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["applications"]}

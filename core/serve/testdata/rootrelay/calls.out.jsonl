@@ -1,0 +1,18 @@
+{"code":"unknown-call","message":"no open call has the id \"c9\"","request_id":"e1","type":"error"}
+{"code":"unknown-call","message":"no open call has the id \"c9\"","request_id":"r1","type":"error"}
+{"code":"unknown-call","message":"no open call has the id \"\"","request_id":"r2","type":"error"}
+{"build":"00000100","request_id":"hs","state":"ready","type":"helper_state"}
+{"call":"c1","modules":["cleanup"],"op":"scan","request_id":"s1","type":"root_call"}
+{"code":"bad-event","message":"the event of the helper was refused: json: unknown field \"path_to_remove\"","request_id":"e2","type":"error"}
+{"code":"bad-event","message":"the event of the helper was refused: json: cannot unmarshal string into field size of type int64","request_id":"e3","type":"error"}
+{"code":"bad-event","message":"a scan call takes no result event","request_id":"e4","type":"error"}
+{"code":"bad-event","message":"the event of the helper was refused: an item of the module \"developer\", which was not asked for","request_id":"e5","type":"error"}
+{"code":"bad-event","message":"the event of the helper was refused: the message is not a JSON object","request_id":"e6","type":"error"}
+{"code":"bad-request","message":"root_event needs an event","request_id":"e7","type":"error"}
+{"code":"bad-request","message":"error has a character an id does not have","request_id":"r3","type":"error"}
+{"code":"bad-request","message":"root_reply has a reply or an error, not both","request_id":"r4","type":"error"}
+{"code":"bad-request","message":"root_reply needs a reply or an error","request_id":"r5","type":"error"}
+{"code":"bad-reply","message":"the reply of the helper was refused: json: unknown field \"extra\"","request_id":"r6","type":"error"}
+{"code":"unknown-call","message":"no open call has the id \"c1\"","request_id":"r7","type":"error"}
+{"item":{"blocked":"","blocked_by":"","group":"user-logs","id":"i1","label":"","last_used":null,"module":"cleanup","nominal_size":10,"partial":false,"path":"/fake/home/Library/Logs/f1","preselected":true,"remove":"delete","risk":"safe","rule":"cleanup.user-logs","size_from_tool":false,"size_on_disk":4096,"title":"User logs","tool_refuses":false},"request_id":"s1","type":"item"}
+{"free":{"raw":1000,"with_purgeable":2000},"groups":[{"id":"system-caches","items":0,"rules":["cleanup.system-caches"],"selected":0,"selected_size":0,"size":0,"state":"incomplete","title":"Title of system-caches"},{"id":"system-crash-reports","items":0,"rules":["cleanup.system-crash-reports"],"selected":0,"selected_size":0,"size":0,"state":"incomplete","title":"Title of system-crash-reports"},{"id":"system-logs","items":0,"rules":["cleanup.system-logs.library"],"selected":0,"selected_size":0,"size":0,"state":"incomplete","title":"Title of system-logs"}],"notes":[{"detail":"The system places could not be scanned: the helper sent something Preen does not understand","path":"","reason":"bad-reply","rule":""}],"request_id":"s1","session":"","state":"finished","type":"scan_done"}

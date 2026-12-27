@@ -1,0 +1,70 @@
+- id: x.root.caches
+  module: dev
+  group: g
+  title: System caches
+  scope: root
+  paths: ["/Library/Caches/*"]
+  risk: safe
+  remove: trash
+  expected_owners: [root, _mdnsresponder]
+- id: x.root.logs
+  module: dev
+  group: g
+  title: System logs
+  scope: root
+  paths: ["/Library/Logs/*", "/private/var/log/*.log"]
+  risk: safe
+  remove: trash
+  expected_owners: [root]
+- id: x.root.crash
+  module: dev
+  group: g
+  title: System crash reports
+  scope: root
+  paths: ["/Library/Logs/DiagnosticReports/*"]
+  risk: safe
+  remove: trash
+  expected_owners: [any]
+- id: x.root.apps
+  module: dev
+  group: g
+  title: Root-owned apps
+  scope: root
+  paths: ["/Applications/*.app", "/Applications/*/*.app"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+- id: x.root.launch
+  module: dev
+  group: g
+  title: Launch items
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist", "/Library/LaunchAgents/*.plist"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [root]
+- id: x.root.helpers
+  module: dev
+  group: g
+  title: Helper tools
+  scope: root
+  paths: ["/Library/PrivilegedHelperTools/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+- id: x.root.support
+  module: dev
+  group: g
+  title: Support folders
+  scope: root
+  paths: ["/Library/Application Support/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+- id: x.person.caches
+  module: dev
+  group: g
+  title: The person's caches, same names below ~
+  paths: ["~/Library/Caches/*"]
+  risk: safe
+  remove: trash

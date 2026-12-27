@@ -1,0 +1,8 @@
+# Status is refused before hello, then answers from the fake home: Full Disk
+# Access is granted (the TCC database opens), the Trash is readable, and the
+# other two folders do not exist. It also answers after a scan.
+{"type":"status","request_id":"1"}
+{"type":"hello","request_id":"2","protocol":1}
+{"type":"status","request_id":"3"}
+{"type":"scan","request_id":"4","modules":["cleanup"]}
+{"type":"status","request_id":"5"}

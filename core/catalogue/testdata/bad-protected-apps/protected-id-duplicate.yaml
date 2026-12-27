@@ -1,0 +1,3 @@
+protected:
+  - {id: com.example.App, kind: vpn}
+  - {id: com.example.app, kind: security}

@@ -1,0 +1,3 @@
+# Both requests come before hello.
+{"type":"startup","request_id":"1"}
+{"type":"startup_change","request_id":"2","snapshot":"x","row":"r1","action":"disable","dry_run":true}

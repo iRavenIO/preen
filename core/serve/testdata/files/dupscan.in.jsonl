@@ -1,0 +1,5 @@
+# A scan with duplicates. Three copies of one file are one group, with the copy
+# suggested to stay marked; the file of the same size with other content is in no
+# group. A scan without the option has no dup_group.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"min_size":10000000,"duplicates":true}

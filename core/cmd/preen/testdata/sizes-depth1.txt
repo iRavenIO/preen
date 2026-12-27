@@ -1,0 +1,3 @@
+at least   860.2 kB  $HOME/
+  at least   856.1 kB  Work/
+      4.1 kB  Documents/

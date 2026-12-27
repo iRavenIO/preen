@@ -1,0 +1,13 @@
+# Similar photos: a plan by groups that keeps one picture of each.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"min_size":10000000,"images":true}
+{"type":"plan","request_id":"3","session":"$SESSION","similar":[{"keep":[],"remove":["$ITEM[1]"]}]}
+{"type":"plan","request_id":"4","session":"$SESSION","similar":[{"keep":["$ITEM[0]"],"remove":["$ITEM[0]"]}]}
+{"type":"plan","request_id":"5","session":"$SESSION","items":["$ITEM[1]"],"similar":[{"keep":["$ITEM[0]"],"remove":["$ITEM[2]"]}]}
+{"type":"plan","request_id":"6","session":"$SESSION","dup_group":"x","keep":"y","similar":[{"keep":["$ITEM[0]"],"remove":["$ITEM[2]"]}]}
+{"type":"plan","request_id":"7","session":"$SESSION","items":["$ITEM[1]"],"confirmed":{"$ITEM[1]":true}}
+{"type":"plan","request_id":"8","session":"$SESSION","similar":[{"keep":["$ITEM[0]"],"remove":["$ITEM[1]","$ITEM[2]"]}],"confirmed":{"$ITEM[1]":true,"$ITEM[2]":true}}
+{"type":"execute","request_id":"9","plan":"$PLAN","dry_run":true}
+{"type":"plan","request_id":"10","session":"$SESSION","removal":"delete-permanently","similar":[{"keep":["$ITEM[0]"],"remove":["$ITEM[1]","$ITEM[2]"]}],"confirmed":{"$ITEM[1]":true,"$ITEM[2]":true}}
+{"type":"execute","request_id":"11","plan":"$PLAN","dry_run":false,"removal":"delete-permanently","confirmed_permanent":0}
+{"type":"execute","request_id":"12","plan":"$PLAN","dry_run":false}

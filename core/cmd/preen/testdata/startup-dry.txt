@@ -1,0 +1,18 @@
+$ preen startup disable com.example.alpha
+Dry run: every check passed. Nothing was changed. For com.example.alpha, Preen would:
+  1. launchctl disable gui/UID/com.example.alpha
+  2. launchctl bootout gui/UID/com.example.alpha (stops /usr/local/bin/tool)
+  3. read the state of launchd again
+Run it again with --apply to do it.
+$ preen startup enable com.example.beta
+Dry run: every check passed. Nothing was changed. For com.example.beta, Preen would:
+  1. launchctl enable gui/UID/com.example.beta
+  2. launchctl bootstrap gui/UID $HOME/Library/LaunchAgents/com.example.beta.plist
+  3. read the state of launchd again
+Run it again with --apply to do it.
+$ preen startup remove com.example.gamma
+Dry run: every check passed. Nothing was changed. For com.example.gamma, Preen would:
+  1. launchctl bootout gui/UID/com.example.gamma (stops /usr/local/bin/tool)
+  2. move $HOME/Library/LaunchAgents/com.example.gamma.plist to your Trash
+  3. write no override
+Run it again with --apply to do it.

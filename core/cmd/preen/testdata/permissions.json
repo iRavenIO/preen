@@ -1,0 +1,122 @@
+{
+  "taken": "TIME",
+  "sources": [
+    {
+      "name": "tcc-person",
+      "state": "ok",
+      "version": 37,
+      "place": "container"
+    },
+    {
+      "name": "tcc-system",
+      "state": "ok",
+      "version": 37
+    },
+    {
+      "name": "location",
+      "state": "ok"
+    },
+    {
+      "name": "notifications",
+      "state": "ok"
+    },
+    {
+      "name": "startup",
+      "state": "ok"
+    }
+  ],
+  "full_disk_access_needed": false,
+  "rows": [
+    {
+      "source": "tcc-person",
+      "service": "kTCCServiceCamera",
+      "plain": "Camera",
+      "group": "Camera",
+      "state": "allowed",
+      "client": "com.acme.foo",
+      "client_kind": "bundle",
+      "section": "app",
+      "app": "Acme Foo",
+      "app_id": "com.acme.foo",
+      "match": "id",
+      "remove": "tccutil",
+      "pane": "camera",
+      "service_key": "Camera",
+      "db": "person",
+      "read_by": "person"
+    },
+    {
+      "source": "tcc-system",
+      "service": "kTCCServiceScreenCapture",
+      "plain": "Screen recording",
+      "group": "Screen and system audio recording",
+      "state": "allowed",
+      "client": "com.acme.foo",
+      "client_kind": "bundle",
+      "section": "app",
+      "app": "Acme Foo",
+      "app_id": "com.acme.foo",
+      "match": "id",
+      "remove": "tccutil",
+      "pane": "screen-recording",
+      "service_key": "ScreenCapture",
+      "db": "system",
+      "read_by": "person"
+    },
+    {
+      "source": "location",
+      "service": "location",
+      "plain": "Location Services",
+      "group": "Location Services",
+      "state": "has-settings",
+      "client": "com.acme.foo",
+      "client_kind": "bundle",
+      "section": "app",
+      "app": "Acme Foo",
+      "app_id": "com.acme.foo",
+      "match": "id",
+      "remove": "settings",
+      "pane": "location",
+      "db": "location",
+      "read_by": "person"
+    },
+    {
+      "source": "tcc-person",
+      "service": "kTCCServiceMicrophone",
+      "plain": "Microphone",
+      "group": "Microphone",
+      "state": "denied",
+      "client": "tool",
+      "client_kind": "path",
+      "section": "app",
+      "app": "Acme Foo",
+      "app_id": "com.acme.foo",
+      "match": "path",
+      "remove": "settings",
+      "pane": "privacy",
+      "service_key": "Microphone",
+      "db": "person",
+      "read_by": "person"
+    },
+    {
+      "source": "tcc-person",
+      "service": "kTCCServiceCamera",
+      "plain": "Camera",
+      "group": "Camera",
+      "state": "allowed",
+      "client": "com.gone.old.app",
+      "client_kind": "bundle",
+      "section": "gone",
+      "app_id": "com.gone.old.app",
+      "remove": "settings",
+      "pane": "camera",
+      "service_key": "Camera",
+      "db": "person",
+      "read_by": "person",
+      "bucket": "leftover"
+    }
+  ],
+  "notes": [
+    "Local Network permissions cannot be read by Preen. Open System Settings, Privacy and Security, Local Network to see them."
+  ]
+}

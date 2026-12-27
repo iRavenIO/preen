@@ -1,0 +1,12 @@
+Name            Installed  New        Size
+evil?name?[31m  1.0 (100)  1.0 (101)  -
+Zed             1.0        2.0        12.3 MB
+Inside 4.0 is a newer version. Look in the app itself.
+Far 5.0 is a newer version, but not for this Mac
+Later 3.0 needs a newer macOS
+1 app: could not be checked
+1 app: not checked: the address of its updates is not secure
+2 apps: up to date
+1 app: Updates come from the App Store.
+1 app: Preen cannot check this app. Look in the app itself.
+Update an app in the app itself.

@@ -1,0 +1,5 @@
+# Two steps skipped before they start.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","overview":true,"skip":["developer","memory"]}
+# An unknown step is a bad request.
+{"type":"scan","request_id":"3","overview":true,"skip":["nope"]}

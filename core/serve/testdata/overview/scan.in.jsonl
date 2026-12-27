@@ -1,0 +1,3 @@
+# The Overview scan: hello offers the capability, then every step in order.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","overview":true}

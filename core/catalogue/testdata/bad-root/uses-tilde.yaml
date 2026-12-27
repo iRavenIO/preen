@@ -1,0 +1,9 @@
+- id: x.root
+  module: dev
+  group: g
+  title: T
+  scope: root
+  paths: ["~/Library/Caches/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]

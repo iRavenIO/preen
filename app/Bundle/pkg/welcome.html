@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Install Preen</title>
+<style>
+	/* Colours: text and text-2 of Preen in design/iraven/tokens/tokens.json, light and dark.
+	   The page has no ground of its own: the Installer window lies behind it.
+	   The title is in the font of the name where the Mac has it, else in the font of the system. */
+	:root { color-scheme: light dark; }
+	body { font: 15px -apple-system, sans-serif; line-height: 1.5; margin: 24px; color: #24102f; }
+	h1 { font-family: "Schibsted Grotesk", -apple-system, sans-serif; font-size: 24px; font-weight: 700; line-height: 1.25; margin: 0 0 12px; }
+	p { margin: 0 0 12px; }
+	.quiet { font-size: 13px; margin-top: 24px; color: #5e4b68; }
+	@media (prefers-color-scheme: dark) {
+		body { color: #f5eff7; }
+		.quiet { color: #c2b2cb; }
+	}
+</style>
+</head>
+<body>
+<h1>Install Preen</h1>
+<p>This puts Preen in your Applications folder, and nothing else.</p>
+<p>When the installer is done, Preen opens by itself. The last page here tells you about its first start.</p>
+<p class="quiet">If Preen is open now, the installer asks it to quit first.<br>
+Preen is licensed under the Apache License 2.0.</p>
+</body>
+</html>

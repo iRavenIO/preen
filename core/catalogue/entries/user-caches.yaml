@@ -1,0 +1,74 @@
+- id: cleanup.user-caches
+  module: cleanup
+  group: user-caches
+  title: User caches
+  paths: ["~/Library/Caches/*"]
+  risk: safe
+  remove: delete
+
+# These folders also hold work that exists nowhere else: the Local History of
+# JetBrains products and of Android Studio, and the environments Poetry makes
+# for projects. They are never ticked and never deleted for good.
+- id: cleanup.user-caches.jetbrains
+  module: cleanup
+  group: user-caches
+  title: JetBrains caches and Local History
+  paths: ["~/Library/Caches/JetBrains/*"]
+  risk: review
+  remove: trash
+  owners: # not verified with the apps installed
+    - com.jetbrains.intellij
+    - com.jetbrains.intellij.ce
+    - com.jetbrains.pycharm
+    - com.jetbrains.pycharm.ce
+    - com.jetbrains.WebStorm
+    - com.jetbrains.PhpStorm
+    - com.jetbrains.CLion
+    - com.jetbrains.goland
+    - com.jetbrains.rider
+    - com.jetbrains.rubymine
+    - com.jetbrains.datagrip
+    - com.jetbrains.dataspell
+    - com.jetbrains.rustrover
+    - com.jetbrains.AppCode
+    - com.jetbrains.aqua
+    - com.jetbrains.writerside
+    - com.jetbrains.fleet
+    - com.jetbrains.toolbox
+
+- id: cleanup.user-caches.android-studio
+  module: cleanup
+  group: user-caches
+  title: Android Studio caches and Local History
+  paths: ["~/Library/Caches/Google/AndroidStudio*"]
+  risk: review
+  remove: trash
+  owners: ["com.google.android.studio", "com.google.android.studio-EAP"] # not verified with the app installed
+
+- id: cleanup.user-caches.poetry
+  module: cleanup
+  group: user-caches
+  title: Poetry cache and project environments
+  paths: ["~/Library/Caches/pypoetry"]
+  risk: review
+  remove: trash
+
+# The Claude app is an Electron app: its web caches sit in its Application
+# Support folder, not in ~/Library/Caches. Its other folders there are not
+# caches and are not claimed here.
+- id: cleanup.user-caches.claude-app
+  module: cleanup
+  group: user-caches
+  title: Claude app caches
+  paths:
+    - "~/Library/Application Support/Claude/Cache.noindex"
+    - "~/Library/Application Support/Claude/Code Cache"
+    - "~/Library/Application Support/Claude/GPUCache"
+    - "~/Library/Application Support/Claude/GraphiteDawnCache"
+    - "~/Library/Application Support/Claude/Shared Dictionary"
+    - "~/Library/Application Support/Claude/DawnGraphiteCache"
+    - "~/Library/Application Support/Claude/DawnWebGPUCache"
+    - "~/Library/Application Support/Claude/GPUPersistentCache"
+  risk: safe
+  remove: delete
+  owners: ["com.anthropic.claudefordesktop"]

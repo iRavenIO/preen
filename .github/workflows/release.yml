@@ -1,0 +1,143 @@
+# A tag N.N.N makes a release: tests, a signed and notarised build, an attestation, then the GitHub release.
+# A data- tag holds data files and starts nothing. Any other tag is refused by the first job.
+name: release
+
+on:
+  push:
+    tags:
+      - '**'
+      - '!data-**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: tag, changelog and secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # First, so a missing secret is named at once. Only yes or no reaches the step.
+      - name: Check that the secrets are there
+        env:
+          APPLE_APPLICATION_P12_BASE64: ${{ secrets.APPLE_APPLICATION_P12_BASE64 != '' }}
+          APPLE_APPLICATION_P12_PASSWORD: ${{ secrets.APPLE_APPLICATION_P12_PASSWORD != '' }}
+          APPLE_INSTALLER_P12_BASE64: ${{ secrets.APPLE_INSTALLER_P12_BASE64 != '' }}
+          APPLE_INSTALLER_P12_PASSWORD: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD != '' }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 != '' }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID != '' }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID != '' }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          missing=""
+          for n in APPLE_APPLICATION_P12_BASE64 APPLE_APPLICATION_P12_PASSWORD APPLE_INSTALLER_P12_BASE64 \
+            APPLE_INSTALLER_P12_PASSWORD APPLE_NOTARY_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID \
+            APPLE_TEAM_ID; do
+            [ "$(printenv "$n")" = true ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets:$missing"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag and its changelog section
+        run: app/Tools/ci-notes.sh "$GITHUB_REF_NAME"
+
+  test:
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+
+  sign:
+    name: build, sign and notarise
+    needs: [gate, test]
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 150
+    steps:
+      # The whole history gives the build number. No cache in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache: false
+      - name: Get the city table
+        run: app/Tools/get-city-table.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: swift package resolve --package-path app
+      - name: Make the keychain
+        run: app/Tools/ci-sign.sh setup
+        env:
+          APP_P12_BASE64: ${{ secrets.APPLE_APPLICATION_P12_BASE64 }}
+          APP_P12_PASSWORD: ${{ secrets.APPLE_APPLICATION_P12_PASSWORD }}
+          INSTALLER_P12_BASE64: ${{ secrets.APPLE_INSTALLER_P12_BASE64 }}
+          INSTALLER_P12_PASSWORD: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Build, sign and notarise
+        run: app/Tools/ci-sign.sh release "$GITHUB_REF_NAME"
+        env:
+          NOTARY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      - name: Remove the keychain
+        if: always()
+        run: app/Tools/ci-sign.sh remove
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: build/Preen-*
+          if-no-files-found: error
+          retention-days: 1
+
+  # After release.sh has stapled the files: this is what people download.
+  attest:
+    name: attest the files
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release-files
+      - name: Check the checksums
+        run: |
+          cd "$RUNNER_TEMP/release-files"
+          sha256sum --strict -c "Preen-$GITHUB_REF_NAME.pkg.sha256" "Preen-$GITHUB_REF_NAME.dmg.sha256"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-files/Preen-${{ github.ref_name }}.pkg
+            ${{ runner.temp }}/release-files/Preen-${{ github.ref_name }}.dmg
+
+  publish:
+    name: publish the release
+    needs: attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release-files
+      - run: app/Tools/ci-publish.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-files"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -1,0 +1,9 @@
+- id: x.t
+  module: applications
+  group: installed-apps
+  title: T
+  scope: root
+  paths: ["/Applications/*.app"]
+  risk: review
+  remove: trash
+  tie: app-bundle

@@ -1,0 +1,8 @@
+- id: x.cmd
+  module: dev
+  group: g
+  title: T
+  risk: review
+  remove: command
+  tool: t
+  args: ["clean"]

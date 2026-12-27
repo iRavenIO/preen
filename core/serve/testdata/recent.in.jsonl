@@ -1,0 +1,11 @@
+# The lists of recent items: three lines here, each needs its own yes, goes to
+# the Trash also when deleting is chosen, and a dry run changes nothing. The
+# test build has no service of the lists, so there is no line to log out.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["privacy"]}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]"]}
+{"type":"plan","request_id":"4","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]"],"confirmed":{"$ITEM[0]":true,"$ITEM[1]":true,"$ITEM[2]":true},"removal":"delete-permanently"}
+{"type":"plan","request_id":"5","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]"],"confirmed":{"$ITEM[0]":true,"$ITEM[1]":true,"$ITEM[2]":true}}
+{"type":"execute","request_id":"6","plan":"$PLAN","dry_run":true}
+{"type":"plan","request_id":"7","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]"],"confirmed":{"$ITEM[0]":true,"$ITEM[1]":true,"$ITEM[2]":true}}
+{"type":"execute","request_id":"8","plan":"$PLAN","dry_run":false}

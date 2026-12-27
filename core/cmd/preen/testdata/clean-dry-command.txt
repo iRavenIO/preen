@@ -1,0 +1,12 @@
+Dry run: nothing is removed. Add --apply to clean.
+
+  would delete  -                    12.3 kB  $HOME/Library/Developer/CoreSimulator/Devices/A1B2C3D4-0000-4000-8000-000000000002
+      would run: xcrun --no-cache simctl delete A1B2C3D4-0000-4000-8000-000000000002
+
+Would delete: 1 item, 12.3 kB freed
+Would move to the Trash: 0 items, 0 B freed when the Trash is emptied
+Skipped: 0
+Failed: 0
+Rejected: 0
+
+Dry run: nothing was removed.

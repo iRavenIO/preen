@@ -1,0 +1,8 @@
+# Folder sizes. A scan with sizes sends the tree of the folder as node events
+# after the items and before scan_done: the root, then its children by size on
+# disk. The hidden file and the package are measured; the package is a leaf. A
+# scan without sizes sends no node, and sizes with another module is refused.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"folder":"$HOME/Sizes","min_size":10000000,"sizes":true}
+{"type":"scan","request_id":"3","modules":["files"],"folder":"$HOME/Sizes","min_size":10000000}
+{"type":"scan","request_id":"4","modules":["cleanup"],"sizes":true}

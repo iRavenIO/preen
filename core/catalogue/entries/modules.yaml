@@ -1,0 +1,156 @@
+modules:
+  - id: cleanup
+    title: Cleanup
+    summary: Clears caches, logs and other files that come back on their own, and the Trash and old downloads.
+  - id: developer
+    title: Developer
+    summary: Build output, package downloads, simulators, editor caches and Xcode archives. Archives and simulator data do not come back.
+    ready: true
+  - id: virtual-machines
+    title: Virtual Machines
+    summary: The disks of virtual machines and containers, listed one by one and removed only after a yes for each.
+    ready: true
+  - id: ai-models
+    title: AI Models
+    summary: Language and image models downloaded to this Mac, each listed with its size and removed only after a yes.
+    ready: true
+  - id: applications
+    title: Applications
+    summary: Installed apps with the files they keep, and the files left behind by apps that are gone, each removed only after a yes.
+    ready: true
+  - id: files
+    title: Files
+    summary: Large and old files, the Downloads folder, duplicate files and folder sizes, each moved to the Trash only after a yes.
+    ready: true
+  # It removes traces, not space: no Overview scans or counts it.
+  - id: privacy
+    title: Privacy
+    summary: The history and cookies of browsers and the lists of recent items. Nothing is selected for you.
+    ready: true
+  # No Overview scans or counts it.
+  - id: extensions
+    title: Extensions
+    summary: Plug-ins in your Library and in the Library of this Mac. Nothing is selected for you.
+    ready: true
+
+groups:
+  - id: user-caches
+    title: User caches
+    module: cleanup
+  - id: user-logs
+    title: User logs
+    module: cleanup
+  - id: crash-reports
+    title: Crash and diagnostic reports
+    module: cleanup
+  - id: system-caches
+    title: System caches
+    module: cleanup
+  - id: system-logs
+    title: System logs
+    module: cleanup
+  - id: system-crash-reports
+    title: System crash reports
+    module: cleanup
+  - id: browser-caches
+    title: Browser caches
+    module: cleanup
+  - id: trash
+    title: Trash
+    module: cleanup
+  - id: installers
+    title: Old installers and disk images
+    module: cleanup
+  - id: mail-downloads
+    title: Mail downloads
+    module: cleanup
+  - id: mail-attachments
+    title: Mail attachments
+    module: cleanup
+  - id: language-files
+    title: Language files of apps
+    module: cleanup
+  - id: broken-preferences
+    title: Broken preference files
+    module: cleanup
+  - id: photos-caches
+    title: Photos library caches
+    module: cleanup
+  - id: ios-backups
+    title: iOS device backups
+    module: cleanup
+  - id: xcode
+    title: Xcode
+    module: developer
+  - id: simulators
+    title: Simulators
+    module: developer
+  - id: package-caches
+    title: Package caches
+    module: developer
+  - id: editor-caches
+    title: Editor caches
+    module: developer
+  - id: project-build-folders
+    title: Project build folders
+    module: developer
+  - id: docker
+    title: Docker
+    module: virtual-machines
+  - id: linux-vms
+    title: Linux VMs
+    module: virtual-machines
+  - id: other-vms
+    title: Mac and other VMs
+    module: virtual-machines
+  - id: android
+    title: Android
+    module: virtual-machines
+  - id: ai-assistants
+    title: AI assistants
+    module: virtual-machines
+  - id: ollama
+    title: Ollama
+    module: ai-models
+  - id: lm-studio
+    title: LM Studio
+    module: ai-models
+  - id: hugging-face
+    title: Hugging Face
+    module: ai-models
+  - id: other-ai-apps
+    title: Other apps
+    module: ai-models
+  - id: installed-apps
+    title: Installed apps
+    module: applications
+  - id: leftovers
+    title: Leftovers of removed apps
+    module: applications
+  - id: large-old
+    title: Large and old files
+    module: files
+  - id: downloads
+    title: Downloads
+    module: files
+  - id: duplicates
+    title: Duplicates
+    module: files
+  - id: similar-photos
+    title: Similar photos
+    module: files
+  - id: folder-sizes
+    title: Folder sizes
+    module: files
+  - id: browser-history
+    title: Browser history
+    module: privacy
+  - id: browser-cookies
+    title: Browser cookies
+    module: privacy
+  - id: recent-items
+    title: Recent items
+    module: privacy
+  - id: plug-ins
+    title: Plug-ins
+    module: extensions

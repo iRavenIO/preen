@@ -1,0 +1,5 @@
+kinds:
+  document: [.lrcat]
+packages: [.app]
+app_libraries: [.lrcat]
+virtual_machines: [.utm]

@@ -1,0 +1,5 @@
+kinds:
+  video: [.mp4]
+packages: [.app]
+app_libraries: [.utm]
+virtual_machines: [.utm]

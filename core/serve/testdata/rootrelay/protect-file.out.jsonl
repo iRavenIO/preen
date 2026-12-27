@@ -1,0 +1,7 @@
+{"build":"00000100","request_id":"hs","state":"ready","type":"helper_state"}
+{"call":"c1","finding":"0123456789abcdef","op":"monitor_session","request_id":"rp","type":"root_call"}
+{"call":"c2","items":["f1"],"op":"protect_plan","request_id":"rp","session":"RS1","type":"root_call"}
+{"expires_in":600,"items":[{"bundle":false,"finding_id":"f1","line":"Move to the quarantine","path":"/Library/a","size":64,"stops":[],"target":"/Library/a","turn_off":""}],"plan":"PP1","request_id":"rp","type":"protect_root_plan_done"}
+{"call":"c3","dry_run":true,"op":"protect_execute","plan":"PP1","request_id":"x","type":"root_call"}
+{"finding_id":"f1","line":"Would move to the quarantine","path":"/Library/a","request_id":"x","state":"dry-run","steps":["moved"],"type":"protect_root_result"}
+{"done":1,"dry_run":true,"failed":0,"refused":0,"request_id":"x","type":"protect_root_execute_done"}

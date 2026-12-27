@@ -1,0 +1,8 @@
+{"build":"200","op":"filter_hello","protocol":1}
+{"op":"filter_state","rules":0,"state":"on"}
+{"op":"filter_state","rules":7,"state":"fault"}
+{"address":"2001:db8::1","bundle_id":"com.example.app","can_always":true,"direction":"out","host":"example.com","name":"App","op":"filter_ask","port":443,"question":3,"team":"ABCDE12345"}
+{"op":"filter_ask_end","question":3}
+{"batch":1,"dropped":2,"op":"filter_records","records":[{"address":"192.0.2.1","blocked":true,"bundle_id":"com.example.app","by":"0000000000000001","bytes_in":10,"bytes_out":20,"direction":"out","host":"example.com","name":"App","port":443,"proto":"tcp","team":"ABCDE12345","time":1700000000},{"address":"2001:db8::1","blocked":false,"bytes_in":0,"bytes_out":0,"direction":"in","name":"An unknown program","port":0,"proto":"other","time":0}]}
+{"op":"cuts_ready"}
+{"id":1,"op":"cut_check","pid":100,"version":1}

@@ -1,0 +1,7 @@
+- id: cleanup.user-logs
+  module: cleanup
+  group: user-logs
+  title: User logs
+  paths: ["~/Library/Logs/*"]
+  risk: safe
+  remove: delete

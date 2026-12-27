@@ -1,0 +1,7 @@
+# The files module: large files and packages with the fields of the module, and
+# the notes of what the walk did not enter. Nothing is preselected, everything
+# is review or never-auto and goes to the Trash. The folder is the home.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"min_size":10000000,"recent_days":7}
+# A smaller threshold and a folder picked: the items of that folder only.
+{"type":"scan","request_id":"3","modules":["files"],"folder":"$HOME/Movies","min_size":10000000}

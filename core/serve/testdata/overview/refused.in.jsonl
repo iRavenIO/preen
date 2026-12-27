@@ -1,0 +1,5 @@
+# Rows that are working, locked, not removable, unknown or named twice; an item of Applications and one that needs its own yes.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","overview":true}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[1]","$ITEM[5]","$ITEM[0]"],"scope":"overview","startup":{"snapshot":"$SNAP","rows":["r3","r2","r1","r6","r99","r4","r4"],"count":7}}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":true}

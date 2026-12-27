@@ -1,0 +1,222 @@
+#!/bin/sh
+# Tests ci-notes.sh, ci-sign.sh, ci-publish.sh and ci-go-test.sh in a made-up tree. security, gh,
+# go and release.sh are stand-ins: no keychain is touched and GitHub is not called.
+# Usage: ci-test.sh
+# CI_SCRIPTS names another folder to take the scripts from, to see the test fail on a changed copy.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+src=${CI_SCRIPTS:-$here}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/preen-ci-test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+repo=$tmp/repo
+bin=$tmp/bin
+state=$tmp/state
+mkdir -p "$repo/app/Tools" "$repo/core" "$bin" "$state"
+for s in ci-notes.sh ci-sign.sh ci-publish.sh ci-go-test.sh; do cp "$src/$s" "$repo/app/Tools/"; done
+printf '# Changelog\n\n## 1.2.3\n\n- New.\n\n## 1.2.2\n\n- Old.\n\n## 1.2.1\n\n## 1.2.0\n\n- x\n' >"$repo/CHANGELOG.md"
+
+cat >"$bin/security" <<'S'
+#!/bin/sh
+echo "security $*" >>"$STATE/calls"
+case "$1" in
+	-i)
+		IFS= read -r line
+		echo "$line" >>"$STATE/stdin"
+		case "$line" in
+			import*)
+				# The made-up file says which identities it brings.
+				n=$(grep -c '^import' "$STATE/stdin")
+				[ "${IMPORT_FAILS:-0}" != "$n" ] || exit 1
+				file=${line#import \"}
+				file=${file%%\"*}
+				cat "$file" >>"$STATE/identities" ;;
+			create-keychain*) : >"$RUNNER_TEMP/preen-sign/preen.keychain-db" ;;
+		esac ;;
+	list-keychains) echo '    "/made up/login.keychain-db"' ;;
+	find-identity) cat "$STATE/identities" ;;
+esac
+S
+cat >"$bin/gh" <<'S'
+#!/bin/sh
+echo "gh $*" >>"$STATE/calls"
+case "$1 $2" in
+	"api --paginate") [ -z "${LIST_FAILS:-}" ] || exit 1; cat "$STATE/releases" ;;
+	"release create") ;;
+	"release upload") shift 3; mkdir -p "$STATE/up"; cp "$@" "$STATE/up/" ;;
+	"release download")
+		mkdir -p "$5"; cp "$STATE/up/"* "$5/"
+		[ -z "${CORRUPT:-}" ] || echo x >>"$5/${CORRUPT}" ;;
+esac
+S
+cat >"$bin/go" <<'S'
+#!/bin/sh
+case "$1 $2" in
+	"list -m") echo m ;;
+	"list -tags") printf 'm/a|%s/a|fmt\nm/b|%s/b|sync\nm/c|%s/c|fmt\nm/executor|%s/a|sync\nm/scanner|%s/a|fmt\n' "$STATE" "$STATE" "$STATE" "$STATE" "$STATE" ;;
+	test*) echo "go $*" >>"$STATE/calls" ;;
+esac
+S
+cat >"$repo/app/Tools/release.sh" <<'S'
+#!/bin/sh
+echo "release $* key=$(cat "$NOTARY_KEY") mode=$(stat -f %Lp "$NOTARY_KEY") p8=${NOTARY_P8:-unset} sdk=${APP_SDK-unset}" >>"$STATE/calls"
+[ -z "${RELEASE_FAILS:-}" ] || exit 1
+mkdir -p "$(dirname "$0")/../../build"
+for e in dmg dmg.sha256 pkg pkg.sha256; do : >"$(dirname "$0")/../../build/Preen-$1.$e"; done
+S
+chmod 755 "$bin"/* "$repo/app/Tools/release.sh"
+
+failed=0
+bad() { echo "FAIL $1"; failed=1; }
+run() { # run <VAR=value...> -- <script> <args...>
+	vars=""
+	while [ "$1" != -- ]; do vars="$vars $1"; shift; done
+	shift
+	s=$1; shift
+	# shellcheck disable=SC2086
+	env -i PATH="$bin:/usr/bin:/bin" STATE="$state" TMPDIR="$tmp" RUNNER_TEMP="$tmp/runner" $vars /bin/sh "$repo/app/Tools/$s" "$@" >"$tmp/out" 2>&1
+}
+no_call() { if grep -q -- "$1" "$state/calls"; then bad "$2"; fi; }
+
+# ci-notes.sh
+run -- ci-notes.sh 1.2.3 || bad "notes"
+grep -q New "$tmp/out" || bad "notes: text"
+if grep -q Old "$tmp/out"; then bad "notes: holds the next section"; fi
+for v in v1.2.3 1.2 1.2.3-rc1 9.9.9 1.2.1 data-1; do
+	if run -- ci-notes.sh "$v"; then bad "notes: accepted $v"; fi
+done
+if run -- ci-notes.sh '1.2.3
+x'; then bad "notes: accepted a tag of two lines"; fi
+
+# ci-sign.sh
+team=TEAM000000
+# A made-up certificate file is the lines that find-identity will list after its import.
+application="  1) AAAA \"Developer ID Application: Made Up ($team)\""
+installer="  2) BBBB \"Developer ID Installer: Made Up ($team)\""
+other='  3) CCCC "Developer ID Application: Other (OTHER00000)"'
+b64() { printf '%s\n' "$@" | base64 | tr -d '\n'; }
+reset() {
+	rm -rf "$tmp/runner" "$repo/build"
+	: >"$state/calls"; : >"$state/stdin"; : >"$state/env"
+	echo "$other" >"$state/identities"
+}
+# setup <application file> <installer file> <VAR=value...>
+setup() {
+	a=$1 i=$2; shift 2
+	run APP_P12_BASE64="$a" APP_P12_PASSWORD='pw"SECRET' INSTALLER_P12_BASE64="$i" INSTALLER_P12_PASSWORD=pwSECRET2 \
+		TEAM_ID="$team" GITHUB_ENV="$state/env" "$@" -- ci-sign.sh setup
+}
+# nothing_left <label>: no file, no keychain, the list as before, nothing handed on.
+nothing_left() {
+	[ ! -e "$tmp/runner/preen-sign" ] || bad "$1: files stay"
+	[ ! -s "$state/env" ] || bad "$1: identities were handed on"
+}
+# The values hold no space, so they can pass through run.
+app_p12=$(b64 "$application")
+inst_p12=$(b64 "$installer")
+
+reset; setup "$app_p12" "$inst_p12" || bad "sign: setup"
+[ "$(cat "$state/env")" = "SIGN_ID=AAAA
+INSTALLER_ID=BBBB" ] || bad "sign: identities"
+no_call SECRET "sign: a password is in an argument list"
+grep -qF -- '-P "pw\"SECRET"' "$state/stdin" || bad "sign: the password is not quoted"
+grep -qF -- '-P "pwSECRET2"' "$state/stdin" || bad "sign: the installer file does not get its password"
+[ "$(grep -c '^import ' "$state/stdin")" = 2 ] || bad "sign: not two imports"
+grep -q '^set-key-partition-list ' "$state/stdin" || bad "sign: no partition list"
+grep -q '^list-keychains -d user -s ".*preen.keychain-db" "/made up/login.keychain-db"$' "$state/stdin" || bad "sign: search list"
+[ ! -e "$tmp/runner/preen-sign/certificate.p12" ] || bad "sign: a p12 stays"
+
+: >"$state/stdin"; run -- ci-sign.sh remove || bad "sign: remove"
+grep -qx 'list-keychains -d user -s "/made up/login.keychain-db"' "$state/stdin" || bad "sign: the search list is not restored"
+grep -q '^security delete-keychain ' "$state/calls" || bad "sign: the keychain is not deleted"
+[ ! -e "$tmp/runner/preen-sign" ] || bad "sign: files stay"
+run -- ci-sign.sh remove || bad "sign: remove twice"
+
+reset; if setup "$app_p12" ""; then bad "sign: one certificate file missing"; fi
+grep -q "INSTALLER_P12_BASE64 is not set" "$tmp/out" || bad "sign: the missing value is not named"
+[ ! -s "$state/stdin" ] || bad "sign: a keychain was made without both files"
+
+reset; if setup "$inst_p12" "$app_p12"; then bad "sign: the two files swapped"; fi
+grep -q 'APPLE_APPLICATION_P12_BASE64 holds no valid "Developer ID Application"' "$tmp/out" || bad "sign: swapped: no clear message"
+nothing_left "sign: swapped"
+
+reset; if setup "$app_p12" "$app_p12"; then bad "sign: an application certificate as the installer one"; fi
+grep -q 'APPLE_INSTALLER_P12_BASE64 holds no valid "Developer ID Installer"' "$tmp/out" || bad "sign: wrong second file: no clear message"
+nothing_left "sign: wrong second file"
+
+reset; if setup "$(b64 "$application" "$installer")" "$inst_p12"; then bad "sign: both identities in the first file"; fi
+nothing_left "sign: both identities in the first file"
+
+reset; if setup "$app_p12" "$inst_p12" IMPORT_FAILS=2; then bad "sign: a failed second import passed"; fi
+nothing_left "sign: second import failed"
+grep -q '^security delete-keychain ' "$state/calls" || bad "sign: second import failed: the keychain stays"
+grep -qx 'list-keychains -d user -s "/made up/login.keychain-db"' "$state/stdin" || bad "sign: second import failed: the list is not restored"
+
+reset; if setup "$app_p12" "$inst_p12" IMPORT_FAILS=1; then bad "sign: a failed first import passed"; fi
+nothing_left "sign: first import failed"
+
+reset; if setup "$(b64 "$other")" "$inst_p12"; then bad "sign: an identity of another team accepted"; fi
+nothing_left "sign: another team"
+reset; if setup "$(b64 "$application" "  4) DDDD \"Developer ID Application: Second ($team)\"")" "$inst_p12"; then bad "sign: two identities accepted"; fi
+nothing_left "sign: two identities"
+
+rel() { run NOTARY_P8=KEYTEXT NOTARY_KEY_ID=k NOTARY_ISSUER=i SIGN_ID=AAAA INSTALLER_ID=BBBB "$@" -- ci-sign.sh release 1.2.3; }
+reset; rel || bad "sign: release"
+grep -qx "release 1.2.3 key=KEYTEXT mode=600 p8=unset sdk=" "$state/calls" || bad "sign: release.sh was not run as expected"
+[ ! -e "$tmp/runner/preen-sign/notary.p8" ] || bad "sign: the notary key stays"
+reset; if rel RELEASE_FAILS=1; then bad "sign: a failed release passed"; fi
+[ ! -e "$tmp/runner/preen-sign/notary.p8" ] || bad "sign: the notary key stays after a fault"
+
+# ci-publish.sh
+files=$tmp/files
+pub() {
+	rm -rf "$state/up"; : >"$state/calls"
+	run GH_REPO=o/r GH_TOKEN=x "$@" -- ci-publish.sh 1.2.3 "$files"
+}
+made() {
+	rm -rf "$files"; mkdir -p "$files"
+	for e in pkg dmg; do
+		echo "$e" >"$files/Preen-1.2.3.$e"
+		(cd "$files" && shasum -a 256 "Preen-1.2.3.$e" >"Preen-1.2.3.$e.sha256")
+	done
+	echo 1.2.2 >"$state/releases"
+}
+made; pub || bad "publish"
+grep -q '^gh release create 1.2.3 --draft --verify-tag ' "$state/calls" || bad "publish: not a draft first"
+[ "$(grep -n 'release download' "$state/calls" | cut -d: -f1)" -lt "$(grep -n 'draft=false' "$state/calls" | cut -d: -f1)" ] || bad "publish: public before the check"
+no_call 'release delete' "publish: deleted a good release"
+[ "$(cat "$state/up/SHA256SUMS")" = "$(cd "$files" && shasum -a 256 Preen-1.2.3.pkg Preen-1.2.3.dmg)" ] || bad "publish: SHA256SUMS"
+grep -Eqx '[0-9a-f]{64}  Preen-1.2.3.pkg' "$state/up/SHA256SUMS" || bad "publish: SHA256SUMS holds no plain name"
+[ "$(find "$state/up" -type f | wc -l | tr -d ' ')" = 5 ] || bad "publish: not five files"
+made; echo "0000  Preen-1.2.3.pkg" >"$files/SHA256SUMS"; if pub; then bad "publish: a wrong SHA256SUMS passed"; fi
+no_call 'release create' "publish: made a release with a wrong SHA256SUMS"
+made; if pub CORRUPT=SHA256SUMS; then bad "publish: a changed SHA256SUMS passed"; fi
+no_call 'draft=false' "publish: a changed SHA256SUMS was made public"
+made; if pub CORRUPT=Preen-1.2.3.dmg; then bad "publish: a changed download passed"; fi
+no_call 'draft=false' "publish: a changed download was made public"
+grep -q '^gh release delete 1.2.3 --yes' "$state/calls" || bad "publish: the draft stays"
+made; echo 1.2.3 >>"$state/releases"; if pub; then bad "publish: overwrote a release"; fi
+no_call 'release create\|release upload\|release delete\|release edit' "publish: touched a release that exists"
+made; if pub LIST_FAILS=1; then bad "publish: went on without the list"; fi
+no_call 'release create' "publish: made a release without the list"
+made; echo changed >>"$files/Preen-1.2.3.pkg"; if pub; then bad "publish: a wrong checksum passed"; fi
+no_call 'release create' "publish: made a release with a wrong checksum"
+made; rm "$files/Preen-1.2.3.dmg"; if pub; then bad "publish: a missing file passed"; fi
+
+# ci-go-test.sh
+# shellcheck disable=SC2016 # the stand-in expands them
+printf '#!/bin/sh\necho "safe-test $1 $2" >>"$STATE/calls"\nexec "$@"\n' >"$repo/app/Tools/safe-test.sh"
+chmod 755 "$repo/app/Tools/safe-test.sh"
+for p in a b c; do mkdir -p "$state/$p"; echo "package $p" >"$state/$p/$p.go"; done
+printf 'package c\nfunc f() {\n\tgo func() {}()\n}\n' >"$state/c/c.go"
+gotest() { : >"$state/calls"; run -- ci-go-test.sh "$@"; }
+gotest plain rest || bad "go: plain rest failed"
+grep -qx 'safe-test go test' "$state/calls" || bad "go: the tests do not run under safe-test.sh"
+grep -q ' m/a m/b m/c$' "$state/calls" || bad "go: plain rest"
+gotest tagged scanner || bad "go: tagged scanner failed"
+grep -q -- '-tags preentest m/scanner$' "$state/calls" || bad "go: tagged scanner"
+gotest race rest || bad "go: race rest failed"
+grep -q -- '-race m/b m/c$' "$state/calls" || bad "go: race rest"
+if gotest race nothing; then bad "go: an unknown part passed"; fi
+
+[ "$failed" = 0 ] || { tail -n 10 "$tmp/out"; exit 1; }
+echo "ci-test: ok"

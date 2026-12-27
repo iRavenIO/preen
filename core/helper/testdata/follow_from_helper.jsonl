@@ -1,0 +1,5 @@
+{"type":"follow","revision":1,"part":0,"last":true,"procs":[]}
+{"id":"f1","type":"ok"}
+{"type":"follow","revision":2,"part":0,"last":true,"procs":[{"pid":100,"version":1}]}
+{"id":"f2","type":"ok"}
+{"id":"f3","type":"ok"}

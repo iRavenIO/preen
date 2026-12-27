@@ -1,0 +1,192 @@
+# Virtual Machines module. Every disk is never-auto: listed, never
+# preselected, moved to the Trash as one bundle after a yes for that VM.
+
+# Docker
+
+# The VM folder is named 0. A wildcard there would break
+# the protected-path rule against wildcards before the last component.
+- id: vm.docker.desktop-disk
+  module: virtual-machines
+  group: docker
+  title: Docker Desktop disk (all images, containers and volumes)
+  paths: ["~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"]
+  kind: file
+  risk: never-auto
+  remove: trash
+  owners: ["com.docker.docker"]
+
+- id: vm.docker.orbstack
+  module: virtual-machines
+  group: docker
+  title: OrbStack data
+  paths: ["~/Library/Group Containers/HUC928SN6S.dev.orbstack/data"]
+  risk: never-auto
+  remove: trash
+  owners: ["dev.kdrag0n.MacVirt"] # not verified with the app installed
+
+# Linux VMs
+
+- id: vm.linux.lima
+  module: virtual-machines
+  group: linux-vms
+  title: Lima instances
+  paths: ["~/.lima/*"]
+  kind: dir
+  marker: lima.yaml
+  risk: never-auto
+  remove: trash
+  owners: ["/opt/homebrew/bin/limactl", "/usr/local/bin/limactl"]
+
+# Colima keeps each machine as a Lima instance under ~/.colima/_lima; the
+# profile folders next to it hold only settings.
+- id: vm.linux.colima
+  module: virtual-machines
+  group: linux-vms
+  title: Colima instances
+  paths: ["~/.colima/_lima/*"]
+  kind: dir
+  marker: lima.yaml
+  risk: never-auto
+  remove: trash
+  owners:
+    - /opt/homebrew/bin/limactl
+    - /usr/local/bin/limactl
+    - /opt/homebrew/bin/colima
+    - /usr/local/bin/colima
+
+# The machine folder also holds the SSH keys of the machines, so only the
+# folder of each provider is named. It holds every machine of that provider.
+- id: vm.linux.podman
+  module: virtual-machines
+  group: linux-vms
+  title: Podman machines (all machines of one provider)
+  paths:
+    - "~/.local/share/containers/podman/machine/applehv"
+    - "~/.local/share/containers/podman/machine/libkrun"
+    - "~/.local/share/containers/podman/machine/qemu"
+  kind: dir
+  risk: never-auto
+  remove: trash
+  owners: # not verified with the app installed
+    - /opt/homebrew/bin/podman
+    - /opt/homebrew/bin/vfkit
+    - /opt/homebrew/bin/krunkit
+    - /opt/homebrew/bin/gvproxy
+    - /opt/homebrew/opt/podman/libexec/podman/vfkit
+    - /opt/homebrew/opt/podman/libexec/podman/gvproxy
+    - /usr/local/bin/podman
+    - /usr/local/bin/vfkit
+    - /usr/local/bin/krunkit
+    - /usr/local/bin/gvproxy
+    - /usr/local/opt/podman/libexec/podman/vfkit
+    - /usr/local/opt/podman/libexec/podman/gvproxy
+    - /opt/podman/bin/podman
+    - /opt/podman/bin/vfkit
+    - /opt/podman/bin/krunkit
+    - /opt/podman/bin/gvproxy
+
+# Mac and other VMs
+
+- id: vm.other.utm
+  module: virtual-machines
+  group: other-vms
+  title: UTM virtual machines
+  paths: ["~/Library/Containers/com.utmapp.UTM/Data/Documents/*.utm"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.utmapp.UTM"] # not verified with the app installed
+
+- id: vm.other.parallels
+  module: virtual-machines
+  group: other-vms
+  title: Parallels virtual machines
+  paths: ["~/Parallels/*.pvm", "~/Parallels/*.macvm"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.parallels.desktop.console"] # not verified with the app installed
+
+- id: vm.other.vmware
+  module: virtual-machines
+  group: other-vms
+  title: VMware Fusion virtual machines
+  paths: ["~/Virtual Machines.localized/*.vmwarevm"]
+  risk: never-auto
+  remove: trash
+  owners: ["com.vmware.fusion"] # not verified with the app installed
+
+- id: vm.other.virtualbox
+  module: virtual-machines
+  group: other-vms
+  title: VirtualBox virtual machines
+  paths: ["~/VirtualBox VMs/*"]
+  kind: dir
+  marker: "*.vbox"
+  risk: never-auto
+  remove: trash
+  owners: ["org.virtualbox.app.VirtualBox"] # not verified with the app installed
+
+- id: vm.other.tart
+  module: virtual-machines
+  group: other-vms
+  title: Tart virtual machines
+  paths: ["~/.tart/vms/*"]
+  risk: never-auto
+  remove: trash
+  owners: # not verified with the app installed
+    - /opt/homebrew/bin/tart
+    - /usr/local/bin/tart
+    - /opt/homebrew/opt/tart/libexec/tart.app/Contents/MacOS/tart
+    - /usr/local/opt/tart/libexec/tart.app/Contents/MacOS/tart
+    - com.github.cirruslabs.tart
+
+# Android
+
+# The emulator paths are the ones of a Homebrew command line tools install;
+# they are not verified with the SDK installed. The machine runs as
+# qemu-system.
+- id: vm.android.avd
+  module: virtual-machines
+  group: android
+  title: Android emulator images (the device stays listed in Android Studio until it is deleted there)
+  paths: ["~/.android/avd/*.avd"]
+  risk: never-auto
+  remove: trash
+  owners: # not verified with the app installed
+    - /opt/homebrew/share/android-commandlinetools/emulator/emulator
+    - /opt/homebrew/share/android-commandlinetools/emulator/qemu/darwin-aarch64/qemu-system-aarch64
+    - /usr/local/share/android-commandlinetools/emulator/emulator
+    - /usr/local/share/android-commandlinetools/emulator/qemu/darwin-x86_64/qemu-system-x86_64
+    - com.google.android.studio
+
+# AI assistants
+
+# The Claude app downloads the image files of its sandbox machine and the
+# Claude Code versions it runs again when it needs them. The bundle also holds
+# sessiondata.img, the person's own session disk: it is never claimed. ~/.claude is a protected path and is never
+# offered: it holds sign-in data, settings and the history of every session.
+- id: vm.ai.claude-machine
+  module: virtual-machines
+  group: ai-assistants
+  title: Claude sandbox machine image (Claude downloads it again when needed)
+  paths:
+    - "~/Library/Application Support/Claude/vm_bundles/*.bundle/rootfs.img.zst"
+    - "~/Library/Application Support/Claude/vm_bundles/*.bundle/rootfs.img"
+    - "~/Library/Application Support/Claude/vm_bundles/*.bundle/initrd"
+    - "~/Library/Application Support/Claude/vm_bundles/*.bundle/initrd-micro"
+    - "~/Library/Application Support/Claude/vm_bundles/*.bundle/vmlinuz"
+  kind: file
+  risk: never-auto
+  remove: trash
+  owners: ["com.anthropic.claudefordesktop"]
+
+- id: vm.ai.claude-code-versions
+  module: virtual-machines
+  group: ai-assistants
+  title: Claude Code versions kept by the Claude app (downloaded again when needed)
+  paths:
+    - "~/Library/Application Support/Claude/claude-code/*"
+    - "~/Library/Application Support/Claude/claude-code-vm/*"
+  kind: dir
+  risk: never-auto
+  remove: trash
+  owners: ["com.anthropic.claudefordesktop"]

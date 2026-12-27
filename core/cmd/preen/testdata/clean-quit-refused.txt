@@ -1,0 +1,18 @@
+Dry run: nothing is removed. Add --apply to clean.
+
+
+Rejected
+  quit-refused       $HOME/Library/Application Support/com.acme.foo  (Acme Foo is a protected app: quit it yourself)
+  quit-refused       $HOME/Library/Caches/com.acme.foo  (Acme Foo is a protected app: quit it yourself)
+  quit-refused       $SYS/Applications/Acme Foo.app  (Acme Foo is a protected app: quit it yourself)
+
+Apps
+  Acme Foo would stay installed (quit-refused: Acme Foo is a protected app: quit it yourself); nothing of it would be removed
+
+Would delete: 0 items, 0 B freed
+Would move to the Trash: 0 items, 0 B freed when the Trash is emptied
+Skipped: 0
+Failed: 0
+Rejected: 3
+
+Dry run: nothing was removed.

@@ -1,0 +1,6 @@
+{"type":"hello","request_id":"0","protocol":1}
+{"type":"helper_state","request_id":"h","state":"ready","build":"1"}
+{"type":"wifi_list","request_id":"1"}
+{"type":"wifi_forget","request_id":"2","items":["$WIFI-0"],"$until":"root_call"}
+{"type":"root_reply","request_id":"3","call":"c1","reply":{"id":"c1","type":"wifi_forget_done","states":["still_there"]},"$until":"wifi_forget_done"}
+{"type":"wifi_forget","request_id":"4","items":["$WIFI-0"]}

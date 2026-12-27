@@ -1,0 +1,13 @@
+# A plan of 25 Files items needs the person's count. A real run without it, or
+# with another number, is refused and the plan is spent; the right number runs. A
+# dry run needs none.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"scan","request_id":"2","modules":["files"],"min_size":10000000}
+{"type":"plan","request_id":"3","session":"$SESSION","items":["$ITEM[0]","$ITEM[1]","$ITEM[2]","$ITEM[3]","$ITEM[4]","$ITEM[5]","$ITEM[6]","$ITEM[7]","$ITEM[8]","$ITEM[9]","$ITEM[10]","$ITEM[11]","$ITEM[12]","$ITEM[13]","$ITEM[14]","$ITEM[15]","$ITEM[16]","$ITEM[17]","$ITEM[18]","$ITEM[19]","$ITEM[20]","$ITEM[21]","$ITEM[22]","$ITEM[23]","$ITEM[24]"]}
+{"type":"execute","request_id":"4","plan":"$PLAN","dry_run":false}
+{"type":"plan","request_id":"5","session":"$SESSION","confirmed_count":24,"items":["$ITEM[0]","$ITEM[1]","$ITEM[2]","$ITEM[3]","$ITEM[4]","$ITEM[5]","$ITEM[6]","$ITEM[7]","$ITEM[8]","$ITEM[9]","$ITEM[10]","$ITEM[11]","$ITEM[12]","$ITEM[13]","$ITEM[14]","$ITEM[15]","$ITEM[16]","$ITEM[17]","$ITEM[18]","$ITEM[19]","$ITEM[20]","$ITEM[21]","$ITEM[22]","$ITEM[23]","$ITEM[24]"]}
+{"type":"execute","request_id":"6","plan":"$PLAN","dry_run":false}
+{"type":"plan","request_id":"7","session":"$SESSION","confirmed_count":25,"items":["$ITEM[0]","$ITEM[1]","$ITEM[2]","$ITEM[3]","$ITEM[4]","$ITEM[5]","$ITEM[6]","$ITEM[7]","$ITEM[8]","$ITEM[9]","$ITEM[10]","$ITEM[11]","$ITEM[12]","$ITEM[13]","$ITEM[14]","$ITEM[15]","$ITEM[16]","$ITEM[17]","$ITEM[18]","$ITEM[19]","$ITEM[20]","$ITEM[21]","$ITEM[22]","$ITEM[23]","$ITEM[24]"]}
+{"type":"execute","request_id":"8","plan":"$PLAN","dry_run":true}
+{"type":"plan","request_id":"9","session":"$SESSION","confirmed_count":25,"items":["$ITEM[0]","$ITEM[1]","$ITEM[2]","$ITEM[3]","$ITEM[4]","$ITEM[5]","$ITEM[6]","$ITEM[7]","$ITEM[8]","$ITEM[9]","$ITEM[10]","$ITEM[11]","$ITEM[12]","$ITEM[13]","$ITEM[14]","$ITEM[15]","$ITEM[16]","$ITEM[17]","$ITEM[18]","$ITEM[19]","$ITEM[20]","$ITEM[21]","$ITEM[22]","$ITEM[23]","$ITEM[24]"]}
+{"type":"execute","request_id":"10","plan":"$PLAN","dry_run":false}

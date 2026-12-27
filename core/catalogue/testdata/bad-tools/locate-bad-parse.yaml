@@ -1,0 +1,14 @@
+tools:
+  - id: t
+    binaries: ["/usr/bin/t"]
+    locate:
+      args: ["where"]
+      parse: table
+    lists:
+      - name: things
+        args: ["list", "-j"]
+        parse: json
+        field: things
+        fields: [id, name]
+        path_field: id
+    timeout: 1m

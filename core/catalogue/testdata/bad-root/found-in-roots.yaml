@@ -1,0 +1,9 @@
+- id: x.root
+  module: dev
+  group: g
+  title: T
+  scope: root
+  risk: review
+  remove: trash
+  found_in_roots: {names: [target], beside: [Cargo.toml]}
+  expected_owners: [root]

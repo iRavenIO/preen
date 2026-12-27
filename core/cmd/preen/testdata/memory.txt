@@ -1,0 +1,19 @@
+Memory   16.0 GiB installed
+  Used             9.2 GiB  (app 5.3 GiB, wired 2.3 GiB, compressed 1.5 GiB)
+  Cached files     3.8 GiB
+  Free           328.1 MiB
+  Swap             1.0 GiB  of 2.0 GiB
+  Pressure          normal
+
+Biggest consumers (8 of 8)
+      Memory   Share  Name                                          Quit
+   400.0 MiB    2.4%  Notes (org.example.notes)                     yes
+   200.0 MiB    1.2%  Stay (org.example.stay)                       yes
+    50.0 MiB    0.3%  Finder (com.apple.finder)                     no (system app)
+    40.0 MiB    0.2%  Twin (org.example.twin1)                      yes
+    30.0 MiB    0.2%  Twin (org.example.twin2)                      yes
+    20.0 MiB    0.1%  Terminal (org.example.terminal)               no (part of Preen or what runs it)
+    20.0 MiB    0.1%  preen-engine                                  no (part of Preen or what runs it)
+    10.0 MiB    0.1%  lone                                          no (not an app)
+
+3 processes could not be read, so they are not listed.

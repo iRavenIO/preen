@@ -1,0 +1,8 @@
+# The helper goes away in the middle of the scan: the root part becomes a note and
+# the person's part is still there.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","modules":["cleanup"],"$until":"root_call"}
+{"type":"root_event","request_id":"e1","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"h1","path":"/Library/Caches/com.example.a","rule":"cleanup.system-caches","module":"cleanup","group":"system-caches","title":"System caches","risk":"review","size":8192,"nominal_size":100,"preselected":false},"$until":"item"}
+{"type":"root_reply","request_id":"r1","call":"c1","error":"no-helper","$until":"quiet"}
+{"$gate":true,"$until":"scan_done"}

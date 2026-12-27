@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Caches/../Mail
+    part: support
+    forms: [{form: id}]

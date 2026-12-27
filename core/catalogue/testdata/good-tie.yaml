@@ -1,0 +1,59 @@
+- id: x.bundle
+  module: applications
+  group: installed-apps
+  title: Bundles
+  scope: root
+  paths: ["/Applications/*.app", "/Applications/*/*.app"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+  tie: app-bundle
+- id: x.part.daemon
+  module: applications
+  group: installed-apps
+  title: Daemons
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist"]
+  risk: review
+  remove: trash
+  expected_owners: [root]
+  tie: app-id
+- id: x.part.support
+  module: applications
+  group: installed-apps
+  title: Support folders
+  scope: root
+  paths: ["/Library/Application Support/*"]
+  risk: review
+  remove: trash
+  expected_owners: [any]
+  tie: app-id
+- id: x.gone.daemon
+  module: applications
+  group: leftovers
+  title: Gone daemons
+  scope: root
+  paths: ["/Library/LaunchDaemons/*.plist"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [root]
+  tie: gone-id
+- id: x.gone.support
+  module: applications
+  group: leftovers
+  title: Gone support folders
+  scope: root
+  paths: ["/Library/Application Support/*"]
+  risk: never-auto
+  remove: trash
+  expected_owners: [any]
+  tie: gone-id
+- id: x.root.logs
+  module: dev
+  group: g
+  title: A root entry with no tie in another module
+  scope: root
+  paths: ["/Library/Logs/*"]
+  risk: review
+  remove: trash
+  expected_owners: [root]

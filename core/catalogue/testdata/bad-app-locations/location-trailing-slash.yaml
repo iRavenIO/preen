@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Caches/
+    part: caches
+    forms: [{form: id}]

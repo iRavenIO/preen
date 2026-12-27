@@ -1,0 +1,4 @@
+locations:
+  - location: ~/Library/Preferences
+    part: preferences
+    forms: [{form: id-suffix, suffix: .savedState}]

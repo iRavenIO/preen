@@ -1,0 +1,28 @@
+# Traces of browsers. Code finds them: each file is named by
+# browser, profile and exact name (core/paths/browser.go), and the owners of an
+# item are those of its browser.
+- id: privacy.browser-history
+  module: privacy
+  group: browser-history
+  title: Browser history
+  source: browser-history
+  risk: never-auto
+  remove: trash
+
+- id: privacy.browser-cookies
+  module: privacy
+  group: browser-cookies
+  title: Browser cookies
+  source: browser-cookies
+  risk: never-auto
+  remove: trash
+
+# Lists of recent items. Code finds them by exact names
+# (core/paths/recent.go). No program owns them.
+- id: privacy.recent-items
+  module: privacy
+  group: recent-items
+  title: Recent items
+  source: recent-items
+  risk: never-auto
+  remove: trash

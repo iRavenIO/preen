@@ -1,0 +1,5 @@
+# Remove stops the agent and moves its plist to the Trash.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"startup","request_id":"2"}
+{"type":"startup_change","request_id":"3","snapshot":"$SNAP","row":"r4","action":"remove","dry_run":false}
+{"type":"startup","request_id":"4"}

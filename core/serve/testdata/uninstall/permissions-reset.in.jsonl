@@ -1,0 +1,6 @@
+# Reset of one app that stays installed: a dry run, then a real reset of Camera, and a service the app no longer holds.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"permissions","request_id":"2"}
+{"type":"permissions_reset","request_id":"3","snapshot":"$SNAP","app":"$APP[0]","services":["kTCCServiceCamera","kTCCServiceScreenCapture"],"dry_run":true}
+{"type":"permissions_reset","request_id":"4","snapshot":"$SNAP","app":"$APP[0]","services":["kTCCServiceCamera"],"dry_run":false}
+{"type":"permissions_reset","request_id":"5","snapshot":"$SNAP","app":"$APP[0]","services":["kTCCServiceCamera"],"dry_run":false}

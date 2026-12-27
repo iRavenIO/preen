@@ -1,0 +1,9 @@
+# Refusals of permissions_reset: no dry_run, no snapshot, no services, an unknown list, an unknown app, a service the app does not hold.
+{"type":"hello","request_id":"1","protocol":1}
+{"type":"permissions","request_id":"2"}
+{"type":"permissions_reset","request_id":"3","snapshot":"$SNAP","app":"$APP[0]","services":["kTCCServiceCamera"]}
+{"type":"permissions_reset","request_id":"4","app":"$APP[0]","services":["kTCCServiceCamera"],"dry_run":true}
+{"type":"permissions_reset","request_id":"5","snapshot":"$SNAP","app":"$APP[0]","services":[],"dry_run":true}
+{"type":"permissions_reset","request_id":"6","snapshot":"gone","app":"$APP[0]","services":["kTCCServiceCamera"],"dry_run":true}
+{"type":"permissions_reset","request_id":"7","snapshot":"$SNAP","app":"nobody","services":["kTCCServiceCamera"],"dry_run":true}
+{"type":"permissions_reset","request_id":"8","snapshot":"$SNAP","app":"$APP[0]","services":["kTCCServiceContacts"],"dry_run":true}

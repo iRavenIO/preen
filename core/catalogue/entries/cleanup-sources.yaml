@@ -1,0 +1,37 @@
+# Groups whose items code finds, because a path pattern cannot state the rule:
+# the account type of a mail account, the code signature of an app, a property
+# list that does not parse, a folder deep inside a Photos library. Each has one
+# entry; the load checks (source.go) hold it to review and the Trash.
+- id: cleanup.mail-attachments
+  module: cleanup
+  group: mail-attachments
+  title: Mail attachments
+  source: mail-attachments
+  risk: review
+  remove: trash
+  owners: ["com.apple.mail"]
+
+- id: cleanup.language-files
+  module: cleanup
+  group: language-files
+  title: Language files of apps
+  source: language-files
+  risk: review
+  remove: trash
+
+- id: cleanup.broken-preferences
+  module: cleanup
+  group: broken-preferences
+  title: Broken preference files
+  source: broken-preferences
+  risk: review
+  remove: trash
+
+- id: cleanup.photos-caches
+  module: cleanup
+  group: photos-caches
+  title: Photos library caches
+  source: photos-caches
+  risk: review
+  remove: trash
+  owners: ["com.apple.Photos"]

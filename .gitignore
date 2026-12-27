@@ -1,0 +1,10 @@
+.DS_Store
+build/
+app/.build/
+app/.swiftpm/
+app/Package.resolved
+*.xcodeproj
+data/built/geocity.pdat
+
+# The built command line tool
+/core/cmd/preen/preen

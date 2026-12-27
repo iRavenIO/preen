@@ -1,0 +1,19 @@
+# Answers for calls that are not open, and answers that are refused.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"root_event","request_id":"e1","call":"c9","event":{"id":"c1","type":"item","session":"R1","item":"h1","path":"/Library/Caches/com.example.a","rule":"cleanup.system-caches","module":"cleanup","group":"system-caches","title":"System caches","risk":"review","size":8192,"nominal_size":100,"preselected":false}}
+{"type":"root_reply","request_id":"r1","call":"c9","error":"no-answer"}
+{"type":"root_reply","request_id":"r2","call":"","error":"no-answer"}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"scan","request_id":"s1","modules":["cleanup"],"$until":"root_call"}
+{"type":"root_event","request_id":"e2","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"h1","path":"/x","rule":"a","module":"cleanup","group":"g","title":"t","risk":"review","size":1,"nominal_size":1,"preselected":false,"path_to_remove":"/etc"}}
+{"type":"root_event","request_id":"e3","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"h1","path":"/x","rule":"a","module":"cleanup","group":"g","title":"t","risk":"review","size":"big","nominal_size":1,"preselected":false}}
+{"type":"root_event","request_id":"e4","call":"c1","event":{"id":"c1","type":"result","item":"h1","path":"/x","state":"trashed","bytes":1,"dry_run":false}}
+{"type":"root_event","request_id":"e5","call":"c1","event":{"id":"c1","type":"item","session":"R1","item":"h1","path":"/x","rule":"a","module":"developer","group":"g","title":"t","risk":"review","size":1,"nominal_size":1,"preselected":false}}
+{"type":"root_event","request_id":"e6","call":"c1","event":"item"}
+{"type":"root_event","request_id":"e7","call":"c1"}
+{"type":"root_reply","request_id":"r3","call":"c1","error":"x y"}
+{"type":"root_reply","request_id":"r4","call":"c1","error":"busy","reply":{"type":"ok"}}
+{"type":"root_reply","request_id":"r5","call":"c1"}
+{"type":"root_reply","request_id":"r6","call":"c1","reply":{"id":"c1","type":"scan_done","session":"R1","items":0,"bytes":0,"notes":[],"extra":1}}
+{"type":"root_reply","request_id":"r7","call":"c1","error":"no-answer"}
+{"$gate":true,"$until":"scan_done"}

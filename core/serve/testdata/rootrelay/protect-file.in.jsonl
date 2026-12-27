@@ -1,0 +1,11 @@
+# A file real-time protection stopped: root checks that one finding, not the
+# whole Mac, then plans it and runs the plan.
+{"type":"hello","request_id":"h","protocol":1}
+{"type":"helper_state","request_id":"hs","state":"ready","build":"00000100"}
+{"type":"protect_root_plan","request_id":"rp","finding":"0123456789abcdef","$until":"root_call"}
+{"type":"root_event","request_id":"e1","call":"c1","event":{"id":"c1","type":"protect_finding","finding":{"id":"f1","path":"/Library/a","size":64,"group":"Malware","running":false}},"$until":"quiet"}
+{"type":"root_reply","request_id":"r1","call":"c1","reply":{"id":"c1","type":"protect_scan_done","session":"RS1","verdict":"found","counts":{}},"$until":"root_call"}
+{"type":"root_reply","request_id":"r2","call":"c2","reply":{"id":"c2","type":"protect_plan","plan":"PP1","digest":"dddddddddddddddd","expires":"2026-11-17T09:10:00Z","items":[{"id":"f1","target":"/Library/a","size":64,"bundle":false,"stops":[],"turn_off":"","refused":false,"reason":"","line":"Move to the quarantine"}]},"$until":"protect_root_plan_done"}
+{"type":"protect_root_execute","request_id":"x","plan":"PP1","dry_run":true,"$until":"root_call"}
+{"type":"root_event","request_id":"e2","call":"c3","event":{"id":"c3","type":"protect_result","finding_id":"f1","path":"/Library/a","choice":"quarantine","state":"dry-run","line":"Would move to the quarantine","steps":["moved"]},"$until":"protect_root_result"}
+{"type":"root_reply","request_id":"r3","call":"c3","reply":{"id":"c3","type":"protect_execute_done","plan":"PP1","dry_run":true,"done":1,"refused":0,"failed":0},"$until":"protect_root_execute_done"}

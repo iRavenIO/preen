@@ -1,0 +1,12 @@
+{"build":"00000100","request_id":"hs","state":"ready","type":"helper_state"}
+{"call":"c1","op":"moves","request_id":"m1","type":"root_call"}
+{"moves":[{"can_finish":false,"can_restore":true,"entries":3,"path":"/Library/Caches/a","record":"m-1","status":"done","time":"2026-11-17T08:00:00Z","trashed_to":"/Users/person/.Trash/a"}],"request_id":"m1","type":"root_moves"}
+{"call":"c2","dry_run":true,"op":"restore","record":"m-1","request_id":"t1","type":"root_call"}
+{"dry_run":true,"entries":3,"left":0,"record":"m-1","request_id":"t1","restorable":true,"state":"would-restore","steps":["a"],"type":"root_restore_done"}
+{"call":"c3","confirm":"m-1","dry_run":false,"op":"restore","record":"m-1","request_id":"t2","type":"root_call"}
+{"code":"bad-reply","message":"the helper's reply is not for this restore","request_id":"t2","type":"error"}
+{"call":"c4","confirm":"m-1","dry_run":false,"op":"restore","record":"m-1","request_id":"t4","type":"root_call"}
+{"dry_run":false,"entries":3,"left":0,"path":"/Library/Caches/a","record":"m-1","request_id":"t4","restorable":true,"state":"done","steps":[],"type":"root_restore_done"}
+{"code":"bad-request","message":"root_restore needs a record: record is missing","request_id":"t3","type":"error"}
+{"call":"c5","op":"moves","request_id":"m2","type":"root_call"}
+{"code":"root-failed","message":"the helper is not available (no-helper)","request_id":"m2","type":"error"}

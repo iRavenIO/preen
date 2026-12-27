@@ -1,0 +1,15 @@
+List newer versions of your apps.
+
+Preen asks the server of each app for its newest version. The server sees your internet address, as it does when the app checks by itself.
+
+Nothing is installed. Apps in /Applications, one folder below it, and ~/Applications are looked at.
+  --all    name the apps of every state
+  --json   one JSON object
+
+Usage:
+  preen updates [flags]
+
+Flags:
+      --all    name the apps of every state
+  -h, --help   help for updates
+      --json   print one JSON object

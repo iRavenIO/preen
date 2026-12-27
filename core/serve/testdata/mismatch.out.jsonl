@@ -1,0 +1,5 @@
+{"code":"protocol-mismatch","message":"the app speaks protocol 2, this engine speaks protocol 1; every request is refused","request_id":"1","type":"error"}
+{"code":"protocol-mismatch","message":"the app speaks protocol 2, this engine speaks protocol 1; every request is refused","request_id":"2","type":"error"}
+{"code":"protocol-mismatch","message":"the app speaks protocol 2, this engine speaks protocol 1; every request is refused","request_id":"3","type":"error"}
+{"code":"protocol-mismatch","message":"the app speaks protocol 2, this engine speaks protocol 1; every request is refused","request_id":"4","type":"error"}
+{"code":"protocol-mismatch","message":"the app speaks protocol 2, this engine speaks protocol 1; every request is refused","request_id":"5","type":"error"}
