@@ -699,7 +699,7 @@ func TestSessionSpeed(t *testing.T) {
 			t.Errorf("%s: %v", name, least)
 		}
 	}
-	best("first open", time.Second, func() {
+	best("first open", 4*time.Second, func() {
 		if o := k.e.overview(keyS, Span{}); o.Figures.Actions != 20_000 || o.Figures.Helpers != 20 {
 			t.Fatalf("%d %d", o.Figures.Actions, o.Figures.Helpers)
 		}

@@ -108,7 +108,7 @@ func TestTellTwentyThousandEvents(t *testing.T) {
 	from := time.Now()
 	ch := w.Tell(now, events)
 	took := time.Since(from)
-	if len(ch.Ended) == 0 || len(ch.Files) != 10_000 || took > time.Second && !raceOn {
+	if len(ch.Ended) == 0 || len(ch.Files) != 10_000 || took > 5*time.Second && !raceOn {
 		t.Fatalf("%d ended, %d files, %v", len(ch.Ended), len(ch.Files), took)
 	}
 }

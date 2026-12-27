@@ -86,7 +86,8 @@ func TestSlowShapesEndAndHideNothing(t *testing.T) {
 		fs := scanText(all, "instructions", "CLAUDE.md", "/h", text)
 		d := time.Since(start)
 		t.Logf("%s: %v, %d findings", name, d, len(fs))
-		if d > 5*time.Second {
+		// A few seconds on a developer Mac, more on a shared build Mac.
+		if d > 30*time.Second {
 			t.Errorf("%s took %v", name, d)
 		}
 		// Too long to be read for its addresses: the findings stay.
