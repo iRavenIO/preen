@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -88,8 +89,12 @@ func madeApp(t *testing.T, at, id, version, build, key string) {
 		`<key>CFBundleIdentifier</key><string>` + id + `</string><key>CFBundleExecutable</key><string>tool</string>` +
 		`<key>CFBundleShortVersionString</key><string>` + version + `</string><key>CFBundleVersion</key><string>` + build + `</string>` +
 		`<key>SUPublicEDKey</key><string>` + key + `</string></dict></plist>`
-	// A thin Mach-O file for Apple silicon.
-	program := []byte{0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	// A thin Mach-O file for the processor of this Mac: an app for another one is refused.
+	cpu := byte(0x0c) // Apple silicon
+	if runtime.GOARCH == "amd64" {
+		cpu = 0x07
+	}
+	program := []byte{0xcf, 0xfa, 0xed, 0xfe, cpu, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	if err := os.MkdirAll(filepath.Join(at, "Contents", "MacOS"), 0o755); err != nil {
 		t.Fatal(err)
 	}
