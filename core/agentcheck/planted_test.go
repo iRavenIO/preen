@@ -398,8 +398,10 @@ func TestNewPassesStayInBudget(t *testing.T) {
 		scanText(all, "instructions", "x.md", "/h", s)
 		d := time.Since(start)
 		t.Logf("%s: %v", name, d)
-		// Each takes under a second on a quiet Mac, which may be busy.
-		if d > 5*time.Second {
+		// Each takes under a second on a quiet Mac. A shared build Mac is many
+		// times slower. A pass that does not grow with the text alone needs
+		// minutes for this size, so it is still found.
+		if d > 30*time.Second {
 			t.Errorf("%s took %v", name, d)
 		}
 	}

@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,7 +121,13 @@ func (s *scanner) addPartly(p, why string) {
 // file could not be judged.
 func (s *scanner) dropPartly(p string) {
 	p = display(p)
-	s.partly = slices.DeleteFunc(s.partly, func(x partRead) bool { return x.path == p })
+	var kept []partRead
+	for _, x := range s.partly {
+		if x.path != p {
+			kept = append(kept, x)
+		}
+	}
+	s.partly = kept
 }
 
 // cand is a file the result may name: a rule matched it, or a process or a
