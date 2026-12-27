@@ -39,7 +39,8 @@ To check who built a file: `gh attestation verify <file> --repo iRavenIO/preen`.
 
 The Mac jobs run on `macos-26`, a Mac with Apple silicon. When GitHub has none free, set the repository variable
 `MAC_IMAGE` to `macos-26-intel` (Settings, Secrets and variables, Actions, Variables) and run the jobs again. Remove
-it later. The build makes both architectures on either Mac.
+it later. The jobs that build the window (`swift`, `extensions`, `sign`) have their own variable, `MAC_IMAGE_APP`,
+because an Intel Mac there builds Swift much more slowly. The build makes both architectures on either Mac.
 
 ## City table
 

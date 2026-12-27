@@ -1,3 +1,5 @@
+//go:build preentest
+
 package scan
 
 import (

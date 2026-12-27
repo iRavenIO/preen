@@ -43,7 +43,7 @@ jobs:
 
   swift:
     name: swift tests and notices
-    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,7 +59,7 @@ jobs:
 
   extensions:
     name: system extensions
-    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
