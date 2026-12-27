@@ -19,7 +19,7 @@ if [ "$mode $part" = "speed all" ]; then
 	files=$(grep -rl --include='*_test.go' 'speedtest\.Slow(' . | sort)
 	[ -n "$files" ] || fail "no test measures a time"
 	# shellcheck disable=SC2086 # one word for each file; no name here holds a blank
-	names=$(awk '/^func Test/ { n = $2; sub(/\(.*/, "", n) } /speedtest\.Slow\(/ { print n }' $files | sort -u | paste -sd '|' -)
+	names=$(awk '/^func (Test|Fuzz)/ { n = $2; sub(/\(.*/, "", n) } /speedtest\.Slow\(/ { print n }' $files | sort -u | paste -sd '|' -)
 	# shellcheck disable=SC2086
 	pkgs=$(for f in $files; do dirname "$f"; done | sort -u)
 	unset PREEN_SPEED

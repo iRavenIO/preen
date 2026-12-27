@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/preen/core/records"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 var _ Logger = (*records.Store)(nil)
@@ -584,7 +585,7 @@ func TestContextCancelledDuringTheWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	if time.Since(start) > 4*time.Second {
-		t.Errorf("the wait did not stop: %v", time.Since(start))
+		speedtest.Slow(t, "the wait did not stop: %v", time.Since(start))
 	}
 	if res.State != StateFailed || res.Reason != ReasonCancelled || res.After == nil {
 		t.Errorf("result = %+v", res)

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // A pattern with "*" used to run to the end of the file with no clock. It
@@ -27,7 +29,7 @@ func TestPlistWildcardPatternObeysTheBudget(t *testing.T) {
 	start := time.Now()
 	res := set.MatchFileResult(Facts{Size: int64(len(d)), Head: d})
 	if took := time.Since(start); took > 3*time.Second {
-		t.Errorf("took %v with a 200 ms budget", took)
+		speedtest.Slow(t, "took %v with a 200 ms budget", took)
 	}
 	if !res.Incomplete || len(res.Matches) != 0 {
 		t.Errorf("must be incomplete, not clean and not a match: %+v", res)
@@ -45,7 +47,7 @@ func TestRegexLoopObeysTheBudget(t *testing.T) {
 	start := time.Now()
 	res := s.MatchFileResult(Facts{Size: int64(len(d)), Head: d})
 	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("took %v", took)
+		speedtest.Slow(t, "took %v", took)
 	}
 	if len(res.Matches) != 0 {
 		t.Errorf("matched %+v", res)
