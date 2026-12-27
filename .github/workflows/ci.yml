@@ -45,7 +45,7 @@ jobs:
   # It starts after the others, so that it takes no Mac from them. A release does not run it.
   speed:
     name: engine speed (a report)
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
     needs: [engine, swift, extensions, scripts, vet]
     continue-on-error: true
     runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
