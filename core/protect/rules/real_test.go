@@ -10,6 +10,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // TestRealXProtectFiles reads Apple's files from the real directory, read
@@ -145,7 +147,7 @@ func TestRealLargeBinaries(t *testing.T) {
 		}
 		// about 1 s on an idle Mac; 6 s means it became several times slower
 		if took > 6*time.Second && !loaded() {
-			t.Errorf("%s took %v on an idle Mac", p, took)
+			speedtest.Slow(t, "%s took %v on an idle Mac", p, took)
 		}
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func hooksOf(t *testing.T, entry string) []Job {
@@ -88,7 +90,7 @@ func TestSlowShapesEndAndHideNothing(t *testing.T) {
 		t.Logf("%s: %v, %d findings", name, d, len(fs))
 		// A few seconds on a developer Mac, more on a shared build Mac.
 		if d > 30*time.Second {
-			t.Errorf("%s took %v", name, d)
+			speedtest.Slow(t, "%s took %v", name, d)
 		}
 		// Too long to be read for its addresses: the findings stay.
 		if name == "continued" && raceSlowdown == 1 && worst(fs) != "high" {

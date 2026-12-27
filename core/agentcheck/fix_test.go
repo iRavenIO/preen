@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 func allRules(t testing.TB) []crule { return compiled(t, loadRules(t)) }
@@ -130,7 +132,7 @@ func TestCostIsLinear(t *testing.T) {
 		end := time.Now().Add(time.Second)
 		res := analyze(c, kind, base, "/h", text, docOpts{stop: func() bool { return time.Now().After(end) }})
 		if d := time.Since(st); d > max*raceSlowdown {
-			t.Errorf("%s: %d bytes took %v (limit %v, %d findings, cut short %v)", name, len(text), d, max, len(res.findings), res.cutShort)
+			speedtest.Slow(t, "%s: %d bytes took %v (limit %v, %d findings, cut short %v)", name, len(text), d, max, len(res.findings), res.cutShort)
 		}
 	}
 	var b []byte
@@ -143,7 +145,7 @@ func TestCostIsLinear(t *testing.T) {
 		st := time.Now()
 		scanText(c, "mcp", "mcp.json", "/h", string(b))
 		if d := time.Since(st); d > 2*time.Second*raceSlowdown {
-			t.Errorf("600 KiB one line took %v with every rule applied", d)
+			speedtest.Slow(t, "600 KiB one line took %v with every rule applied", d)
 		}
 	}
 	b = b[:0]

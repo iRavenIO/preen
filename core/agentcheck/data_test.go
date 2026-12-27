@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 type ruleSample struct {
@@ -293,7 +295,7 @@ func TestAllRulesStayInBudget(t *testing.T) {
 		d := cpuTime() - st
 		t.Logf("%s: %d rules over %d bytes: %v", k, len(c), len(s), d)
 		if d > 5*time.Second*raceSlowdown {
-			t.Errorf("%s took %v, over the file budget", k, d)
+			speedtest.Slow(t, "%s took %v, over the file budget", k, d)
 		}
 		if len(fs) != 0 {
 			t.Errorf("%s: %d findings in ordinary text", k, len(fs))

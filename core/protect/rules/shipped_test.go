@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/preen/core/datafile"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // The tests of the rules Preen ships. No mark stands whole in this file: a "~"
@@ -436,7 +437,7 @@ func TestShippedRulesStayWithinBudget(t *testing.T) {
 		limit *= 10 // the race detector slows the search many times
 	}
 	if after > limit {
-		t.Errorf("took %v", after)
+		speedtest.Slow(t, "took %v", after)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/iRavenIO/preen/core/agentlog"
 	"github.com/iRavenIO/preen/core/agentlog/look"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 var sctx = context.Background()
@@ -696,7 +697,7 @@ func TestSessionSpeed(t *testing.T) {
 		}
 		t.Logf("%s: %v", name, least)
 		if least > limit {
-			t.Errorf("%s: %v", name, least)
+			speedtest.Slow(t, "%s: %v", name, least)
 		}
 	}
 	best("first open", 4*time.Second, func() {

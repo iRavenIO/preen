@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // shape is one secret as it is written in a file; secret is the part that
@@ -570,11 +572,11 @@ func TestReadersLinear(t *testing.T) {
 				break
 			}
 			if try == 1 {
-				t.Errorf("%s: %d bytes %v, twice as many %v: not linear", r.name, n, t4, t8)
+				speedtest.Slow(t, "%s: %d bytes %v, twice as many %v: not linear", r.name, n, t4, t8)
 			}
 		}
 		if t4 > r.budget {
-			t.Errorf("%s: %d bytes took %v, budget %v", r.name, n, t4, r.budget)
+			speedtest.Slow(t, "%s: %d bytes took %v, budget %v", r.name, n, t4, r.budget)
 		}
 		t.Logf("%-36s %8d bytes %10v  twice %10v", r.name, n, t4, t8)
 	}

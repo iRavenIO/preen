@@ -58,6 +58,7 @@ The module is `github.com/iRavenIO/preen/core`.
 | `core/netview/` | The list of connections |
 | `core/nethist/` | The history of network requests |
 | `core/geo/` | Country tables and the world map |
+| `core/speedtest/` | For tests: says that a measured time is over its limit |
 | `core/relguard/` | Source check used by tests: a package that only reads must not write |
 | `core/linkcheck/` | A test that the packages of the root engine link no AppKit |
 

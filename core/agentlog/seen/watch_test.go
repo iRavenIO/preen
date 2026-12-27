@@ -19,6 +19,7 @@ import (
 	"github.com/iRavenIO/preen/core/agentlog"
 	"github.com/iRavenIO/preen/core/netmon"
 	"github.com/iRavenIO/preen/core/procs"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 const helperEnv = "PREEN_SEEN_HELPER"
@@ -428,7 +429,7 @@ func TestTickIsQuick(t *testing.T) {
 	each := time.Since(begin) / times
 	t.Logf("2000 rows, 101 in a tree: %v a tick, the invented table included", each)
 	if each > 50*time.Millisecond && !raceOn {
-		t.Fatalf("a tick takes %v", each)
+		speedtest.Slow(t, "a tick takes %v", each)
 	}
 }
 

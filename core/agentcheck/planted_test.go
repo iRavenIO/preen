@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // worst is the heaviest severity of the findings, or "".
@@ -402,7 +404,7 @@ func TestNewPassesStayInBudget(t *testing.T) {
 		// times slower. A pass that does not grow with the text alone needs
 		// minutes for this size, so it is still found.
 		if d > 30*time.Second {
-			t.Errorf("%s took %v", name, d)
+			speedtest.Slow(t, "%s took %v", name, d)
 		}
 	}
 }

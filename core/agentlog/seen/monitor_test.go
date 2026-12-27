@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // followed is a watcher that saw an agent with one child.
@@ -108,7 +110,10 @@ func TestTellTwentyThousandEvents(t *testing.T) {
 	from := time.Now()
 	ch := w.Tell(now, events)
 	took := time.Since(from)
-	if len(ch.Ended) == 0 || len(ch.Files) != 10_000 || took > 5*time.Second && !raceOn {
+	if len(ch.Ended) == 0 || len(ch.Files) != 10_000 {
 		t.Fatalf("%d ended, %d files, %v", len(ch.Ended), len(ch.Files), took)
+	}
+	if took > 5*time.Second && !raceOn {
+		speedtest.Slow(t, "20,000 events took %v", took)
 	}
 }

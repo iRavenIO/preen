@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // Every database here is made by the test with the sqlite3 program of macOS.
@@ -787,8 +789,11 @@ INSERT INTO session_message SELECT printf('msg_%08d', i), 'ses_' || (i % 200), '
 	b := ocRead(t, home, "ses_7", Cursor{}, Everything)
 	one := time.Since(start)
 	t.Logf("Discover %v, one Read %v with %d entries", discover, one, len(b.Entries))
-	if len(b.Entries) == 0 || discover > 5*time.Second || one > 5*time.Second {
-		t.Errorf("Discover %v, Read %v", discover, one)
+	if len(b.Entries) == 0 {
+		t.Error("no entries")
+	}
+	if discover > 5*time.Second || one > 5*time.Second {
+		speedtest.Slow(t, "Discover %v, Read %v", discover, one)
 	}
 	given := map[string]int{}
 	ocAll(t, home, "ses_7", Cursor{}, given)

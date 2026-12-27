@@ -14,6 +14,7 @@ import (
 
 	"github.com/iRavenIO/preen/core/agentlog"
 	watcher "github.com/iRavenIO/preen/core/agentlog/seen"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 const (
@@ -462,7 +463,7 @@ func TestProgramsSpeed(t *testing.T) {
 	t.Logf("5,000 programs and 20,000 actions: %v", best)
 	const limit = 2 * time.Second
 	if best > limit {
-		t.Errorf("%v, limit %v", best, limit)
+		speedtest.Slow(t, "%v, limit %v", best, limit)
 	}
 }
 

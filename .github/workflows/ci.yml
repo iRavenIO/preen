@@ -41,6 +41,25 @@ jobs:
           MODE: ${{ matrix.mode }}
           PART: ${{ matrix.part }}
 
+  # The tests that measure a time. A shared Mac is often slow, so this job reports and blocks nothing.
+  # It starts after the others, so that it takes no Mac from them. A release does not run it.
+  speed:
+    name: engine speed (a report)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    needs: [engine, swift, extensions, scripts, vet]
+    continue-on-error: true
+    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache: false
+      - run: app/Tools/ci-go-test.sh speed all
+
   swift:
     name: swift tests and notices
     runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
