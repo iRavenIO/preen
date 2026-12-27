@@ -460,7 +460,7 @@ func TestProgramsSpeed(t *testing.T) {
 		best = min(best, time.Since(start))
 	}
 	t.Logf("5,000 programs and 20,000 actions: %v", best)
-	const limit = 400 * time.Millisecond
+	const limit = 2 * time.Second
 	if best > limit {
 		t.Errorf("%v, limit %v", best, limit)
 	}

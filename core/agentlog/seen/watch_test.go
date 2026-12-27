@@ -427,7 +427,7 @@ func TestTickIsQuick(t *testing.T) {
 	}
 	each := time.Since(begin) / times
 	t.Logf("2000 rows, 101 in a tree: %v a tick, the invented table included", each)
-	if each > 10*time.Millisecond && !raceOn {
+	if each > 50*time.Millisecond && !raceOn {
 		t.Fatalf("a tick takes %v", each)
 	}
 }

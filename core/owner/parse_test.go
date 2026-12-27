@@ -187,7 +187,7 @@ func TestParseOllamaTable(t *testing.T) {
 		t.Fatalf("%+v", recs)
 	}
 	a, b := recs[0].Fields, recs[1].Fields
-	if a["name"] != "huihui_ai/gemma-4-abliterated:12b-qat" || a["id"] != "00d9951e4140" || a["size"] != "7.6 GB" || a["modified"] != "7 days ago" {
+	if a["name"] != "example/llama3:8b-q4" || a["id"] != "00d9951e4140" || a["size"] != "7.6 GB" || a["modified"] != "7 days ago" {
 		t.Errorf("first %+v", a)
 	}
 	if b["name"] != "nomic-embed-text:latest" || b["size"] != "274 MB" || b["modified"] != "7 weeks ago" {
@@ -379,7 +379,7 @@ func TestListRecordPathIsChecked(t *testing.T) {
 
 func TestCommandArgsSlashValues(t *testing.T) {
 	e := builtinEntry(t, "ai.ollama.models")
-	for _, ok := range []string{"nomic-embed-text:latest", "huihui_ai/gemma-4-abliterated:12b-qat", "a/b/c"} {
+	for _, ok := range []string{"nomic-embed-text:latest", "example/llama3:8b-q4", "a/b/c"} {
 		if _, err := CommandArgs(e, ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
