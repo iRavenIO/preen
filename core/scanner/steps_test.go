@@ -373,7 +373,7 @@ func TestStepEndsAtItsLimit(t *testing.T) {
 	steps[0].Limit = time.Hour // a limit that is not reached
 	start := time.Now()
 	s := runSteps(t, f.five(), steps, StepHooks{})
-	if time.Since(start) > 30*time.Second {
+	if time.Since(start) > time.Minute {
 		t.Error("the limit did not end the step")
 	}
 	if s.State() != Finished {

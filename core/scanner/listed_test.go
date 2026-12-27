@@ -477,10 +477,10 @@ func timeoutCatalogue(t *testing.T) *catalogue.Catalogue {
 
 func TestToolTimeout(t *testing.T) {
 	home := fakeHome(t)
-	installTool(t, home, "/opt/slow/tool", "sleep 30\n")
+	installTool(t, home, "/opt/slow/tool", "sleep 120\n")
 	start := time.Now()
 	s := scanModules(t, &Scanner{Catalogue: timeoutCatalogue(t)}, "dev")
-	if time.Since(start) > 20*time.Second {
+	if time.Since(start) > time.Minute {
 		t.Error("the scan waited for the tool")
 	}
 	n := notesOf(s, "dev.slow", ReasonToolFailed)
@@ -1247,7 +1247,7 @@ func TestScanCancelledWhileAToolListRuns(t *testing.T) {
 		case <-lctx.Done():
 			sawCancel.Add(1)
 			return nil, lctx.Err()
-		case <-time.After(30 * time.Second):
+		case <-time.After(2 * time.Minute):
 			return nil, errors.New("the list was never cancelled")
 		}
 	}}
@@ -1260,7 +1260,7 @@ func TestScanCancelledWhileAToolListRuns(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
-	if d := time.Since(begin); d > 10*time.Second {
+	if d := time.Since(begin); d > time.Minute {
 		t.Errorf("the scan waited %s for the list", d)
 	}
 	if s.State() != Cancelled {

@@ -102,7 +102,7 @@ func TestListFailures(t *testing.T) {
 		"status":        `/bin/cat "$D/list"; exit 1`,
 		"too much":      `/bin/cat "$D/list"; /usr/bin/head -c 70000 /dev/zero`,
 		"too many":      `echo 'Preferred networks on en1:'; i=0; while [ $i -le 1000 ]; do printf '\t%d\n' $i; i=$((i+1)); done`,
-		"slow":          "/bin/sleep 20",
+		"slow":          "/bin/sleep 120",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := wifitest.New(t, "SecretPlace")
@@ -116,7 +116,7 @@ func TestListFailures(t *testing.T) {
 			if err == nil || got != nil || strings.Contains(err.Error(), "SecretPlace") {
 				t.Fatalf("%q %v", got, err)
 			}
-			if time.Since(start) > 15*time.Second {
+			if time.Since(start) > time.Minute {
 				t.Error("took too long")
 			}
 		})

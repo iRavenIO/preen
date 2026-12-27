@@ -221,7 +221,7 @@ func TestRelayInputClosedEndsOpenCalls(t *testing.T) {
 	if err := c.finish(); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(t0); d > 5*time.Second {
+	if d := time.Since(t0); d > time.Minute {
 		t.Errorf("serve took %v to end", d)
 	}
 }

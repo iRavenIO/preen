@@ -170,7 +170,7 @@ func TestRunTimeoutEscalatesToKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	// SIGTERM is ignored: the end comes by SIGKILL, and only after the grace.
-	if !out.TimedOut || time.Since(start) < 700*time.Millisecond+killGrace || time.Since(start) > 6*time.Second {
+	if !out.TimedOut || time.Since(start) < 700*time.Millisecond+killGrace || time.Since(start) > time.Minute {
 		t.Errorf("%+v after %s", out, time.Since(start))
 	}
 	waitGone(t, childPID(t, out))

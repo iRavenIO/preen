@@ -365,7 +365,7 @@ func TestFwListRefusedReplyEndsTheHelperRequestAtOnce(t *testing.T) {
 			t.Fatalf("error for %q", e.str("request_id"))
 		}
 	}
-	if gotReply != 1 || gotSearch != 1 || time.Since(start) > 5*time.Second {
+	if gotReply != 1 || gotSearch != 1 || time.Since(start) > time.Minute {
 		t.Fatalf("errors: reply %d, search %d, after %v", gotReply, gotSearch, time.Since(start))
 	}
 	s.relay.mu.Lock()

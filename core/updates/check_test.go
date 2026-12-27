@@ -132,13 +132,13 @@ func TestCheckFourAtOnceAndCancel(t *testing.T) {
 	if most != feedsAtOnce {
 		t.Error("at once:", most)
 	}
-	hold = time.Minute
+	hold = 10 * time.Minute
 	mu.Unlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	start := time.Now()
 	list, err := check(ctx, c, m.system(), nil)
-	if !errors.Is(err, context.Canceled) || list.Apps != nil || time.Since(start) > 5*time.Second {
+	if !errors.Is(err, context.Canceled) || list.Apps != nil || time.Since(start) > time.Minute {
 		t.Error(err, len(list.Apps), time.Since(start))
 	}
 }

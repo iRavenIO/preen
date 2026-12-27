@@ -60,6 +60,22 @@ jobs:
           cache: false
       - run: app/Tools/ci-go-test.sh speed all
 
+  # The tests that draw the window. A shared Mac has no screen session of its own and draws slowly, so this
+  # job reports and blocks nothing, like the one above.
+  window:
+    name: window tests (a report)
+    if: ${{ vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
+    needs: [engine, swift, extensions, scripts, vet]
+    continue-on-error: true
+    runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift package resolve --package-path app
+      - run: app/Tools/safe-test.sh swift test --package-path app --filter '^PreenUITests\.'
+
   swift:
     name: swift tests and notices
     runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
@@ -73,7 +89,8 @@ jobs:
           path: app/.build/repositories
           key: swiftpm-${{ runner.os }}-${{ hashFiles('app/Package.swift') }}
       - run: swift package resolve --package-path app
-      - run: app/Tools/safe-test.sh swift test --package-path app
+      # The tests that draw the window are compiled here and run in the job "window".
+      - run: app/Tools/safe-test.sh swift test --package-path app --skip '^PreenUITests\.'
       - run: make check
 
   extensions:

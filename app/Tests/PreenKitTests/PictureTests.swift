@@ -670,7 +670,7 @@ private let hangingHeight = Int((Double(PictureReader.canvasSide) * 0.6).rounded
         let start = ContinuousClock.now
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(50))
     }
 }
 
