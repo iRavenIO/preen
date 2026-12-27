@@ -54,9 +54,13 @@ enum NetworkLiveScenes {
     }
 
     static func historyPage() -> NetHistoryEvent {
-        let rows = (1...30).reversed().map { i in
-            request(i, host: i % 3 == 0 ? nil : "host\(i).example.org", ip: "192.0.2.\(i)", country: "US",
-                    name: "United States", ago: Double(31 - i) * 600 + (i <= 27 ? 109 * 86_400 : 0), bytes: Int64(i) * 10_000)
+        // Every value has its type: a slow Mac gives up on one long expression.
+        let rows: [NetRequest] = (1...30).reversed().map { (i: Int) -> NetRequest in
+            let host: String? = i % 3 == 0 ? nil : "host\(i).example.org"
+            let older: Double = i <= 27 ? 109 * 86_400 : 0
+            let ago: Double = Double(31 - i) * 600 + older
+            return request(i, host: host, ip: "192.0.2.\(i)", country: "US",
+                           name: "United States", ago: ago, bytes: Int64(i) * 10_000)
         }
         return NetHistoryEvent(requestID: "x", requests: rows, next: "", droppedBefore: since.addingTimeInterval(-86_400))
     }
