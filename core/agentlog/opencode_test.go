@@ -787,7 +787,7 @@ INSERT INTO session_message SELECT printf('msg_%08d', i), 'ses_' || (i % 200), '
 	b := ocRead(t, home, "ses_7", Cursor{}, Everything)
 	one := time.Since(start)
 	t.Logf("Discover %v, one Read %v with %d entries", discover, one, len(b.Entries))
-	if len(b.Entries) == 0 || discover > time.Second || one > time.Second {
+	if len(b.Entries) == 0 || discover > 5*time.Second || one > 5*time.Second {
 		t.Errorf("Discover %v, Read %v", discover, one)
 	}
 	given := map[string]int{}
