@@ -59,6 +59,7 @@ var rules = relguard.Rules{
 		"github.com/iRavenIO/preen/core/progpath":  true,
 		"github.com/iRavenIO/preen/core/records":   true,
 		"github.com/iRavenIO/preen/core/trash":     true,
+		"github.com/iRavenIO/preen/core/wallclock": true,
 	},
 	OnlyImport: map[string]string{
 		"github.com/iRavenIO/preen/core/owner": runnerFile,

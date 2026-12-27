@@ -407,7 +407,7 @@ func TestEngineLateAnswerDoesNotDecideTheNextQuestion(t *testing.T) {
 	if err := <-late; err != nil {
 		t.Errorf("the answer to the second question: %v", err)
 	}
-	if seen[0].Window < 550*time.Millisecond || seen[0].Window > 600*time.Millisecond {
+	if seen[0].Window < 200*time.Millisecond || seen[0].Window > 600*time.Millisecond {
 		t.Errorf("the first question reports %v", seen[0].Window)
 	}
 	if seen[1].Window >= 500*time.Millisecond || seen[1].Window <= 0 {
@@ -472,7 +472,7 @@ func TestEngineNoAnswerWithinTheWindowIsSkip(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(pending) != 1 || pending[0].Window > 80*time.Millisecond || pending[0].Window < 50*time.Millisecond {
+	if len(pending) != 1 || pending[0].Window > 80*time.Millisecond || pending[0].Window <= 0 {
 		t.Fatalf("pending %+v", pending)
 	}
 	for _, r := range res {

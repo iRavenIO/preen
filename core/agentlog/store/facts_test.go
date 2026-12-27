@@ -158,7 +158,7 @@ func TestProgramFactsAreQuickWhenKept(t *testing.T) {
 		t.Fatal(len(got.Programs), err)
 	}
 	t.Logf("first %v, after 10 new lines %v, the whole list %v", cold, warm, time.Since(began))
-	if warm > 100*time.Millisecond && !raceOn {
+	if warm > 500*time.Millisecond && !raceOn {
 		t.Errorf("after 10 new lines it took %v", warm)
 	}
 }

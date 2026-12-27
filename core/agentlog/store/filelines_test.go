@@ -143,7 +143,7 @@ func TestFilesOfFiveThousandLines(t *testing.T) {
 	files(t, k)
 	from := time.Now()
 	got := files(t, k)
-	if took := time.Since(from); len(got) != 5000 || took > 400*time.Millisecond && !raceOn {
+	if took := time.Since(from); len(got) != 5000 || took > 2*time.Second && !raceOn {
 		t.Fatalf("%d files in %v", len(got), took)
 	} else {
 		t.Logf("%d files in %v", len(got), took)

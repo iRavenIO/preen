@@ -376,9 +376,9 @@ func TestFilesAndContextSpeed(t *testing.T) {
 	k.put()
 	// The least of several times, so that a busy computer does not fail the test.
 	best := func(name string, run func()) {
-		// About 95 ms alone; twice that among other test runs. Work that grows with
-		// the square of the actions takes seconds.
-		const limit = 400 * time.Millisecond
+		// About 95 ms alone, and many times that on a shared build Mac. Work that
+		// grows with the square of the actions takes longer still.
+		const limit = 2 * time.Second
 		least, begun := time.Hour, time.Now()
 		for i := 0; i < 5 || (least > limit && time.Since(begun) < 4*time.Second); i++ {
 			start := time.Now()
