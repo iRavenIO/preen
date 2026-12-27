@@ -56,7 +56,7 @@ jobs:
   sign:
     name: build, sign and notarise
     needs: [gate, test]
-    runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
+    runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
     timeout-minutes: 150
     steps:
       # The whole history gives the build number. No cache in this job.
