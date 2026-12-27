@@ -200,7 +200,7 @@ public struct LaneLayout: Equatable, Sendable {
                 for item in items where item.lane == requests { b.append(item.start) }
                 b.sort()
                 var last = -Double.infinity
-                b = b.filter { defer { last = $0 }; return $0 != last }
+                b = b.filter { t in defer { last = t }; return t != last }
                 // What happens in each slot: the latest end of anything that started before the next request.
                 var worked = [Double](repeating: -.infinity, count: b.count)
                 var slot = 0
@@ -231,7 +231,7 @@ public struct LaneLayout: Equatable, Sendable {
                 for item in items where item.lane == model { b.append(item.end) }
                 b.sort()
                 var last = -Double.infinity
-                b = b.filter { defer { last = $0 }; return $0 != last }
+                b = b.filter { t in defer { last = t }; return t != last }
                 if b.count == 1 { b.append(b[0]) }
                 bounds = b
                 let n = Double(b.count - 1)

@@ -2,7 +2,8 @@
 
 ## Report a hole
 
-Send an email to info@iraven.io. Do not open a public issue. Say which version you used, what you did, what
+Send an email to info@iraven.io, or use "Report a vulnerability" on the Security page of the repository, which only
+we can read. Do not open a public issue. Say which version you used, what you did, what
 happened, and what an attacker gains. Do not send real personal data.
 
 ## In scope
