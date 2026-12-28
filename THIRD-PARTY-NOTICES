@@ -38,7 +38,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- PATENTS of the Go programming language ---
+--- PATENTS of The Go programming language (standard library and runtime) ---
 
 Additional IP Rights Grant (Patents)
 
@@ -489,7 +489,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 golang.org/x/net
-Version: v0.63.0
+Version: v0.65.0
 Licence: BSD-3-Clause
 ================================================================================
 
@@ -548,7 +548,7 @@ shall terminate as of the date such litigation is filed.
 
 ================================================================================
 golang.org/x/sys
-Version: v0.50.0
+Version: v0.51.0
 Licence: BSD-3-Clause
 ================================================================================
 
@@ -607,7 +607,7 @@ shall terminate as of the date such litigation is filed.
 
 ================================================================================
 golang.org/x/text
-Version: v0.44.0
+Version: v0.45.0
 Licence: BSD-3-Clause
 ================================================================================
 
