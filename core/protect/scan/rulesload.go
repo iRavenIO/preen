@@ -100,6 +100,9 @@ func (s *scanner) loadRules() {
 		}
 	}
 	s.set = rules.Merge(preen, xp)
+	if s.sm.Budget > 0 {
+		s.set.SetBudget(s.sm.Budget)
+	}
 	// Apple's blocked Safari extensions need a Team ID too, so the merged set
 	// decides whether app main programs get their signature read.
 	if s.set.NeedsSignature() {
