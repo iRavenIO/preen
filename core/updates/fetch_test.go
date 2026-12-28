@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -396,4 +397,92 @@ func TestErrorsHoldNoAddress(t *testing.T) {
 			t.Error(a, err)
 		}
 	}
+}
+
+// lateClose closes only after the server's last words were read, as happens
+// when the socket closes a moment after the goodbye of TLS.
+type lateClose struct {
+	net.Conn
+	closing       atomic.Bool
+	read          chan struct{}
+	seen, waiting sync.Once
+}
+
+func (c *lateClose) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && c.closing.Load() {
+		c.seen.Do(func() { close(c.read) })
+	}
+	return n, err
+}
+
+func (c *lateClose) Close() error {
+	c.closing.Store(true)
+	c.waiting.Do(func() {
+		select {
+		case <-c.read:
+		case <-time.After(time.Minute):
+		}
+	})
+	return c.Conn.Close()
+}
+
+// endedTest is a client whose server finishes its answer when it sees that
+// the request was ended.
+func endedTest(t *testing.T, start string) *Client {
+	t.Helper()
+	c, _ := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, start)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	dial := c.dial
+	c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &lateClose{Conn: conn, read: make(chan struct{})}, nil
+	}
+	return c
+}
+
+func cancelSoon(t *testing.T) context.Context {
+	ctx, cancel := context.WithCancel(t.Context())
+	timer := time.AfterFunc(300*time.Millisecond, cancel)
+	t.Cleanup(func() {
+		timer.Stop()
+		cancel()
+	})
+	return ctx
+}
+
+func TestEndedFeedIsNotComplete(t *testing.T) {
+	t.Run("time limit", func(t *testing.T) {
+		c := endedTest(t, "<rss>")
+		c.timeout = 300 * time.Millisecond
+		wantErr(t, c, base+"/a", ErrTimedOut)
+	})
+	t.Run("cancel", func(t *testing.T) {
+		c := endedTest(t, "<rss>")
+		if _, err := c.Feed(cancelSoon(t), base+"/a"); !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	})
+}
+
+func TestEndedArchiveIsNotWrongLength(t *testing.T) {
+	t.Run("silence", func(t *testing.T) {
+		c := endedTest(t, "")
+		c.idle = 300 * time.Millisecond
+		if err := c.Archive(t.Context(), base+"/a", 100, io.Discard, nil); !errors.Is(err, ErrTimedOut) {
+			t.Error(err)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		c := endedTest(t, "")
+		if err := c.Archive(cancelSoon(t), base+"/a", 100, io.Discard, nil); !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	})
 }
