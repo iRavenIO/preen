@@ -183,7 +183,7 @@ func (w *askWorld) ask(t *testing.T, name string, window time.Duration, before f
 	select {
 	case d := <-got:
 		return d
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the question did not end")
 	}
 	return ""

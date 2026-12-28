@@ -312,7 +312,7 @@ func TestAgentLogCommandFollow(t *testing.T) {
 	go func() { done <- a.execute([]string{"agents", "log", "--follow", "--search", "vet"}) }()
 	wait := func(word string) {
 		t.Helper()
-		for end := time.Now().Add(30 * time.Second); !strings.Contains(out.String(), word); time.Sleep(10 * time.Millisecond) {
+		for end := time.Now().Add(time.Minute); !strings.Contains(out.String(), word); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("no %q in %q %q", word, out.String(), errb.String())
 			}

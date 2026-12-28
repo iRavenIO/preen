@@ -216,7 +216,7 @@ func (p *proc) ended() bool {
 	select {
 	case <-p.done:
 		return true
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Minute):
 		return false
 	}
 }

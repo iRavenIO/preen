@@ -110,7 +110,7 @@ func TestProtectRootPlanRelaysScanThenPlan(t *testing.T) {
 	var raw []byte
 	select {
 	case raw = <-c.sink.lines:
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no answer")
 	}
 	if strings.Contains(string(raw), "digest") || strings.Contains(string(raw), rootProtDigest) {

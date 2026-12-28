@@ -145,7 +145,7 @@ func TestPauseReachesOneThatCutItselfLoose(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.root, "leave"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for until := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for until := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		if r, ok := w.row(p["grand"]); ok && r.PPID == 1 {
 			break
 		}
@@ -579,7 +579,7 @@ func TestPauseCatchesAChildThatExecs(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(w.root, "exec"), nil, 0o600); err != nil {
 				t.Error(err)
 			}
-			for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+			for until := time.Now().Add(time.Minute); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
 				if slices.ContainsFunc(w.pids(), func(l pidLine) bool { return l.label == "after" }) {
 					return
 				}

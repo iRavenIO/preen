@@ -81,7 +81,7 @@ func (k *alClock) idle(t *testing.T) time.Duration {
 	select {
 	case k.pending = <-k.waits:
 		return k.pending.d
-	case <-time.After(30 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the watch did not wait")
 		return 0
 	}

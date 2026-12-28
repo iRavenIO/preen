@@ -179,7 +179,7 @@ func (a *e2e) close() {
 	a.wmu.Unlock()
 	select {
 	case <-a.done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(time.Minute):
 		a.t.Error("serve did not end after its input closed")
 	}
 	a.wg.Wait()

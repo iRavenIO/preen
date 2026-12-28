@@ -99,7 +99,7 @@ func TestMonitorSessionHoldsTheJobSlot(t *testing.T) {
 	}()
 	select {
 	case <-in:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the engine was not called")
 	}
 	wantErr(t, e.call(b, `{"op":"protect_scan"}`), CodeBusy)

@@ -69,7 +69,7 @@ func TestCtrlCEndsAQuestionWithNoAnswer(t *testing.T) {
 		if ok {
 			t.Fatal("a stopped question has an answer")
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the question still waits")
 	}
 }

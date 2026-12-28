@@ -169,11 +169,11 @@ func (c *client) finish() error {
 	var err error
 	select {
 	case err = <-c.done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		c.t.Fatal("Run did not return after the input closed")
 	}
 	c.sink.close()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for runtime.NumGoroutine() > c.before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

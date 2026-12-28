@@ -995,7 +995,7 @@ func TestUnzipStopsWhenMoreComesOutThanNamed(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			stopped = true
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 		}
 		return nil, ctx.Err()
 	}

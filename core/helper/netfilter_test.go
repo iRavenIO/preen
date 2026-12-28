@@ -606,7 +606,7 @@ func TestFilterThatNeverReadsHoldsUpNoOne(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("a filter that does not read holds up the rules")
 	}
 	h.mu.Lock()

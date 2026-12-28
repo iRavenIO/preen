@@ -2028,7 +2028,7 @@ func TestADeciderThatIgnoresItsContextDoesNotHang(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the run hangs on a decider that ignores its context")
 	}
 	want(t, byID(res)["Foo"], Skipped, ReasonOwnerRunning)

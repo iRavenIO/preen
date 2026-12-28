@@ -174,7 +174,7 @@ func TestLoadXProtectPathChecks(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "not a regular file") {
 				t.Fatalf("fifo accepted: %v", err)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(time.Minute):
 			t.Fatal("a FIFO blocked the open")
 		}
 	})

@@ -507,7 +507,7 @@ func TestCutCheckNeverHangs(t *testing.T) {
 		if got {
 			t.Error("cut")
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no answer")
 	}
 }

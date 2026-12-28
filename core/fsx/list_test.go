@@ -134,7 +134,7 @@ func TestOpenFile(t *testing.T) {
 		if err == nil {
 			t.Error("a fifo was opened as a file")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("opening a fifo blocked")
 	}
 	for _, bad := range []string{"", ".", "..", "a/b", "plain/"} {

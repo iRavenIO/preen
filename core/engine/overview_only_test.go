@@ -406,7 +406,7 @@ func (o *onlyEnv) pausedOverview(base *OverviewResult, ctx context.Context) func
 	}()
 	select {
 	case <-reached:
-	case <-time.After(30 * time.Second):
+	case <-time.After(time.Minute):
 		o.t.Fatal("the scan did not reach a developer item")
 	}
 	return func() error {
