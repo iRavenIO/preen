@@ -42,6 +42,12 @@ The Mac jobs run on `macos-26`, a Mac with Apple silicon. When GitHub has none f
 it later. The jobs that build the window (`swift`, `extensions`, `sign`) have their own variable, `MAC_IMAGE_APP`,
 because an Intel Mac there builds Swift much more slowly. The build makes both architectures on either Mac.
 
+## The engine's tests
+
+The jobs `engine plain|tagged|race` run `app/Tools/ci-go-test.sh`; `tagged` and `race` use the build tag `preentest`
+and fail when no test ran in the whole part. `engine plain executor` has no tests and only shows that the package
+builds without the tag.
+
 ## Tests that measure a time
 
 A shared Mac is often slow. In the jobs that must pass, a time over its limit is only logged; what the code returned

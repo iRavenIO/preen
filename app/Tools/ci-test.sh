@@ -53,7 +53,14 @@ cat >"$bin/go" <<'S'
 case "$1 $2" in
 	"list -m") echo m ;;
 	"list -tags") printf 'm/a|%s/a|fmt\nm/b|%s/b|sync\nm/c|%s/c|fmt\nm/executor|%s/a|sync\nm/scanner|%s/a|fmt\n' "$STATE" "$STATE" "$STATE" "$STATE" "$STATE" ;;
-	test*) echo "go $*" >>"$STATE/calls" ;;
+	test*)
+		echo "go $*" >>"$STATE/calls"
+		# A made-up output in goout stands for what go test says; else every package ran its tests.
+		if [ -f "$STATE/goout" ]; then
+			cat "$STATE/goout"
+			exit "$(cat "$STATE/gostatus")"
+		fi
+		for a; do case "$a" in m/*) printf 'ok  \t%s\t0.1s\n' "$a" ;; esac; done ;;
 esac
 S
 cat >"$repo/app/Tools/release.sh" <<'S'
@@ -215,7 +222,29 @@ grep -q ' m/a m/b m/c$' "$state/calls" || bad "go: plain rest"
 gotest tagged scanner || bad "go: tagged scanner failed"
 grep -q -- '-tags preentest m/scanner$' "$state/calls" || bad "go: tagged scanner"
 gotest race rest || bad "go: race rest failed"
-grep -q -- '-race m/b m/c$' "$state/calls" || bad "go: race rest"
+grep -q -- '-tags preentest -race m/b m/c$' "$state/calls" || bad "go: race rest"
+# go_says <status> <line...>: the next go test prints the lines and ends with the status.
+go_says() {
+	echo "$1" >"$state/gostatus"; shift
+	printf '%b\n' "$@" >"$state/goout"
+}
+go_says 0 'ok  \tm/scanner\t0.1s [no tests to run]' 'ok  \tm/executor\t0.1s [no tests to run]'
+for m in 'tagged scanner' 'race executor'; do
+	# shellcheck disable=SC2086
+	if gotest $m; then bad "go: $m: a part without a test that ran passed"; fi
+	grep -qx "ci-go-test: no test ran in: $m" "$tmp/out" || bad "go: $m: the part is not named"
+done
+grep -qF '[no tests to run]' "$tmp/out" || bad "go: the output of go test is not shown"
+go_says 0 '?   \tm/scanner\t[no test files]'
+if gotest tagged scanner; then bad "go: a part without test files passed"; fi
+gotest plain scanner || bad "go: a plain part without test files failed"
+go_says 0 '?   \tm/a\t[no test files]' 'ok  \tm/b\t0.1s [no tests to run]' 'ok  \tm/c\t0.1s'
+gotest tagged rest || bad "go: a part with one package that ran its tests failed"
+go_says 3 'FAIL\tm/executor\t0.1s'
+status=0; gotest race executor || status=$?
+[ "$status" = 3 ] || bad "go: the status of go test is lost"
+grep -q FAIL "$tmp/out" || bad "go: the output of a failed go test is not shown"
+rm "$state/goout" "$state/gostatus"
 if gotest race nothing; then bad "go: an unknown part passed"; fi
 if gotest speed all; then bad "go: speed without a test that measures passed"; fi
 mkdir -p "$repo/core/x/y"
