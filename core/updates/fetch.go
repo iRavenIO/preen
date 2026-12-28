@@ -250,6 +250,12 @@ func (c *Client) get(ctx context.Context, address string) ([]byte, *url.URL, err
 	if err != nil {
 		return nil, nil, kind(ctx, call, err)
 	}
+	// A request that was ended can still read a clean end: closing TLS says
+	// goodbye first, and the server may finish its answer before the socket
+	// is closed.
+	if call.Err() != nil {
+		return nil, nil, kind(ctx, call, call.Err())
+	}
 	if len(body) > MaxFeed {
 		return nil, nil, ErrTooLarge
 	}
@@ -283,8 +289,15 @@ func (c *Client) Archive(ctx context.Context, address string, size int64, w io.W
 		return fail(err)
 	}
 	defer done()
-	if resp.ContentLength >= 0 && resp.ContentLength != size {
+	// A short answer to a request that was ended was cut off, see get.
+	short := func() error {
+		if call.Err() != nil {
+			return fail(kind(ctx, call, call.Err()))
+		}
 		return ErrLength
+	}
+	if resp.ContentLength >= 0 && resp.ContentLength != size {
+		return short()
 	}
 	buf := make([]byte, 64<<10)
 	var got int64
@@ -311,7 +324,7 @@ func (c *Client) Archive(ctx context.Context, address string, size int64, w io.W
 		case err == io.EOF && got == size:
 			return nil
 		case err == io.EOF:
-			return ErrLength
+			return short()
 		case err != nil:
 			return fail(kind(ctx, call, err))
 		}
@@ -371,6 +384,11 @@ func (c *Client) open(caller, call context.Context, address string) (*http.Respo
 	done := func() {
 		resp.Body.Close()
 		tr.CloseIdleConnections()
+	}
+	// The answer of a server that saw the request end says nothing, see get.
+	if call.Err() != nil {
+		done()
+		return nil, nil, kind(caller, call, call.Err())
 	}
 	if resp.StatusCode != http.StatusOK {
 		done()
