@@ -6,12 +6,15 @@ package serve
 // monitor is talked to.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/agentlog/seen"
 )
 
 type followPlay struct {
@@ -208,6 +211,29 @@ func TestFollowLoop(t *testing.T) {
 	p.followed(p.call(opAgentFollow))
 	p.call(opAgentEvents)
 	// The engine ends with a poll open.
+	p.e.done()
+}
+
+// The answer to a poll that comes after its set was given up is not taken as
+// an answer of the next set.
+func TestFollowLateAnswerStaysWithItsSet(t *testing.T) {
+	p := newFollowPlay(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f, w := newAlFollow(), seen.New(p.e.s.alReads)
+	f.named = []cutProc{{PID: alAgentProc.pid, Start: alStart}}
+	given := f.done
+	p.e.s.followStep(ctx, f, w, "late")
+	p.call(opAgentEvents)
+	p.e.s.followRest(f, w, alMonitorLost)
+	cancel()
+	select {
+	case <-given:
+	case <-f.done:
+		t.Fatal("the late answer reached the next set")
+	case <-time.After(time.Minute):
+		t.Fatal("the call did not end")
+	}
 	p.e.done()
 }
 

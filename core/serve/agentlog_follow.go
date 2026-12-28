@@ -148,10 +148,13 @@ func (s *server) followStep(ctx context.Context, f *alFollow, w *seen.Watcher, r
 	if now.Before(f.quietUntil) {
 		return
 	}
+	// An answer goes to the channel of its own set, also when it comes after
+	// that set was given up.
+	done := f.done
 	call := func(set bool, op string, ev rootCallEvent, wait time.Duration) {
 		go func() {
 			v, reason := s.callHelper(ctx, op, reqID, ev, wait)
-			f.done <- followReply{set, v, reason}
+			done <- followReply{set, v, reason}
 		}()
 	}
 	if roots := f.roots(w, now); !f.setting && !slices.Equal(roots, f.named) {
