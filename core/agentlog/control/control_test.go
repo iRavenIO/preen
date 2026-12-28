@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/iRavenIO/preen/core/procs"
 )
 
 var ctx = context.Background()
@@ -93,11 +95,46 @@ func TestPauseCatchesNewChildren(t *testing.T) {
 	for _, row := range rows {
 		if !row.Zombie && !row.Stopped {
 			running++
+			t.Logf("runs: %+v; claude %d; counts %+v; programs %+v", row, p["claude"], r.Counts, r.Programs)
 		}
 	}
 	if running != 0 || !w.stopped(p["claude"]) {
 		t.Errorf("%d of %d still run", running, len(rows))
 	}
+}
+
+// A program may stop only some time after its signal. Until then it can start
+// others, so the pause is not over.
+func TestPauseWaitsUntilTheSignalledHaveStopped(t *testing.T) {
+	w := newWorld(t)
+	p := w.run(three())
+	c := w.control()
+	var late func()
+	reads := 0
+	table := c.Sys.Reads.Table
+	c.Sys.Reads.Table = func() ([]procs.Row, error) {
+		if late != nil {
+			if reads++; reads == 8 {
+				late()
+			}
+		}
+		return table()
+	}
+	t.Cleanup(HookSignalsForTest(func(pid int, start int64, sig unix.Signal) (bool, error) {
+		if pid != p["claude"] || sig != unix.SIGSTOP || late != nil {
+			return false, nil
+		}
+		late = func() {
+			if err := send(pid, start, sig); err != nil {
+				t.Error(err)
+			}
+		}
+		return true, nil
+	}))
+	if r := c.Pause(ctx, key); r.State != StatePaused || r.Counts.Paused != 3 {
+		t.Fatalf("%+v", r)
+	}
+	w.wantStopped(p, true, "claude", "a", "b")
 }
 
 func TestPauseReachesOneThatCutItselfLoose(t *testing.T) {

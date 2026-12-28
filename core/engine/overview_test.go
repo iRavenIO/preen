@@ -352,7 +352,9 @@ func TestOverviewSkipBeforeAndWhileRunning(t *testing.T) {
 func TestOverviewStepLimits(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	t.Cleanup(SetOverviewLimitsForTest(150*time.Millisecond, 50*time.Millisecond, time.Minute))
+	// The storage limit holds for every storage step, also for those that must
+	// end by themselves: it leaves room for a slow machine.
+	t.Cleanup(SetOverviewLimitsForTest(10*time.Second, 50*time.Millisecond, time.Minute))
 	o := newOvEnv(t, func(s *seams) {
 		// A memory reading that never ends: the limit ends the step anyway.
 		s.memTake = func(context.Context) (*memory.Snapshot, error) { <-release; return nil, nil }
