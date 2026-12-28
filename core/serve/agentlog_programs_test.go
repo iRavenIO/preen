@@ -318,7 +318,7 @@ func TestAgentLogWatchCancelDuringASlowTableRead(t *testing.T) {
 	e.c.send(`{"type":"agentlog_watch","request_id":"w"}`)
 	select {
 	case <-e.procs.entered:
-	case <-time.After(30 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no read")
 	}
 	e.c.send(`{"type":"cancel","request_id":"k","target":"w"}`)

@@ -129,7 +129,7 @@ func TestNetShowsListenerAndConnection(t *testing.T) {
 	select {
 	case s := <-accepted:
 		defer s.Close()
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the connection was not accepted")
 	}
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)

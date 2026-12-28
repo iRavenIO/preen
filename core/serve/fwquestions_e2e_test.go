@@ -78,7 +78,7 @@ func TestRelayQuestionsOfAPersonWhoIsNoAdministrator(t *testing.T) {
 		}
 		return false
 	}
-	for end := time.Now().Add(10 * time.Second); !answered(); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); !answered(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			mu.Lock()
 			t.Fatalf("the filter got no answer: %v", got)

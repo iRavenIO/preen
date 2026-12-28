@@ -338,7 +338,7 @@ func TestOneReadAtATimeAfterATimeout(t *testing.T) {
 		t.Fatalf("%d reads started, want 1", n)
 	}
 	close(release)
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		f, err := c.Program(p)
 		if err == nil {

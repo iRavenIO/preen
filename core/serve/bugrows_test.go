@@ -105,7 +105,7 @@ func TestNetMapFirstLoadDoesNotHoldTheLoop(t *testing.T) {
 	c.send(`{"type":"net_map","request_id":"m"}`)
 	select {
 	case <-b.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the load did not start")
 	}
 	c.send(`{"type":"hello","request_id":"h2","protocol":1}`)

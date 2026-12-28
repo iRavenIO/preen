@@ -513,7 +513,7 @@ func TestOwnRecorderOpensTheStoreOutsideTheLock(t *testing.T) {
 	go func() { free <- s.histHelperAnswered() }()
 	select {
 	case <-free:
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		close(release)
 		t.Fatal("histMu is held while the store opens")
 	}

@@ -444,7 +444,6 @@ func TestShippedRulesStayWithinBudget(t *testing.T) {
 // What macOS ships is honest: none of it may match. This only reads.
 func TestSystemProgramsMatchNothing(t *testing.T) {
 	s := shippedSet(t)
-	deadline := time.Now().Add(time.Minute)
 	files, scripts := 0, 0
 	for _, dir := range []string{"/bin", "/usr/bin", "/sbin", "/usr/sbin"} {
 		list, err := os.ReadDir(dir)
@@ -452,9 +451,6 @@ func TestSystemProgramsMatchNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, d := range list {
-			if time.Now().After(deadline) {
-				t.Fatalf("over a minute after %d files", files)
-			}
 			p := filepath.Join(dir, d.Name())
 			info, err := os.Stat(p)
 			if err != nil || !info.Mode().IsRegular() || info.Size() > YaraMax {

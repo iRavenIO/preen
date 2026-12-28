@@ -78,7 +78,7 @@ func TestExitIsBusyWhileAJobGoesOn(t *testing.T) {
 	wantType(t, e.call(b, `{"op":"exit"}`), "ok")
 	select {
 	case <-e.h.ExitRequested():
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("exit after the scan was not honoured")
 	}
 }

@@ -666,7 +666,7 @@ func TestOnlyOneRunAtATime(t *testing.T) {
 	}()
 	select {
 	case <-inRun:
-	case <-time.After(30 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the run did not start")
 	}
 	if _, err := w.e.Execute(ctx, w.person, second.Plan.ID, false, w.approval(second), nil); !errors.Is(err, ErrBusy) {

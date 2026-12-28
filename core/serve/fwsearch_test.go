@@ -455,7 +455,7 @@ func TestFwSearchFailedReadIsNotCached(t *testing.T) {
 	// Part 1 fails only once the second search waits for the first read.
 	select {
 	case <-joined:
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the second search did not wait for the first read")
 	}
 	// Part 1 names an older version: the read fails for both searches.

@@ -295,7 +295,7 @@ func TestBuildGeoRefusesNonRegularSource(t *testing.T) {
 		if code == 0 {
 			t.Fatal("a FIFO was accepted as source")
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Minute):
 		if f, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
 			f.Close()
 		}

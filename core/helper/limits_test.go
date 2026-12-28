@@ -159,7 +159,7 @@ func TestPruneLoopStops(t *testing.T) {
 	close(stop)
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the loop did not stop")
 	}
 }

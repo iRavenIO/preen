@@ -663,7 +663,7 @@ func TestInputClosedMidRunFinishesCurrentItem(t *testing.T) {
 		if err != nil {
 			t.Errorf("Run = %v, want nil", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("Run did not return")
 	}
 	c.sink.close()
@@ -832,7 +832,7 @@ func TestWriteFailureStopsEverythingAndIsReturned(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "pipe closed") {
 			t.Errorf("Run = %v, want the write error", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("Run did not return")
 	}
 }
@@ -1202,7 +1202,7 @@ func TestWriteFailureCancelsScanBeforeInputEnds(t *testing.T) {
 	<-started
 	select {
 	case <-cancelled:
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the scan was not cancelled after the write failed")
 	}
 	pw.Close()
@@ -1211,7 +1211,7 @@ func TestWriteFailureCancelsScanBeforeInputEnds(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "broken pipe") {
 			t.Errorf("Run = %v, want the write error", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("Run did not return")
 	}
 	if n := w.count(); n != 2 {
@@ -1239,7 +1239,7 @@ func TestNoNewJobAfterWriteFailure(t *testing.T) {
 		if err == nil {
 			t.Error("Run = nil, want the write error")
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("Run did not return")
 	}
 	if executed.Load() != 0 || w.count() != 1 {

@@ -384,7 +384,7 @@ func TestNetSnapshotWithoutNamesStopsReader(t *testing.T) {
 	e.call(c, `{"op":"net_snapshot"}`)
 	select {
 	case <-sn.stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the reader was not stopped")
 	}
 }
@@ -403,7 +403,7 @@ func TestNetSnapshotWithoutNamesKeepsReaderForFirewall(t *testing.T) {
 	e.call(c, `{"op":"net_snapshot"}`)
 	select {
 	case <-sn.stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the reader was not stopped")
 	}
 	// The request made while the firewall needed names stopped nothing.

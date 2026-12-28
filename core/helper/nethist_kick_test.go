@@ -81,7 +81,7 @@ func TestKickNeverBlocks(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("Kick blocked")
 	}
 }

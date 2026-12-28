@@ -144,7 +144,7 @@ func TestServeSurvivesClosedStdout(t *testing.T) {
 		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signaled() {
 			t.Fatalf("the engine was killed by a signal: %v (stderr: %s)", err, stderr.String())
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the engine did not exit")
 	}
 

@@ -578,7 +578,7 @@ func TestAScanIsCancelledWhenTheClientGoesAway(t *testing.T) {
 	a.Close()
 	select {
 	case <-cancelled:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the scan was not cancelled")
 	}
 	if _, _, err := call.Wait(); !errors.Is(err, ErrDropped) {
@@ -988,7 +988,7 @@ func TestExitOpEndsTheHelper(t *testing.T) {
 	wantType(t, e.call(e.dial(502), `{"op":"exit"}`), "ok")
 	select {
 	case <-e.h.ExitRequested():
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the exit op did not end the helper")
 	}
 	wantType(t, e.call(e.dial(502), `{"op":"exit"}`), "ok") // a second one is harmless

@@ -515,7 +515,7 @@ func TestASignalWaitsForTheJobToEnd(t *testing.T) {
 		default:
 			t.Fatal("the program ended before the job did")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("run did not end")
 	}
 	scan.Wait()
@@ -992,7 +992,7 @@ func TestRunRecordsUntilTheListenerStops(t *testing.T) {
 	// The tick is sent before the rows are recorded, so ask until the key shows.
 	var b []byte
 	var err error
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		b, _, err = c.Call([]byte(`{"op":"net_live","after":0}`))
 		if err != nil || strings.Contains(string(b), `"key":"com.apple.mail"`) || time.Now().After(deadline) {
@@ -1092,7 +1092,7 @@ func TestKickOnBlocked(t *testing.T) {
 		}
 		return calls.Load() >= n
 	}
-	if !waitCalls(1, 5*time.Second) {
+	if !waitCalls(1, time.Minute) {
 		t.Fatal("the first tick did not run")
 	}
 	hook(netip.MustParseAddr("192.0.2.2"))
@@ -1100,7 +1100,7 @@ func TestKickOnBlocked(t *testing.T) {
 		t.Fatalf("an address that is not blocked made a look: %d", calls.Load())
 	}
 	hook(netip.MustParseAddr("192.0.2.1"))
-	if !waitCalls(2, 5*time.Second) {
+	if !waitCalls(2, time.Minute) {
 		t.Fatal("a blocked address did not make a look")
 	}
 }

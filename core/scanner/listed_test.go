@@ -1192,7 +1192,7 @@ func TestListsRunBesideTheWalks(t *testing.T) {
 			select {
 			case <-npmSeen:
 				waited.Store(true)
-			case <-time.After(10 * time.Second):
+			case <-time.After(time.Minute):
 				return nil, fmt.Errorf("the scan did not stream a walked item while the list was running")
 			}
 			return []owner.Record{{

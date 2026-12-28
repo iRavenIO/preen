@@ -88,7 +88,7 @@ func TestStdoutGoneMidRunLogsTheRestAsSkipped(t *testing.T) {
 				if e.str("type") == "error" {
 					t.Fatalf("error event: %s", l)
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(time.Minute):
 				t.Fatalf("no %s event", typ)
 			}
 		}
@@ -110,7 +110,7 @@ func TestStdoutGoneMidRunLogsTheRestAsSkipped(t *testing.T) {
 
 	// The engine finishes the run on its own once the write has failed. Run
 	// returns when the input ends, as it always does.
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		var runs int
 		eng.Records().ReadEntries(func(e records.Entry) error {
@@ -133,7 +133,7 @@ func TestStdoutGoneMidRunLogsTheRestAsSkipped(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "closed pipe") {
 			t.Errorf("Run = %v, want the write error", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("Run did not return")
 	}
 

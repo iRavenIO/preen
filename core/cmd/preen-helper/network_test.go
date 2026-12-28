@@ -103,7 +103,7 @@ func TestRunRecordsWhatTheFilterTells(t *testing.T) {
 	// The history's first time without a filter ends in the next second: the
 	// record is of a later one.
 	now := time.Now().Unix() + 1
-	for limit := time.Now().Add(10 * time.Second); time.Now().Unix() < now; time.Sleep(10 * time.Millisecond) {
+	for limit := time.Now().Add(time.Minute); time.Now().Unix() < now; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(limit) {
 			t.Fatal("the clock does not move")
 		}

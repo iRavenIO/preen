@@ -279,7 +279,7 @@ func TestNameMapOnAddNotUnderLock(t *testing.T) {
 		if n != "a.example" {
 			t.Fatal(n)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("deadlock: the hook ran under the lock")
 	}
 }

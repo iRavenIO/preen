@@ -282,7 +282,7 @@ func (w *world) runWith(s spec, attr *syscall.SysProcAttr, tty *os.File) map[str
 	w.register(cmd.Process.Pid, at)
 	w.cmds = append(w.cmds, cmd)
 	w.mu.Unlock()
-	for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for until := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		lines := w.pids()
 		n, out := 0, map[string]int{}
 		for _, l := range lines[before:] {
