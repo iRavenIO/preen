@@ -286,27 +286,56 @@ func TestNothingTypedSkipsBothApps(t *testing.T) {
 	}
 }
 
-// decideQuit gives up when its context ends, whatever stdin does.
+// decideQuit gives up when its context ends, whatever stdin does. Its own
+// timer and the context are never left to race: each case lets only one end it.
 func TestDecideQuitEndsWithItsContext(t *testing.T) {
-	var out, errb strings.Builder
-	a := newApp(blockedReader{}, &out, &errb)
-	a.isTerminal = func(io.Reader) bool { return true }
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	got := make(chan executor.Decision, 1)
-	go func() {
-		got <- a.decideQuit(ctx, executor.Pending{Name: "Acme Foo", ForceOK: true, TryAgainLeft: true})
-	}()
-	select {
-	case d := <-got:
-		if d != executor.DecisionSkip {
-			t.Errorf("decision %q", d)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("decideQuit did not end with its context")
+	spent := func(time.Duration) <-chan time.Time {
+		c := make(chan time.Time, 1)
+		c <- time.Time{}
+		return c
 	}
-	if !strings.Contains(errb.String(), "no answer in") {
-		t.Errorf("%q", errb.String())
+	never := func(time.Duration) <-chan time.Time { return nil }
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		cancel   bool
+		timer    func(time.Duration) <-chan time.Time
+		said     bool
+		timedOut bool
+	}{
+		{name: "the window runs out", deadline: time.Minute, timer: spent, said: true, timedOut: true},
+		{name: "the context is cancelled", deadline: time.Minute, cancel: true, timer: never},
+		{name: "the deadline has passed", deadline: -time.Second, timer: never, timedOut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errb strings.Builder
+			a := newApp(blockedReader{}, &out, &errb)
+			a.isTerminal = func(io.Reader) bool { return true }
+			a.windowTimer = tc.timer
+			ctx, cancel := context.WithTimeout(context.Background(), tc.deadline)
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			got := make(chan executor.Decision, 1)
+			go func() {
+				got <- a.decideQuit(ctx, executor.Pending{Name: "Acme Foo", ForceOK: true, TryAgainLeft: true})
+			}()
+			select {
+			case d := <-got:
+				if d != executor.DecisionSkip {
+					t.Errorf("decision %q", d)
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("decideQuit did not end with its context")
+			}
+			if said := strings.Contains(errb.String(), "no answer in"); said != tc.said {
+				t.Errorf("the timeout said: %v, want %v: %q", said, tc.said, errb.String())
+			}
+			if a.quitTimedOut != tc.timedOut {
+				t.Errorf("quitTimedOut = %v, want %v", a.quitTimedOut, tc.timedOut)
+			}
+		})
 	}
 }
 
