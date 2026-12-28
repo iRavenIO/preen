@@ -107,9 +107,11 @@ sed -n 's/.*"Path": "\(.*\)",*/\1/p' "$tmp" | sort -u >"$mods"
 		[ -f "$d/LICENSE" ] && { golicence=$d; break; }
 	done
 	[ -n "$golicence" ] || fail "the Go licence file was not found near $goroot"
-	section "The Go programming language (standard library and runtime)" "$(cd core && go env GOVERSION)" "$golicence"
+	go="The Go programming language (standard library and runtime)"
+	section "$go" "$(cd core && go env GOVERSION)" "$golicence"
+	# Homebrew keeps the licence one folder higher than the patents. The text is the same as from Go's own archive.
 	if [ "$golicence" != "$goroot" ] && [ -f "$goroot/PATENTS" ]; then
-		printf -- '--- PATENTS of the Go programming language ---\n\n'
+		printf -- '--- PATENTS of %s ---\n\n' "$go"
 		cat "$goroot/PATENTS"
 		printf '\n'
 	fi

@@ -91,6 +91,11 @@ jobs:
         with:
           path: app/.build/repositories
           key: swiftpm-${{ runner.os }}-${{ hashFiles('app/Package.swift') }}
+      # The notices name the Go modules and their licences.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache: false
       - run: swift package resolve --package-path app
       # The tests that draw the window are compiled here and run in the job "window". One test after the other:
       # all at once, the tests wait for each other on a slow Mac and run past their time limits.
