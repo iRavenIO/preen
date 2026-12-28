@@ -15,6 +15,7 @@ Read these first.
 | `ScriptedEngine.swift` | `ScriptedEngine`: an engine whose answers the test writes, and which records each request |
 | `FakeEngine.swift` | `FakeEngine`: a shell script that stands in for the engine process, for the client tests |
 | `Bounded.swift` | `within`, `finish` and `waitUntil`: a test that waits fails after 60 seconds and does not hang |
+| `SharedMac.swift` | `quick`: a measured time over its limit fails here, and is only told on a shared build Mac |
 | `FakeOwnerCheck.swift` | An owner check that answers what the test says |
 | `MonitorFakes.swift` | `Gate`, `FakeMonitorService`, `FakeMonitorClient` and `FakeClock` for real-time protection |
 

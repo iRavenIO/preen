@@ -197,7 +197,7 @@ private func ids(_ tree: AgentProgramTree, _ f: AgentProgramFilter = AgentProgra
             return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e6
         }.min()!
         #expect(shown > 4000)
-        #expect(took < 100, "\(took) ms")
+        quick(took < 100, "\(took) ms")
     }
 }
 

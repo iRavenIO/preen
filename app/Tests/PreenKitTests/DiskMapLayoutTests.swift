@@ -213,7 +213,7 @@ private func checkCounts(_ m: DiskMap, _ children: [SizeNode], _ what: String = 
         let m = DiskMapLayout.map(children: c, in: CGSize(width: 1600, height: 1000))
         let took = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
         checkCounts(m, c)
-        #expect(took < 0.05, "took \(took) s")
+        quick(took < 0.05, "took \(took) s")
     }
 
     @Test func thePointerFindsItsTile() {

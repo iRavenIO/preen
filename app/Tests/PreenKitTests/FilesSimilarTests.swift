@@ -544,7 +544,7 @@ struct FilesSimilarTests {
         }
         let took = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e6
         #expect(m.similarTicked == ["n19999"])
-        #expect(took < 40)
+        quick(took < 40, "\(took) ms")
     }
 
     @Test func theGroupingHasAStageAndCanBeStopped() async {
