@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.16.6
+## 0.16.7
 
+- 0.16.6 was never published. This version brings everything that was planned for it.
 - The setup leads you through everything Preen can use: Full Disk Access, the helper, real-time protection, the network
   filter and notifications. You can sign in or register there, and leave out any step.
 - The window always opens on the Overview. Groups are open at first.
