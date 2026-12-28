@@ -145,7 +145,8 @@ func (j *job) signal(p proc, sig unix.Signal) (outcome, reason string) {
 }
 
 // freeze stops the programs, parents first, until two reads in a row find no
-// new one. Each is in the note before its signal. What was frozen before by
+// new one and all that got the signal have stopped: until then a program can
+// start another one. Each is in the note before its signal. What was frozen before by
 // someone else is not noted.
 func (j *job) freeze() {
 	began, quiet := time.Now(), 0
@@ -186,6 +187,12 @@ func (j *job) freeze() {
 				done[p.id] = true
 				fresh = append(fresh, p)
 			}
+		}
+		if len(fresh) == 0 && slices.ContainsFunc(sent, func(p proc) bool { return rows.has(p.id) && !rows[p.pid].Stopped }) {
+			// pauseTime alone limits this wait: a round is one with a new program.
+			quiet = 0
+			round--
+			continue
 		}
 		if len(fresh) == 0 {
 			// What could not be read may be a program between fork and exec.
