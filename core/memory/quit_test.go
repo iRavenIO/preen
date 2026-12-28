@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/iRavenIO/preen/core/records"
-	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 var _ Logger = (*records.Store)(nil)
@@ -576,7 +575,7 @@ func TestProcessCannotBeCheckedAfterTheRequest(t *testing.T) {
 
 func TestContextCancelledDuringTheWait(t *testing.T) {
 	w, snap := newWorld(t)
-	quitWait = 5 * time.Second
+	quitWait = 5 * time.Minute
 	ctx, cancel := context.WithCancel(context.Background())
 	w.askFn = func(*world, int, bool) (bool, error) { cancel(); return true, nil }
 	start := time.Now()
@@ -584,8 +583,8 @@ func TestContextCancelledDuringTheWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > 4*time.Second {
-		speedtest.Slow(t, "the wait did not stop: %v", time.Since(start))
+	if time.Since(start) > time.Minute {
+		t.Errorf("the wait did not stop: %v", time.Since(start))
 	}
 	if res.State != StateFailed || res.Reason != ReasonCancelled || res.After == nil {
 		t.Errorf("result = %+v", res)

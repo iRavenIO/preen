@@ -619,8 +619,8 @@ func TestOpencodeLockedDatabase(t *testing.T) {
 		if !errors.Is(err, ErrBusy) || len(b.Entries) != 0 {
 			t.Errorf("%s: %v after %v", mode, err, took)
 		}
-		if took > 3*time.Second {
-			speedtest.Slow(t, "%s: busy after %v", mode, took)
+		if took > time.Minute {
+			t.Errorf("%s: busy after %v", mode, took)
 		}
 		if _, err := NewOpencode().Discover(context.Background(), home, time.Time{}); !errors.Is(err, ErrBusy) {
 			t.Errorf("%s: discover: %v", mode, err)
