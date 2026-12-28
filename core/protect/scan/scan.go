@@ -174,6 +174,9 @@ type seams struct {
 	// what makes that time pass at once.
 	Limit   time.Duration
 	Started func(pass func())
+	// Budget is for tests only: the time the rules may spend on one file. Zero
+	// leaves the budget of the rule set as it is.
+	Budget time.Duration
 	// PreenEntries, when not nil, replace Preen's data file.
 	PreenEntries []rules.PreenEntry
 	// DataVersion is the version that stands for PreenEntries.

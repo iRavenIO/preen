@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iRavenIO/preen/core/codesig"
 	"github.com/iRavenIO/preen/core/protect/rules"
@@ -97,7 +98,8 @@ func (x *fx) opts(entries ...rules.PreenEntry) topts {
 	}
 	return topts{
 		Options: Options{Home: testHome, Version: "1.0.0"},
-		seams: seams{Root: x.root, PreenEntries: entries, XProtectDir: xpDir(x.t),
+		// The race detector makes matching a large file many times slower.
+		seams: seams{Root: x.root, PreenEntries: entries, XProtectDir: xpDir(x.t), Budget: 10 * time.Minute,
 			Processes: func() ([]Proc, int, error) { return nil, 0, nil },
 			Signer:    signs{}.signer(),
 			// No test reads the real login items.
