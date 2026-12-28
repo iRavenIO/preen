@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.8
+
+- An app update, or the list of updates, whose download was cut off by a time limit or a cancel is reported as stopped.
+  Before, a list that was cut off could be read as if it were complete.
+- When you pause an agent, Preen waits up to three seconds until every program of it has really stopped. Before, a
+  program that had not stopped yet could start another one, which then went on running.
+- The agent log no longer takes a late answer of the helper as the answer to a newer question.
+
 ## 0.16.7
 
 - 0.16.6 was never published. This version brings everything that was planned for it.
