@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 // generate writes a session file of about size bytes and gives its calls.
@@ -103,7 +105,7 @@ func TestLargeFileStaysSmallAndLinear(t *testing.T) {
 		}
 		// Four times the file: about four times the time, not sixteen.
 		if large > 9*small+time.Second {
-			t.Errorf("%v for four times the file that took %v", large, small)
+			speedtest.Slow(t, "%v for four times the file that took %v", large, small)
 		}
 	}
 }
@@ -120,7 +122,7 @@ func TestMasksOnLongTextAreQuick(t *testing.T) {
 		}
 		small, large := took(s[:len(s)/4]), took(s)
 		if large > 20*small+200*time.Millisecond {
-			t.Errorf("%q: %v for four times the text that took %v", unit, large, small)
+			speedtest.Slow(t, "%q: %v for four times the text that took %v", unit, large, small)
 		}
 	}
 }

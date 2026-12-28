@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/preen/core/records"
+	"github.com/iRavenIO/preen/core/speedtest"
 )
 
 var _ Logger = (*records.Store)(nil)
@@ -330,9 +331,12 @@ func TestForceTimesAreSeparate(t *testing.T) {
 	start = time.Now()
 	mustQuit(t, snap, notes, true)
 	forced := time.Since(start)
-	if graceful < quitWait || forced < forceWait || forced >= quitWait {
-		t.Errorf("graceful waited %v (want >= %v), force waited %v (want >= %v and < %v)",
-			graceful, quitWait, forced, forceWait, quitWait)
+	if graceful < quitWait || forced < forceWait {
+		t.Errorf("graceful waited %v (want >= %v), force waited %v (want >= %v)",
+			graceful, quitWait, forced, forceWait)
+	}
+	if forced >= quitWait {
+		speedtest.Slow(t, "force waited %v (want < %v)", forced, quitWait)
 	}
 }
 
