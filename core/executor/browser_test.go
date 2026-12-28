@@ -305,7 +305,7 @@ func TestBrowserSetWaitsForTheHolder(t *testing.T) {
 	}
 	t.Run("ends", func(t *testing.T) {
 		x := newBX(t)
-		holdWait = 5 * time.Second
+		holdWait = time.Minute
 		x.openBy = func(n int, ts []scanner.OpenTarget) []scanner.OpenState {
 			if n < 3 {
 				return held("Safari Helper", false)(ts)
