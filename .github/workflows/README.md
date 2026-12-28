@@ -49,7 +49,8 @@ still counts. The job `engine speed (a report)` runs these tests with their limi
 code became slower. It blocks no pull request, and a release does not run it.
 
 The job `window tests (a report)` runs `PreenUITests`, the tests that draw the window: a shared Mac has no screen
-session of its own. It blocks nothing either. Run them on your Mac before a change of the window:
+session of its own. It also runs the app's tests that measure a time (`quick` in
+`app/Tests/PreenKitTests/SharedMac.swift`) and the picture distances, which were measured on Apple silicon. It blocks nothing either. Run them on your Mac before a change of the window:
 `app/Tools/safe-test.sh swift test --package-path app --filter '^PreenUITests\.'`.
 
 The repository variable `SPEED_REPORT` with the value `off` holds both back, for a day when Macs are short. See

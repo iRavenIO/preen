@@ -743,7 +743,8 @@ private func changed(_ image: CGImage) -> [(String, Data)] {
             ("shift 2", jpeg(shifted(image, 0.02))), ("heic", encode(image, .heic)), ("png", encode(image))]
 }
 
-@Suite(.serialized) struct PictureThresholdTests {
+// The distances were measured on Apple silicon. Vision counts a little differently on another Mac.
+@Suite(.serialized, .disabled(if: SharedMac.on, "the distances depend on the Mac")) struct PictureThresholdTests {
     @Test(.enabled(if: visionWorks(), "Vision makes no feature print here"), .timeLimit(.minutes(3)))
     func equalContentIsAtAlmostNoDistance() throws {
         // Without loss the pixels are the same. JPEG and HEIC at quality 1 still change them a little (under one

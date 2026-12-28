@@ -60,8 +60,8 @@ jobs:
           cache: false
       - run: app/Tools/ci-go-test.sh speed all
 
-  # The tests that draw the window. A shared Mac has no screen session of its own and draws slowly, so this
-  # job reports and blocks nothing, like the one above.
+  # The tests that draw the window, and those of the app that measure a time or a picture. A shared Mac has no
+  # screen session of its own and draws slowly, so this job reports and blocks nothing, like the one above.
   window:
     name: window tests (a report)
     if: ${{ vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
@@ -74,12 +74,15 @@ jobs:
         with:
           persist-credentials: false
       - run: swift package resolve --package-path app
-      - run: app/Tools/safe-test.sh swift test --package-path app --filter '^PreenUITests\.'
+      - run: >-
+          app/Tools/safe-test.sh swift test --package-path app --no-parallel
+          --filter '^PreenUITests\.|Quickly|IsQuick|IsFast|InUnder|TakeUnder|PictureThresholdTests'
 
   swift:
     name: swift tests and notices
     runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
-    timeout-minutes: 60
+    # The build alone takes about 20 minutes on an Intel Mac there.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,8 +92,11 @@ jobs:
           path: app/.build/repositories
           key: swiftpm-${{ runner.os }}-${{ hashFiles('app/Package.swift') }}
       - run: swift package resolve --package-path app
-      # The tests that draw the window are compiled here and run in the job "window".
-      - run: app/Tools/safe-test.sh swift test --package-path app --skip '^PreenUITests\.'
+      # The tests that draw the window are compiled here and run in the job "window". One test after the other:
+      # all at once, the tests wait for each other on a slow Mac and run past their time limits.
+      - run: app/Tools/safe-test.sh swift test --package-path app --no-parallel --skip '^PreenUITests\.'
+        env:
+          PREEN_SPEED: report
       - run: make check
 
   extensions:
