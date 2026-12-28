@@ -169,6 +169,7 @@ vet:
 # What a release needs besides the build: a notice for every data kind, and notices that are current.
 check:
 	swift package resolve --package-path app
+	mkdir -p build
 	app/Tools/make-notices.sh build/THIRD-PARTY-NOTICES.new
 	cmp build/THIRD-PARTY-NOTICES.new THIRD-PARTY-NOTICES || \
 		{ echo "THIRD-PARTY-NOTICES is out of date: run app/Tools/make-notices.sh" >&2; exit 1; }

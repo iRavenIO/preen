@@ -598,7 +598,7 @@ func (w *ocWriter) do(script string) {
 	}
 	for {
 		line, err := w.out.ReadString('\n')
-		if err != nil || strings.Contains(line, "Error") {
+		if err != nil || strings.Contains(strings.ToLower(line), "error") {
 			w.t.Fatalf("writer: %q %v", line, err)
 		}
 		if line == "ok\n" {
@@ -637,8 +637,11 @@ func TestOpencodeWriterIsNotHeldUp(t *testing.T) {
 	}
 	sql.WriteString("COMMIT;\n")
 	// With the log of opencode no reader holds a writer up, so it needs no
-	// patience. Without one it waits, never longer than the busy timeout.
-	for _, mode := range [][]string{{"PRAGMA busy_timeout=0;"}, {"PRAGMA journal_mode=DELETE;", "PRAGMA busy_timeout=250;"}} {
+	// patience. Only the first one to open the database makes the log, and
+	// whoever comes in that moment waits: so the writer writes once before the
+	// reader starts. Without a log it waits, never longer than the busy timeout.
+	first := "PRAGMA busy_timeout=60000; " + ocUser("msg_0", "ses_1", 5_000, "first")
+	for _, mode := range [][]string{{first, "PRAGMA busy_timeout=0;"}, {"PRAGMA journal_mode=DELETE;", "PRAGMA busy_timeout=60000;"}} {
 		writeBeside(t, sql.String(), mode)
 	}
 }
