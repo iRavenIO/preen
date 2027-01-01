@@ -445,15 +445,13 @@ func sumsOK(t *testing.T, r Result) {
 
 func TestTheNodeCapFillsTheLastLevelWithTheLargestNodes(t *testing.T) {
 	b := &builder{}
-	// 1 + 2 nodes; room for 4 of the 6 files: the two folders each need a
-	// smaller node only if they lose a file.
+	// 1 + 2 nodes and room for 4 more: only 9000 and 8000 are kept, plus one
+	// "smaller" node for each folder.
 	r, _ := walkFake(t, capTree(b), Options{MaxNodes: 7})
 	if !r.Capped || len(r.Nodes) != 7 {
 		t.Fatalf("capped %v nodes %d", r.Capped, len(r.Nodes))
 	}
 	sumsOK(t, r)
-	// Taken by size: 9000, 8000, 7000 are kept; 5000 folds with 1000 into
-	// a's smaller, 2000 into b's smaller would need more room than there is.
 	if n := byPath(t, r, "a", "f0"); n.OnDisk != 9000 {
 		t.Errorf("a/f0 %+v", n)
 	}
