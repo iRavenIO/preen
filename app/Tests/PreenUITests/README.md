@@ -153,6 +153,7 @@ for the land outlines in `NetworkMapScreenTests.swift`.
 | `SettingsScreenTests.swift` | Settings with all its groups, the Help sheet and the page that asks for Full Disk Access: pictures, clicks, names of controls |
 | `SettingsAgentsScreenTests.swift` | Pictures of the group Agents in Settings and of the menu bar panel with a paused agent |
 | `SymbolTests.swift` | Every symbol the app asks for by name exists on this Mac |
+| `OwnerLockScreenTests.swift` | The lock in the sidebar, its panel and its row in Settings |
 | `SettingsHostNamesTests.swift` | The names on the Settings window |
 
 `AgentsScreenTests.swift` covers the page Files and Access, and `AgentLogScreenTests.swift` the page Activity and its questions.

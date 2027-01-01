@@ -145,6 +145,7 @@ only what belongs to drawing, such as which sheet is open.
 | `SettingsView.swift` | The Settings window, 560 wide, one card for each group: general, menu bar, alerts, agents, scans, helper, advanced, about |
 | `DataPageView.swift` | The Updates page with its two chips, "Preen's data" and "Apps", and the line that says which data is missing, with the way to the account |
 | `AccountSettingsView.swift` | "Account and updates" of Settings, the window for signing in, "Server" in a build for companies, the offer after the first start, and the quiet line on Malware and Firewall |
+| `OwnerLockView.swift` | The lock at the foot of the sidebar, its panel, and the same choice of time in Settings |
 | `SettingsParts.swift` | The parts of the Settings window: the card of a group, the row of a setting, its switch and its menu |
 | `AgentWarningSettingsView.swift` | The part Agents of Settings: asking, how it shows, pausing at once, and what is not asked about |
 | `HelperSettingsView.swift` | The administrator helper section of Settings |

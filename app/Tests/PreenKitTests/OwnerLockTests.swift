@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PreenKit
 
-// The owner check that stays valid for one minute. The inner check, the clock and the system state are fakes.
+// The owner check that stays valid for a time the person chooses; most tests use one minute. The inner check, the clock and the system state are fakes.
 
 private final class MinuteClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -18,10 +18,10 @@ private final class MinuteClock: @unchecked Sendable {
 private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
 private func make(_ result: OwnerCheckResult = .approved, system: FixedSystemState? = nil)
-    -> (OwnerCheckMinute, FakeOwnerCheck, MinuteClock) {
+    -> (OwnerLock, FakeOwnerCheck, MinuteClock) {
     let inner = FakeOwnerCheck(result)
     let clock = MinuteClock(1000)
-    let m = OwnerCheckMinute(inner: inner, system: system, now: { clock.time })
+    let m = OwnerLock(inner: inner, system: system, time: .one, now: { clock.time })
     return (m, inner, clock)
 }
 
@@ -50,7 +50,7 @@ private func blocked(_ destination: String) -> FwBlockedGroup {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(2))) struct OwnerCheckMinuteTests {
+@Suite(.timeLimit(.minutes(2))) struct OwnerLockTests {
     @Test func testSecondCheckInsideMinuteAsksNothing() async {
         let (m, inner, clock) = make()
         #expect(await m.confirm(reason: "a") == .approved)
@@ -154,7 +154,7 @@ private func blocked(_ destination: String) -> FwBlockedGroup {
     @Test func testYesDuringLockStoresNoMinute() async {
         let system = FixedSystemState(true)
         let inner = PromptCheck { system.set(false); system.set(true) }
-        let m = OwnerCheckMinute(inner: inner, system: system, now: { 1000 })
+        let m = OwnerLock(inner: inner, system: system, time: .one, now: { 1000 })
         _ = await m.confirm(reason: "a")
         _ = await m.confirm(reason: "b")
         #expect(inner.asked == 2, "the lock came during the prompt, so no minute started")
@@ -163,7 +163,7 @@ private func blocked(_ destination: String) -> FwBlockedGroup {
     @Test func testYesWhileNotAwakeStoresNoMinute() async {
         let system = FixedSystemState(false)
         let inner = PromptCheck {}
-        let m = OwnerCheckMinute(inner: inner, system: system, now: { 1000 })
+        let m = OwnerLock(inner: inner, system: system, time: .one, now: { 1000 })
         _ = await m.confirm(reason: "a")
         system.set(true)
         _ = await m.confirm(reason: "b")
@@ -173,7 +173,7 @@ private func blocked(_ destination: String) -> FwBlockedGroup {
     @Test func testEndDuringPromptStoresNoMinute() async {
         let box = MinuteBox()
         let inner = PromptCheck { box.check?.end() }
-        let m = OwnerCheckMinute(inner: inner, system: nil, now: { 1000 })
+        let m = OwnerLock(inner: inner, system: nil, time: .one, now: { 1000 })
         box.check = m
         _ = await m.confirm(reason: "a")
         _ = await m.confirm(reason: "b")
@@ -184,12 +184,12 @@ private func blocked(_ destination: String) -> FwBlockedGroup {
         // The minute reads only the monotonic clock it is given. With the default clock
         // (system uptime) two checks in a row ask once, and the injected clock decides the end.
         let inner = PromptCheck {}
-        let m = OwnerCheckMinute(inner: inner, system: nil)
+        let m = OwnerLock(inner: inner, system: nil, time: .one)
         _ = await m.confirm(reason: "a")
         _ = await m.confirm(reason: "b")
         #expect(inner.asked == 1)
         let clock = MinuteClock(1000)
-        let n = OwnerCheckMinute(inner: inner, system: nil, now: { clock.time })
+        let n = OwnerLock(inner: inner, system: nil, time: .one, now: { clock.time })
         _ = await n.confirm(reason: "c")
         clock.advance(-30)
         _ = await n.confirm(reason: "d")
@@ -248,5 +248,108 @@ private func blocked(_ destination: String) -> FwBlockedGroup {
 }
 
 private final class MinuteBox: @unchecked Sendable {
-    var check: OwnerCheckMinute?
+    var check: OwnerLock?
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(2))) struct OwnerLockModelTests {
+    private func model(_ result: OwnerCheckResult = .approved, system: FixedSystemState? = nil, kept: String? = nil)
+        -> (OwnerLockModel, OwnerLock, FakeOwnerCheck, MinuteClock, MemoryPreferenceStore) {
+        let inner = FakeOwnerCheck(result), clock = MinuteClock(1000), store = MemoryPreferenceStore()
+        store.set(kept, forKey: OwnerLockModel.key)
+        let check = OwnerLock(inner: inner, system: system, time: OwnerLockModel.stored(in: store), now: { clock.time })
+        return (OwnerLockModel(check: check, store: store, now: { start }), check, inner, clock, store)
+    }
+
+    @Test func aKeptTimeIsReadAndAnUnknownOneIsFiveMinutes() {
+        for (kept, want) in [(nil, .five), ("0", .everyTime), ("1", .one), ("60", .hour), ("600", .five), ("-1", .five),
+                             ("x", .five)] as [(String?, OwnerLockTime)] {
+            #expect(model(kept: kept).0.time == want, "\(kept ?? "nil")")
+        }
+    }
+
+    @Test func everyTimeAsksForEachActionAndCannotBeUnlocked() async {
+        let (m, check, inner, _, _) = model(kept: "0")
+        #expect(await check.confirm(reason: "a") == .approved)
+        #expect(await check.confirm(reason: "b") == .approved)
+        #expect(inner.reasons == ["a", "b"])
+        m.refresh()
+        #expect(m.openUntil == nil && !m.canUnlock)
+        await m.unlock()
+        #expect(inner.reasons == ["a", "b"], "there is nothing to unlock")
+    }
+
+    @Test func unlockHoldsForTheChosenTime() async {
+        let (m, check, inner, clock, _) = model()
+        await m.unlock()
+        #expect(m.openUntil == start.addingTimeInterval(300))
+        clock.advance(299)
+        #expect(await check.confirm(reason: "a") == .approved)
+        #expect(inner.reasons == [OwnerText.unlock(.five)])
+        clock.advance(1)
+        m.refresh()
+        #expect(m.openUntil == nil)
+        _ = await check.confirm(reason: "b")
+        #expect(inner.reasons == [OwnerText.unlock(.five), "b"])
+    }
+
+    @Test func lockNowAsksAgain() async {
+        let (m, check, inner, _, _) = model()
+        await m.unlock()
+        m.lockNow()
+        #expect(m.openUntil == nil)
+        _ = await check.confirm(reason: "a")
+        #expect(inner.reasons.last == "a")
+    }
+
+    @Test func aRefusedUnlockStaysLockedAndSaysSo() async {
+        let (m, _, _, _, _) = model(.cancelled)
+        await m.unlock()
+        #expect(m.openUntil == nil && m.line == OwnerText.notApproved && !m.asking)
+    }
+
+    @Test func aLongerTimeAsksAlsoWhileUnlocked() async {
+        let (m, _, inner, clock, store) = model()
+        await m.unlock()
+        clock.advance(100)
+        inner.result = .refused
+        await m.choose(.hour)
+        #expect(m.time == .five && store.string(forKey: OwnerLockModel.key) == nil)
+        #expect(m.openUntil == nil, "a refusal locks")
+        #expect(m.line == OwnerText.notApproved)
+        inner.result = .approved
+        await m.choose(.hour)
+        #expect(m.time == .hour && store.string(forKey: OwnerLockModel.key) == "60" && m.line == nil)
+        #expect(m.openUntil == start.addingTimeInterval(3600))
+        #expect(inner.reasons == [OwnerText.unlock(.five), OwnerText.longerLock, OwnerText.longerLock])
+    }
+
+    @Test func aShorterTimeHoldsAtOnceAndAsksNothing() async {
+        let (m, check, inner, clock, store) = model()
+        await m.unlock()
+        clock.advance(90)
+        await m.choose(.one)
+        #expect(m.time == .one && m.openUntil == nil && store.string(forKey: OwnerLockModel.key) == "1")
+        #expect(inner.reasons.count == 1)
+        _ = await check.confirm(reason: "a")
+        #expect(inner.reasons.last == "a")
+    }
+
+    @Test func aLockedScreenLocksPreen() async {
+        let system = FixedSystemState(true)
+        let (m, check, _, _, _) = model(system: system)
+        await m.unlock()
+        #expect(m.openUntil != nil)
+        system.set(false)
+        #expect(check.remaining() == 0)
+        for _ in 0..<6000 where m.openUntil != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(m.openUntil == nil, "the window hears of it")
+    }
+
+    @Test func aProofOfAnActionShowsAsUnlocked() async {
+        let (m, check, _, _, _) = model()
+        _ = await check.confirm(reason: "a")
+        for _ in 0..<6000 where m.openUntil == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(m.openUntil == start.addingTimeInterval(300))
+    }
 }

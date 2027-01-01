@@ -90,6 +90,13 @@ The window shows what will be deleted, what will go to the Trash, what a tool wi
 
 Some actions also ask you to prove that you own the Mac, with Touch ID or the password. Administrator work and firewall changes are examples.
 
+Preen remembers such a proof for a time you choose: not at all, or 1, 5, 15, 30 or 60 minutes. It is 5 minutes at first. The padlock at the foot of the sidebar shows whether Preen is unlocked and until when. There you can lock it at once, unlock it before you start, or change the time. Settings has the same choice.
+
+- The time counts from the proof. Using it does not make it longer.
+- Preen always locks when the screen locks or turns off, when the Mac sleeps and when Preen quits. The proof is only in memory.
+- A longer time asks for the password first. A shorter one holds at once.
+- The chosen time is an ordinary setting of your account. Another program that runs as you can change it, up to 60 minutes, but it cannot unlock Preen.
+
 ### Run
 
 The executor looks at each item again, just before it removes it.

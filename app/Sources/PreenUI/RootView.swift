@@ -88,6 +88,7 @@ struct Sidebar: View {
     /// A dialog is open: its scrim dims the sidebar with the rest of the window, so the places do not dim themselves.
     var underScrim = false
     @Environment(ServerModel.self) private var server: ServerModel?
+    @Environment(OwnerLockModel.self) private var lock: OwnerLockModel?
     @Namespace private var selection
 
     private func isChosen(_ id: String) -> Bool {
@@ -134,6 +135,9 @@ struct Sidebar: View {
                 }
                 .motion(.snappy, value: app.selectedModuleID)
                 .padding(.horizontal, Gap.s).padding(.bottom, Gap.s)
+            }
+            if let lock {
+                OwnerLockRow(lock: lock, selection: selection, rail: rail, dims: !underScrim)
             }
             if let server {
                 AccountRow(server: server, selection: selection, rail: rail, dims: !underScrim)

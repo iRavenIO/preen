@@ -48,7 +48,7 @@ private struct Rig {
         let owner = FakeOwnerCheck(result, probe: { engine.requests.filter { $0.type == "wifi_forget" }.count })
         self.owner = owner
         let check: any OwnerCheck = minute
-            ? OwnerCheckMinute(inner: owner, system: nil, now: { clock.date.timeIntervalSince1970 }) : owner
+            ? OwnerLock(inner: owner, system: nil, time: .one, now: { clock.date.timeIntervalSince1970 }) : owner
         engine.script("wifi_list", [.event(listEvent(rows))])
         model = WifiModel(client: engine, ownerCheck: check, now: { clock.date })
         model.helperReady = helper

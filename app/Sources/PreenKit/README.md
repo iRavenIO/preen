@@ -358,7 +358,7 @@ Rules of real-time protection:
 | `AlertRules.swift` | When to raise an alert, as a value with time passed in |
 | `AlertWatcher.swift` | Reads the Mac every 30 seconds while an alert is on, and posts through `AlertPoster` |
 | `OwnerCheck.swift` | The `OwnerCheck` protocol, `LocalOwnerCheck` (Touch ID, then password) and `NoOwnerCheck`, the default of every model, which approves nothing |
-| `OwnerCheckMinute.swift` | Keeps a successful check valid for one minute |
+| `OwnerLock.swift` | Keeps a successful check valid for the time the person chose (every time, or 1 to 60 minutes; 5 at first), and the model of the lock in the sidebar |
 | `HelperState.swift` | The states of the root helper that the app shows |
 | `HelperModel.swift` | The helper's state and the actions Install, Remove and update |
 | `HelperText.swift` | Words of the helper section of Settings |

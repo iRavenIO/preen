@@ -99,6 +99,7 @@ public struct SettingsView: View {
     let scans: ScanScheduler?
     let protectionOn: Bool
     let server: ServerModel?
+    let lock: OwnerLockModel?
     @Environment(\.openWindow) private var openWindow
     /// A picture of the whole window shows every group.
     @Environment(\.staticFullHeight) private var fullHeight
@@ -107,13 +108,13 @@ public struct SettingsView: View {
     /// administrator helper; without it the section is not shown. `login` adds the
     /// switch for opening at login. `alerts` adds the switches of the alerts. `scans` adds the
     /// schedules of the scans that have a runner. `protectionOn` adds the switch of the threat alert. `server`
-    /// adds "Server" and "Account and updates".
+    /// adds "Server" and "Account and updates". `lock` adds the time for which a password counts.
     public init(preferences: Preferences, app: AppModel? = nil, helper: HelperModel? = nil,
                 login: LoginLaunchModel? = nil, alerts: AlertWatcher? = nil, scans: ScanScheduler? = nil,
-                protectionOn: Bool = false, server: ServerModel? = nil) {
+                protectionOn: Bool = false, server: ServerModel? = nil, lock: OwnerLockModel? = nil) {
         self.preferences = preferences; self.app = app; self.helper = helper; self.login = login
         self.alerts = alerts; self.scans = scans; self.protectionOn = protectionOn
-        self.server = server
+        self.server = server; self.lock = lock
     }
 
     /// The width of the window, and its height on a screen too short for all groups.
@@ -140,6 +141,7 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: Gap.l) {
             if let server { AccountSettingsView(server: server) }
             general
+            if let lock { OwnerLockSettings(lock: lock) }
             menuBar
             if let alerts { AlertSettingsView(alerts: alerts, protectionOn: protectionOn, agentsOn: app?.hasAgents == true) }
             if let app, app.agentLog != nil { AgentWarningSettingsView(warnings: app.agentWarnings) }

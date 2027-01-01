@@ -194,7 +194,7 @@ Other fakes sit in the test file that first needs them, for example `FakeHelperC
 | `AlertRulesTests.swift` | When an alert posts |
 | `AlertWatcherTests.swift` | The watcher with a fake poster |
 | `OwnerCheckTests.swift` | Owner check before helper actions, and the background items reset |
-| `OwnerCheckMinuteTests.swift` | The one minute |
+| `OwnerLockTests.swift` | The lock: its time, locking and unlocking, and that a longer time asks first |
 | `NoOwnerCheckTests.swift` | A model without a check approves nothing |
 | `ScanScheduleTests.swift` | Schedule settings |
 | `ScanSchedulerTests.swift` | Running due scans |

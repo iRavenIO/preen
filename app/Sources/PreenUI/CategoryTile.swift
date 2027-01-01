@@ -48,6 +48,8 @@ enum CategorySymbol {
         "extensions": CategoryStyle(symbol: "puzzlepiece.extension"),
         "plug-ins": CategoryStyle(symbol: "puzzlepiece.extension"),
         "account": CategoryStyle(symbol: "person.crop.circle"),
+        "lock": CategoryStyle(symbol: "lock"),
+        "lock-open": CategoryStyle(symbol: "lock.open"),
     ]
 
     static let groups: [String: CategoryStyle] = [
