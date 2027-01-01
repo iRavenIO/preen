@@ -61,9 +61,10 @@ calls it. `core/serve` and `core/helper` use its names and bounds.
 - Spotlight is erased only when `mdutil` says "Indexing enabled.". When it is off or unknown the task is refused,
   because erasing then would leave the Mac without an index.
 - `DeleteSnapshots` refuses no date, more than 50, a doubled or a malformed one before any tool runs. A date the
-  list does not hold is `not_listed` and is not given to the tool. A date is `gone` only when its deletion ended
-  with status 0 and the list read after lacks it. One that is missing after any other end is `unknown`. A date that
-  a cancel kept from being reached is `still_there`.
+  list does not hold is `not_listed` and is not given to the tool. The list read after the run decides: a date it
+  holds is `still_there`. One it lacks is `gone` when its deletion ended with status 0, or when a cancel kept it from
+  being reached and macOS deleted it itself; after any other end it is `unknown`. Without that list all are `unknown`.
+- The tool deletes a date on every mounted disk; `gone` is checked on the startup disk only.
 
 ## Test
 

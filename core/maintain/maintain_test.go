@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,9 +145,7 @@ func TestBothLaunchServicesCommandsShareTheLimit(t *testing.T) {
 func TestCancel(t *testing.T) {
 	f := maintaintest.New(t)
 	f.Set("lsregister", "exec /bin/sleep 30\n")
-	c, cancel := context.WithCancel(ctx)
-	time.AfterFunc(500*time.Millisecond, cancel)
-	if state, err := RebuildLaunchServices(c); state != StateUnknown || !errors.Is(err, context.Canceled) {
+	if state, err := RebuildLaunchServices(cancelDuring(f, 1)); state != StateUnknown || !errors.Is(err, context.Canceled) {
 		t.Fatal(state, err)
 	}
 	if len(f.Calls()) != 1 {
@@ -194,12 +193,18 @@ func TestSnapshotListFailures(t *testing.T) {
 		"foreign":  "echo hello\n",
 		"time":     "trap 'exit 0' TERM\ncat \"$D/dates\"\n/bin/sleep 30 &\nwait\n",
 	} {
-		f := maintaintest.New(t, d1)
-		shorten(t, 500*time.Millisecond)
-		f.Set("tmutil", body)
-		if got, err := Snapshots(ctx); err == nil {
-			t.Errorf("%s: %q", name, got)
-		}
+		t.Run(name, func(t *testing.T) {
+			f := maintaintest.New(t, d1)
+			// Only here may the time run out: no other case passes because of it.
+			if name == "time" {
+				shorten(t, 500*time.Millisecond)
+			}
+			f.Set("tmutil", body)
+			got, err := Snapshots(ctx)
+			if err == nil || strings.Contains(err.Error(), "ran out of time") != (name == "time") {
+				t.Errorf("%q, %v", got, err)
+			}
+		})
 	}
 }
 
@@ -278,6 +283,25 @@ func TestDeleteSnapshotsStops(t *testing.T) {
 	got, err := DeleteSnapshots(c, []string{d1, d2}, func() error { cancel(); return nil })
 	if err != nil || !slices.Equal(got, []string{SnapshotStillHere, SnapshotStillHere}) || len(f.Calls()) != 3 {
 		t.Fatal(got, err, f.Calls())
+	}
+}
+
+// After a cancel the list says what became of the dates that were not reached.
+func TestDeleteSnapshotsAfterACancelAsksTheList(t *testing.T) {
+	for want, after := range map[string]string{
+		SnapshotStillHere: `/bin/cat "$D/dates"`,
+		SnapshotGone:      `/usr/bin/grep -vx ` + d2 + ` "$D/dates"`,
+		StateUnknown:      "exit 1",
+	} {
+		f := maintaintest.New(t, d1, d2)
+		f.Set("tmutil", `[ "$1" = listlocalsnapshotdates ] || exit 64
+[ -f "$D/second" ] || { : > "$D/second"; exec /bin/cat "$D/dates"; }
+`+after+"\n")
+		c, cancel := context.WithCancel(ctx)
+		got, err := DeleteSnapshots(c, []string{d2}, func() error { cancel(); return nil })
+		if err != nil || !slices.Equal(got, []string{want}) || len(f.Calls()) != 2 {
+			t.Errorf("%s: %q %v, ran %q", want, got, err, f.Calls())
+		}
 	}
 }
 

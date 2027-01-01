@@ -229,11 +229,13 @@ func ReindexSpotlight(ctx context.Context) (string, error) {
 // what became of each, in the order asked. A request with no date, too many, a
 // doubled or a malformed one is refused before any tool runs. Only a date that
 // the list read now holds is given to the tool. asked runs once before the
-// first deletion, and an error from it stops all. A date is gone only when its
-// deletion ended with status 0 and the list read after lacks it: tmutil prints
-// an empty list when its service does not answer. A cancelled ctx starts no
-// further deletion; one that has started is not stopped, and the dates that
-// were not reached are still there.
+// first deletion, and an error from it stops all. A date whose deletion was
+// started is gone only when that ended with status 0 and the list read after
+// lacks it: tmutil prints an empty list when its service does not answer. A
+// cancelled ctx starts no further deletion; one that has started is not stopped.
+// A date that was not reached is what the list read after says: macOS may have
+// deleted it itself. The tool deletes a date on every mounted disk; gone is
+// checked on the startup disk only.
 func DeleteSnapshots(ctx context.Context, dates []string, asked func() error) ([]string, error) {
 	if len(dates) == 0 || len(dates) > MaxDelete {
 		return nil, fmt.Errorf("%w: a request names 1 to %d snapshots", ErrRefused, MaxDelete)
@@ -277,13 +279,11 @@ func DeleteSnapshots(ctx context.Context, dates []string, asked func() error) ([
 	after, err := snapshotSet(context.WithoutCancel(ctx))
 	for _, i := range todo {
 		switch {
-		case !reached[i]:
-			states[i] = SnapshotStillHere
 		case err != nil:
 			states[i] = StateUnknown
 		case after[dates[i]]:
 			states[i] = SnapshotStillHere
-		case ended[i]:
+		case ended[i], !reached[i]:
 			states[i] = SnapshotGone
 		default:
 			states[i] = StateUnknown
