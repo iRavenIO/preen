@@ -749,11 +749,14 @@ private func changed(_ image: CGImage) -> [(String, Data)] {
     func equalContentIsAtAlmostNoDistance() throws {
         // Without loss the pixels are the same. JPEG and HEIC at quality 1 still change them a little (under one
         // step of 255 on average), and the print moves by about 0.034 for that.
+        var largest: [String: Float] = [:]
+        defer { print("picture distances, same content: \(largest.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" })") }
         for kind in 0..<photoScenes {
             let image = photo(kind)
             let original = try measure(encode(image))
             for (name, data) in sameContent(image) {
                 let d = distance(original, try measure(data))
+                largest[name] = max(largest[name] ?? 0, d)
                 #expect(d < (name == "png" || name == "tiff" ? 0.001 : 0.04), "scene \(kind) \(name): \(d)")
             }
         }
@@ -801,6 +804,7 @@ private func changed(_ image: CGImage) -> [(String, Data)] {
         lines.append("smallest distance of two scenes \(other.0) (\(other.1))")
         lines.append("two noise pictures \(noise)")
         lines.append("threshold \(PictureCompare.threshold): \(all) of \(total) variants are within it")
+        print("picture distances, threshold:\n\(lines.joined(separator: "\n"))")
         #expect(PictureCompare.threshold <= other.0 * 0.75, "\(lines.joined(separator: "\n"))")
         #expect(PictureCompare.threshold <= 0.35)
         #expect(all * 10 >= total * 8)
