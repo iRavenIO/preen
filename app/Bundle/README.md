@@ -81,8 +81,8 @@ sh -n app/Bundle/pkg/scripts/postinstall
 
 ## What to create in Apple's developer portal
 
-All of this exists since 2026-12-24, and a build was signed with it. The profiles stay outside the repository. The
-certificate and the profiles end on 2027-02-01.
+All of this exists since 2026-12-24, and the releases are signed with it. The profiles are in
+`app/Bundle/profiles/`. Its README says when the certificates end and how to renew them.
 
 A certificate of the type "Developer ID Application". Its name is `SIGN_ID`.
 
@@ -122,6 +122,4 @@ installation and have no automatic test.
 
 ## Not finished
 
-- A build with the entitlements and the three profiles was signed on 2026-12-24 and passes `check-bundle.sh`. It was
-  not notarized and not started, so macOS has not loaded the extensions yet.
 - The installer and uninstall texts say nothing about the monitor.

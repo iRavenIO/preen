@@ -7,7 +7,8 @@ It takes the decisions from `app/Sources/PreenFilterCore/` and the rules from th
 looks at no content and reads no rules from disk.
 
 **State: it is built. The `Makefile` puts it into a signed app when the provisioning profiles are given, and
-the person turns it on in the Firewall screen. It has never run on a Mac, and it has never seen real traffic.**
+the person turns it on in the Firewall screen. macOS loads and runs the filter of the released 0.16.7 (seen on one
+Mac on 2027-01-01). Its decisions on real traffic were not checked.**
 
 ## Contents
 
@@ -118,6 +119,4 @@ swift test --package-path app --filter PreenFilterCoreTests
 
 ## Not finished
 
-- No signed build was made, so it was never activated or turned on.
-- It never connected to the helper.
-- No test by hand with a signed build has run.
+- No full test by hand with a signed build has run: blocking a real connection, and the history of it.
