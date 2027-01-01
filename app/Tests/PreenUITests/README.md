@@ -20,6 +20,13 @@ Read these first.
 
 `FrameRecorder` is in `app/Sources/PreenUI/Components.swift`. A view reports its frame and marks to it.
 
+## Tests that draw nothing
+
+`no-drawing.txt` names the tests here that only look at words, states and colours. They give the same answer on every
+Mac, so the required job "swift tests and notices" runs them with `app/Tools/ci-words-test.sh`. All tests of this
+directory, those included, run in the job "window tests (a report)". A new test that opens no window, makes no picture
+and waits for no time belongs in the list. The script fails when a name of the list is no test.
+
 ## Every click goes through Mouse.swift
 
 No test sends its own mouse events. The suites run side by side with a window each, and a click was lost in two
