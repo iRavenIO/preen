@@ -1129,15 +1129,15 @@ public struct VitalsEvent: Codable, Sendable, Equatable {
         public var percent: Int
         public var charging: Bool
         public var onBattery: Bool
+        /// Until empty on battery, until full while charging.
         public var minutesLeft: Int?
-        public var condition: String
         enum CodingKeys: String, CodingKey {
-            case present, percent, charging, onBattery = "on_battery", minutesLeft = "minutes_left", condition
+            case present, percent, charging, onBattery = "on_battery", minutesLeft = "minutes_left"
         }
         public init(present: Bool = false, percent: Int = 0, charging: Bool = false, onBattery: Bool = false,
-                    minutesLeft: Int? = nil, condition: String = "") {
+                    minutesLeft: Int? = nil) {
             self.present = present; self.percent = percent; self.charging = charging; self.onBattery = onBattery
-            self.minutesLeft = minutesLeft; self.condition = condition
+            self.minutesLeft = minutesLeft
         }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1146,7 +1146,6 @@ public struct VitalsEvent: Codable, Sendable, Equatable {
             charging = try c.value(.charging, false)
             onBattery = try c.value(.onBattery, false)
             minutesLeft = try c.decodeIfPresent(Int.self, forKey: .minutesLeft)
-            condition = try c.value(.condition, "")
         }
     }
 

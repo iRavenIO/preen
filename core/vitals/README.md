@@ -16,21 +16,23 @@ The figures of the menu bar panel: memory, disk, CPU, battery, size of the Trash
 
 ```go
 r := vitals.NewReader()
-reading, err := r.Read(ctx, vitals.Options{})
+reading, err := r.Read(ctx, vitals.Options{Home: home})
 ```
 
-CPU and network speed need two readings, so the first one leaves them empty.
+`home` is an absolute path; without one every reading fails. CPU and network speed need two readings, so the first one leaves them empty.
 
 ## Rules
 
 | Rule | Why | Test |
 |---|---|---|
 | It only reads and needs no special rights | It runs all the time | no single test |
-| A failed memory or disk read fails the reading; CPU, battery or network only leave that part empty | The main figures must be right | `vitals_test.go` |
+| A failed memory or disk read fails the reading; CPU, battery or network only leave that part empty | The main figures must be right | `TestOneFailedPartLeavesTheOthers` |
 | A counter that wraps counts as zero | A false speed would show | `TestCounterWrapIsZero` |
+| Tunnels (`utun`, `ipsec`, `ppp`, `gif`, `stf`) and bridges are not counted | Their bytes are counted on the real interface too | `TestTunnelsAndBridgesAreNotCountedTwice` |
 | The Trash is read at most once a minute, purgeable space at most every 30 seconds | They cost more | `TestTrashOncePerMinute`, `TestPurgeableCachedHalfMinute` |
 
-The Trash has the states `ok`, `no-access` and `partial`. A `Reader` serves one caller at a time.
+The Trash has the states `ok`, `no-access` and `partial`. Several callers may use one `Reader`; one reading
+runs at a time.
 
 ## Depends on
 

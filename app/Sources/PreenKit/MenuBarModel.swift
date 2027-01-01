@@ -362,7 +362,7 @@ public final class MenuBarModel {
         guard let b = vitals?.battery, b.present else { return nil }
         return MenuBatteryLine(headline: MenuBarText.battery(percent: b.percent, charging: b.charging, onBattery: b.onBattery),
                                detail: MenuBarText.batteryDetail(charging: b.charging, onBattery: b.onBattery,
-                                                                 minutesLeft: b.minutesLeft, condition: b.condition),
+                                                                 minutesLeft: b.minutesLeft),
                                fraction: min(1, max(0, Double(b.percent) / 100)))
     }
 

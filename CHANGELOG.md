@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Menu bar: the network speed no longer counts the traffic of a VPN twice. While the Mac charges, the panel says how long
+  until the battery is full. The line on the battery's condition is gone: macOS 27 no longer tells it to apps.
 - Privacy: a scan of the recent items is much faster when many apps keep such a list.
 
 ## 0.16.8

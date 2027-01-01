@@ -107,7 +107,7 @@ struct MenuBarScreenTests {
 
     @Test func menuPanelVitals() async throws {
         let v = VitalsEvent(requestID: "x", cpu: VitalsEvent.CPU(percent: 12.4, uptimeSeconds: 2 * 86_400 + 3 * 3_600),
-                            battery: VitalsEvent.Battery(present: true, percent: 80, onBattery: true, minutesLeft: 190, condition: "Normal"),
+                            battery: VitalsEvent.Battery(present: true, percent: 80, onBattery: true, minutesLeft: 190),
                             trash: VitalsEvent.Trash(bytes: 1_200_000_000, state: "ok"),
                             network: VitalsEvent.Network(inBps: 1_200_000, outBps: 300_000))
         let (_, menu) = try await menuBarScene(ScreenEngine(), scanned: true, age: 240, vitals: v)

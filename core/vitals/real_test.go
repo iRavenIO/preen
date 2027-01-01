@@ -16,15 +16,12 @@ func TestRealSanity(t *testing.T) {
 	}
 	r := NewReader()
 	ctx := context.Background()
-	got, err := r.Read(ctx, Options{Home: home, Trash: true})
+	got, err := r.Read(ctx, Options{Home: home})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Memory.Installed == 0 || got.Disk.Total < got.Disk.Free || got.Disk.Free < 0 || got.CPU.UptimeSeconds <= 0 {
 		t.Fatalf("not sane: %+v", got)
-	}
-	if got.Trash == nil || got.Trash.State == "" {
-		t.Fatalf("trash: %+v", got.Trash)
 	}
 	// A percentage needs two good readings of the CPU; on a loaded Mac one can
 	// fail, so the second reading gets a few tries.

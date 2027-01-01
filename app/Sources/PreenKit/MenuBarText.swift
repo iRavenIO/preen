@@ -188,16 +188,11 @@ public enum MenuBarText {
         return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
     }
 
-    /// The time left or the time to full, and the condition when it is not Normal. Nil when there is neither.
-    public static func batteryDetail(charging: Bool, onBattery: Bool, minutesLeft: Int?, condition: String) -> String? {
-        var parts: [String] = []
-        if let m = minutesLeft {
-            if charging { parts.append("\(hoursMinutes(m)) until full") }
-            else if onBattery { parts.append("\(hoursMinutes(m)) left") }
-        }
-        let c = DisplayText.safe(condition).trimmingCharacters(in: .whitespaces)
-        if !c.isEmpty, c.lowercased() != "normal" { parts.append("Battery condition: \(c)") }
-        return parts.isEmpty ? nil : parts.joined(separator: ". ")
+    /// The time left or the time to full. Nil when there is neither.
+    public static func batteryDetail(charging: Bool, onBattery: Bool, minutesLeft: Int?) -> String? {
+        guard let m = minutesLeft else { return nil }
+        if charging { return "\(hoursMinutes(m)) until full" }
+        return onBattery ? "\(hoursMinutes(m)) left" : nil
     }
 
     // MARK: Trash
