@@ -3,6 +3,7 @@ package plistcf
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,23 @@ func TestReads(t *testing.T) {
 	}
 	if MaxInput != 4<<20 {
 		t.Errorf("the CoreFoundation limit is %d, want 4 MiB", MaxInput)
+	}
+}
+
+// A very deep list comes from a stranger's file. macOS refuses it with an error;
+// one that ended the process here would end this test.
+func TestReadsRefusesAVeryDeepList(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	const deep = 100_000
+	open := `<?xml version="1.0"?><plist version="1.0">` + strings.Repeat("<array>", deep)
+	for name, s := range map[string]string{
+		"open":   open,
+		"closed": open + strings.Repeat("</array>", deep) + "</plist>",
+	} {
+		if ok, err := Reads([]byte(s)); err != nil || ok {
+			t.Errorf("%s: %v %v, want refused", name, ok, err)
+		}
 	}
 }
