@@ -1728,6 +1728,7 @@ public enum EngineEvent: Sendable, Equatable {
     case agentlogControl(AgentLogControlResult)
     case agentlogHeld(AgentLogHeld)
     case agentlogCuts(AgentLogCuts)
+    case agentWatchLooking(AgentWatchLooking)
     case agentlogHoldList(AgentLogHoldList)
     case agentlogHold(AgentLogHoldResult)
     /// A type this app does not know yet (a later additive engine).
@@ -1829,6 +1830,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .agentlogControl(let e): e.requestID
         case .agentlogHeld(let e): e.requestID
         case .agentlogCuts(let e): e.requestID
+        case .agentWatchLooking(let e): e.requestID
         case .agentlogHoldList(let e): e.requestID
         case .agentlogHold(let e): e.requestID
         case .fwState(let e): e.requestID
@@ -1855,6 +1857,7 @@ public enum EngineEvent: Sendable, Equatable {
         case .protectRootPlanDone, .protectRootExecuteDone: true
         case .protectRootResult: false
         case .agentlogState, .agentlogActivity, .agentlogExported, .agentlogStep, .agentlogControl, .agentlogHeld, .agentlogCuts, .agentlogHold: true
+        case .agentWatchLooking: true
         case .agentlogHoldList(let e): !e.more
         case .agentlogSession(let e): !e.more
         case .agentlogLanes(let e): !e.more
@@ -1982,6 +1985,7 @@ public enum EngineEvent: Sendable, Equatable {
         case "agentlog_control": return .agentlogControl(try decoder.decode(AgentLogControlResult.self, from: line))
         case "agentlog_held": return .agentlogHeld(try decoder.decode(AgentLogHeld.self, from: line))
         case "agentlog_cuts": return .agentlogCuts(try decoder.decode(AgentLogCuts.self, from: line))
+        case "agent_watch_looking": return .agentWatchLooking(try decoder.decode(AgentWatchLooking.self, from: line))
         case "agentlog_hold_list":
             return .agentlogHoldList(try decoder.decode(AgentLogHoldList.self, from: line))
         case "agentlog_hold": return .agentlogHold(try decoder.decode(AgentLogHoldResult.self, from: line))
@@ -2187,6 +2191,8 @@ public enum EngineRequest: Sendable, Equatable {
     case agentlogControl(AgentControlAction, agent: String, session: String)
     case agentlogHeld
     case agentlogCuts
+    /// Whether the page Activity is in front of the person.
+    case agentWatchLooking(Bool)
     /// The files a session made, each with an id. Reads only.
     case agentlogHoldList(agent: String, session: String)
     /// Holds the files of the ids in the quarantine. A plan and ids, never a path.
@@ -2256,7 +2262,7 @@ public enum EngineRequest: Sendable, Equatable {
              .netLive, .netHistory, .fwList, .fwListSearch, .fwLog, .fwAsks, .geoSearch, .netShapes,
              .agentlogState, .agentlogList, .agentlogEntries, .agentlogSessions, .agentlogActivity, .agentlogWatch,
              .agentlogRuns, .agentlogSession, .agentlogLanes, .agentlogSteps, .agentlogStep, .agentlogFiles,
-             .agentlogContext, .agentlogPrograms, .agentlogHeld, .agentlogCuts, .agentlogHoldList, .dataState, .dataIndex, .dataClear: false
+             .agentlogContext, .agentlogPrograms, .agentlogHeld, .agentlogCuts, .agentWatchLooking, .agentlogHoldList, .dataState, .dataIndex, .dataClear: false
         }
     }
 
@@ -2348,6 +2354,7 @@ public enum EngineRequest: Sendable, Equatable {
         case .agentlogControl(let action, _, _): "agentlog_" + action.rawValue
         case .agentlogHeld: "agentlog_held"
         case .agentlogCuts: "agentlog_cuts"
+        case .agentWatchLooking: "agent_watch_looking"
         case .agentlogHoldList: "agentlog_hold_list"
         case .agentlogHold: "agentlog_hold"
         case .agentlogStep: "agentlog_step"
@@ -2524,6 +2531,7 @@ public enum EngineRequest: Sendable, Equatable {
             o["entry"] = e
         case .fwList, .fwAsks, .netHistoryClear: break
         case .agentlogState, .agentlogClear, .agentlogActivity, .agentlogWatch, .agentlogHeld, .agentlogCuts: break
+        case .agentWatchLooking(let looking): o["looking"] = looking
         case .agentlogControl(_, let agent, let session), .agentlogHoldList(let agent, let session):
             o["agent"] = agent; o["session"] = session
         case .agentlogHold(let plan, let ids, let apply):

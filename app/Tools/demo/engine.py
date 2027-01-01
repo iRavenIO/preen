@@ -898,7 +898,7 @@ LOADING = {
 STILL_WORKS = {
     "hello", "status", "helper_state", "vitals", "agentlog_state", "agentlog_watch", "agentlog_held",
     "agentlog_cuts", "net_map", "fw_asks", "scan", "plan", "execute", "protect_scan", "updates_check",
-    "agents_scan",
+    "agents_scan", "agent_watch_looking",
 }
 
 # The steps of the Overview that fail in the failed state; the others finish.
@@ -1529,6 +1529,9 @@ class Engine:
 
     def do_agentlog_cuts(self, rid, req):
         self.send(rid, "agentlog_cuts", available=False, reason="demo", cuts=[])
+
+    def do_agent_watch_looking(self, rid, req):
+        self.send(rid, "agent_watch_looking", looking=bool(req.get("looking")))
 
     def do_agentlog_hold_list(self, rid, req):
         self.send(rid, "agentlog_hold_list", files=[], more=False, plan="hold-1", expires=iso(minutes=-10),

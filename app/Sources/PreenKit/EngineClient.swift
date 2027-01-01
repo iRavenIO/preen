@@ -717,6 +717,10 @@ public actor EngineClient {
         try await agentlog(.agentlogHeld, AgentLogReply.held(of:))
     }
 
+    public func agentWatchLooking(_ looking: Bool) async throws {
+        _ = try await agentlog(.agentWatchLooking(looking), AgentLogReply.looking(of:))
+    }
+
     public func agentlogCuts() async throws -> AgentLogCuts {
         try await agentlog(.agentlogCuts, AgentLogReply.cuts(of:))
     }

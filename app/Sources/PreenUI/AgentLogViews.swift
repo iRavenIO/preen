@@ -17,7 +17,8 @@ struct AgentLogPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await model.screenAppeared() }
-        .onDisappear { model.control.left(.strip) }
+        .onAppear { model.looking.page(shown: true) }
+        .onDisappear { model.looking.page(shown: false); model.control.left(.strip) }
     }
 
     @ViewBuilder private var content: some View {

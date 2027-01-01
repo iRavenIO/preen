@@ -351,6 +351,9 @@ public enum AgentLogReply {
     public static func control(of call: EngineCall) async throws -> AgentLogControlResult {
         try await first(call) { if case .agentlogControl(let r) = $0 { r } else { nil } }
     }
+    public static func looking(of call: EngineCall) async throws -> AgentWatchLooking {
+        try await first(call) { if case .agentWatchLooking(let l) = $0 { l } else { nil } }
+    }
     public static func cuts(of call: EngineCall) async throws -> AgentLogCuts {
         try await first(call) { if case .agentlogCuts(let c) = $0 { c } else { nil } }
     }
@@ -1136,6 +1139,18 @@ public struct AgentLogCutSession: Decodable, Equatable, Sendable {
 }
 
 /// `agentlog_cuts`. `reason` is "no_helper" or "no_filter" when nothing can be cut.
+/// The engine's answer to what the window says about the page Activity.
+public struct AgentWatchLooking: Decodable, Equatable, Sendable {
+    public var requestID: String
+    public var looking: Bool
+
+    enum CodingKeys: String, CodingKey { case looking, requestID = "request_id" }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        requestID = try c.value(.requestID, ""); looking = try c.value(.looking, false)
+    }
+}
+
 public struct AgentLogCuts: Decodable, Equatable, Sendable {
     public var requestID, reason: String
     public var available: Bool

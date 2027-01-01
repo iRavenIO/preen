@@ -353,6 +353,14 @@ public final class AppModel {
         chooseScreen(Self.overviewID)
     }
 
+    /// Whether the main window can be seen, and whether the Mac is awake and unlocked. The live page of Agents
+    /// is told to the engine as looked at only while both hold.
+    @ObservationIgnored private var windowSeen = true
+    @ObservationIgnored private var macAwake = true
+
+    public func window(seen: Bool) { windowSeen = seen; agentLog?.looking.window(seen: seen) }
+    public func mac(awake: Bool) { macAwake = awake; agentLog?.looking.mac(awake: awake) }
+
     /// The person chose to go on without Full Disk Access. Kept in memory only.
     public private(set) var continuedWithoutAccess = false
 
@@ -774,6 +782,8 @@ public final class AppModel {
                 ? AgentsModel(app: self, client: client, preferences: preferences, home: home, now: now) : nil
             agentLog = h.capabilities.contains(agentLogCapability)
                 ? AgentLogModel(client: client, ownerCheck: ownerCheck, home: home, now: now) : nil
+            agentLog?.looking.window(seen: windowSeen)
+            agentLog?.looking.mac(awake: macAwake)
             network = h.capabilities.contains(networkCapability) ? NetworkModel(client: client, now: now, preferences: preferences,
                                          history: h.capabilities.contains(networkHistoryCapability)) : nil
             network?.onLive = { [weak self] in self?.onLiveBlocked?() }

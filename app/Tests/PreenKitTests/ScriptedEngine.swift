@@ -374,6 +374,9 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
         try await AgentLogReply.activity(of: try open(.agentlogActivity))
     }
     func agentlogWatch() async throws -> EngineCall { try open(.agentlogWatch) }
+    func agentWatchLooking(_ looking: Bool) async throws {
+        _ = try await AgentLogReply.looking(of: try open(.agentWatchLooking(looking)))
+    }
     // The pages of a session. An answer can be held back by a latch that, unlike a held stream, a cancelled
     // task does not leave: that is how an answer comes late.
     private func late<T: Sendable>(_ req: EngineRequest,
