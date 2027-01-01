@@ -15,14 +15,21 @@ import (
 
 // Rule is one rule of the data file. An entry of AllOf, AnyOf and NoneOf is a
 // whole argument, or the beginning of one when it ends in "*".
+//
+// Subcommand names what the program is told to do: one of its entries has to
+// stand where the first word after the program stands that is no option. An
+// entry may be several words ("npm publish"). The word after an option of
+// ValueOptions may be the value of that option and is then passed over.
 type Rule struct {
-	ID       string   `json:"id"`
-	Programs []string `json:"programs"`
-	AllOf    []string `json:"all_of,omitempty"`
-	AnyOf    []string `json:"any_of,omitempty"`
-	NoneOf   []string `json:"none_of,omitempty"`
-	Level    string   `json:"level"`
-	Words    string   `json:"words"`
+	ID           string   `json:"id"`
+	Programs     []string `json:"programs"`
+	AllOf        []string `json:"all_of,omitempty"`
+	AnyOf        []string `json:"any_of,omitempty"`
+	NoneOf       []string `json:"none_of,omitempty"`
+	Subcommand   []string `json:"subcommand,omitempty"`
+	ValueOptions []string `json:"value_options,omitempty"`
+	Level        string   `json:"level"`
+	Words        string   `json:"words"`
 }
 
 // The levels of a rule.
@@ -74,6 +81,29 @@ func argument(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r > 0x7e || r == '*' })
 }
 
+// checkSubcommand says what is wrong with the subcommand of a rule.
+func (r *Rule) checkSubcommand() error {
+	if len(r.Subcommand) > maxEntries || len(r.ValueOptions) > maxEntries {
+		return fmt.Errorf("rule %s: at most %d entries a list", r.ID, maxEntries)
+	}
+	if len(r.ValueOptions) > 0 && len(r.Subcommand) == 0 {
+		return fmt.Errorf("rule %s: value_options without a subcommand", r.ID)
+	}
+	for _, s := range r.Subcommand {
+		for _, w := range strings.Split(s, " ") {
+			if !argument(w) || strings.HasSuffix(w, "*") || strings.HasPrefix(w, "-") {
+				return fmt.Errorf("rule %s: %q is not a subcommand", r.ID, s)
+			}
+		}
+	}
+	for _, o := range r.ValueOptions {
+		if !argument(o) || !strings.HasPrefix(o, "-") || strings.ContainsAny(o, "*= ") {
+			return fmt.Errorf("rule %s: %q is not the name of an option", r.ID, o)
+		}
+	}
+	return nil
+}
+
 func (e *Extra) checkRules() error {
 	if len(e.Rules) > maxRules || len(e.Off) > maxRules {
 		return fmt.Errorf("more than %d rules", maxRules)
@@ -100,6 +130,9 @@ func (e *Extra) checkRules() error {
 			if !argument(a) {
 				return fmt.Errorf("rule %s: %q is not an argument or the beginning of one", r.ID, a)
 			}
+		}
+		if err := r.checkSubcommand(); err != nil {
+			return err
 		}
 		ids[r.ID] = true
 	}
@@ -133,9 +166,34 @@ func hasArg(args []string, entry string) bool {
 	})
 }
 
+// told says whether args tell the program to do what the rule names.
+func (r *Rule) told(args []string) bool {
+	if len(r.Subcommand) == 0 {
+		return true
+	}
+	value := false
+	for i, a := range args {
+		if strings.HasPrefix(a, "-") {
+			value = slices.Contains(r.ValueOptions, a)
+			continue
+		}
+		if slices.ContainsFunc(r.Subcommand, func(s string) bool {
+			words := strings.Split(s, " ")
+			return len(args)-i >= len(words) && slices.Equal(args[i:i+len(words)], words)
+		}) {
+			return true
+		}
+		if !value {
+			return false
+		}
+		value = false
+	}
+	return false
+}
+
 func (r *Rule) matches(args []string) bool {
 	has := func(entry string) bool { return hasArg(args, entry) }
-	return !slices.ContainsFunc(r.AllOf, func(e string) bool { return !has(e) }) &&
+	return r.told(args) && !slices.ContainsFunc(r.AllOf, func(e string) bool { return !has(e) }) &&
 		(len(r.AnyOf) == 0 || slices.ContainsFunc(r.AnyOf, has)) &&
 		!slices.ContainsFunc(r.NoneOf, has)
 }

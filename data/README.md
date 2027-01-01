@@ -156,7 +156,9 @@ or an unknown key refuses the whole file.
 
 `rules` adds rules for dangerous actions, at most 200: `id`, `programs`, `all_of`, `any_of`, `none_of`, `level`
 (`caution` or `high`) and `words` (one sentence), at most 20 entries a list. An entry is a whole argument, or the
-beginning of one when it ends in `*`; there are no regular expressions. `off` names built-in rules whose caution
+beginning of one when it ends in `*`; there are no regular expressions. Two more lists are optional: `subcommand` says
+what the program must be told to do, and `value_options` names options whose value is the next word. How they are read
+stands in `core/agentcheck/README.md`. `off` names built-in rules whose caution
 is silenced (the ids are in `core/agentlog/look/rules.go`); a rule that is only high is refused there, and a high
 mark of any rule is never silenced.
 
@@ -164,4 +166,6 @@ The lists in the code are the floor: apart from `off`, the file adds to them and
 makes the check quieter too, so the file replaces it as a whole. An empty path is allowed only for a host that the
 code already allows with one.
 
-Preen 0.13.0 and older refuse a file with this object, so the package is built with `--min-preen 0.14.0`.
+Preen 0.13.0 and older refuse a file with this object. Preen 0.16.8 and older refuse a file whose rules use
+`subcommand` or `value_options`, as the present file does. So the package is built with `--min-preen` and the first
+version after 0.16.8: an older app ignores it and keeps the rules it has.

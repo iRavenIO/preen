@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Tick boxes: the space bar on a box that has the keyboard focus ticks it. Before, the key could end in an error of macOS.
+- Agents: harmless commands such as `terraform workspace new destroy`, `terraform destroy -help` and `npm run publish` no
+  longer give a warning.
 - Agents: the page Activity now follows what an agent does within about 2 seconds. Before, it could be 15 seconds behind.
 - Command line: for files that share their space with a copy, `preen clean files` no longer says that their whole size is
   freed.
