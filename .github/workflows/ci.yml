@@ -72,6 +72,9 @@ jobs:
         with:
           go-version-file: core/go.mod
           cache: false
+      # The tests may not write below the home folder, so the modules must be there before.
+      - run: go mod download
+        working-directory: core
       - run: app/Tools/ci-go-test.sh speed all
 
   # The tests that draw the window, and those of the app that measure a time or a picture. A shared Mac has no
