@@ -247,6 +247,9 @@ private struct UpdateRowView: View {
             Banner(kind: .warning, text: UpdatesText.unknown(row.name) + UpdatesText.openYourself(done, name: row.name))
                 .testMark("update-result:\(row.id)", "unknown")
         }
+        if let line = UpdatesText.unnoted(done) {
+            UpdatesLine(line).testMark("update-unnoted:\(row.id)", line)
+        }
         HStack(spacing: Gap.s) {
             if done.state == .unchanged, done.reason == "app-management" {
                 Button(UpdatesText.openSettings) { PrivacySettings.open("app-management") }
