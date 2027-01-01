@@ -66,7 +66,7 @@ private func lines(_ v: VitalsEvent) async -> MenuBarModel {
         #expect(v.disk == VitalsEvent.Disk(total: 10, free: 4, freePurgeable: 6))
         #expect(v.cpu == VitalsEvent.CPU(percent: 12.5, uptimeSeconds: 86_400))
         #expect(v.battery == VitalsEvent.Battery(present: true, percent: 80, charging: false, onBattery: true,
-                                                 minutesLeft: 190, condition: "Normal"))
+                                                 minutesLeft: 190))
         #expect(v.trash == VitalsEvent.Trash(bytes: 5, state: "ok", measuredAt: "2026-12-04T09:00:00Z"))
         #expect(v.network == VitalsEvent.Network(inBps: 1_200, outBps: 300))
 
@@ -220,27 +220,16 @@ private func lines(_ v: VitalsEvent) async -> MenuBarModel {
 
     @Test func batteryLineChargingAndTimeLeft() async {
         let onBattery = await lines(vitalsEvent(battery: VitalsEvent.Battery(present: true, percent: 80, onBattery: true,
-                                                                            minutesLeft: 190, condition: "Normal")))
+                                                                            minutesLeft: 190)))
         #expect(onBattery.battery == MenuBatteryLine(headline: "80%, on battery", detail: "3 h 10 min left", fraction: 0.8))
         let charging = await lines(vitalsEvent(battery: VitalsEvent.Battery(present: true, percent: 40, charging: true,
                                                                            minutesLeft: 45)))
         #expect(charging.battery == MenuBatteryLine(headline: "40%, charging", detail: "45 min until full", fraction: 0.4))
         let plugged = await lines(vitalsEvent(battery: VitalsEvent.Battery(present: true, percent: 100, minutesLeft: nil)))
         #expect(plugged.battery == MenuBatteryLine(headline: "100%", detail: nil, fraction: 1))
-        #expect(MenuBarText.batteryDetail(charging: false, onBattery: true, minutesLeft: 30, condition: "") == "30 min left")
-        #expect(MenuBarText.batteryDetail(charging: false, onBattery: true, minutesLeft: nil, condition: "") == nil)
-        #expect(MenuBarText.batteryDetail(charging: true, onBattery: false, minutesLeft: 125, condition: "") == "2 h 5 min until full")
-    }
-
-    @Test func batteryConditionOnlyWhenNotNormal() {
-        #expect(MenuBarText.batteryDetail(charging: false, onBattery: false, minutesLeft: nil, condition: "Normal") == nil)
-        #expect(MenuBarText.batteryDetail(charging: false, onBattery: false, minutesLeft: nil, condition: "normal") == nil)
-        #expect(MenuBarText.batteryDetail(charging: false, onBattery: false, minutesLeft: nil, condition: "Service Recommended")
-                == "Battery condition: Service Recommended")
-        #expect(MenuBarText.batteryDetail(charging: false, onBattery: true, minutesLeft: 70, condition: "Service Recommended")
-                == "1 h 10 min left. Battery condition: Service Recommended")
-        let shown = MenuBarText.batteryDetail(charging: false, onBattery: false, minutesLeft: nil, condition: "Bad\u{202E}x") ?? ""
-        #expect(shown.hasPrefix("Battery condition: ") && !shown.contains("\u{202E}"))
+        #expect(MenuBarText.batteryDetail(charging: false, onBattery: true, minutesLeft: 30) == "30 min left")
+        #expect(MenuBarText.batteryDetail(charging: false, onBattery: true, minutesLeft: nil) == nil)
+        #expect(MenuBarText.batteryDetail(charging: true, onBattery: false, minutesLeft: 125) == "2 h 5 min until full")
     }
 
     @Test func trashLineStates() async {

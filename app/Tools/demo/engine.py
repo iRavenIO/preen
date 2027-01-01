@@ -1052,7 +1052,7 @@ class Engine:
         body = {"disk": {"total": 494 * GB, "free": 182 * GB, "free_purgeable": 214 * GB},
                 "cpu": {"percent": 17.0, "uptime_seconds": 273000},
                 "battery": {"present": True, "percent": 78, "charging": False, "on_battery": True,
-                            "minutes_left": 251, "condition": "Normal"},
+                            "minutes_left": 251},
                 "network": {"in_bps": 84000.0, "out_bps": 12000.0}, "memory": {"pressure": "normal"}}
         if req.get("trash"):
             body["trash"] = {"bytes": 0 if self.empty else 3900 * MB, "state": "measured", "measured_at": iso()}

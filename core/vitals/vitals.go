@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,12 +58,13 @@ type CPUReading struct {
 }
 
 type BatteryReading struct {
-	Present     bool   `json:"present"`
-	Percent     int    `json:"percent"`
-	Charging    bool   `json:"charging"`
-	OnBattery   bool   `json:"on_battery"`
-	MinutesLeft *int   `json:"minutes_left"`
-	Condition   string `json:"condition"`
+	Present   bool `json:"present"`
+	Percent   int  `json:"percent"`
+	Charging  bool `json:"charging"`
+	OnBattery bool `json:"on_battery"`
+	// MinutesLeft is the time until empty on battery, until full while
+	// charging. It is nil while macOS still works it out.
+	MinutesLeft *int `json:"minutes_left"`
 }
 
 type TrashReading struct {
@@ -123,8 +126,8 @@ type Sys struct {
 	Now       func() time.Time
 }
 
-// Reader keeps the last CPU ticks and network counters. It is safe for one
-// caller at a time.
+// Reader keeps the last CPU ticks and network counters. Several callers may
+// use it; one reading runs at a time.
 type Reader struct {
 	mu  sync.Mutex
 	sys Sys
@@ -221,6 +224,14 @@ func (r *Reader) readCPU(out *Reading) {
 	r.lastCPU, r.haveCPU = t, true
 }
 
+// carriers are the kinds of interfaces whose bytes are also counted on the
+// interface they run over: tunnels of a VPN and bridges.
+var carriers = []string{"utun", "ipsec", "ppp", "gif", "stf", "bridge"}
+
+func carried(name string) bool {
+	return slices.ContainsFunc(carriers, func(p string) bool { return strings.HasPrefix(name, p) })
+}
+
 func (r *Reader) readNet(out *Reading, now time.Time) {
 	list, err := r.sys.Net()
 	if err != nil {
@@ -228,7 +239,9 @@ func (r *Reader) readNet(out *Reading, now time.Time) {
 	}
 	cur := make(map[string]IfCounter, len(list))
 	for _, c := range list {
-		cur[c.Name] = c
+		if !carried(c.Name) {
+			cur[c.Name] = c
+		}
 	}
 	secs := now.Sub(r.lastNetT).Seconds()
 	if r.haveNet && secs > 0 {

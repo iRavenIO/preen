@@ -42,7 +42,6 @@ typedef struct {
 	int charging;
 	int on_battery;
 	int minutes;
-	char condition[64];
 } preen_batt;
 
 static int preen_num(CFDictionaryRef d, CFStringRef k, int *out) {
@@ -53,45 +52,46 @@ static int preen_num(CFDictionaryRef d, CFStringRef k, int *out) {
 	return CFNumberGetValue(n, kCFNumberIntType, out);
 }
 
+// preen_battery returns -1 when the power sources cannot be read. A Mac without
+// a battery is no error: present stays 0.
 static int preen_battery(preen_batt *b) {
 	memset(b, 0, sizeof(*b));
 	b->minutes = -1;
 	CFTypeRef info = IOPSCopyPowerSourcesInfo();
 	if (info == NULL) {
-		return 0;
+		return -1;
 	}
 	CFArrayRef list = IOPSCopyPowerSourcesList(info);
-	if (list != NULL) {
-		for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
-			CFDictionaryRef d = IOPSGetPowerSourceDescription(info, CFArrayGetValueAtIndex(list, i));
-			if (d == NULL) {
-				continue;
-			}
-			CFStringRef type = CFDictionaryGetValue(d, CFSTR(kIOPSTypeKey));
-			if (type == NULL || !CFEqual(type, CFSTR(kIOPSInternalBatteryType))) {
-				continue;
-			}
-			int cur = 0, max = 0;
-			b->present = 1;
-			if (preen_num(d, CFSTR(kIOPSCurrentCapacityKey), &cur) && preen_num(d, CFSTR(kIOPSMaxCapacityKey), &max) && max > 0) {
-				b->percent = cur * 100 / max;
-			}
-			CFBooleanRef ch = CFDictionaryGetValue(d, CFSTR(kIOPSIsChargingKey));
-			b->charging = ch != NULL && CFBooleanGetValue(ch);
-			CFStringRef st = CFDictionaryGetValue(d, CFSTR(kIOPSPowerSourceStateKey));
-			b->on_battery = st != NULL && CFEqual(st, CFSTR(kIOPSBatteryPowerValue));
-			int mins = 0;
-			if (b->on_battery && preen_num(d, CFSTR(kIOPSTimeToEmptyKey), &mins) && mins >= 0) {
-				b->minutes = mins;
-			}
-			CFStringRef cond = CFDictionaryGetValue(d, CFSTR("BatteryHealth"));
-			if (cond != NULL) {
-				CFStringGetCString(cond, b->condition, sizeof(b->condition), kCFStringEncodingUTF8);
-			}
-			break;
-		}
-		CFRelease(list);
+	if (list == NULL) {
+		CFRelease(info);
+		return -1;
 	}
+	for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+		CFDictionaryRef d = IOPSGetPowerSourceDescription(info, CFArrayGetValueAtIndex(list, i));
+		if (d == NULL) {
+			continue;
+		}
+		CFStringRef type = CFDictionaryGetValue(d, CFSTR(kIOPSTypeKey));
+		if (type == NULL || !CFEqual(type, CFSTR(kIOPSInternalBatteryType))) {
+			continue;
+		}
+		int cur = 0, max = 0;
+		b->present = 1;
+		if (preen_num(d, CFSTR(kIOPSCurrentCapacityKey), &cur) && preen_num(d, CFSTR(kIOPSMaxCapacityKey), &max) && max > 0) {
+			b->percent = cur * 100 / max;
+		}
+		CFBooleanRef ch = CFDictionaryGetValue(d, CFSTR(kIOPSIsChargingKey));
+		b->charging = ch != NULL && CFBooleanGetValue(ch);
+		CFStringRef st = CFDictionaryGetValue(d, CFSTR(kIOPSPowerSourceStateKey));
+		b->on_battery = st != NULL && CFEqual(st, CFSTR(kIOPSBatteryPowerValue));
+		int mins = 0;
+		CFStringRef left = b->on_battery ? CFSTR(kIOPSTimeToEmptyKey) : CFSTR(kIOPSTimeToFullChargeKey);
+		if ((b->on_battery || b->charging) && preen_num(d, left, &mins) && mins >= 0) {
+			b->minutes = mins;
+		}
+		break;
+	}
+	CFRelease(list);
 	CFRelease(info);
 	return 0;
 }
@@ -172,7 +172,9 @@ func realSys() Sys {
 		},
 		Battery: func() (BatteryReading, error) {
 			var b C.preen_batt
-			C.preen_battery(&b)
+			if C.preen_battery(&b) != 0 {
+				return BatteryReading{}, errors.New("vitals: reading the power sources failed")
+			}
 			out := BatteryReading{Present: b.present != 0}
 			if !out.Present {
 				return out, nil
@@ -184,7 +186,6 @@ func realSys() Sys {
 				m := int(b.minutes)
 				out.MinutesLeft = &m
 			}
-			out.Condition = C.GoString(&b.condition[0])
 			return out, nil
 		},
 		Net: func() ([]IfCounter, error) {

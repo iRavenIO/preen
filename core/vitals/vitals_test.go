@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +92,86 @@ func TestCounterWrapIsZero(t *testing.T) {
 	got, _ := r.Read(context.Background(), opts)
 	if *got.Network.InBPS != 200 || *got.Network.OutBPS != 0 {
 		t.Fatalf("wrap: %d %d", *got.Network.InBPS, *got.Network.OutBPS)
+	}
+}
+
+func TestTunnelsAndBridgesAreNotCountedTwice(t *testing.T) {
+	names := []string{"en0", "utun0", "ipsec0", "ppp0", "gif0", "stf0", "bridge0"}
+	at := func(n uint64) (out []IfCounter) {
+		for _, name := range names {
+			out = append(out, IfCounter{name, n, 2 * n})
+		}
+		return out
+	}
+	f := &fake{now: time.Unix(1000, 0), net: at(1000)}
+	r := f.reader()
+	r.Read(context.Background(), opts)
+	f.now = f.now.Add(time.Second)
+	f.net = at(1300)
+	got, _ := r.Read(context.Background(), opts)
+	if *got.Network.InBPS != 300 || *got.Network.OutBPS != 600 {
+		t.Fatalf("network: %d %d, want only the growth of en0", *got.Network.InBPS, *got.Network.OutBPS)
+	}
+}
+
+func TestOneFailedPartLeavesTheOthers(t *testing.T) {
+	fail := errors.New("no")
+	m := 42
+	empty := map[string]func(Reading) bool{
+		"CPU":     func(r Reading) bool { return r.CPU.Percent == nil },
+		"Boot":    func(r Reading) bool { return r.CPU.UptimeSeconds == 0 },
+		"Battery": func(r Reading) bool { return r.Battery == BatteryReading{} },
+		"Net":     func(r Reading) bool { return r.Network == NetworkReading{} },
+	}
+	for name, breakIt := range map[string]func(*Sys){
+		"none": func(*Sys) {},
+		"CPU":  func(s *Sys) { s.CPU = func() (CPUTicks, error) { return CPUTicks{}, fail } },
+		"Boot": func(s *Sys) { s.Boot = func() (time.Time, error) { return time.Time{}, fail } },
+		"Battery": func(s *Sys) {
+			s.Battery = func() (BatteryReading, error) { return BatteryReading{Present: true}, fail }
+		},
+		"Net":  func(s *Sys) { s.Net = func() ([]IfCounter, error) { return nil, fail } },
+		"Disk": func(s *Sys) { s.Disk = func(string) (int64, int64, error) { return 0, 0, fail } },
+	} {
+		f := &fake{now: time.Unix(1000, 0), cpu: CPUTicks{10, 100}, net: []IfCounter{{"en0", 1, 1}},
+			batt: BatteryReading{Present: true, Percent: 80, MinutesLeft: &m}}
+		r := f.reader()
+		breakIt(&r.sys)
+		r.Read(context.Background(), opts)
+		f.now, f.cpu = f.now.Add(time.Second), CPUTicks{40, 200}
+		got, err := r.Read(context.Background(), opts)
+		if (err != nil) != (name == "Disk") {
+			t.Errorf("%s: error %v", name, err)
+		}
+		if name == "Disk" {
+			continue
+		}
+		for part, isEmpty := range empty {
+			if isEmpty(got) != (part == name) {
+				t.Errorf("%s failed: part %s of %+v", name, part, got)
+			}
+		}
+	}
+}
+
+func TestMeasureTrashOfAMadeUpFolder(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trash := filepath.Join(home, ".Trash")
+	if _, err := measureTrash(context.Background(), trash); err == nil {
+		t.Error("a missing Trash was measured")
+	}
+	if err := os.MkdirAll(filepath.Join(trash, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(trash, "a", "f"), make([]byte, 100_000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u, err := measureTrash(context.Background(), trash)
+	if err != nil || u.OnDisk < 100_000 || u.OnDisk > 200_000 {
+		t.Errorf("%+v, %v", u, err)
 	}
 }
 
@@ -195,7 +277,7 @@ func TestJSONNames(t *testing.T) {
 	for _, k := range []string{
 		`"memory":{"installed"`, `"used"`, `"app"`, `"wired"`, `"compressed"`, `"cached"`, `"free"`, `"swap"`, `"pressure"`,
 		`"disk":{"total"`, `"free_purgeable"`, `"cpu":{"percent":null`, `"uptime_seconds"`,
-		`"battery":{"present":true`, `"percent"`, `"charging"`, `"on_battery"`, `"minutes_left":42`, `"condition"`,
+		`"battery":{"present":true`, `"percent"`, `"charging"`, `"on_battery"`, `"minutes_left":42`,
 		`"trash":{"bytes"`, `"state":"ok"`, `"measured_at"`, `"network":{"in_bps":null,"out_bps":null}`,
 	} {
 		if !strings.Contains(s, k) {
