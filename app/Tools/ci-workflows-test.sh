@@ -61,6 +61,10 @@ files.each do |file|
       if use.to_s.start_with?('actions/checkout@') && (step['with'] || {})['persist-credentials'] != false
         bad "#{at}: the checkout keeps its token"
       end
+      # The licence notices name the exact Go version, so it comes from one place.
+      if use.to_s.start_with?('actions/setup-go@') && (step['with'] || {}).slice('go-version', 'go-version-file') != { 'go-version-file' => 'core/go.mod' }
+        bad "#{at}: the Go version does not come from core/go.mod"
+      end
     end
     text.lines.grep(/uses: [^.\s]/).each do |line|
       bad "#{name}: a pinned action without its version: #{line.strip}" unless line.match?(/# v\d+\.\d+\.\d+/)
@@ -133,6 +137,9 @@ files.each do |file|
   bad 'release: a cache in the signing job' if sign.any? { |s| s['uses'].to_s.start_with?('actions/cache@') }
   bad 'release: the signing job has no whole history' unless sign.any? { |s| (s['with'] || {})['fetch-depth'] == 0 }
 end
+
+go_mod = File.join(dir, '../../core/go.mod')
+bad 'core/go.mod names no exact Go version' if File.exist?(go_mod) && !File.read(go_mod).match?(/^toolchain go\d+\.\d+\.\d+$/)
 
 exit 1 if $failed
 puts 'ci-workflows-test: ok'

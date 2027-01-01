@@ -2,6 +2,8 @@ module github.com/iRavenIO/preen/core
 
 go 1.27
 
+toolchain go1.27.5
+
 require (
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/net v0.65.0

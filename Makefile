@@ -168,6 +168,9 @@ vet:
 
 # What a release needs besides the build: a notice for every data kind, and notices that are current.
 check:
+	@want=$$(awk '$$1 == "toolchain" { print $$2 }' core/go.mod); have=$$(cd core && go env GOVERSION); \
+	[ -n "$$want" ] && [ "$$have" = "$$want" ] || \
+		{ echo "core/go.mod wants the Go version $$want, this is $$have: the notices name the exact version" >&2; exit 1; }
 	swift package resolve --package-path app
 	mkdir -p build
 	app/Tools/make-notices.sh build/THIRD-PARTY-NOTICES.new
