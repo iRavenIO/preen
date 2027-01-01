@@ -318,8 +318,8 @@ func TestCancelReturnsNoResult(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || r.Nodes != nil || r.Capped {
 		t.Fatalf("got %+v, %v", r, err)
 	}
-	if src.open != 0 {
-		t.Errorf("%d folders left open", src.open)
+	if src.open.Load() != 0 {
+		t.Errorf("%d folders left open", src.open.Load())
 	}
 	r, err = Walk(ctx, src, Options{}, nil)
 	if !errors.Is(err, context.Canceled) || r.Nodes != nil {
@@ -369,8 +369,8 @@ func walkNoSums(t *testing.T, root *fent) (Result, *fakeSrc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if src.open != 0 {
-		t.Errorf("%d folders left open", src.open)
+	if src.open.Load() != 0 {
+		t.Errorf("%d folders left open", src.open.Load())
 	}
 	return r, src
 }

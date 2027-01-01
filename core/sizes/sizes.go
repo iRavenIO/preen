@@ -10,7 +10,10 @@ package sizes
 
 import (
 	"context"
+	"runtime"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -81,7 +84,8 @@ type Source interface {
 	Root() (Folder, error)
 }
 
-// Folder is one open folder. Names are single components, never paths.
+// Folder is one open folder. Names are single components, never paths. One
+// reader at a time uses a Folder, but several readers use different ones.
 type Folder interface {
 	// Identity is the device and inode of the open folder.
 	Identity() (dev, ino uint64, err error)
@@ -105,8 +109,13 @@ const (
 	defMinShare    = 0.005
 	defMaxNodes    = 250000
 
-	// maxDepth bounds the recursion and with it the open handles.
+	// maxDepth bounds the recursion and with it the open handles of one reader.
 	maxDepth = 512
+
+	// maxReaders is how many folders are read at the same time, or the number
+	// of processors when that is smaller. The time goes into the system call
+	// that lists a folder, and more readers than processors only wait.
+	maxReaders = 8
 
 	progressEvery = 250 * time.Millisecond
 )
@@ -136,6 +145,17 @@ type tnode struct {
 	holds   Holds
 	newest  time.Time
 	kids    []*tnode // kept children, sorted, the "smaller" node included
+	late    []late   // what settle still has to add, in the order of the listings
+}
+
+// late is a child whose size is known only when every folder was read: a file
+// with several hard links, or a folder with one somewhere below it. Only the
+// first name of such a file, in the order of the listings, carries its size,
+// and which name is the first does not depend on the readers.
+type late struct {
+	t              *tnode
+	key            [2]uint64 // device and inode of the file; unused for a folder
+	alloc, logical int64
 }
 
 func (t *tnode) add(c *tnode) {
@@ -181,23 +201,31 @@ func Classify(names pkgdir.Names, name string) Holds {
 }
 
 type walker struct {
-	ctx      context.Context
-	opts     Options
-	dev      uint64
+	ctx     context.Context
+	opts    Options
+	dev     uint64
+	slots   chan struct{} // one for each reader at work
+	entries atomic.Int64
+	bytes   atomic.Int64
+
+	mu       sync.Mutex // guards what follows, and calls of progress
 	links    map[[2]uint64]struct{}
 	progress func(entries, bytes int64)
 	now      func() time.Time
 	last     time.Time
-	entries  int64
-	bytes    int64
 }
 
-// now is the clock; tests may replace it.
-var now = time.Now
+// now is the clock and readers the number of readers; tests may replace them.
+var (
+	now     = time.Now
+	readers = func() int { return min(maxReaders, runtime.NumCPU()) }
+)
 
 // Walk measures the folder src names and returns its tree. A cancelled ctx
 // returns ctx.Err() and no result. progress may be nil; it is called at most
-// every 250 ms with the running entry count and bytes on disk.
+// every 250 ms with the running entry count and bytes on disk, never twice at
+// the same time. Several folders are read at once; the result is the same as
+// with one reader, and no reader is left when Walk returns.
 func Walk(ctx context.Context, src Source, opts Options, progress func(entries, bytes int64)) (Result, error) {
 	opts = opts.withDefaults()
 	if err := ctx.Err(); err != nil {
@@ -214,18 +242,21 @@ func Walk(ctx context.Context, src Source, opts Options, progress func(entries, 
 	}
 	w := &walker{
 		ctx: ctx, opts: opts, dev: dev, links: map[[2]uint64]struct{}{},
-		progress: progress, now: now,
+		progress: progress, now: now, slots: make(chan struct{}, readers()),
 	}
+	w.slots <- struct{}{}
 	w.last = w.now()
 	t := &tnode{name: src.Name(), kind: KindFolder, entries: 1}
-	w.entries = 1
+	w.entries.Store(1)
 	if own, ok := root.OwnAlloc(""); ok {
 		t.onDisk = own
-		w.bytes += own
+		w.bytes.Add(own)
 	}
 	if err := w.folder(root, t, 1, true); err != nil {
 		return Result{}, err
 	}
+	clear(w.links)
+	w.settle(t)
 	res := emit(t, opts.MaxNodes)
 	res.Dev, res.Ino = dev, ino
 	return res, nil
@@ -235,14 +266,26 @@ func (w *walker) tick() {
 	if w.progress == nil {
 		return
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if n := w.now(); n.Sub(w.last) >= progressEvery {
 		w.last = n
-		w.progress(w.entries, w.bytes)
+		w.progress(w.entries.Load(), w.bytes.Load())
 	}
 }
 
+// first says whether key was not seen before.
+func (w *walker) first(key [2]uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, seen := w.links[key]
+	w.links[key] = struct{}{}
+	return !seen
+}
+
 // folder measures the open folder f into t. keep is false inside a package:
-// the totals are made but no child is kept.
+// the totals are made but no child is kept. The caller holds a slot, and holds
+// it again when folder returns.
 func (w *walker) folder(f Folder, t *tnode, depth int, keep bool) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
@@ -257,14 +300,19 @@ func (w *walker) folder(f Folder, t *tnode, depth int, keep bool) error {
 		t.partial = true
 		return nil
 	}
-	var kids []*tnode
+	var (
+		kids   []*tnode
+		later  []late         // the sub-folders and the files with several hard links
+		others sync.WaitGroup // the sub-folders that another reader reads
+		shared bool           // there is one
+	)
 	for _, d := range list {
 		if d.Unreadable {
 			t.partial = true
 			continue
 		}
 		c := &tnode{name: d.Name, kind: KindFile, entries: 1}
-		w.entries++
+		w.entries.Add(1)
 		isDir := d.Type == unix.S_IFDIR
 		if isDir {
 			c.kind = KindFolder
@@ -287,6 +335,7 @@ func (w *walker) folder(f Folder, t *tnode, depth int, keep bool) error {
 			// Another device: a leaf of size 0.
 			c.partial = true
 			c.holds |= HoldsMount
+			t.add(c)
 		case d.Type == unix.S_IFDIR:
 			if keep && f.IsPackage(d.Name) {
 				c.kind = KindPackage
@@ -294,69 +343,134 @@ func (w *walker) folder(f Folder, t *tnode, depth int, keep bool) error {
 			// The folder's own entry counts even when it cannot be read.
 			if own, ok := f.OwnAlloc(d.Name); ok {
 				c.onDisk = own
-				w.bytes += own
+				w.bytes.Add(own)
 			}
-			if err := w.sub(f, d, c, depth, keep && c.kind == KindFolder); err != nil {
-				return err
+			later = append(later, late{t: c})
+			if err = w.ctx.Err(); err != nil {
+				break
+			}
+			s := open(f, d)
+			if s == nil {
+				c.partial = true
+				break
+			}
+			keep := keep && c.kind == KindFolder
+			select {
+			case w.slots <- struct{}{}:
+				shared = true
+				others.Go(func() {
+					defer func() { <-w.slots }()
+					defer s.Close()
+					// The only error is the cancel, which is asked for below.
+					_ = w.folder(s, c, depth+1, keep)
+				})
+			default:
+				// Every reader is at work, so this one goes on below itself.
+				err = w.folder(s, c, depth+1, keep)
+				s.Close()
 			}
 		default:
-			w.file(c, d)
+			if l, linked := w.file(c, d); linked {
+				later = append(later, l)
+			} else {
+				t.add(c)
+			}
 		}
-		t.add(c)
+		if err != nil {
+			break
+		}
 		if keep {
 			kids = append(kids, c)
 		}
 	}
-	if keep {
+	if shared {
+		// A reader that only waits leaves its place to another.
+		<-w.slots
+		others.Wait()
+		w.slots <- struct{}{}
+		err = w.ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	for _, l := range later {
+		if l.t.kind == KindFile || len(l.t.late) > 0 {
+			t.late = append(t.late, l)
+		} else {
+			t.add(l.t)
+		}
+	}
+	t.kids = kids
+	if keep && len(t.late) == 0 {
 		t.kids = fold(kids, t.onDisk, w.opts)
 	}
 	return nil
 }
 
-// sub opens the sub-folder d of f and measures it into c.
-func (w *walker) sub(f Folder, d fsx.Detail, c *tnode, depth int, keep bool) error {
+// settle adds to t what waited until every folder was read. One reader does
+// it, in the order of the listings.
+func (w *walker) settle(t *tnode) {
+	if len(t.late) == 0 {
+		return
+	}
+	for _, l := range t.late {
+		if l.t.kind != KindFile {
+			w.settle(l.t)
+		} else if w.first(l.key) {
+			l.t.onDisk, l.t.logical = l.alloc, l.logical
+		}
+		t.add(l.t)
+	}
+	t.late = nil
+	// Inside a package no child is kept.
+	if t.kids != nil {
+		t.kids = fold(t.kids, t.onDisk, w.opts)
+	}
+}
+
+// open opens the sub-folder d of f. It returns nil when it cannot be read.
+func open(f Folder, d fsx.Detail) Folder {
 	if d.Dataless() {
 		// Listing a dataless folder would make the system fetch it.
-		c.partial = true
 		return nil
 	}
 	s, err := f.OpenDir(d.Name)
 	if err != nil {
-		c.partial = true
 		return nil
 	}
-	defer s.Close()
 	dev, ino, err := s.Identity()
 	if err != nil || dev != d.Dev || ino != d.Ino {
 		// The name now leads somewhere else than the listing saw.
-		c.partial = true
+		s.Close()
 		return nil
 	}
-	return w.folder(s, c, depth+1, keep)
+	return s
 }
 
-// file measures one entry that is not a folder.
-func (w *walker) file(c *tnode, d fsx.Detail) {
+// file measures one entry that is not a folder. The size of a file with several
+// hard links is not set but returned with true.
+func (w *walker) file(c *tnode, d fsx.Detail) (l late, linked bool) {
 	if d.Type == unix.S_IFREG && d.Dataless() {
 		c.cloud = d.Size
-		return
+		return late{}, false
 	}
 	if !d.HaveFile {
 		if d.Type == unix.S_IFREG || d.Type == unix.S_IFLNK {
 			c.partial = true
 		}
-		return
+		return late{}, false
 	}
 	if d.Type == unix.S_IFREG && d.Nlink > 1 {
-		key := [2]uint64{d.Dev, d.Ino}
-		if _, ok := w.links[key]; ok {
-			return
+		l = late{t: c, key: [2]uint64{d.Dev, d.Ino}, alloc: d.Alloc, logical: d.Size}
+		if w.first(l.key) {
+			w.bytes.Add(d.Alloc)
 		}
-		w.links[key] = struct{}{}
+		return l, true
 	}
 	c.onDisk = d.Alloc
 	c.logical = d.Size
-	w.bytes += d.Alloc
+	w.bytes.Add(d.Alloc)
+	return late{}, false
 }
 
 func less(a, b *tnode) bool {

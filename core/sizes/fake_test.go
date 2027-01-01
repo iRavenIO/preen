@@ -3,6 +3,7 @@ package sizes
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -69,13 +70,13 @@ func (b *builder) link(name string, alloc, size int64) *fent {
 type fakeSrc struct {
 	name string
 	root *fent
-	open int // folders open now
+	open atomic.Int64 // folders open now
 }
 
 func (s *fakeSrc) Name() string { return s.name }
 
 func (s *fakeSrc) Root() (Folder, error) {
-	s.open++
+	s.open.Add(1)
 	return &fakeFolder{s: s, e: s.root}, nil
 }
 
@@ -128,7 +129,7 @@ func (f *fakeFolder) OpenDir(name string) (Folder, error) {
 	if k.openErr != nil {
 		return nil, k.openErr
 	}
-	f.s.open++
+	f.s.open.Add(1)
 	return &fakeFolder{s: f.s, e: k}, nil
 }
 
@@ -146,7 +147,7 @@ func (f *fakeFolder) OwnAlloc(name string) (int64, bool) {
 func (f *fakeFolder) Close() error {
 	if !f.closed {
 		f.closed = true
-		f.s.open--
+		f.s.open.Add(-1)
 	}
 	return nil
 }
@@ -156,8 +157,8 @@ func (f *fakeFolder) Close() error {
 // blocks does not use it), and when the tree was not capped a childless folder is empty.
 func checkSums(t *testing.T, r Result, src *fakeSrc) {
 	t.Helper()
-	if src != nil && src.open != 0 {
-		t.Errorf("%d folders left open", src.open)
+	if src != nil && src.open.Load() != 0 {
+		t.Errorf("%d folders left open", src.open.Load())
 	}
 	if len(r.Nodes) == 0 || r.Nodes[0].ID != 1 || r.Nodes[0].Parent != 0 {
 		t.Fatalf("no root: %+v", r.Nodes)
