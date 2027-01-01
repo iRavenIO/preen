@@ -464,7 +464,7 @@ func TestRunsSpeed(t *testing.T) {
 			least = min(least, time.Since(start))
 		}
 		t.Logf("%s: %v", name, least)
-		if least > limit {
+		if speedtest.Over(least, limit) {
 			speedtest.Slow(t, "%s: %v", name, least)
 		}
 	}

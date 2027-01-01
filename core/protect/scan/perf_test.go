@@ -72,7 +72,7 @@ func TestPerformanceScalesLinearly(t *testing.T) {
 	fillTree(t, x, "Downloads", 20000)
 	t1 := bestOf2(t, x, 20000)
 	t.Logf("20 000 files: %v", t1)
-	if t1 > budget20k {
+	if speedtest.Over(t1, budget20k) {
 		speedtest.Slow(t, "20 000 files took %v, budget %v", t1, budget20k)
 	}
 	fillTree(t, x, "Desktop", 20000)

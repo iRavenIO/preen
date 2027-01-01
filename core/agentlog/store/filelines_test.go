@@ -149,7 +149,7 @@ func TestFilesOfFiveThousandLines(t *testing.T) {
 	if len(got) != 5000 {
 		t.Fatalf("%d files", len(got))
 	}
-	if took > 2*time.Second && !raceOn {
+	if speedtest.Over(took, 2*time.Second) && !raceOn {
 		speedtest.Slow(t, "5,000 files took %v", took)
 	}
 }

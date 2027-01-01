@@ -146,7 +146,7 @@ func TestRealLargeBinaries(t *testing.T) {
 			t.Errorf("%s: the scan did not finish", p)
 		}
 		// about 1 s on an idle Mac; 6 s means it became several times slower
-		if took > 6*time.Second && !loaded() {
+		if speedtest.Over(took, 6*time.Second) && !loaded() {
 			speedtest.Slow(t, "%s took %v on an idle Mac", p, took)
 		}
 	}

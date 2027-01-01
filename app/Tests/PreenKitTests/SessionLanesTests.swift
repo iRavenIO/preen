@@ -238,6 +238,6 @@ private func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
             least = min(least, .nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start))
             #expect(l.lines.count == 8)
         }
-        quick(least < .milliseconds(8), "\(least)")
+        quick(least, under: .milliseconds(8))
     }
 }

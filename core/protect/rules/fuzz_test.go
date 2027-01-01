@@ -80,7 +80,7 @@ func FuzzMatchFile(f *testing.F) {
 		for _, s := range sets {
 			start := time.Now()
 			s.MatchFileResult(Facts{Size: size, Head: head, Path: "/tmp/x"})
-			if d := time.Since(start); d > 5*time.Second {
+			if d := time.Since(start); speedtest.Over(d, 5*time.Second) {
 				speedtest.Slow(t, "took %v", d)
 			}
 		}

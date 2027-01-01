@@ -163,7 +163,7 @@ private func scannedBig(_ n: Int, _ e: ScriptedEngine = ScriptedEngine()) async 
         let out = ReviewList.arrange(items, query: "", sort: .date)
         let took = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
         #expect(out.count == 20_000)
-        quick(took < 2, "took \(took) s")
+        quick(.seconds(took), under: .seconds(2))
     }
 
     @Test func theAppsListIsMadeOncePerFilterSortAndSearch() async {

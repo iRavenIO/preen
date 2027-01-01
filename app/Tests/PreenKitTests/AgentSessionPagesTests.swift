@@ -748,7 +748,7 @@ private func soon(_ what: String, _ condition: () -> Bool) async {
             best = min(best, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e6)
             #expect(lines.filter { $0.kind == .file }.count == 5_000)
         }
-        quick(best < 100, "\(best) ms")
+        quick(.seconds(best / 1000), under: .milliseconds(100))
     }
 
     @Test func theWordsOfTheFiles() {
