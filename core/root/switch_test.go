@@ -1040,6 +1040,47 @@ func TestEnableRefusesAProgramAnotherUserCouldReplace(t *testing.T) {
 	}
 }
 
+// A program is safe only when no folder on the way to it, links included, can be
+// written by a person who is not root. Each folder is opened up on its own.
+func TestProgramSafeLooksAtEveryFolderOnTheWay(t *testing.T) {
+	s := newSW(t)
+	s.write(filepath.Join(s.sys, "a/real/tool"), "x")
+	s.write(filepath.Join(s.sys, "b/keep"), "x")
+	for l, target := range map[string]string{"a/rel": "real", "b/abs": "/a/rel/tool"} {
+		if err := os.Symlink(target, filepath.Join(s.sys, l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod := func(rel string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(filepath.Join(s.sys, rel), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	way := []string{".", "a", "a/real", "b"}
+	for _, rel := range way {
+		chmod(rel, 0o755)
+	}
+	chmod("a/real/tool", 0o755)
+	safe := func(when string) {
+		t.Helper()
+		if p := programSafe("/b/abs"); p != nil {
+			t.Fatalf("refused %s: %+v", when, p)
+		}
+	}
+	safe("at the start")
+	for _, rel := range way {
+		for _, mode := range []os.FileMode{0o775, 0o757} {
+			chmod(rel, mode)
+			if p := programSafe("/b/abs"); p == nil || p.reason != ReasonProgramNotSafe {
+				t.Errorf("%s with mode %o: %+v", rel, mode, p)
+			}
+			chmod(rel, 0o755)
+			safe("after " + rel)
+		}
+	}
+}
+
 // The folders are looked at again right before the plist is loaded.
 func TestEnableLooksAtTheFoldersAgainBeforeLoadingIt(t *testing.T) {
 	for name, folder := range map[string]func(s *swWorld) string{
