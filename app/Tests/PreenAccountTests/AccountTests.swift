@@ -112,6 +112,27 @@ private final class KeepingStore: TokenStore, @unchecked Sendable {
         try await account.sendAgain()
     }
 
+    @Test func aPasswordSetByAnotherAsksForAnOwnOne() async throws {
+        let s = try await server()
+        defer { s.stop() }
+        let account = OdinAccount(try client(s), store: MemoryPreferenceStore())
+        s["/heimdall/v1/signin/password"] = transaction("new_password")
+        #expect(await problem { _ = try await account.signIn(email: address, password: secretWord) } == .needsOwnPassword)
+        // The state can also come after the second code, or only at the end.
+        s["/heimdall/v1/signin/password"] = transaction("second_factor")
+        s["/heimdall/v1/signin/totp"] = transaction("new_password")
+        #expect(try await account.signIn(email: address, password: secretWord) == .secondFactor)
+        #expect(await problem { _ = try await account.secondFactor("123456") } == .needsOwnPassword)
+        s["/heimdall/v1/signin/password"] = transaction("ready")
+        s["/heimdall/v1/signin/finish"] = .error(403, "new_password_required")
+        #expect(try await account.signIn(email: address, password: secretWord) == .ready)
+        #expect(await problem { _ = try await account.finish() } == .needsOwnPassword)
+        // A state that nobody knows still ends in a sentence.
+        s["/heimdall/v1/signin/password"] = transaction("something_new")
+        #expect(await problem { _ = try await account.signIn(email: address, password: secretWord) } == .unavailable)
+        #expect(AccountText.words(.needsOwnPassword) == "Choose your own password on the sign-in page first.")
+    }
+
     @Test func withoutASecretNoPasswordIsSent() async throws {
         let s = try await server()
         defer { s.stop() }

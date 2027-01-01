@@ -242,6 +242,7 @@ public actor OdinAccount: AccountService {
         case .ready: .ready
         case .secondFactor: .secondFactor
         case .verifyEmail: .proveAddress
+        case .other("new_password"): throw AccountProblem.needsOwnPassword
         default: throw AccountProblem.unavailable
         }
     }
@@ -264,6 +265,7 @@ public actor OdinAccount: AccountService {
         case "invalid_credentials": return password ? .wrongPassword : .wrongCode
         case "registration_closed", "domain_not_allowed": return .closed
         case "direct_signin_not_allowed": return .unavailable
+        case "new_password_required": return .needsOwnPassword
         default: break
         }
         if error.status == 429 { return .tooManyTries }

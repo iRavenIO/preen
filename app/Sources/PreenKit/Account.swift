@@ -40,6 +40,8 @@ public enum AccountProblem: Error, Sendable, Equatable {
     case offline, wrongPassword, wrongCode, tookTooLong, tooManyTries, signedOut, signInAgain, badAddress, other
     /// No new accounts; no sign-in in the app; the server takes not what was typed.
     case closed, unavailable, refused
+    /// Somebody else set the password. It is good only for choosing a new one, which the sign-in page does.
+    case needsOwnPassword
     /// The session is still kept on this Mac, as with a locked Keychain.
     case keptOnDevice
     /// The person closed the provider's sign-in. Nothing is said about it.
@@ -102,6 +104,7 @@ public enum AccountText {
         case .badAddress: "That is not a mail address."
         case .closed: "New accounts cannot be made at the moment."
         case .unavailable: "Sign-in is not available at the moment."
+        case .needsOwnPassword: "Choose your own password on the sign-in page first."
         case .refused: "The server does not take this. Check the address, the name and the password."
         case .cancelled: ""
         case .keptOnDevice: "Preen could not sign you out. Unlock your Mac and try again."
