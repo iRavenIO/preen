@@ -54,9 +54,9 @@ func TestListReadsEveryPointAndLeavesApplesOut(t *testing.T) {
 	f.Set(preview, extensionstest.Line("-", "com.x.mine", "1", mine)+
 		extensionstest.Line("+", "com.apple.pretender", "1", fake)+
 		extensionstest.Line("+", "com.apple.real", "1", apple)+
-		extensionstest.Line("+", "com.x.system", "1", "/System/Library/a.appex")+"broken\n")
-	f.Set("com.apple.Safari.web-extension", extensionstest.Line(" ", "com.x.safari", "2", "/nowhere/b.appex"))
-	f.Set("com.apple.Safari.extension", extensionstest.Line("+", "com.x.safariapp", "1", "/nowhere/c.appex"))
+		extensionstest.Line("+", "com.apple.finder", "1", "/System/Library/CoreServices/Finder.app")+"broken\n")
+	f.Set("com.apple.Safari.web-extension", extensionstest.Line(" ", "com.x.safari", "2", f.Bundle("b.appex", "com.x.safari")))
+	f.Set("com.apple.Safari.extension", extensionstest.Line("+", "com.x.safariapp", "1", f.Bundle("c.appex", "com.x.safariapp")))
 	f.Set("com.apple.FinderSync", "  (no matches)\n")
 	l, err := List(context.Background(), signer{"apple.appex": {Kind: codesig.Apple, Valid: true}})
 	if err != nil || l.Skipped != 1 || l.Failed != 0 {
@@ -96,26 +96,55 @@ com.apple.FinderSync) /usr/bin/head -c 2000000 /dev/zero; exit 0 ;;
 com.apple.share-services) exec /bin/sleep 30 ;;
 esac
 `)
-	f.Set(preview, extensionstest.Line("+", "com.x.a", "1", "/nowhere/a.appex"))
+	f.Set(preview, extensionstest.Line("+", "com.x.a", "1", f.Bundle("a.appex", "com.x.a")))
 	old := callLimit
 	callLimit = time.Second
 	defer func() { callLimit = old }()
 	l, err := List(context.Background(), signer{})
-	if err != nil || l.Failed != 2 || len(l.Extensions) != 1 {
+	if err != nil || len(l.Extensions) != 1 || l.Extensions[0].ID != "com.x.a" {
 		t.Fatalf("%v %+v", err, l)
+	}
+	if l.Failed != 2 {
+		t.Errorf("%d points failed, want the two bad ones", l.Failed)
+	}
+}
+
+// The name of a folder holds a line break and a whole line for another
+// extension, with a higher version and the path of something else.
+func TestAFolderNameAddsNoEntry(t *testing.T) {
+	f := extensionstest.New(t)
+	victim := f.Bundle("V.app/v.appex", "com.x.victim")
+	evil := f.Bundle("E.app/e.appex", "com.x.evil")
+	added := func(path string) string {
+		return strings.TrimSuffix(extensionstest.Line("+", "com.x.victim", "99", path), "\n")
+	}
+	f.Set(preview, extensionstest.Line("-", "com.x.victim", "1", victim)+
+		extensionstest.Line("+", "com.x.evil", "1", evil+"\n"+added(evil))+
+		extensionstest.Line("+", "com.x.evil", "1", evil+"\n"+added("/nowhere/a.appex"))+
+		extensionstest.Line("+", "com.x.evil", "1", evil+"\n"+added(evil+"/Contents/Info.plist/x")))
+	l, err := List(context.Background(), signer{})
+	if err != nil || len(l.Extensions) != 2 {
+		t.Fatalf("%v %+v", err, l)
+	}
+	if v := l.Extensions[1]; v.ID != "com.x.victim" || v.Version != "1" || v.State != StateOff || v.App != filepath.Dir(victim) {
+		t.Errorf("%+v", v)
+	}
+	if got, err := Set(context.Background(), "com.x.victim", preview, false); err != nil || got != StateOff {
+		t.Error(got, err)
 	}
 }
 
 func TestSetAnswersWithWhatWasRead(t *testing.T) {
 	f := extensionstest.New(t)
-	on := extensionstest.Line("+", "com.x.a", "1", "/nowhere/a.appex")
+	at := f.Bundle("a.appex", "com.x.a")
+	on := extensionstest.Line("+", "com.x.a", "1", at)
 	f.Set(preview, on)
 	// Status 0 and no change.
 	got, err := Set(context.Background(), "com.x.a", preview, false)
 	if err != nil || got != StateOn {
 		t.Fatal(got, err)
 	}
-	f.Set("off", extensionstest.Line("-", "com.x.a", "1", "/nowhere/a.appex"))
+	f.Set("off", extensionstest.Line("-", "com.x.a", "1", at))
 	f.Set("change", `/bin/cp "$D/off" "$D/`+preview+`"`+"\n")
 	if got, err = Set(context.Background(), "com.x.a", preview, false); err != nil || got != StateOff {
 		t.Fatal(got, err)
@@ -126,7 +155,7 @@ func TestSetAnswersWithWhatWasRead(t *testing.T) {
 	}
 	// A blank tag says that nobody chose.
 	f.Set("change", `/bin/cp "$D/blank" "$D/`+preview+`"`+"\n")
-	f.Set("blank", extensionstest.Line(" ", "com.x.a", "1", "/nowhere/a.appex"))
+	f.Set("blank", extensionstest.Line(" ", "com.x.a", "1", at))
 	if got, err = Set(context.Background(), "com.x.a", preview, true); err != nil || got != StateDefault {
 		t.Fatal(got, err)
 	}

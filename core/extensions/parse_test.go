@@ -64,3 +64,10 @@ func TestOutermostApp(t *testing.T) {
 		t.Error(g)
 	}
 }
+
+func TestCompareVersionsOfAnySize(t *testing.T) {
+	big := "9223372036854775807"
+	if compareVersions(big, "-1") <= 0 || compareVersions("-1", big) >= 0 || compareVersions(big, big) != 0 {
+		t.Errorf("%d %d", compareVersions(big, "-1"), compareVersions("-1", big))
+	}
+}
