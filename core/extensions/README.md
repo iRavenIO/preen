@@ -30,6 +30,8 @@ since Safari keeps its own. A blank tag is the state `default`: the person never
 - Of several copies the one that is not superseded wins, else the highest version.
 - An extension below `/System`, or with an identifier under `com.apple.` and Apple's signature, is not listed.
 - The count line and `(no matches)` are no rows. Another line that is not understood is skipped and counted. A point whose run fails gives no rows.
+- An entry whose path does not exist, or whose `Info.plist` names another identifier, is left out: a folder name with a
+  line break could add a false line.
 - Names are strangers' words. The caller cuts and cleans them.
 
 ## Dependencies

@@ -58,8 +58,9 @@ func TestExtensionsListRows(t *testing.T) {
 		NotRead: []string{"/Users/x/Library/Application Support/Google/Chrome/Default (no permission)",
 			"/Users/x/Library/Application Support/Firefox/Profiles/p/extensions.json (not a valid extensions list)"},
 	})
-	f.Set(previewPoint, extensionstest.Line("+", "com.x.look", "1.0", "/nowhere/My\tApp.app/a.appex")+"junk\n")
-	f.Set("com.apple.Safari.web-extension", extensionstest.Line("-", "com.x.safari", "2", "/nowhere/S.app/b.appex"))
+	safariAt := f.Bundle("S.app/b.appex", "com.x.safari")
+	f.Set(previewPoint, extensionstest.Line("+", "com.x.look", "1.0", f.Bundle("My\tApp.app/a.appex", "com.x.look"))+"junk\n")
+	f.Set("com.apple.Safari.web-extension", extensionstest.Line("-", "com.x.safari", "2", safariAt))
 	rows, note := extList(t, c, "l1")
 	if len(rows) != 3 {
 		t.Fatalf("%+v", rows)
@@ -69,7 +70,7 @@ func TestExtensionsListRows(t *testing.T) {
 		t.Errorf("%+v", look)
 	}
 	if safari.Kind != "browser" || safari.Browser != "Safari" || safari.CanSwitch || safari.State != "unknown" ||
-		safari.Flag != "pup" || safari.App != "/nowhere/S.app" {
+		safari.Flag != "pup" || safari.App != filepath.Dir(safariAt) {
 		t.Errorf("%+v", safari)
 	}
 	if chrome.Kind != "browser" || chrome.State != "unknown" || chrome.CanSwitch || chrome.Flag != "adware" ||
@@ -95,8 +96,8 @@ func TestExtensionsListRows(t *testing.T) {
 
 func TestExtensionSetTakesOnlyAnItemOfTheNewestList(t *testing.T) {
 	c, _, f := extServer(t, scan.ExtensionList{})
-	f.Set(previewPoint, extensionstest.Line("+", "com.x.look", "1", "/nowhere/a.appex")+
-		extensionstest.Line("+", "-r", "1", "/nowhere/b.appex"))
+	f.Set(previewPoint, extensionstest.Line("+", "com.x.look", "1", f.Bundle("a.appex", "com.x.look"))+
+		extensionstest.Line("+", "-r", "1", f.Bundle("b.appex", "-r")))
 	rows, _ := extList(t, c, "l1")
 	if len(rows) != 2 || rows[0].CanSwitch || !rows[1].CanSwitch {
 		t.Fatalf("%+v", rows)
@@ -132,9 +133,10 @@ func TestExtensionSetTakesOnlyAnItemOfTheNewestList(t *testing.T) {
 
 func TestOneExtensionChangeAtATimeAndCancel(t *testing.T) {
 	c, _, f := extServer(t, scan.ExtensionList{})
-	f.Set(previewPoint, extensionstest.Line("+", "com.x.look", "1", "/nowhere/a.appex"))
+	at := f.Bundle("a.appex", "com.x.look")
+	f.Set(previewPoint, extensionstest.Line("+", "com.x.look", "1", at))
 	rows, _ := extList(t, c, "l1")
-	f.Set("off", extensionstest.Line("-", "com.x.look", "1", "/nowhere/a.appex"))
+	f.Set("off", extensionstest.Line("-", "com.x.look", "1", at))
 	f.Set("change", `: > "$D/started"; while [ ! -f "$D/go" ]; do /bin/sleep 0.05; done; /bin/cp "$D/off" "$D/`+previewPoint+`"`+"\n")
 	extSet(c, "one", rows[0].ID, false)
 	extSet(c, "two", rows[0].ID, false)
@@ -194,7 +196,8 @@ func TestExtensionsBrowsersThatFail(t *testing.T) {
 
 func TestExtensionsSafariRowsOfTheScanAndLongText(t *testing.T) {
 	long := strings.Repeat("\u6f22", 200)
-	apps := "/nowhere/" + strings.Repeat("d/", 500) + "A.app"
+	// Longer than macOS takes, so it cannot be looked at and stays listed.
+	apps := "/nowhere/" + strings.Repeat("d/", 600) + "A.app"
 	c, _, f := extServer(t, scan.ExtensionList{
 		Extensions: []scan.Listed{
 			{Browser: "Safari", ID: "com.x.both", Flag: "malware", Path: "/nowhere/B.app/Contents/PlugIns/b.appex"},
@@ -206,7 +209,7 @@ func TestExtensionsSafariRowsOfTheScanAndLongText(t *testing.T) {
 		NotRead:   []string{"/Applications/Closed.app (no permission)"},
 		Unchecked: true,
 	})
-	f.Set("com.apple.Safari.web-extension", extensionstest.Line(" ", "com.x.both", "1", "/nowhere/B.app/b.appex"))
+	f.Set("com.apple.Safari.web-extension", extensionstest.Line(" ", "com.x.both", "1", f.Bundle("B.app/b.appex", "com.x.both")))
 	f.Set(previewPoint, extensionstest.Line(" ", "com.x.deep", "1", apps+"/a.appex")+"  (no matches)\n")
 	rows, note := extList(t, c, "l")
 	if len(rows) != 4 {

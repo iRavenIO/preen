@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/iRavenIO/preen/core/catalogue"
@@ -87,7 +89,7 @@ type Listing struct {
 // ErrRefused is wrapped by every refusal before the tool is run.
 var ErrRefused = errors.New("extensions: refused")
 
-// The limits. A test shortens the time.
+// callLimit is the longest time of one call. A test shortens it.
 var callLimit = 10 * time.Second
 
 // outputLimit is the most one list may be.
@@ -122,7 +124,17 @@ func read(ctx context.Context, p string) ([]entry, int, error) {
 		return nil, 0, fmt.Errorf("extensions: the system tool failed with status %d", out.Exit)
 	}
 	entries, skipped := parse(out.Stdout)
-	return entries, skipped, nil
+	return slices.DeleteFunc(entries, func(e entry) bool { return !present(e) }), skipped, nil
+}
+
+// present says whether an entry can be what it says: something is at its path,
+// and its Info.plist names no other identifier. One that cannot be read stays.
+func present(e entry) bool {
+	if _, err := os.Lstat(e.path); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false
+	}
+	id := bundleInfo(e.path).ID
+	return id == "" || id == e.id
 }
 
 // List reads every point. signer replaces the real reader of signatures; nil is

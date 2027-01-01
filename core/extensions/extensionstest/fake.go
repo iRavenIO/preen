@@ -6,7 +6,9 @@
 package extensionstest
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,12 +68,36 @@ func Line(tag, id, version, path string) string {
 	return fmt.Sprintf("%-4s %s(%s)\t01234567-89AB-CDEF-0123-456789ABCDEF\t2026-01-02 03:04:05 +0000\t%s\n", tag, id, version, path)
 }
 
+// Bundle makes an extension that names id at rel, below a folder of its own, and
+// gives its path: one whose path does not exist is not listed.
+func (f *Fake) Bundle(rel, id string) string {
+	f.t.Helper()
+	dir, err := filepath.EvalSymlinks(f.t.TempDir())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Join(p, "Contents"), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>` + id +
+		`</string></dict></plist>`
+	if err := os.WriteFile(filepath.Join(p, "Contents/Info.plist"), []byte(plist), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	return p
+}
+
 // Calls is every run of the stand-in, in order: each argument followed by "|".
+// It is nil when the stand-in never ran.
 func (f *Fake) Calls() []string {
 	f.t.Helper()
-	b, _ := os.ReadFile(filepath.Join(f.Dir, "calls"))
-	if len(b) == 0 {
+	b, err := os.ReadFile(filepath.Join(f.Dir, "calls"))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
