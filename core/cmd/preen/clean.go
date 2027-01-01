@@ -1159,7 +1159,13 @@ func (a *app) printClean(o jsonClean, apply, empty bool) {
 	} else {
 		fmt.Fprintf(w, "%s: %s, %s freed\n", del, plural(s.Deleted, "item"), formatSize(s.FreedBytes))
 	}
-	fmt.Fprintf(w, "%s: %s, %s freed when the Trash is emptied\n", tr, plural(s.Trashed, "item"), formatSize(s.TrashedBytes))
+	what := "freed when the Trash is emptied"
+	if o.Files != nil && (o.Files.FreesAtLeast || o.Files.Frees < o.Files.OnDisk) {
+		// Copies that share their blocks give back less than they take; the
+		// line of the Files module says how much.
+		what = "on disk"
+	}
+	fmt.Fprintf(w, "%s: %s, %s %s\n", tr, plural(s.Trashed, "item"), formatSize(s.TrashedBytes), what)
 	if t := filesPlanLine(o.Files); t != "" {
 		fmt.Fprintln(w, t)
 	}

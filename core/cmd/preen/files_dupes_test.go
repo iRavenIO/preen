@@ -3,11 +3,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/iRavenIO/preen/core/engine"
+	"github.com/iRavenIO/preen/core/plan"
 	"github.com/iRavenIO/preen/core/scanner"
 )
 
@@ -119,8 +126,11 @@ func TestCleanFilesDupGroupApplyMovesTheOthers(t *testing.T) {
 
 func TestCleanFilesDupGroupUsageErrors(t *testing.T) {
 	home := dupesHome(t)
-	before := snapshot(t, home)
 	keep := filepath.Join(home, "Movies", "film.mov")
+	// An item of the scan that is no copy.
+	single := filepath.Join(home, "Movies", "single.mov")
+	otherFile(t, single, 6)
+	before := snapshot(t, home)
 	for _, c := range []struct {
 		args []string
 		want string
@@ -129,6 +139,8 @@ func TestCleanFilesDupGroupUsageErrors(t *testing.T) {
 		{[]string{"--keep", keep}, "--keep goes with --dup-group"},
 		{[]string{"--dup-group", "nosuchgroup", "--keep", keep}, "names no group of equal files"},
 		{[]string{"--dup-group", filepath.Join(home, "Movies", "nosuch.mov"), "--keep", keep}, "names no group of equal files"},
+		{[]string{"--dup-group", single, "--keep", keep}, "names no group of equal files"},
+		{[]string{"--dup-group", keep, "--keep", single}, "is not a copy in that group"},
 		{[]string{"--dup-group", keep, "--keep", filepath.Join(home, "Stuff", "other.bin")}, "is not a copy in that group"},
 		{[]string{"--dup-group", keep, "--keep", "film.mov"}, "is not a copy in that group"},
 		{[]string{"--dup-group", "", "--keep", keep}, "needs a group id"},
@@ -141,6 +153,113 @@ func TestCleanFilesDupGroupUsageErrors(t *testing.T) {
 	}
 	if !same(before, snapshot(t, home)) {
 		t.Error("a refused selector changed the home")
+	}
+}
+
+// otherFile writes a file of the size of the copies with other bytes.
+func otherFile(t *testing.T, path string, fill byte) {
+	t.Helper()
+	bigFile(t, path)
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte{fill}, int(st.Size())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The id of a copy names its group, the id of another item does not.
+func TestDupGroupByItemID(t *testing.T) {
+	home := dupesHome(t)
+	single := filepath.Join(home, "Movies", "single.mov")
+	otherFile(t, single, 6)
+	e, err := engine.New(engine.Options{RecordsDir: filepath.Join(home, "records")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.ScanWith(context.Background(), []string{scanner.FilesModule},
+		scanner.ScanOptions{Files: scanner.FilesOptions{MinSize: 10_000_000, Duplicates: true}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies, singles := 0, 0
+	for _, it := range sess.Items() {
+		got, err := dupGroupID(sess, it.ID)
+		switch {
+		case it.DupGroup != "":
+			copies++
+			if err != nil || got != it.DupGroup {
+				t.Errorf("%s: %q, %v", it.Path, got, err)
+			}
+		case it.Path == single:
+			singles++
+			if err == nil || got != "" || !strings.Contains(err.Error(), "names no group of equal files that was found") {
+				t.Errorf("an item that is no copy: %q, %v", got, err)
+			}
+		}
+	}
+	if copies != 3 || singles != 1 {
+		t.Errorf("%d copies and %d other items", copies, singles)
+	}
+}
+
+// The copy that stays is also named as an item: then none would stay, so none goes.
+func TestCleanFilesDupGroupKeepAsItemMovesNothing(t *testing.T) {
+	home := dupesHome(t)
+	keep := filepath.Join(home, "Movies", "film.mov")
+	before := snapshot(t, home)
+	r := runCmd(t, opts{}, "clean", "files", "--min-size", "10MB", "--dup-group", keep, "--keep", keep, "--item", keep, "--apply")
+	if n := strings.Count(r.stdout+r.err, string(plan.ReasonLastCopy)); n != 3 {
+		t.Errorf("%d copies refused as the last, want 3; exit %d\n%s%s", n, r.code, r.stdout, r.err)
+	}
+	if !same(before, snapshot(t, home)) {
+		t.Error("something was moved")
+	}
+}
+
+// Copies that share their blocks give nothing back, and no line says they do.
+func TestCopiesThatShareTheirSpacePromiseNothing(t *testing.T) {
+	home := filesHome(t)
+	film, clip := filepath.Join(home, "Movies", "film.mov"), filepath.Join(home, "Movies", "clip.mov")
+	if err := os.Remove(clip); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Clonefile(film, clip, 0); err != nil {
+		t.Skipf("clonefile: %v", err)
+	}
+	r := runCmd(t, opts{}, "scan", "files", "--duplicates", "--min-size", "10MB")
+	if r.code != 0 || !strings.Contains(r.stdout, "these copies share their space, so removing the others frees nothing") ||
+		!strings.Contains(r.stdout, "removing the other copies would free 0 B") {
+		t.Errorf("scan, exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+	r = runCmd(t, opts{}, "clean", "files", "--min-size", "10MB", "--dup-group", film, "--keep", film)
+	if r.code != 0 || !strings.Contains(r.stdout, "what they free once the Trash is emptied: not known") ||
+		!strings.Contains(r.stdout, "Would move to the Trash: 1 item, 10.0 MB on disk\n") {
+		t.Errorf("clean, exit %d\n%s%s", r.code, r.stdout, r.err)
+	}
+}
+
+func TestTwoGroupsEachKeepTheirCopy(t *testing.T) {
+	home := dupesHome(t)
+	a, b := filepath.Join(home, "Movies", "film.mov"), filepath.Join(home, "Movies", "second.mov")
+	gone := []string{filepath.Join(home, "Movies", "clip.mov"), filepath.Join(home, "Documents", "copy.mov"), filepath.Join(home, "Documents", "again.mov")}
+	otherFile(t, b, 6)
+	otherFile(t, gone[2], 6)
+	for i, keep := range []string{a, b} {
+		r := runCmd(t, opts{}, "clean", "files", "--min-size", "10MB", "--dup-group", keep, "--keep", keep, "--apply")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.err)
+		}
+		if !exists(a) || !exists(b) {
+			t.Fatalf("after clean %d: first copy there %v, second %v", i+1, exists(a), exists(b))
+		}
+		if exists(gone[0]) || exists(gone[1]) || exists(gone[2]) != (i == 0) {
+			t.Errorf("after clean %d: %v %v %v", i+1, exists(gone[0]), exists(gone[1]), exists(gone[2]))
+		}
 	}
 }
 

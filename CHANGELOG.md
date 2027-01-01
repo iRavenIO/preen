@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Command line: for files that share their space with a copy, `preen clean files` no longer says that their whole size is
+  freed.
+- Duplicates: the count of what is still to be read ends at zero. Before, it could stop at a number.
 - Folder sizes: several folders are read at the same time, so a large home folder is measured sooner.
 - Menu bar: the network speed no longer counts the traffic of a VPN twice. While the Mac charges, the panel says how long
   until the battery is full. The line on the battery's condition is gone: macOS 27 no longer tells it to apps.
