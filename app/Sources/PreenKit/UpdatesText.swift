@@ -182,6 +182,11 @@ public enum UpdatesText {
         done.ran && !done.reopened && !["still-running", "protected", "background"].contains(done.reason) ? " Open \(name) yourself." : ""
     }
 
+    /// A quiet line under any result: nothing was lost but a line of the log.
+    public static func unnoted(_ done: UpdateDone) -> String? {
+        done.unnoted ? "Preen could not write in its log that it opened this app again." : nil
+    }
+
     public static func unknown(_ name: String) -> String {
         "Preen stopped while it changed \(name). Open \(name) to see whether it still works."
     }

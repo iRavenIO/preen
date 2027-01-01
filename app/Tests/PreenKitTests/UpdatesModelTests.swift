@@ -92,6 +92,20 @@ struct UpdatesModelTests {
         #expect(p.step == .unknown && p.done == 3)
     }
 
+    @Test func anOpeningThatIsNotInTheLogIsSaidInOneLine() {
+        let line = "Preen could not write in its log that it opened this app again."
+        for state in ["installed", "unchanged"] {
+            for (field, want) in [(true, line), (false, nil), (nil, nil)] as [(Bool?, String?)] {
+                var event: [String: Any] = ["type": "update_done", "request_id": "x", "id": "a", "state": state, "ran": true,
+                                            "reopened": true]
+                event["unnoted"] = field
+                guard case .updateDone(let d) = decode(event) else { Issue.record("not decoded"); return }
+                #expect(d.unnoted == (field ?? false) && d.state.rawValue == state)
+                #expect(UpdatesText.unnoted(d) == want)
+            }
+        }
+    }
+
     @Test func everyReasonHasItsOwnWordsAndNoCode() {
         let texts = UpdatesText.reasons.map(UpdatesText.why)
         #expect(UpdatesText.reasons.count == 34 && Set(texts).count == texts.count)

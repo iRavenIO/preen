@@ -195,15 +195,20 @@ public struct UpdateDone: Decodable, Sendable, Equatable {
     public var ran: Bool
     public var reopened: Bool
     public var noKey: Bool
+    /// Preen closed the app and could not write in its log that it opened it again.
+    public var unnoted: Bool
 
     enum CodingKeys: String, CodingKey {
         case requestID = "request_id", id, state, reason, version, inTrash = "in_trash", ran, reopened, noKey = "no_key"
+        case unnoted
     }
 
     public init(requestID: String = "", id: String, state: State, reason: String = "", version: String = "",
-                inTrash: Bool = false, ran: Bool = false, reopened: Bool = false, noKey: Bool = false) {
+                inTrash: Bool = false, ran: Bool = false, reopened: Bool = false, noKey: Bool = false,
+                unnoted: Bool = false) {
         self.requestID = requestID; self.id = id; self.state = state; self.reason = reason; self.version = version
         self.inTrash = inTrash; self.ran = ran; self.reopened = reopened; self.noKey = noKey
+        self.unnoted = unnoted
     }
 
     public init(from decoder: Decoder) throws {
@@ -215,6 +220,7 @@ public struct UpdateDone: Decodable, Sendable, Equatable {
         reason = cut((try? c.decodeIfPresent(String.self, forKey: .reason)) ?? "")
         version = DisplayText.safe(cut((try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""))
         inTrash = flag(.inTrash); ran = flag(.ran); reopened = flag(.reopened); noKey = flag(.noKey)
+        unnoted = flag(.unnoted)
     }
 }
 

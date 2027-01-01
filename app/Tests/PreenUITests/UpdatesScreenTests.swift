@@ -201,6 +201,8 @@ struct UpdatesScreenTests {
         e.onCancel([try EngineEvent.decode(line: Data(
             #"{"type":"update_done","request_id":"x","id":"a","state":"unchanged","reason":"cancelled"}"#.utf8))])
         try await click(w, "update:a", recorder)
+        // The button of a question works only after half a second, so that a double click answers nothing.
+        try await Task.sleep(for: .seconds(ModuleModel.armAfter + 0.3))
         try await click(w, "update-confirm", recorder)
         try await waitUntil("the download") { m.running?.total == 10 }
         #expect(e.updateRequests == ["a 2.0"])
