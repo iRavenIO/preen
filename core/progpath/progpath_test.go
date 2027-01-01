@@ -3,8 +3,10 @@
 package progpath
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -38,11 +40,30 @@ func TestLookUp(t *testing.T) {
 	if err := os.Symlink("tool", filepath.Join(root, "usr/bin/alias")); err != nil {
 		t.Fatal(err)
 	}
+	for l, target := range map[string]string{
+		"usr/up":      "../usr/bin/tool",
+		"usr/outside": "/Volumes/Ext/x",
+		"usr/chain32": "bin/tool",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// chain0 leads to the program over 33 links, chain1 over 32.
+	for i := range 32 {
+		if err := os.Symlink(fmt.Sprintf("chain%d", i+1), filepath.Join(root, fmt.Sprintf("usr/chain%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, c := range map[string]struct {
 		path   string
 		follow bool
 		want   Found
 	}{
+		"link with dotdot":   {"/usr/up", true, FoundYes},
+		"link to a mount":    {"/usr/outside", true, FoundElsewhere},
+		"32 links":           {"/usr/chain1", true, FoundYes},
+		"33 links":           {"/usr/chain0", true, FoundUnsure},
 		"present":            {"/usr/bin/tool", false, FoundYes},
 		"folder":             {"/usr/bin", false, FoundYes},
 		"missing":            {"/usr/bin/gone", false, FoundNot},
@@ -64,8 +85,7 @@ func TestLookUp(t *testing.T) {
 
 // A path on a volume other than the system's own is never looked into.
 func TestLookUpOtherVolume(t *testing.T) {
-	root := world(t)
-	_ = root
+	world(t)
 	other := func(role string, st *unix.Stat_t) uint64 {
 		if role == "program" {
 			return 999
@@ -120,5 +140,62 @@ func TestLookUpPathFollowsLinks(t *testing.T) {
 	}
 	if _, _, f := LookUpPath("/opt/loop", true, PlainVolume); f != FoundUnsure {
 		t.Errorf("a loop: %v", f)
+	}
+}
+
+// Every step of the way is in the list, in order, with what it is: the callers
+// trust a program only when they have looked at each.
+func TestLookUpHopsNamesEveryStep(t *testing.T) {
+	root := world(t)
+	if err := os.MkdirAll(filepath.Join(root, "a/real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a/real/tool"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for l, target := range map[string]string{"a/rel": "real", "b/abs": "/a/rel/tool"} {
+		if err := os.Symlink(target, filepath.Join(root, l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A mode of its own for each, so that none can stand for another.
+	for p, mode := range map[string]os.FileMode{".": 0o711, "b": 0o750, "a": 0o751, "a/real": 0o715, "a/real/tool": 0o555} {
+		if err := os.Chmod(filepath.Join(root, p), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type step struct {
+		path, target string
+		mode         uint32
+	}
+	_, got, hops, f := LookUpHops("/b/abs", PlainVolume)
+	if f != FoundYes || got != "/a/real/tool" {
+		t.Fatalf("%q %v", got, f)
+	}
+	var steps []step
+	for _, h := range hops {
+		s := step{path: h.Path, mode: h.Mode & 0o777}
+		if h.Link {
+			target, err := os.Readlink(filepath.Join(root, h.Path))
+			if err != nil {
+				t.Errorf("%s is called a link: %v", h.Path, err)
+			}
+			s.target, s.mode = target, 0
+		}
+		if h.Uid != uint32(os.Getuid()) {
+			t.Errorf("%s belongs to %d", h.Path, h.Uid)
+		}
+		steps = append(steps, s)
+	}
+	want := []step{
+		{"/", "", 0o711}, {"/b", "", 0o750}, {"/b/abs", "/a/rel/tool", 0},
+		{"/a", "", 0o751}, {"/a/rel", "real", 0}, // an absolute link starts at the root, which is in the list already
+		{"/a/real", "", 0o715}, {"/a/real/tool", "", 0o555},
+	}
+	if !slices.Equal(steps, want) {
+		t.Errorf("got  %v\nwant %v", steps, want)
 	}
 }
