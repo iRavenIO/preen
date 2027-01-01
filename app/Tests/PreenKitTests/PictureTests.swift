@@ -743,12 +743,13 @@ private func changed(_ image: CGImage) -> [(String, Data)] {
             ("shift 2", jpeg(shifted(image, 0.02))), ("heic", encode(image, .heic)), ("png", encode(image))]
 }
 
-// The distances were measured on Apple silicon. Vision counts a little differently on another Mac.
+// Vision counts a little differently on each kind of Mac. Measured on Apple silicon and on GitHub's Intel Mac: the same
+// content is at most 0.034 and 0.050 apart, the two closest scenes 0.527 and 0.534. So one threshold, 0.35, fits both.
 @Suite(.serialized, .disabled(if: SharedMac.on, "the distances depend on the Mac")) struct PictureThresholdTests {
     @Test(.enabled(if: visionWorks(), "Vision makes no feature print here"), .timeLimit(.minutes(3)))
     func equalContentIsAtAlmostNoDistance() throws {
         // Without loss the pixels are the same. JPEG and HEIC at quality 1 still change them a little (under one
-        // step of 255 on average), and the print moves by about 0.034 for that.
+        // step of 255 on average), and the print moves by up to 0.05 for that.
         var largest: [String: Float] = [:]
         defer { print("picture distances, same content: \(largest.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" })") }
         for kind in 0..<photoScenes {
@@ -757,7 +758,7 @@ private func changed(_ image: CGImage) -> [(String, Data)] {
             for (name, data) in sameContent(image) {
                 let d = distance(original, try measure(data))
                 largest[name] = max(largest[name] ?? 0, d)
-                #expect(d < (name == "png" || name == "tiff" ? 0.001 : 0.04), "scene \(kind) \(name): \(d)")
+                #expect(d < (name == "png" || name == "tiff" ? 0.001 : 0.06), "scene \(kind) \(name): \(d)")
             }
         }
     }
