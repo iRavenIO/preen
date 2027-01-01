@@ -5,6 +5,7 @@ Ready to clean: about 3.0 MB can be freed now, in 3 items
   22.0 kB more is in use by background services of macOS and is left alone
   4 other running apps or services hold only items of 0 B
   100.0 kB more that cannot be cleaned because it is not known whether its app runs
+  2 items (5.0 kB) left alone for another reason
   ai-models: timed-out, so it is not in these figures
 
 Worth a look: 9.0 MB in 2 items

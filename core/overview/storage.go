@@ -79,7 +79,8 @@ type LookGroup struct {
 	Size    int64  `json:"size"`
 }
 
-// Blocked is what a running app, or an app whose state cannot be told, holds.
+// Blocked is every item that cannot be ticked now: a running app holds it, the
+// state of its app cannot be told, or there is another reason.
 type Blocked struct {
 	Items int   `json:"items"`
 	Size  int64 `json:"size"`
@@ -92,9 +93,14 @@ type Blocked struct {
 	Background Count `json:"background"`
 	// EmptyOwners is how many running owners hold items of 0 B in all, so
 	// that the list does not name them.
-	EmptyOwners  int   `json:"empty_owners"`
+	EmptyOwners int `json:"empty_owners"`
+	// Unknown is what belongs to an app of which nobody can tell whether it runs.
 	UnknownItems int   `json:"unknown_items"`
 	UnknownSize  int64 `json:"unknown_size"`
+	// Other is what is left alone for any other reason, such as the keep list,
+	// a path rule or an item that needs an administrator.
+	OtherItems int   `json:"other_items"`
+	OtherSize  int64 `json:"other_size"`
 }
 
 // BlockedBy is the share of one running app.
@@ -187,7 +193,8 @@ func summarizeStorage(in Input, modules []string) Storage {
 		case it.Blocked != "":
 			st.Blocked.Items++
 			st.Blocked.Size += it.SizeOnDisk
-			if it.Blocked == scanner.BlockedOwnerRunning && it.BlockedBy != "" {
+			switch {
+			case it.Blocked == scanner.BlockedOwnerRunning && it.BlockedBy != "":
 				b := by[it.BlockedBy]
 				if b == nil {
 					b = &BlockedBy{Name: it.BlockedBy}
@@ -198,9 +205,12 @@ func summarizeStorage(in Input, modules []string) Storage {
 				background[it.BlockedBy] = background[it.BlockedBy] && it.BlockedBackground
 				b.Items++
 				b.Size += it.SizeOnDisk
-			} else {
+			case it.Blocked == scanner.BlockedOwnerUnknown:
 				st.Blocked.UnknownItems++
 				st.Blocked.UnknownSize += it.SizeOnDisk
+			default:
+				st.Blocked.OtherItems++
+				st.Blocked.OtherSize += it.SizeOnDisk
 			}
 		case isCommand(it) && len(it.Command) == 0:
 			st.Unremovable.Items++

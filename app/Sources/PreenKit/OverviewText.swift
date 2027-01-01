@@ -302,6 +302,11 @@ public enum OverviewText {
                 text: "\(count(st.blocked.unknownItems, "item")) (\(size(st.blocked.unknownSize))) whose app Preen could not check",
                 style: .dim))
         }
+        if st.blocked.otherItems > 0 {
+            c.lines.append(OverviewCardLine(
+                text: "\(count(st.blocked.otherItems, "item")) (\(size(st.blocked.otherSize))) left alone for another reason",
+                style: .dim))
+        }
         if st.unreadable.items > 0 {
             c.lines.append(OverviewCardLine(text: "\(count(st.unreadable.items, "item")) not read in full, so not offered", style: .dim))
         }

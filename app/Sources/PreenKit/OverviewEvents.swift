@@ -347,13 +347,19 @@ public struct OverviewBlocked: Codable, Sendable, Equatable {
     public var emptyOwners: Int
     public var unknownItems: Int
     public var unknownSize: Int64
+    /// Left alone for a reason that has nothing to do with a running app.
+    public var otherItems: Int
+    public var otherSize: Int64
     public init(items: Int = 0, size: Int64 = 0, by: [OverviewBlockedBy] = [], background: OverviewCount = .init(),
-                emptyOwners: Int = 0, unknownItems: Int = 0, unknownSize: Int64 = 0) {
+                emptyOwners: Int = 0, unknownItems: Int = 0, unknownSize: Int64 = 0,
+                otherItems: Int = 0, otherSize: Int64 = 0) {
         self.items = items; self.size = size; self.by = by; self.background = background
         self.emptyOwners = emptyOwners; self.unknownItems = unknownItems; self.unknownSize = unknownSize
+        self.otherItems = otherItems; self.otherSize = otherSize
     }
     enum CodingKeys: String, CodingKey {
         case items, size, by, background, emptyOwners = "empty_owners", unknownItems = "unknown_items", unknownSize = "unknown_size"
+        case otherItems = "other_items", otherSize = "other_size"
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -364,6 +370,8 @@ public struct OverviewBlocked: Codable, Sendable, Equatable {
         emptyOwners = try c.value(.emptyOwners, 0)
         unknownItems = try c.value(.unknownItems, 0)
         unknownSize = try c.value(.unknownSize, 0)
+        otherItems = try c.value(.otherItems, 0)
+        otherSize = try c.value(.otherSize, 0)
     }
 }
 

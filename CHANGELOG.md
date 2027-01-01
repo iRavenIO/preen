@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Tick boxes: the space bar on a box that has the keyboard focus ticks it. Before, the key could end in an error of macOS.
+- Overview: items that are left alone for another reason, such as the keep list, are no longer shown as items "whose app
+  Preen could not check". They have a line of their own.
 - Agents: harmless commands such as `terraform workspace new destroy`, `terraform destroy -help` and `npm run publish` no
   longer give a warning.
 - Agents: the page Activity now follows what an agent does within about 2 seconds. Before, it could be 15 seconds behind.

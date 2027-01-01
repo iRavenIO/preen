@@ -312,7 +312,7 @@ def overview_body(items, empty, names, failed=()):
                      "groups": [{"group": g, "module": rows_[0]["module"], "risk": rows_[0]["risk"], "remove": rows_[0]["remove"],
                                  "to_trash": True, **count(rows_)} for g, rows_ in by_group(look)]},
             "blocked": {**zero, "by": [], "background": zero, "empty_owners": 0, "unknown_items": 0,
-                        "unknown_size": 0},
+                        "unknown_size": 0, "other_items": 0, "other_size": 0},
             "unreadable": zero, "unremovable": zero, "no_access": [],
             "modules": [{"module": m, "state": state_of(m), "error": FAILED_STEP if m in failed else ""}
                         for m in STORAGE_MODULES],

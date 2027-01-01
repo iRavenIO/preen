@@ -167,7 +167,7 @@ func (g *golden) norm(v any) any {
 						continue
 					}
 				}
-			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size", "unused_size", "unknown_size", "step_bytes", "frees", "on_disk":
+			case "size_on_disk", "bytes", "freed_bytes", "trashed_bytes", "size", "selected_size", "unused_size", "unknown_size", "other_size", "step_bytes", "frees", "on_disk":
 				if f, ok := e.(float64); ok && f > 0 {
 					x[k] = "$SIZE"
 					continue

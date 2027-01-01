@@ -398,7 +398,9 @@
         },
         "empty_owners": 0,
         "unknown_items": 0,
-        "unknown_size": 0
+        "unknown_size": 0,
+        "other_items": 0,
+        "other_size": 0
       },
       "unreadable": {
         "items": 0,

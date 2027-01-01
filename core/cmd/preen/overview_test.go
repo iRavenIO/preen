@@ -284,7 +284,7 @@ func TestOverviewSummaryWording(t *testing.T) {
 		{Group: "trash", Module: "cleanup", Risk: "review", Remove: "delete", Items: 1, Size: 1_000_000},
 		{Group: "docker", Module: "virtual-machines", Risk: "never-auto", Remove: "trash", ToTrash: true, Items: 1, Size: 8_000_000},
 	}}
-	s.Storage.Blocked = overview.Blocked{Items: 1, Size: 500_000, By: []overview.BlockedBy{{Name: "Firefox", Items: 1, Size: 500_000}}, Background: overview.Count{Items: 2, Size: 22_000}, EmptyOwners: 4, UnknownItems: 1, UnknownSize: 100_000}
+	s.Storage.Blocked = overview.Blocked{Items: 1, Size: 500_000, By: []overview.BlockedBy{{Name: "Firefox", Items: 1, Size: 500_000}}, Background: overview.Count{Items: 2, Size: 22_000}, EmptyOwners: 4, UnknownItems: 1, UnknownSize: 100_000, OtherItems: 2, OtherSize: 5_000}
 	s.Storage.NoAccess = []string{"mail-downloads"}
 	s.Storage.Modules = []overview.ModuleState{{Module: "ai-models", State: scanner.StepTimedOut}}
 	s.Apps = overview.Apps{State: scanner.StepDone, UnusedCount: 12, UnusedSize: 900_000_000, NoDateCount: 2, Unused: []overview.UnusedApp{

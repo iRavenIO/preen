@@ -26,7 +26,7 @@ func TestAppsRules(t *testing.T) {
 	left2 := left
 	left2.ID = "l2"
 	a := appsOf(few, exact, withPart, shared, own, system, left, left2)
-	if a.UnusedCount != 2 || a.UnusedSize != 50*mb+50_000_000-0 {
+	if a.UnusedCount != 2 || a.UnusedSize != 50*mb+50_000_000 {
 		t.Errorf("unused %d %d", a.UnusedCount, a.UnusedSize)
 	}
 	// withPart is 30 MB + its own part 20 MB = 50 MB: shared and system parts do not count.
