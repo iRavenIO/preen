@@ -197,6 +197,7 @@ The models, the geometry and the words of the pages Activity, Sessions, Log, and
 | `AgentControlModel.swift` | Pause, Continue, Stop and cutting the network, one model for the window: the paused and the cut sessions, one action at a time per session, the question before Stop, the answers. Nothing is sent twice by itself |
 | `AgentControlText.swift` | The words of Pause, Continue, Stop and the cut, which buttons a session has, and what an answer says and whether it is a warning |
 | `AgentHoldModel.swift` | The sheet "Hold files of this session", one model for the window: the list, the ticks, the question, one move at a time, the result. An old plan is read again and never sent by itself |
+| `AgentLooking.swift` | Tells the engine every 20 seconds that the page Activity is in front of the person, and once when it is not |
 | `AgentHoldText.swift` | Its words, one for every reason the engine gives for not holding a file |
 | `AgentWarningModel.swift` | The message about a dangerous action of an agent: which actions make one, its items, phases, timer, buttons, the seen marks, the settings and the question before quitting. It draws nothing |
 | `AgentWarningGate.swift` | What Return and Escape do in the message, the second before its buttons count, and whether it can be drawn |

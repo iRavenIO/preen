@@ -123,6 +123,8 @@ public protocol EngineService: Sendable {
     /// Pause, Continue or Stop of one session. An agent and a session and nothing else: the engine finds the programs.
     func agentlogControl(_ action: AgentControlAction, agent: String, session: String) async throws -> AgentLogControlResult
     func agentlogHeld() async throws -> AgentLogHeld
+    /// Says whether the page Activity is in front of the person. A yes holds for 30 seconds.
+    func agentWatchLooking(_ looking: Bool) async throws
     /// The sessions whose network is cut. Cutting is `agentlogControl` with `.cut`.
     func agentlogCuts() async throws -> AgentLogCuts
     /// The files of one session that can be held, and holding the picked ones by their ids.
@@ -248,6 +250,7 @@ extension EngineService {
     public func agentlogControl(_ action: AgentControlAction, agent: String,
                                 session: String) async throws -> AgentLogControlResult { throw unsupported }
     public func agentlogHeld() async throws -> AgentLogHeld { throw unsupported }
+    public func agentWatchLooking(_ looking: Bool) async throws { throw unsupported }
     public func agentlogCuts() async throws -> AgentLogCuts { throw unsupported }
     public func agentlogHoldList(agent: String, session: String) async throws -> AgentLogHoldList { throw unsupported }
     public func agentlogHold(plan: String, ids: [String], apply: Bool) async throws -> AgentLogHoldResult { throw unsupported }

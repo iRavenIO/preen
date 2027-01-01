@@ -114,6 +114,9 @@ public final class AgentLogModel {
     /// Holding the files of a session: one for the window, so that a move goes on when its sheet is left.
     @ObservationIgnored public private(set) lazy var hold =
         AgentHoldModel(log: self, client: client, home: home, now: now)
+    /// Whether the page Activity is looked at, which the engine is told.
+    @ObservationIgnored public private(set) lazy var looking =
+        AgentLooking(send: { [client] in try await client.agentWatchLooking($0) }, sleep: sleep)
     /// The page Log.
     @ObservationIgnored public private(set) lazy var allActions =
         AgentAllLogModel(log: self, client: client, now: now, sleep: sleep)
@@ -279,6 +282,7 @@ public final class AgentLogModel {
 
     /// Ends the watch of this model; a restarted engine gets a new model.
     public func stop() {
+        looking.stop()
         watching?.cancel()
         watching = nil
         retrying?.cancel()

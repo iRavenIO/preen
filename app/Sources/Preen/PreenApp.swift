@@ -241,9 +241,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let window = note.object as? NSWindow
             MainActor.assumeIsolated {
-                if window?.identifier?.rawValue == "main" { Shared.model.windowClosed() }
+                if window?.identifier?.rawValue == "main" {
+                    Shared.model.windowClosed()
+                    Shared.model.window(seen: false)
+                }
             }
         }
+        // Closed, hidden, minimised or covered by others: no one looks at the live page of Agents.
+        center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let window, window.identifier?.rawValue == "main" else { return }
+                Shared.model.window(seen: window.occlusionState.contains(.visible))
+            }
+        }
+        Shared.model.mac(awake: Shared.system.isAwake)
+        Shared.system.onChange { awake in Task { @MainActor in Shared.model.mac(awake: awake) } }
         for name in [NSWindow.willCloseNotification, NSWindow.didBecomeMainNotification, NSWindow.didBecomeKeyNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
                 // A window that is closing is still visible now: look again after it is gone.
