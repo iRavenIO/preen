@@ -143,10 +143,12 @@
       {"host": "get.docker.com", "path": ""}
     ],
     "rules": [
-      {"id": "infra.terraform-destroy", "programs": ["terraform", "tofu"], "all_of": ["destroy"], "level": "high", "words": "Removes the cloud resources that Terraform or OpenTofu made."},
+      {"id": "infra.terraform-destroy", "programs": ["terraform", "tofu"], "subcommand": ["destroy"], "none_of": ["-help", "--help", "-h"], "level": "high", "words": "Removes the cloud resources that Terraform or OpenTofu made."},
       {"id": "infra.terraform-apply-destroy", "programs": ["terraform", "tofu"], "all_of": ["apply", "-destroy"], "level": "high", "words": "Removes the cloud resources that Terraform or OpenTofu made."},
       {"id": "github.repo-delete", "programs": ["gh"], "all_of": ["repo", "delete"], "level": "high", "words": "Deletes a repository on GitHub."},
-      {"id": "package.publish", "programs": ["npm", "pnpm", "yarn"], "all_of": ["publish"], "none_of": ["--dry-run", "--dry-run=true"], "level": "caution", "words": "Publishes a package for others to download."}
+      {"id": "package.publish", "programs": ["npm", "pnpm", "yarn"], "subcommand": ["publish", "npm publish"],
+       "value_options": ["--prefix", "--registry", "--workspace", "-w", "--tag", "--access", "--otp", "--userconfig", "--cache", "--loglevel", "--dir", "-C", "--filter", "-F", "--cwd"],
+       "none_of": ["--dry-run", "--dry-run=true", "-help", "--help", "-h"], "level": "caution", "words": "Publishes a package for others to download."}
     ]
   }
 }

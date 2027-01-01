@@ -193,6 +193,14 @@ It uses `core/fsx`, `core/plistx`, `core/paths` and, for the cron table, `core/o
 - At most 6 levels below `**`, 1000 files per place and 100 findings per file.
 - A rule is a pattern. It can miss a reworded attack and can flag an honest line.
 - At most 2000 property lists per folder, 1000 cron lines and 200 hook entries per file. A job over a limit marks the result `Truncated`.
+- A rule for a dangerous command (`rules` in the `look` object) can name a `subcommand`, for example `["destroy"]`. It
+  must be the first word after the program that is no option and no value of an option, so `terraform -chdir=infra destroy`
+  matches and `terraform workspace new destroy` does not. An entry can be several words, such as `npm publish` for
+  `yarn npm publish`. `value_options` names the options whose value is the next word (`--prefix dir`). That next word may
+  also be the subcommand itself, because one program's option with a value is a plain switch in another. A subcommand
+  behind other words, as in `yarn workspace app publish`, is not seen. The file is refused when a subcommand is empty,
+  begins with `-` or holds a `*`, when `value_options` holds something that is not the name of an option, or when it
+  stands without a `subcommand`.
 - A new agent, place or rule needs only a new data file. A new file kind or structural check needs a new Preen.
 
 ## Test

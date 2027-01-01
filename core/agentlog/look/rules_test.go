@@ -40,6 +40,39 @@ func TestDataRules(t *testing.T) {
 	}
 }
 
+func TestSubcommandRules(t *testing.T) {
+	e := &Extra{Rules: []Rule{{ID: "cloud.destroy", Programs: []string{"tool"}, Subcommand: []string{"destroy", "all remove"},
+		ValueOptions: []string{"--dir"}, Level: "high", Words: "Removes things."}}}
+	if err := e.Check(); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWords(e)
+	for text, want := range map[string]bool{
+		"tool destroy":             true,
+		"tool destroy new":         true,
+		"tool -v --dir=x destroy":  true,
+		"tool --dir x destroy":     true,
+		"tool --dir destroy":       true,
+		"tool all remove":          true,
+		"tool --dir x all remove":  true,
+		"tool":                     false,
+		"tool --dir":               false,
+		"tool --dir x":             false,
+		"tool all":                 false,
+		"tool all -v remove":       false,
+		"tool new destroy":         false,
+		"tool -v new destroy":      false,
+		"tool --dir x new destroy": false,
+		"tool --dir -v x destroy":  false,
+		"tool destroyed":           false,
+		"tool --name=destroy new":  false,
+	} {
+		if got := slices.Contains(ids(judgeWith(w, text)), "cloud.destroy"); got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+}
+
 func TestOffSilencesOnlyCaution(t *testing.T) {
 	e := &Extra{Off: []string{"security-off.quarantine", "history-rewritten.push"}}
 	if err := e.Check(); err != nil {
@@ -70,21 +103,29 @@ func TestDataRulesRefused(t *testing.T) {
 	}
 	many := strings.Split(strings.Repeat("x ", 21), " ")[:21]
 	for name, e := range map[string]*Extra{
-		"no id":          with(func(r *Rule) { r.ID = "" }),
-		"built-in id":    with(func(r *Rule) { r.ID = "admin.sudo" }),
-		"category id":    with(func(r *Rule) { r.ID = Admin }),
-		"twice":          {Rules: []Rule{good, good}},
-		"no program":     with(func(r *Rule) { r.Programs = nil }),
-		"path program":   with(func(r *Rule) { r.Programs = []string{"/bin/rm"} }),
-		"level":          with(func(r *Rule) { r.Level = "low" }),
-		"words":          with(func(r *Rule) { r.Words = "no full stop" }),
-		"hidden words":   with(func(r *Rule) { r.Words = "Bad\u200b." }),
-		"lone star":      with(func(r *Rule) { r.AnyOf = []string{"*"} }),
-		"star inside":    with(func(r *Rule) { r.AllOf = []string{"a*b"} }),
-		"too many":       with(func(r *Rule) { r.NoneOf = many }),
-		"too many rules": {Rules: make([]Rule, 201)},
-		"off unknown":    {Off: []string{"nothing.here"}},
-		"off high":       {Off: []string{"security-off.gatekeeper"}},
+		"no id":                with(func(r *Rule) { r.ID = "" }),
+		"built-in id":          with(func(r *Rule) { r.ID = "admin.sudo" }),
+		"category id":          with(func(r *Rule) { r.ID = Admin }),
+		"twice":                {Rules: []Rule{good, good}},
+		"no program":           with(func(r *Rule) { r.Programs = nil }),
+		"path program":         with(func(r *Rule) { r.Programs = []string{"/bin/rm"} }),
+		"level":                with(func(r *Rule) { r.Level = "low" }),
+		"words":                with(func(r *Rule) { r.Words = "no full stop" }),
+		"hidden words":         with(func(r *Rule) { r.Words = "Bad\u200b." }),
+		"lone star":            with(func(r *Rule) { r.AnyOf = []string{"*"} }),
+		"star inside":          with(func(r *Rule) { r.AllOf = []string{"a*b"} }),
+		"too many":             with(func(r *Rule) { r.NoneOf = many }),
+		"too many rules":       {Rules: make([]Rule, 201)},
+		"empty subcommand":     with(func(r *Rule) { r.Subcommand = []string{""} }),
+		"option as subcommand": with(func(r *Rule) { r.Subcommand = []string{"-rm"} }),
+		"star in subcommand":   with(func(r *Rule) { r.Subcommand = []string{"rm*"} }),
+		"two spaces":           with(func(r *Rule) { r.Subcommand = []string{"a  b"} }),
+		"many subcommands":     with(func(r *Rule) { r.Subcommand = many }),
+		"options alone":        with(func(r *Rule) { r.ValueOptions = []string{"--dir"} }),
+		"word as option":       with(func(r *Rule) { r.Subcommand, r.ValueOptions = []string{"rm"}, []string{"dir"} }),
+		"option with value":    with(func(r *Rule) { r.Subcommand, r.ValueOptions = []string{"rm"}, []string{"--dir=x"} }),
+		"off unknown":          {Off: []string{"nothing.here"}},
+		"off high":             {Off: []string{"security-off.gatekeeper"}},
 	} {
 		if e.Check() == nil {
 			t.Errorf("%s: accepted", name)
