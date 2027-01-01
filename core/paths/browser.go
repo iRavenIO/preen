@@ -174,7 +174,7 @@ func BrowserAt(rel string) (BrowserPlace, string, bool) {
 // spellings. uid replaces the person in a test. Only the browser groups may use
 // it. Every other name in a profile stays protected.
 func CheckBrowserData(path, home string, uid ...int) Verdict {
-	return checkListedFile(path, home, ReasonBrowserShape, "browser data", func(rel string) (string, bool) {
+	return checkListedFile(nil, path, home, ReasonBrowserShape, "browser data", func(rel string) (string, bool) {
 		for _, p := range BrowserPlaces() {
 			if p.fits(rel) {
 				return p.entry, true
@@ -185,14 +185,17 @@ func CheckBrowserData(path, home string, uid ...int) Verdict {
 }
 
 // checkListedFile is what the privacy files share. place says whether a path
-// below the home has an allowed shape, and which protected entry it lies in.
-func checkListedFile(path, home string, shape Reason, entry string, place func(rel string) (string, bool), uid []int) Verdict {
+// below the home has an allowed shape, and which protected entry it lies in. Without a c it reads the
+// protected lists itself.
+func checkListedFile(c *Checker, path, home string, shape Reason, entry string, place func(rel string) (string, bool), uid []int) Verdict {
 	if v := cleanShape(path, shape); !v.Allowed {
 		return v
 	}
-	c, err := NewChecker()
-	if err != nil {
-		return refuse(ReasonUnresolvable, "")
+	if c == nil {
+		var err error
+		if c, err = NewChecker(); err != nil {
+			return refuse(ReasonUnresolvable, "")
+		}
 	}
 	if home != c.plain && home != c.resolved {
 		return refuse(ReasonOutsideHome, "~")

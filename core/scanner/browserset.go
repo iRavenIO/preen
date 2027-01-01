@@ -238,6 +238,9 @@ func ReadRecentSet(dir *fsx.Dir, home, rel string, kind paths.RecentKind, uid ui
 	if len(names) > MaxAppLists {
 		names, out.Capped = names[:MaxAppLists], true
 	}
+	// One reading of the protected lists serves the whole set: for each list anew it
+	// took most of the time of the scan. Where it fails, each list is refused.
+	checker, _ := paths.NewChecker()
 	for _, name := range names {
 		f, reason := lookListed(dir, self.Dev, uid, name)
 		if reason != "" {
@@ -247,7 +250,7 @@ func ReadRecentSet(dir *fsx.Dir, home, rel string, kind paths.RecentKind, uid ui
 			continue
 		}
 		f.Rel, f.Member.Path = name, name
-		if v := paths.CheckRecentList(filepath.Join(home, rel, name), home); !v.Allowed {
+		if v := checker.CheckRecentList(filepath.Join(home, rel, name), home); !v.Allowed {
 			f.Refused = string(v.Reason)
 		}
 		if out.Main == "" {

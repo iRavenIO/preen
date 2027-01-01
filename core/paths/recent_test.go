@@ -103,3 +103,35 @@ func TestRecentListRefusesWhatIsNotAPlainFileOfThePerson(t *testing.T) {
 		t.Error("another home allowed")
 	}
 }
+
+// A kept Checker saves only the protected lists: each file is looked at anew.
+func TestAKeptCheckerJudgesARecentListLikeTheFunction(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(SetRootForTest(home))
+	c, err := NewChecker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := browserFileAt(t, filepath.Join(home, appListIn+"com.example.app.sfl3"))
+	other := browserFileAt(t, filepath.Join(home, recentIn+"FavoriteItems.sfl3"))
+	same := func(path, home string, want bool, uid ...int) {
+		t.Helper()
+		kept, fresh := c.CheckRecentList(path, home, uid...), CheckRecentList(path, home, uid...)
+		if kept != fresh || kept.Allowed != want {
+			t.Errorf("%s: kept %+v, fresh %+v, want allowed %v", path, kept, fresh, want)
+		}
+	}
+	same(p, home, true)
+	same(other, home, false)
+	same(p, t.TempDir(), false)
+	same(p, home, false, os.Getuid()+1)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	same(p, home, false)
+	if err := os.Symlink(other, p); err != nil {
+		t.Fatal(err)
+	}
+	same(p, home, false)
+	same(other, home, false)
+}
