@@ -2,7 +2,9 @@
 
 ## Run the tests
 
-You need macOS, Go 1.27 and Xcode. Run these from the root of the repository.
+You need macOS, Go 1.27 and Xcode. Run these from the root of the repository. `make check` wants the exact Go version
+of the `toolchain` line in `core/go.mod`, because the licence notices name it. An older Go 1.27 fetches it by itself; with
+a newer one, put `GOTOOLCHAIN=` and that version before the command.
 
 A test must never write into your real home folder. Run Go and Swift tests only through
 `app/Tools/safe-test.sh`, which refuses every such write; `make test` does so.
