@@ -23,7 +23,10 @@ func TestReleaseGuard(t *testing.T) {
 	for _, e := range entries {
 		n := e.Name()
 		if strings.HasSuffix(n, ".c") {
-			b, _ := os.ReadFile(n)
+			b, err := os.ReadFile(n)
+			if err != nil {
+				t.Fatal(err)
+			}
 			// Only CoreFoundation property list calls.
 			for _, bad := range []string{"fopen", "system(", "exec", "unlink", "fwrite", "open("} {
 				if strings.Contains(string(b), bad) {
@@ -34,7 +37,10 @@ func TestReleaseGuard(t *testing.T) {
 		if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
 			continue
 		}
-		b, _ := os.ReadFile(n)
+		b, err := os.ReadFile(n)
+		if err != nil {
+			t.Fatal(err)
+		}
 		seen++
 		for _, p := range relguard.Problems(n, b, rules) {
 			if n == "plistcf_darwin.go" && (p == "imports C" || p == "imports unsafe") {
