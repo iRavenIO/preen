@@ -490,6 +490,32 @@ func TestProgressReadsAndLeft(t *testing.T) {
 	}
 }
 
+// Files that differ at once are not read on; the count still ends with nothing left.
+func TestProgressEndsWithNothingLeft(t *testing.T) {
+	fs := newFS(t)
+	fs.add("a", 1, 3*mib, body{})
+	fs.add("b", 2, 3*mib, body{})
+	fs.add("other", 3, 3*mib, body{flips: map[int64]byte{0: 9}})
+	left, calls := int64(-1), 0
+	o := testOpts()
+	o.Progress = func(p Progress) {
+		if calls > 0 && p.Left > left {
+			t.Errorf("left grew from %d to %d", left, p.Left)
+		}
+		left = p.Left
+		calls++
+	}
+	res := run(t, fs, o, "a", "b", "other")
+	if left != 0 || calls == 0 || len(res.Groups) != 1 {
+		t.Errorf("left %d after %d calls, %d groups", left, calls, len(res.Groups))
+	}
+	calls = 0
+	run(t, fs, o, "a")
+	if calls != 0 {
+		t.Errorf("%d calls and nothing was read", calls)
+	}
+}
+
 // Clones: equal by construction, the content is read once for the class.
 func TestClonesNotReadTwice(t *testing.T) {
 	fs := newFS(t)

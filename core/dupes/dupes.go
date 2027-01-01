@@ -92,7 +92,8 @@ type Options struct {
 	// MinSize and MaxBytes default to the package constants.
 	MinSize  int64
 	MaxBytes int64
-	// Progress is called after every block read.
+	// Progress is called after every block read, and once at the end with nothing
+	// left when something was read.
 	Progress func(Progress)
 
 	// Seams for tests; nil means the real thing.
@@ -205,6 +206,11 @@ func Run(ctx context.Context, cands []Candidate, o Options) (Result, error) {
 		return res, err
 	default:
 		res.Groups = r.groups
+	}
+	// A file that differs in its first bytes is not read on, so the last block
+	// does not end the count.
+	if o.Progress != nil && r.read > 0 {
+		o.Progress(Progress{Read: r.read})
 	}
 	sort.SliceStable(res.Groups, func(i, j int) bool {
 		a, b := res.Groups[i], res.Groups[j]

@@ -691,6 +691,7 @@ func (s *server) doScan(ctx context.Context, req request) {
 		bytesSum int64
 		lastProg time.Time
 		lastDup  time.Time
+		dupOver  bool // the last message of the duplicate scan said that nothing is left
 	)
 	// tick counts one item of either engine and sends the progress event when
 	// it is due.
@@ -742,11 +743,12 @@ func (s *server) doScan(ctx context.Context, req request) {
 			Duplicates: req.Duplicates, Images: req.Images}
 		if req.Duplicates {
 			// While the hasher reads, the progress says how much it has read and
-			// how much it may still read.
+			// how much it may still read. The word that nothing is left always goes out.
 			fo.DupProgress = func(p dupes.Progress) {
 				mu.Lock()
 				n, b := items, bytesSum
-				due := lastDup.IsZero() || s.now().Sub(lastDup) >= progressEvery
+				due := lastDup.IsZero() || s.now().Sub(lastDup) >= progressEvery || p.Left == 0 && !dupOver
+				dupOver = p.Left == 0
 				if due {
 					lastDup = s.now()
 				}
