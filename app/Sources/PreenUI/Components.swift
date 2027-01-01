@@ -187,7 +187,17 @@ private struct ClickCountKey: EnvironmentKey {
     /// How many clicks the click being handled is part of: the application's
     /// current event says it. A test that sends events straight to a window
     /// replaces it.
-    static let defaultValue: @MainActor @Sendable () -> Int = { NSApp.currentEvent?.clickCount ?? 1 }
+    static let defaultValue: @MainActor @Sendable () -> Int = { clicks(of: NSApp.currentEvent) }
+}
+
+/// Only an event of a mouse button has a count of clicks. AppKit throws when another one is asked, such as the
+/// space bar on a tick box. That is one click.
+func clicks(of event: NSEvent?) -> Int {
+    switch event?.type {
+    case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+        event?.clickCount ?? 1
+    default: 1
+    }
 }
 
 extension EnvironmentValues {
