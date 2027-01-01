@@ -26,12 +26,12 @@ The release workflow uses these three files. A fork with its own Apple team must
 
 ## When they must be renewed
 
-- The "Developer ID Application" certificate inside all three ends on **2027-02-01**. The profiles themselves
-  run until 2044, but a new certificate needs new profiles. Renew before that date.
-- Two new certificates, one of each kind, exist since 2027-01-01. They end on **2028-01-31**. The three files here
-  and the secrets of the release workflow do not hold them yet.
-- From then on, renew every year, in January at the latest. Apple issues these certificates for about one year.
-  The portal offers no longer time.
+- The "Developer ID Application" certificate inside all three ends on **2028-01-31**, and so does the "Developer ID
+  Installer" certificate. The profiles themselves run until 2044, but a new certificate needs new profiles.
+- Renew every year, before the end of January. Apple issues these certificates for about one year. The portal offers
+  no longer time.
+- The secrets of the release workflow must hold the same certificate as the profiles. Change both together.
+- The certificates before these end on 2027-02-01.
 - Do not revoke an old certificate. A revoked certificate stops every installed copy that was signed with it.
 
 What the end of a certificate means, by Apple's
