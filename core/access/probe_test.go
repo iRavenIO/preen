@@ -77,3 +77,36 @@ func TestProbeFDAWithoutTheOldDatabase(t *testing.T) {
 		t.Errorf("one place refused, one readable: %q, want granted", got)
 	}
 }
+
+func TestProbeLocation(t *testing.T) {
+	home := fakeHome(t)
+	if got := ProbeLocation(filepath.Join(home, "missing")); got != LocNotPresent {
+		t.Errorf("missing: %q", got)
+	}
+	dir := filepath.Join(home, "d")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ProbeLocation(dir); got != LocReadable {
+		t.Errorf("readable: %q", got)
+	}
+	empty := filepath.Join(home, "empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ProbeLocation(empty); got != LocReadable {
+		t.Errorf("empty: %q", got)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if os.Geteuid() != 0 {
+		if got := ProbeLocation(dir); got != LocNotReadable {
+			t.Errorf("locked: %q", got)
+		}
+	}
+}

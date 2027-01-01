@@ -89,12 +89,11 @@ func (p Prober) Check() Status {
 }
 
 // fdaProbes are places in the home that macOS opens only with Full Disk
-// Access. The first that is there decides. One place is not enough: on macOS
-// 27 the person's own TCC database is not at this path any more (found on the
-// reference Mac, where the probe answered "unknown" although access was given),
-// and a Mac need not have Safari or Mail data. None of them is Desktop,
-// Documents or Downloads, which raise their own prompts, and nothing in them
-// is read: a file is opened and closed, a folder is asked for one name.
+// Access. One that opens is enough; a refusal counts only when none opens. One
+// place is not enough: on macOS 27 the person's own TCC database is not at this
+// path any more, and a Mac need not have Safari or Mail data. None of them is
+// Desktop, Documents or Downloads, which raise their own prompts, and nothing in
+// them is read: a file is opened and closed, a folder is asked for one name.
 var fdaProbes = []struct {
 	path string
 	dir  bool

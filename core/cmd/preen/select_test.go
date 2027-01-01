@@ -4,12 +4,10 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/iRavenIO/preen/core/access"
 	"github.com/iRavenIO/preen/core/catalogue"
 	"github.com/iRavenIO/preen/core/scanner"
 )
@@ -423,34 +421,6 @@ switch on the app you run preen from (your terminal), then quit and reopen it.
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
-	}
-}
-
-func TestProbeLocation(t *testing.T) {
-	home := fakeHome(t)
-	if got := access.ProbeLocation(filepath.Join(home, "missing")); got != locNotPresent {
-		t.Errorf("missing: %q", got)
-	}
-	dir := filepath.Join(home, "d")
-	put(t, filepath.Join(dir, "f"), 1)
-	if got := access.ProbeLocation(dir); got != locReadable {
-		t.Errorf("readable: %q", got)
-	}
-	empty := filepath.Join(home, "empty")
-	if err := os.Mkdir(empty, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := access.ProbeLocation(empty); got != locReadable {
-		t.Errorf("empty: %q", got)
-	}
-	if err := os.Chmod(dir, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(dir, 0o755) })
-	if os.Geteuid() != 0 {
-		if got := access.ProbeLocation(dir); got != locNotReadable {
-			t.Errorf("locked: %q", got)
-		}
 	}
 }
 

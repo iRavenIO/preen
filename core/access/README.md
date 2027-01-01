@@ -24,9 +24,12 @@ fmt.Println(status.FullDiskAccess)
 
 The locations are the Trash (`~/.Trash`), Mail downloads and iOS backups.
 
+`ProbeFDA` tries the person's TCC database, then the folders of Safari, Mail, Messages and Cookies. One that opens means
+`granted`; a refusal and none that opens means `denied`; none there means `unknown`.
+
 ## Rules
 
-- A probe opens a folder or file and closes it at once. It reads no content.
+- A probe opens a folder or file and closes it at once. It reads no content. A folder is asked for one name.
 - Every call that touches the machine sits in `Prober`, so a test never looks at the real one.
 - A location whose path cannot be worked out counts as not readable
   (`TestCheckExpandFailureIsNotReadable`).
