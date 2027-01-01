@@ -1,0 +1,58 @@
+# Handover, 2027-01-01
+
+For whoever goes on with Preen. It says what changed since 0.16.8, what must happen before the next release, and what
+is still open.
+
+## Before the next release
+
+Nothing was released. No tag was set.
+
+1. **Release before 2027-02-01.** The `.pkg` of 0.16.8 is signed with a certificate that ends that day, and macOS does
+   not open it afterwards. `app/Bundle/profiles/README.md` says more.
+2. **Sign the data package again.** `data/agent-rules.json` has two new fields, `subcommand` and `value_options`. Build
+   the package with `--min-preen` and the first version after 0.16.8. Older versions refuse it and keep the rules they
+   have.
+3. Move the lines under "Unreleased" in `CHANGELOG.md` to the new version.
+
+The release workflow now uses the certificate that ends on 2028-01-31. No release has run with it yet. A trial build
+was signed with it on a Mac; it was not notarized and not started.
+
+## What changed
+
+| Topic | Issues | Pull request |
+|---|---|---|
+| The source check test reads only what each case is about | part of #23 | #32 |
+| After a merge, tests that the same files have passed do not run again | part of #23 | #33 |
+| New signing profiles, and docs about certificates and extensions | | #34 |
+| Tests and build; a release does not repeat green tests | #26, parts of #21 and #23 | #35 |
+| Refusals and checks: launchd labels, program paths, property lists, links | #10, #11, #12, #13 | #36 |
+| Engine: folder sizes, menu bar, extensions, snapshots, duplicates, tick boxes | #5, #7, #8, #9, #18, #20 | #37 |
+| Agents: the live page, harmless commands | #16, #17 | #38 |
+| Words in the window | #6, #14, #19, part of #29 | the one that adds this file |
+
+## Still open
+
+- **#21, the tests that depend on the Mac.** Every time limit now grows with the slowness of the Mac. The job "engine
+  speed (a report)" was green for the first time in the round of #37. When it and "window tests (a report)" are green
+  five times in a row, the tests that measure a time become required again. The window job is not there yet:
+  `openMarksGrowOnlyWhileThePageIsSeen` waits in vain for its ticks on GitHub, and the job has not yet run to its end.
+- **#23** waits only for #21.
+- **#27, merging by itself.** To be decided by the owner. GitHub's own auto-merge does it without a workflow that may
+  write. It is allowed in the repository and not switched on for any pull request.
+- **#29, a new password at sign-in.** The app names the reason now. Choosing the password in the app needs a call that
+  odin-swift does not have yet (its issue 4).
+
+## Not tested
+
+- Nothing of this was tried by hand in the running app: the space bar on a tick box, the live page of Agents, the new
+  lines in the Overview and after an update.
+- A real VPN, a Mac that charges, and a real local snapshot.
+- Folder sizes on a cold disk. With the folders in memory, eight readers are about 1.4 times as fast as one.
+- The monitor at work. On the one Mac that was looked at, macOS refused it with "not permitted". It needs Full Disk
+  Access, which the person gives in System Settings.
+
+## How the work goes
+
+- One pull request at a time, related issues together, one commit for each issue.
+- Merge only when the 13 required jobs are green. A round takes up to an hour.
+- A Mac of GitHub sometimes loses its network. Then run only that job again.
