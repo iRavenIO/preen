@@ -3,6 +3,7 @@ package sizes
 import (
 	"context"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -40,6 +41,33 @@ func TestHoldsIsCarriedUp(t *testing.T) {
 		}
 		if got := res.Nodes[0].Holds; got&c.want == 0 {
 			t.Errorf("%s: %b, want %b", name, got, c.want)
+		}
+	}
+}
+
+// The "smaller" node stands for its children also in the marks and the date,
+// both when a folder has too many children and when the whole tree is too large.
+func TestTheSmallerNodeCarriesTheMarksAndTheDate(t *testing.T) {
+	old, late := time.Unix(1000, 0), time.Unix(2000, 0)
+	list := []fsx.Detail{
+		{Name: "big", Type: unix.S_IFREG, Dev: 1, Nlink: 1, HaveFile: true, Alloc: 1 << 20, Size: 1 << 20, Mtime: old},
+		{Name: "volume", Type: unix.S_IFDIR, Dev: 2, HaveExt: true, Mtime: late},
+		{Name: "small", Type: unix.S_IFREG, Dev: 1, Nlink: 1, HaveFile: true, Alloc: 1, Size: 1, Mtime: old},
+	}
+	for name, o := range map[string]Options{
+		"too many children": {MaxChildren: 1, MinShare: 0.5},
+		"too large a tree":  {MaxNodes: 3},
+	} {
+		res, err := Walk(context.Background(), oneFolder{list: list}, o, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Capped != (o.MaxNodes > 0) || len(res.Nodes) != 3 {
+			t.Fatalf("%s: capped %v, %+v", name, res.Capped, res.Nodes)
+		}
+		n := res.Nodes[2]
+		if n.Kind != KindSmaller || n.Entries != 2 || n.Holds != HoldsMount || !n.Newest.Equal(late) {
+			t.Errorf("%s: %+v", name, n)
 		}
 	}
 }

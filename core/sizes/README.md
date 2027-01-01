@@ -8,6 +8,7 @@ Walks one folder once and builds a tree of sizes on disk, for the view of what f
 |---|---|
 | `sizes.go` | `Walk`, `Node`, `Options`, the seams `Source` and `Folder` |
 | `source.go` | `NewSource`: the real file system |
+| `seams_test_tag.go` | A seam for tests, in test builds only |
 | `*_test.go` | Tests |
 
 ## How to use it
@@ -24,13 +25,14 @@ The path must be absolute, with no link in it.
 |---|---|---|
 | It removes nothing, reads no content and writes nothing | It only measures | no single test |
 | Links are not followed | A link's target is elsewhere | `TestSymlinkNotFollowed`, `TestRealRootLinkRefused` |
-| Everything below is counted, hidden files, `~/Library` and packages included | The sizes must add up | `TestHiddenAndLibraryCounted`, `TestPackageIsALeaf` |
+| Everything below on the same volume is counted; another volume is a partial leaf of 0 bytes. Hidden files, `~/Library` and packages are included | The sizes must add up | `TestHiddenAndLibraryCounted`, `TestPackageIsALeaf` |
 | A hard link counts once; a cloud-only file counts as cloud | They do not fill the disk twice | `TestHardLinkCountedOnce`, `TestDatalessGoesToCloud` |
 
 The tree holds at most 250,000 nodes; past that `Capped` is set. Small children are folded into one `smaller`
 node. A node also carries `Holds`, the marks of what is below it that keep it out of the Trash (protected
 name, sync folder, app library, virtual machine, other volume, cloud only), and `Newest`, the latest change
-below it (`TestHoldsIsCarriedUp`). A cancelled walk returns no result. `progress` is called at most every 250 ms.
+below it (`TestHoldsIsCarriedUp`); a `smaller` node carries them for the children it stands for
+(`TestTheSmallerNodeCarriesTheMarksAndTheDate`). A cancelled walk returns no result. `progress` is called at most every 250 ms.
 
 ## Depends on
 

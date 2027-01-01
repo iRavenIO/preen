@@ -152,6 +152,16 @@ func (t *tnode) add(c *tnode) {
 	}
 }
 
+// standFor adds k to the "smaller" node t. Its marks and its date go along; its
+// entries count as one child, or as the children k itself stands for.
+func (t *tnode) standFor(k *tnode) {
+	n := t.entries + 1
+	t.add(k)
+	if k.kind != KindSmaller {
+		t.entries = n
+	}
+}
+
 // namer is a Folder that tells app libraries and virtual machines by name.
 type namer interface{ Names() pkgdir.Names }
 
@@ -375,11 +385,7 @@ func fold(kids []*tnode, total int64, o Options) []*tnode {
 	}
 	s := &tnode{kind: KindSmaller}
 	for _, k := range kids[n:] {
-		s.onDisk += k.onDisk
-		s.logical += k.logical
-		s.cloud += k.cloud
-		s.partial = s.partial || k.partial
-		s.entries++
+		s.standFor(k)
 	}
 	out := append(kids[:n:n], s)
 	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
@@ -506,15 +512,7 @@ func emitPart(nodes []Node, level []*tnode, ids []int, room int) []Node {
 				}
 			}
 			for _, k := range drop {
-				s.onDisk += k.onDisk
-				s.logical += k.logical
-				s.cloud += k.cloud
-				s.partial = s.partial || k.partial
-				if k.kind == KindSmaller {
-					s.entries += k.entries
-				} else {
-					s.entries++
-				}
+				s.standFor(k)
 			}
 			sort.SliceStable(kept, func(a, b int) bool { return less(kept[a], kept[b]) })
 		}
