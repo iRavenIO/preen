@@ -29,6 +29,7 @@ licence notices and make the files that people download.
 | `app/Tools/ci-sign.sh` | Used by the release workflow: makes the keychain of the job, runs `release.sh`, removes everything |
 | `app/Tools/ci-publish.sh` | Used by the release workflow: makes a draft release, uploads, downloads and compares, then publishes |
 | `app/Tools/ci-notes.sh` | Prints the section of one version from `CHANGELOG.md` |
+| `app/Tools/ci-tested.sh` | Asks GitHub whether exactly the files of a commit have passed the 13 required jobs already |
 | `app/Tools/ci-go-test.sh` | Runs one part of the engine's tests |
 | `app/Tools/ci-test.sh` | Runs the four `ci-` scripts with stand-ins for `security`, `gh`, `go` and `release.sh` |
 | `app/Tools/ci-workflows-test.sh` | Checks the safety rules of the workflows in `.github/workflows` |

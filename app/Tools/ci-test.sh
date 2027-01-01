@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests ci-notes.sh, ci-sign.sh, ci-publish.sh and ci-go-test.sh in a made-up tree. security, gh,
+# Tests ci-notes.sh, ci-sign.sh, ci-publish.sh, ci-tested.sh and ci-go-test.sh in a made-up tree. security, gh,
 # go and release.sh are stand-ins: no keychain is touched and GitHub is not called.
 # Usage: ci-test.sh
 # CI_SCRIPTS names another folder to take the scripts from, to see the test fail on a changed copy.
@@ -12,7 +12,7 @@ repo=$tmp/repo
 bin=$tmp/bin
 state=$tmp/state
 mkdir -p "$repo/app/Tools" "$repo/core" "$bin" "$state"
-for s in ci-notes.sh ci-sign.sh ci-publish.sh ci-go-test.sh; do cp "$src/$s" "$repo/app/Tools/"; done
+for s in ci-notes.sh ci-sign.sh ci-publish.sh ci-tested.sh ci-go-test.sh; do cp "$src/$s" "$repo/app/Tools/"; done
 printf '# Changelog\n\n## 1.2.3\n\n- New.\n\n## 1.2.2\n\n- Old.\n\n## 1.2.1\n\n## 1.2.0\n\n- x\n' >"$repo/CHANGELOG.md"
 
 cat >"$bin/security" <<'S'
@@ -252,6 +252,84 @@ printf 'package y\n\nfunc TestA(t *testing.T) {\n\tt.Log(1)\n}\n\nfunc TestB(t *
 gotest speed all || bad "go: speed failed"
 grep -q -- '-run ^(TestB)\$ ./x/y$' "$state/calls" || bad "go: speed runs other tests"
 if gotest speed rest; then bad "go: a part of speed passed"; fi
+
+# ci-tested.sh. GitHub's answers are files named after the question; a question without one is not answered.
+hub=$tmp/hub
+mkdir "$tmp/bin2"
+cat >"$tmp/bin2/gh" <<'S'
+#!/bin/sh
+url='' expr=''
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--jq) expr=$2; shift ;;
+		repos/o/r/*) url=${1#repos/o/r/} ;;
+	esac
+	shift
+done
+file=$HUB/$(printf %s "$url" | tr -c 'A-Za-z0-9\n' _)
+[ -f "$file" ] || { echo "gh: no answer to $url" >&2; exit 1; }
+exec /usr/bin/jq -r "$expr" "$file"
+S
+chmod 755 "$tmp/bin2/gh"
+id() { printf "%040d" "$1"; }
+commit=$(id 1) head=$(id 2) before=$(id 3)
+says() { printf '%s\n' "$2" >"$hub/$(printf %s "$1" | tr -c 'A-Za-z0-9\n' _)"; }
+jobs_of() { # <run> <before the names> <name that is not green>
+	sed -n "/^required='/,/'\$/p" "$repo/app/Tools/ci-tested.sh" | sed "s/^required='//; s/'\$//" | while IFS= read -r n; do
+		c=success; [ "$n" != "$3" ] || c=${BROKEN:-failure}
+		printf '{"name":"%s%s","conclusion":"%s"}\n' "$2" "$n" "$c"
+	done | /usr/bin/jq -s '{jobs: (. + [{name: "window tests (a report)", conclusion: null}])}' >"$tmp/jobs"
+	says "actions/runs/$1/jobs?per_page=100" "$(cat "$tmp/jobs")"
+}
+main_runs="actions/workflows/main.yml/runs?per_page=20&event=push&branch=main&head_sha=$commit"
+pull_runs="actions/workflows/ci.yml/runs?per_page=20&event=pull_request&head_sha=$head"
+pull() { printf '[{"number":7,"merged_at":%s,"base":{"ref":"%s","repo":{"full_name":"o/r"}},"head":{"sha":"%s","repo":{"full_name":"%s"}}}]' "$1" "$2" "$head" "$3"; }
+runs_of() { printf '{"workflow_runs":[{"id":%s,"head_repository":{"full_name":"%s"}}]}' "$1" "$2"; }
+all_good() { # a pull request of two commits with a green round; main tested nothing
+	rm -rf "$hub"; mkdir "$hub"
+	says "$main_runs" '{"workflow_runs":[]}'
+	says "commits/$commit/pulls" "$(pull '"2027-01-01"' main o/r)"
+	says "pulls/7" '{"commits":2}'
+	says "commits?sha=$commit&per_page=3" "[{\"sha\":\"$commit\"},{\"sha\":\"$(id 4)\"},{\"sha\":\"$before\"}]"
+	says "compare/$before...$head" '{"behind_by":0}'
+	says "git/commits/$commit" "{\"tree\":{\"sha\":\"$(id 9)\"}}"
+	says "git/commits/$head" "{\"tree\":{\"sha\":\"$(id 9)\"}}"
+	says "$pull_runs" "$(runs_of 70 o/r)"
+	jobs_of 70 '' ''
+}
+tested() { # <true or false> <label> [commit]
+	got=$(env -i PATH="$tmp/bin2:/usr/bin:/bin" HUB="$hub" GH_REPO=o/r /bin/sh "$repo/app/Tools/ci-tested.sh" "${3-$commit}" 2>"$tmp/out") ||
+		bad "tested: $2: it failed"
+	[ "$got" = "tested=$1" ] || bad "tested: $2: $got"
+}
+all_good; tested true "the pull request tested these files"
+for n in 'go vet and gofmt' 'engine race rest' 'scripts and source checks'; do
+	all_good; jobs_of 70 '' "$n"; tested false "$n is red"
+	BROKEN=skipped; jobs_of 70 '' "$n"; BROKEN=''; tested false "$n was left out"
+done
+all_good; jobs_of 70 'test / ' ''; tested false "the jobs have other names"
+all_good; says "$pull_runs" "$(runs_of 70 someone/r)"; tested false "the round is one of a fork"
+all_good; says "$pull_runs" '{"workflow_runs":[]}'; tested false "no round"
+all_good; says "commits/$commit/pulls" '[]'; tested false "no pull request"
+all_good; says "commits/$commit/pulls" "$(pull null main o/r)"; tested false "not merged"
+all_good; says "commits/$commit/pulls" "$(pull '"2027-01-01"' other o/r)"; tested false "merged somewhere else"
+all_good; says "commits/$commit/pulls" "$(pull '"2027-01-01"' main someone/r)"; tested false "a pull request from a fork"
+all_good; says "compare/$before...$head" '{"behind_by":1}'; tested false "main had moved on"
+all_good; says "git/commits/$head" "{\"tree\":{\"sha\":\"$(id 8)\"}}"; tested false "other files"
+all_good; tested false "no whole commit id" "${commit%?}"
+all_good; tested false "no commit" ''
+# Every question that gets no answer, or not the one that was expected.
+for f in "$hub"/*; do
+	case "$f" in *main_yml*) continue ;; esac
+	name=${f##*/}
+	all_good; rm "$hub/$name"; tested false "no answer to $name"
+	all_good; echo '{}' >"$hub/$name"; tested false "an empty answer to $name"
+	all_good; echo 'busy' >"$hub/$name"; tested false "no JSON in $name"
+done
+# A round on main counts as well, and only a green one.
+all_good; rm "$hub/$(printf %s "$pull_runs" | tr -c 'A-Za-z0-9\n' _)"
+says "$main_runs" "$(runs_of 80 o/r)"; jobs_of 80 'test / ' ''; tested true "main tested the commit"
+jobs_of 80 'test / ' 'system extensions'; tested false "main was red"
 
 [ "$failed" = 0 ] || { tail -n 10 "$tmp/out"; exit 1; }
 echo "ci-test: ok"

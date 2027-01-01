@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the workflows in .github for the rules that keep a release and its secrets safe. It reads
 # the YAML with the Ruby that comes with macOS.
-# Usage: ci-workflows-test.sh [folder with ci.yml and release.yml]
+# Usage: ci-workflows-test.sh [folder with ci.yml, main.yml and release.yml]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 exec /usr/bin/ruby -ryaml - "${1:-$here/../../.github/workflows}" <<'RUBY'
@@ -13,7 +13,7 @@ def bad(text)
 end
 
 files = Dir[File.join(dir, '*.yml')].sort
-bad 'ci.yml and release.yml are not both there' unless (%w[ci.yml release.yml] - files.map { |f| File.basename(f) }).empty?
+bad 'ci.yml, main.yml and release.yml are not all there' unless (%w[ci.yml main.yml release.yml] - files.map { |f| File.basename(f) }).empty?
 
 files.each do |file|
   name = File.basename(file)
@@ -29,13 +29,26 @@ files.each do |file|
 
   flow['jobs'].each do |id, job|
     at = "#{name}: #{id}"
-    if job['permissions'] && job['permissions'] != { 'contents' => 'read' }
+    # Reading is no danger: the job that asks GitHub for earlier rounds.
+    asks = { 'actions' => 'read', 'contents' => 'read', 'pull-requests' => 'read' }
+    if job['permissions'] && ![{ 'contents' => 'read' }, asks].include?(job['permissions'])
       allowed = { 'publish' => { 'contents' => 'write' },
                   'attest' => { 'contents' => 'read', 'id-token' => 'write', 'attestations' => 'write' } }
       bad "#{at}: may write" unless name == 'release.yml' && job['permissions'] == allowed[id]
     end
     bad "#{at}: may ask for an identity token" if job['permissions'].to_h.key?('id-token') && !(name == 'release.yml' && id == 'attest')
-    next if job['uses'] == './.github/workflows/ci.yml' && !job.key?('secrets')
+    if job['uses'] == './.github/workflows/ci.yml' && !job.key?('secrets')
+      # Tests are left out only when ci-tested.sh says so.
+      with = job['with'].to_h
+      from = with['tested'].to_s[/\A\$\{\{ needs\.(\w+)\.outputs\.tested == 'true' \}\}\z/, 1]
+      asked = from && flow['jobs'][from].to_h
+      step = asked && (asked['steps'] || []).find { |s| s['id'] == 'ask' }
+      bad "#{at}: another reason to leave out tests" unless with.empty? || with.keys == ['tested'] && step &&
+        Array(job['needs']).include?(from) && asked['outputs'] == { 'tested' => '${{ steps.ask.outputs.tested }}' } &&
+        step['run'] == 'app/Tools/ci-tested.sh "$GITHUB_SHA" >>"$GITHUB_OUTPUT"'
+      bad "#{at}: the tests have a condition" if job['if']
+      next
+    end
     bad "#{at}: uses another workflow" if job['uses']
     bad "#{at}: no time limit" unless job['timeout-minutes']
     bad "#{at}: the image is not named" if job['runs-on'].to_s.include?('latest')
@@ -52,6 +65,38 @@ files.each do |file|
     text.lines.grep(/uses: [^.\s]/).each do |line|
       bad "#{name}: a pinned action without its version: #{line.strip}" unless line.match?(/# v\d+\.\d+\.\d+/)
     end
+  end
+
+  if name == 'ci.yml'
+    bad 'ci: starts on something else' unless on.keys.sort == %w[pull_request workflow_call]
+    input = on['workflow_call'].to_h
+    bad 'ci: another input than tested' unless input.keys == ['inputs'] && input['inputs'].keys == ['tested'] &&
+      input['inputs']['tested'].slice('type', 'default') == { 'type' => 'boolean', 'default' => false }
+    macs, short = flow['jobs'].partition { |_, j| j['runs-on'].to_s.include?('macos') }
+    bad 'ci: no short job that always runs' unless short.length == 1 && !short[0][1].key?('if') && !short[0][1].key?('needs')
+    reports, tests = macs.partition { |_, j| j['continue-on-error'] }
+    # GitHub takes a required job that was left out as passed. On a pull request the input is not there, and a job
+    # that waits for another one could be left out.
+    tests.each do |id, j|
+      bad "ci: #{id} has another condition" unless j['if'] == '${{ !inputs.tested }}'
+      bad "ci: #{id} waits for another job" if j.key?('needs')
+    end
+    reports.each { |id, j| bad "ci: #{id} runs again" unless j['if'].to_s.start_with?('${{ !inputs.tested && ') }
+    names = tests.flat_map do |_, j|
+      axes = j.dig('strategy', 'matrix').to_h.map { |k, v| v.map { |x| [k, x] } }
+      sets = axes.empty? ? [[]] : axes[0].product(*axes[1..])
+      sets.map { |set| set.reduce(j['name']) { |n, (k, v)| n.sub("${{ matrix.#{k} }}", v) } }
+    end
+    script = File.join(dir, '../../app/Tools/ci-tested.sh')
+    if File.exist?(script)
+      known = File.read(script)[/^required='(.*?)'$/m, 1].to_s.lines.map(&:chomp)
+      bad 'ci: ci-tested.sh names other jobs' unless known.sort == names.sort && names.length == 13
+    end
+  end
+
+  if name == 'main.yml'
+    bad 'main: starts on something else' unless on == { 'push' => { 'branches' => ['main'] } }
+    bad 'main: does not call ci.yml' unless flow['jobs'].dig('test', 'uses') == './.github/workflows/ci.yml'
   end
 
   next unless name == 'release.yml'

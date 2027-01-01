@@ -1,11 +1,14 @@
-# The tests. They run on a pull request, on a push to main and before a release. They need no secret.
+# The tests. They run on a pull request; main.yml and release.yml call them. They need no secret.
 name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_call:
+    inputs:
+      tested:
+        description: ci-tested.sh found that exactly these files have passed already, so no Mac job runs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,8 +18,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Always runs, so that a round without Mac jobs counts as done and not as left out.
+  round:
+    name: what this round runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: if [ "$TESTED" = true ]; then echo "These files have passed already."; else echo "All tests run."; fi
+        env:
+          TESTED: ${{ inputs.tested }}
+
   engine:
     name: engine ${{ matrix.mode }} ${{ matrix.part }}
+    if: ${{ !inputs.tested }}
     runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
     timeout-minutes: 75
     strategy:
@@ -45,7 +59,7 @@ jobs:
   # It starts after the others, so that it takes no Mac from them. A release does not run it.
   speed:
     name: engine speed (a report)
-    if: ${{ vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !inputs.tested && vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
     needs: [engine, swift, extensions, scripts, vet]
     continue-on-error: true
     runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
@@ -64,7 +78,7 @@ jobs:
   # screen session of its own and draws slowly, so this job reports and blocks nothing, like the one above.
   window:
     name: window tests (a report)
-    if: ${{ vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !inputs.tested && vars.SPEED_REPORT != 'off' && !startsWith(github.ref, 'refs/tags/') }}
     needs: [engine, swift, extensions, scripts, vet]
     continue-on-error: true
     runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
@@ -80,6 +94,7 @@ jobs:
 
   swift:
     name: swift tests and notices
+    if: ${{ !inputs.tested }}
     runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
     # The build alone takes about 20 minutes on an Intel Mac there.
     timeout-minutes: 90
@@ -106,6 +121,7 @@ jobs:
 
   extensions:
     name: system extensions
+    if: ${{ !inputs.tested }}
     runs-on: ${{ vars.MAC_IMAGE_APP || 'macos-26' }}
     timeout-minutes: 60
     steps:
@@ -121,6 +137,7 @@ jobs:
 
   scripts:
     name: scripts and source checks
+    if: ${{ !inputs.tested }}
     runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
     # check-sources-test.sh runs 496 source checks, several at a time.
     timeout-minutes: 90
@@ -141,6 +158,7 @@ jobs:
 
   vet:
     name: go vet and gofmt
+    if: ${{ !inputs.tested }}
     runs-on: ${{ vars.MAC_IMAGE || 'macos-26' }}
     timeout-minutes: 30
     steps:

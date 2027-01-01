@@ -1,0 +1,45 @@
+# After a merge: the tests, unless the pull request has tested exactly these files.
+name: main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  before:
+    name: were these files tested
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.ask.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ask
+        run: app/Tools/ci-tested.sh "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  test:
+    needs: before
+    uses: ./.github/workflows/ci.yml
+    with:
+      tested: ${{ needs.before.outputs.tested == 'true' }}
+
+  # Waits for the tests as the signing job of a release does, and shows that it starts after them.
+  after:
+    name: the tests are done
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "The tests are done."

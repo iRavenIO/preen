@@ -277,7 +277,8 @@ app/Tools/check-sources.sh
 
 ### Workflows
 
-`.github/workflows/ci.yml` runs on a pull request, on a push to `main` and before a release. It uses no secret. It runs:
+`.github/workflows/ci.yml` runs on a pull request, after a merge into `main` and before a release. After a merge its Mac
+jobs are left out when the pull request has tested exactly the same files (`app/Tools/ci-tested.sh`). It uses no secret. It runs:
 
 - the engine tests three ways: plain, with test seams, and with the race detector;
 - the Swift tests;
