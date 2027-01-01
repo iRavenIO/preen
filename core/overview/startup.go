@@ -12,8 +12,7 @@ import (
 const (
 	// Removable: the person can remove it alone now. It is ticked by default.
 	Removable = "removable"
-	// NeedsAdmin: an administrator removes it. It joins the plan only when
-	// the root helper exists; until then the card shows Command.
+	// NeedsAdmin: an administrator removes it. The card shows Command.
 	NeedsAdmin = "needs-admin"
 	// CannotRemove: no way to remove it from here. CannotWhy says why.
 	CannotRemove = "cannot-remove"

@@ -141,8 +141,8 @@ func TestStartupCountsAndOrder(t *testing.T) {
 	for _, b := range o.Broken {
 		ids = append(ids, b.Row)
 	}
-	// you (by name: alpha, Zed, r6 has its label), then administrator, then the rest.
-	if want := []string{"r4", "r1", "r6", "r3", "r2"}; !reflect.DeepEqual(ids, want) && !reflect.DeepEqual(ids, []string{"r4", "r6", "r1", "r3", "r2"}) {
+	// you (by name: alpha, r6 has its label, Zed), then administrator, then the rest.
+	if want := []string{"r4", "r6", "r1", "r3", "r2"}; !reflect.DeepEqual(ids, want) {
 		t.Errorf("order %v", ids)
 	}
 	if o.Rows != 6 || o.On != 5 || o.BrokenCount != 5 {
@@ -195,13 +195,31 @@ func TestStepFigures(t *testing.T) {
 }
 
 func TestPurity(t *testing.T) {
-	// The same input twice gives the same answer, and the input is not changed.
-	in := Input{Items: []scanner.Item{item("cleanup", "g", 10, nil)}, Startup: snap(srow("r1", nil), srow("r2", nil))}
+	// The same input twice gives the same answer, and the input is not changed:
+	// it is compared with one that was built in the same way and never used.
+	build := func() Input {
+		return Input{
+			Items: []scanner.Item{
+				item("cleanup", "g", 10, nil),
+				item("cleanup", "g", 30, func(i *scanner.Item) { i.Preselected = false }),
+				item("cleanup", "h", 20, func(i *scanner.Item) {
+					i.Preselected, i.Blocked, i.BlockedBy = false, scanner.BlockedOwnerRunning, "Firefox"
+				}),
+			},
+			GroupModules: map[string]string{"g": "cleanup"},
+			Steps:        []scanner.StepRecord{{ID: "cleanup", State: scanner.StepDone}},
+			Startup:      snap(srow("r2", nil), srow("r1", nil)),
+		}
+	}
+	in, before := build(), build()
+	if !reflect.DeepEqual(in, before) {
+		t.Fatal("two inputs built in the same way differ")
+	}
 	a, b := Summarize(in), Summarize(in)
 	if !reflect.DeepEqual(a, b) {
 		t.Error("not repeatable")
 	}
-	if in.Startup.Rows[0].ID != "r1" {
-		t.Error("input changed")
+	if !reflect.DeepEqual(in, before) {
+		t.Errorf("input changed: %+v, was %+v", in, before)
 	}
 }

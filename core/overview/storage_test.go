@@ -185,6 +185,41 @@ func TestBlockedSplitsAppsBackgroundAndEmpty(t *testing.T) {
 	}
 }
 
+// Every reason has its place: a running app, an app nobody can tell about, or
+// another reason. The three add up to all blocked items.
+func TestEveryBlockedItemIsCountedOnce(t *testing.T) {
+	others := []string{
+		scanner.BlockedNeedsAdmin, scanner.BlockedSystemExtension, scanner.BlockedNoID, scanner.BlockedApple,
+		scanner.BlockedOtherDevice, scanner.BlockedMacOS, scanner.BlockedUnreadable, scanner.BlockedStartupLocked,
+		scanner.BlockedProtected, scanner.BlockedOwnerUnexpected, scanner.BlockedNotAllowed, scanner.BlockedServerCopy,
+		scanner.BlockedKept, scanner.BlockedPathRule, scanner.BlockedPhotosBusy, scanner.BlockedHotJournal,
+		scanner.BlockedFirefoxHistory,
+	}
+	var in Input
+	var all, other int64
+	add := func(reason, by string, size int64) {
+		all += size
+		in.Items = append(in.Items, item("cleanup", "g", size, func(i *scanner.Item) {
+			i.Preselected, i.Blocked, i.BlockedBy = false, reason, by
+		}))
+	}
+	add(scanner.BlockedOwnerRunning, "Firefox", 1)
+	add(scanner.BlockedOwnerUnknown, "", 2)
+	for i, reason := range others {
+		size := int64(4) << i
+		other += size
+		add(reason, "", size)
+	}
+	b := summarizeStorage(in, []string{"cleanup"}).Blocked
+	if !reflect.DeepEqual(b.By, []BlockedBy{{"Firefox", 1, 1}}) || b.UnknownItems != 1 || b.UnknownSize != 2 ||
+		b.OtherItems != len(others) || b.OtherSize != other {
+		t.Errorf("%+v", b)
+	}
+	if b.Items != 2+len(others) || b.Size != all || b.Size != 1+b.UnknownSize+b.OtherSize {
+		t.Errorf("the pairs do not add up: %+v", b)
+	}
+}
+
 // An old library of Photos is in no figure of the Overview.
 func TestAnOldPhotoLibraryIsInNoFigure(t *testing.T) {
 	old := item("cleanup", "g", 500, func(i *scanner.Item) { i.Blocked, i.Preselected = scanner.BlockedOldLibrary, false })

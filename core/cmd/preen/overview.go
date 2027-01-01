@@ -299,6 +299,9 @@ func (a *app) printOverviewSummary(s overview.Summary) {
 	if st.Blocked.UnknownItems > 0 {
 		fmt.Fprintf(out, "  %s more that cannot be cleaned because it is not known whether its app runs\n", formatSize(st.Blocked.UnknownSize))
 	}
+	if n := st.Blocked.OtherItems; n > 0 {
+		fmt.Fprintf(out, "  %s (%s) left alone for another reason\n", plural(n, "item"), formatSize(st.Blocked.OtherSize))
+	}
 	if st.Unreadable.Items > 0 {
 		fmt.Fprintf(out, "  %s (%s) could not be read in full and are left alone\n", plural(st.Unreadable.Items, "item"), formatSize(st.Unreadable.Size))
 	}

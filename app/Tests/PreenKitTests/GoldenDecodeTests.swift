@@ -470,3 +470,18 @@ private func fill(_ line: String) -> String {
     let b = try #require(d.overview?.summary.storage.blocked)
     #expect(b.items == 3 && b.by.map(\.name) == ["Safari"] && b.background == OverviewCount(items: 2, size: 20) && b.emptyOwners == 1)
 }
+
+@Test func anItemLeftAloneForAnotherReasonHasItsOwnLine() throws {
+    func lines(_ blocked: String) throws -> [String] {
+        let line = #"{"type":"scan_done","request_id":"2","session":"s","state":"finished","overview":{"steps":[],"summary":{"storage":{"blocked":{"items":3,"size":3000,"# + blocked + "}}}}}"
+        guard case .scanDone(let d) = try EngineEvent.decode(line: Data(line.utf8)) else { Issue.record("not scan_done"); return [] }
+        let s = try #require(d.overview?.summary)
+        return OverviewText.readyCard(s, moduleTitle: { $0 }).lines.map(\.text)
+    }
+    let other = "2 items (\(SizeText.format(2000))) left alone for another reason"
+    let unknown = "1 item (\(SizeText.format(1000))) whose app Preen could not check"
+    let both = try lines(#""unknown_items":1,"unknown_size":1000,"other_items":2,"other_size":2000"#)
+    #expect(both.contains(other) && both.contains(unknown))
+    let none = try lines(#""unknown_items":1,"unknown_size":1000,"other_items":0,"other_size":0"#)
+    #expect(none.contains(unknown) && !none.contains { $0.contains("another reason") })
+}
