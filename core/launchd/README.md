@@ -21,7 +21,8 @@ if err := launchd.ValidLabel("com.example.agent"); err != nil {
 path, ok := launchd.ParsePrintPath(text) // text of "launchctl print"
 ```
 
-`StopWaiter().Gone(ctx, read)` reads every 250 ms for up to 25 seconds.
+`StopWaiter().Gone(ctx, read)` reads every 250 ms for up to 25 seconds. A read that is
+running is not cut off by the limit; the caller gives it a limit of its own.
 
 ## Rules
 

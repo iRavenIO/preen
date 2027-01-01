@@ -26,14 +26,17 @@ func labelChar(c byte) bool {
 
 // ValidLabel is the check every launchctl call makes on its own, whoever
 // calls: a label is not empty, has only letters, digits, dots, hyphens and
-// underscores, has at least three dot-separated parts and at most 200 bytes.
-// An empty label would name the whole domain.
+// underscores, does not begin with a hyphen, has at least three dot-separated
+// parts and at most 200 bytes. An empty label would name the whole domain, and
+// a word that begins with a hyphen can be read as an option.
 func ValidLabel(label string) error {
 	switch {
 	case label == "":
 		return errors.New("the label is empty")
 	case len(label) > MaxLabel:
 		return fmt.Errorf("the label is longer than %d bytes", MaxLabel)
+	case label[0] == '-':
+		return errors.New("the label begins with a hyphen")
 	}
 	for i := 0; i < len(label); i++ {
 		if !labelChar(label[i]) {
