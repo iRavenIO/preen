@@ -28,6 +28,20 @@ The release workflow uses these three files. A fork with its own Apple team must
 
 - The "Developer ID Application" certificate inside all three ends on **2027-02-01**. The profiles themselves
   run until 2044, but a new certificate needs new profiles. Renew before that date.
+- Two new certificates, one of each kind, exist since 2027-01-01. They end on **2028-01-31**. The three files here
+  and the secrets of the release workflow do not hold them yet.
+- From then on, renew every year, in January at the latest. Apple issues these certificates for about one year.
+  The portal offers no longer time.
+- Do not revoke an old certificate. A revoked certificate stops every installed copy that was signed with it.
+
+What the end of a certificate means, by Apple's
+[help page](https://developer.apple.com/help/account/certificates/create-developer-id-certificates):
+
+| What | After the end |
+|---|---|
+| An installed Preen, and the app in a `.dmg` | Works, because it was signed while the certificate was valid |
+| A `.pkg` that was already published | Does not open any more. It must be signed again with the new certificate |
+| A new version | Cannot be signed with the old certificate |
 - Renew also when the certificate is revoked, or when an app id or one of its rights changes.
 
 Check the date of a file:
@@ -39,8 +53,9 @@ security cms -D -i app/Bundle/profiles/app.provisionprofile |
 
 ## How to make a new one
 
-1. In Apple's developer portal, make a new "Developer ID Application" certificate (and "Developer ID Installer"
-   if it ends too). Take the newer intermediate (G2) when the portal asks.
+1. In Apple's developer portal, make a new "Developer ID Application" and a new "Developer ID Installer"
+   certificate, each from a request file (CSR) with a key of its own. Only the account holder can do this. Apple
+   allows five of each kind. The portal issues them from the G2 intermediate, which ends on 2031-09-17.
 2. Under Profiles, make one profile of the type "Developer ID" for each of the three app ids, with that
    certificate.
 3. Put the three files here under the same names.

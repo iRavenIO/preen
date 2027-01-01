@@ -100,8 +100,8 @@ swift test --package-path app --filter PreenMonitorCoreTests
 
 ## Not finished
 
-- A signed build was made. It was never started, so macOS has not loaded the monitor yet.
+- macOS loads and runs the monitor of the released 0.16.7 (seen on one Mac on 2027-01-01). Both clients were refused
+  there with "not permitted", so it received no event. It has never been seen at work on real events.
 - The row on the Protection page that turns it on and off was tested with fakes only.
-- The real connection to the helper was never made.
-- No test by hand with a signed build has run.
+- No full test by hand with a signed build has run.
 - Uninstalling Preen does not yet turn the extension off.
