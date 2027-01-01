@@ -833,7 +833,9 @@ struct AgentSessionScreenTests {
         e.script("agentlog_session", info(state: "working"))
         e.script("agentlog_lanes", lanes(["commands": [mark("c1", "command", at: 100, for: nil, result: "open")]]))
         app.agentsRunShown = AgentLogSessionRef(agent: "Claude Code", session: "s1")
-        let w = try await host(AgentsScreen(app: app).environment(\.agentTick, .milliseconds(30)), size: roomy)
+        // Reduce Motion is off here, whatever the Mac that runs the test has set.
+        let w = try await host(AgentsScreen(app: app).environment(\.agentTick, .milliseconds(30))
+            .environment(\._accessibilityReduceMotion, false), size: roomy)
         defer { w.close() }
         try await waitUntil("ticks") { Int(recorder.marks["lanes-ticks"] ?? "") ?? 0 >= 3 }
         app.agentsRunShown = nil
