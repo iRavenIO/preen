@@ -9,17 +9,31 @@ trap 'rm -rf "$tmp"' EXIT
 
 "$here/check-sources.sh" "$src" >/dev/null || { echo "check-sources-test: the real sources were refused" >&2; exit 1; }
 
+# The check judges each file by itself, and the whole tree has just passed. So a
+# case needs only the files that the rules or a case name, not all of them: a
+# tenth of the work. Two cases at the end run on the whole tree.
+whole=$src
+small=$tmp/small/Sources
+mkdir "$tmp/small"
+cp -R "$whole" "$small"
+cat "$0" "$here/check-sources.sh" "$here/check-sources.pl" | tr -d '\\' > "$tmp/named"
+find "$small" -type f -name '*.swift' | while IFS= read -r f; do
+	grep -qF "/${f##*/}" "$tmp/named" || rm "$f"
+done
+"$here/check-sources.sh" "$small" >/dev/null || { echo "check-sources-test: the small tree was refused" >&2; exit 1; }
+src=$small
+
 # Each case runs in its own copy of the sources, several at a time. A case that
 # fails writes $tmp/fail.N; one that runs to its end writes $tmp/done.N.
 jobs_max=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
-want_cases=459
+want_cases=496
 n=0
 bad=0
 copytree() { cp -cR "$src" "$s" 2>/dev/null || { rm -rf "$s"; cp -R "$src" "$s"; }; }
 # run refused|accepted "message if not so" change [arguments of the change]
 run() {
 	n=$((n + 1))
-	while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do sleep 0.1; done
+	while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do sleep 0.02; done
 	(
 		expect=$1 msg=$2
 		shift 2
@@ -39,9 +53,10 @@ run() {
 }
 # The changes a case can make to its copy.
 unchanged() { :; }
-append() { printf '%s\n' "$2" >> "$s/$1"; }        # file, line
-append_format() { printf "$2" >> "$s/$1"; }        # file, printf format
+append() { [ -f "$s/$1" ] && printf '%s\n' "$2" >> "$s/$1"; }        # file, line
+append_format() { [ -f "$s/$1" ] && printf "$2" >> "$s/$1"; }        # file, printf format
 write_file() { printf '%s\n' "$2" > "$s/$1"; }     # file, content
+empty_file() { : > "$s/$1"; }                       # file
 write_nested() { mkdir "$s/${1%/*}"; write_file "$1" "$2"; }
 edit() { sed -i '' "$2" "$s/$1"; }                 # file, sed expression
 
@@ -593,7 +608,7 @@ run refused "a banned word with no newline at the end passed" append_format Pree
 run refused "a banned call with CRLF passed" append_format PreenUI/Theme.swift 'x.removeItem(at: u)\r\n'
 run refused "code behind a lone carriage return in a comment passed" append_format PreenUI/Theme.swift '// a\r_ = 1\n'
 run accepted "a clean CRLF line was refused" append_format PreenUI/Theme.swift 'let a = 1\r\n'
-run accepted "an empty file was refused" append_format PreenUI/Empty.swift ''
+run accepted "an empty file was refused" empty_file PreenUI/Empty.swift
 run accepted "a CRLF AppIcon.swift was refused" crlf PreenUI/AppIcon.swift
 run refused "a file with a newline in its name was not checked" write_file $'PreenUI/a\nb.swift' 'unlink(p)'
 
@@ -716,6 +731,15 @@ refuse_append "$PP" 'func q2() { _ = pwrite(1, b, 1, 0) }'
 refuse_append "$PP" 'func q3() { _ = fsetxattr(1, n, v, 1, 0, 0) }'
 refuse_append "$PP" 'func q4() { _ = setxattr(n, n, v, 1, 0, 0) }'
 refuse_append "$PP" 'func q5() { _ = FileManager.default }'
+# On the whole tree: a file that no rule names is checked too, also the last one.
+src=$whole
+last=$(cd "$whole" && find PreenUI -type f -name '*.swift' | LC_ALL=C sort | while IFS= read -r f; do
+	[ -f "$small/$f" ] || echo "$f"
+done | tail -1)
+[ -n "$last" ] || { echo "check-sources-test: no file outside the small tree" >&2; bad=1; }
+run accepted "the whole tree was refused" unchanged
+refuse_append "$last" 'func z() { _ = unlink(p) }'
+
 wait
 # The entry without its second file must refuse, not pass with nothing checked.
 mkdir "$tmp/alone"
