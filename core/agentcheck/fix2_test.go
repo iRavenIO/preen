@@ -575,7 +575,7 @@ func TestReadersLinear(t *testing.T) {
 				speedtest.Slow(t, "%s: %d bytes %v, twice as many %v: not linear", r.name, n, t4, t8)
 			}
 		}
-		if t4 > r.budget {
+		if speedtest.Over(t4, r.budget) {
 			speedtest.Slow(t, "%s: %d bytes took %v, budget %v", r.name, n, t4, r.budget)
 		}
 		t.Logf("%-36s %8d bytes %10v  twice %10v", r.name, n, t4, t8)

@@ -798,7 +798,7 @@ INSERT INTO session_message SELECT printf('msg_%08d', i), 'ses_' || (i % 200), '
 	if len(b.Entries) == 0 {
 		t.Error("no entries")
 	}
-	if discover > 5*time.Second || one > 5*time.Second {
+	if speedtest.Over(discover, 5*time.Second) || speedtest.Over(one, 5*time.Second) {
 		speedtest.Slow(t, "Discover %v, Read %v", discover, one)
 	}
 	given := map[string]int{}

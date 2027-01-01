@@ -462,7 +462,7 @@ func TestProgramsSpeed(t *testing.T) {
 	}
 	t.Logf("5,000 programs and 20,000 actions: %v", best)
 	const limit = 2 * time.Second
-	if best > limit {
+	if speedtest.Over(best, limit) {
 		speedtest.Slow(t, "%v, limit %v", best, limit)
 	}
 }

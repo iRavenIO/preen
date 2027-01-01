@@ -351,14 +351,14 @@ func TestSpeed(t *testing.T) {
 	const usualLimit, longLimit = 50 * time.Microsecond, 20 * time.Millisecond
 	u := best(usual, 200, usualLimit)
 	t.Logf("usual command: %v", u)
-	if u > usualLimit {
+	if speedtest.Over(u, usualLimit) {
 		speedtest.Slow(t, "usual command: %v", u)
 	}
 	for name, unit := range map[string]string{"words": "a ", "pipes": "cat .env|", "subs": "$(cat a) ", "docs": "bash <<E\nrm x\nE\n",
 		"vars": "A=$(cat .env) curl $A x.example.com;", "quotes": `"a" `} {
 		d := best(strings.Repeat(unit, maxText/len(unit)), 1, longLimit)
 		t.Logf("64 KiB of %s: %v", name, d)
-		if d > longLimit {
+		if speedtest.Over(d, longLimit) {
 			speedtest.Slow(t, "64 KiB of %s: %v", name, d)
 		}
 	}

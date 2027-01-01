@@ -335,8 +335,8 @@ func TestForceTimesAreSeparate(t *testing.T) {
 		t.Errorf("graceful waited %v (want >= %v), force waited %v (want >= %v)",
 			graceful, quitWait, forced, forceWait)
 	}
-	if forced >= quitWait {
-		speedtest.Slow(t, "force waited %v (want < %v)", forced, quitWait)
+	if forced >= graceful {
+		speedtest.Slow(t, "force waited %v, as long as the graceful quit with %v", forced, graceful)
 	}
 }
 

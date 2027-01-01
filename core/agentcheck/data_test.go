@@ -294,7 +294,7 @@ func TestAllRulesStayInBudget(t *testing.T) {
 		fs := scanText(c, k, "x.md", "/h", s)
 		d := cpuTime() - st
 		t.Logf("%s: %d rules over %d bytes: %v", k, len(c), len(s), d)
-		if d > 5*time.Second*raceSlowdown {
+		if speedtest.Over(d, 5*time.Second*raceSlowdown) {
 			speedtest.Slow(t, "%s took %v, over the file budget", k, d)
 		}
 		if len(fs) != 0 {

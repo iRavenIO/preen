@@ -403,7 +403,7 @@ func TestNewPassesStayInBudget(t *testing.T) {
 		// Each takes under a second on a quiet Mac. A shared build Mac is many
 		// times slower. A pass that does not grow with the text alone needs
 		// minutes for this size, so it is still found.
-		if d > 30*time.Second {
+		if speedtest.Over(d, 30*time.Second) {
 			speedtest.Slow(t, "%s took %v", name, d)
 		}
 	}

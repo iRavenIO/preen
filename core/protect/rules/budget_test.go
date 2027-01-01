@@ -28,7 +28,7 @@ func TestPlistWildcardPatternObeysTheBudget(t *testing.T) {
 	set.SetBudget(200 * time.Millisecond)
 	start := time.Now()
 	res := set.MatchFileResult(Facts{Size: int64(len(d)), Head: d})
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); speedtest.Over(took, 3*time.Second) {
 		speedtest.Slow(t, "took %v with a 200 ms budget", took)
 	}
 	if !res.Incomplete || len(res.Matches) != 0 {
@@ -46,7 +46,7 @@ func TestRegexLoopObeysTheBudget(t *testing.T) {
 	d := []byte(strings.Repeat("x", 256<<10))
 	start := time.Now()
 	res := s.MatchFileResult(Facts{Size: int64(len(d)), Head: d})
-	if took := time.Since(start); took > 5*time.Second {
+	if took := time.Since(start); speedtest.Over(took, 5*time.Second) {
 		speedtest.Slow(t, "took %v", took)
 	}
 	if len(res.Matches) != 0 {

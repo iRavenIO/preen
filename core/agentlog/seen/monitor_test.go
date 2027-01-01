@@ -113,7 +113,7 @@ func TestTellTwentyThousandEvents(t *testing.T) {
 	if len(ch.Ended) == 0 || len(ch.Files) != 10_000 {
 		t.Fatalf("%d ended, %d files, %v", len(ch.Ended), len(ch.Files), took)
 	}
-	if took > 5*time.Second && !raceOn {
+	if speedtest.Over(took, 5*time.Second) && !raceOn {
 		speedtest.Slow(t, "20,000 events took %v", took)
 	}
 }

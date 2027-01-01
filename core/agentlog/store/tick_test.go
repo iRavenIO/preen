@@ -128,7 +128,7 @@ func TestTickCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("log %d MB, tick: median %v (mean of collect, tail, activity, status: %v)", v.Bytes>>20, all[3], sum)
-	if all[3] > 100*time.Millisecond {
+	if speedtest.Over(all[3], 100*time.Millisecond) {
 		speedtest.Slow(t, "a tick takes %v of processor time, want under 20ms", all[3])
 	}
 }

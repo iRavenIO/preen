@@ -436,7 +436,7 @@ func TestShippedRulesStayWithinBudget(t *testing.T) {
 	if raceOn {
 		limit *= 10 // the race detector slows the search many times
 	}
-	if after > limit {
+	if speedtest.Over(after, limit) {
 		speedtest.Slow(t, "took %v", after)
 	}
 }

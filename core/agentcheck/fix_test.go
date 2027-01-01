@@ -131,7 +131,7 @@ func TestCostIsLinear(t *testing.T) {
 		// A pathological file must come back inside its budget, with what it has.
 		end := time.Now().Add(time.Second)
 		res := analyze(c, kind, base, "/h", text, docOpts{stop: func() bool { return time.Now().After(end) }})
-		if d := time.Since(st); d > max*raceSlowdown {
+		if d := time.Since(st); speedtest.Over(d, max*raceSlowdown) {
 			speedtest.Slow(t, "%s: %d bytes took %v (limit %v, %d findings, cut short %v)", name, len(text), d, max, len(res.findings), res.cutShort)
 		}
 	}
@@ -144,7 +144,7 @@ func TestCostIsLinear(t *testing.T) {
 	{
 		st := time.Now()
 		scanText(c, "mcp", "mcp.json", "/h", string(b))
-		if d := time.Since(st); d > 2*time.Second*raceSlowdown {
+		if d := time.Since(st); speedtest.Over(d, 2*time.Second*raceSlowdown) {
 			speedtest.Slow(t, "600 KiB one line took %v with every rule applied", d)
 		}
 	}

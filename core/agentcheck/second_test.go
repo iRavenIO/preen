@@ -89,7 +89,7 @@ func TestSlowShapesEndAndHideNothing(t *testing.T) {
 		d := time.Since(start)
 		t.Logf("%s: %v, %d findings", name, d, len(fs))
 		// A few seconds on a developer Mac, more on a shared build Mac.
-		if d > 30*time.Second {
+		if speedtest.Over(d, 30*time.Second) {
 			speedtest.Slow(t, "%s took %v", name, d)
 		}
 		// Too long to be read for its addresses: the findings stay.

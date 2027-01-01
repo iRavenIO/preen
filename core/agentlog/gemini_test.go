@@ -291,7 +291,7 @@ func TestGeminiManyListsAreQuick(t *testing.T) {
 		strings.Repeat(`"messages":[],`, 40_000)+`"z":1}`)
 	began := time.Now()
 	readWith(t, NewGemini(), home, geminiRel, Cursor{}, Everything)
-	if took := time.Since(began); took > 3*time.Second {
+	if took := time.Since(began); speedtest.Over(took, 3*time.Second) {
 		speedtest.Slow(t, "took %v", took)
 	}
 }
