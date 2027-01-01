@@ -408,7 +408,7 @@ var allowedExports = []string{
 	"RecentKind", "RecentOfApps", "RecentServers",
 	"CheckPlugin", "PluginAt", "PluginFolder", "PluginFolder.Holds", "PluginFolders", "PluginKind", "ReasonPluginShape",
 	"LanguageCode", "CheckMailAttachment", "CheckPhotosCache", "CheckLanguageFolder", "ReasonMailShape", "ReasonPhotosShape", "ReasonLanguageShape", "ReasonNotYours",
-	"Check", "CheckBundle", "CheckLaunchAgent", "CheckPreference", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckResolved",
+	"Check", "CheckBundle", "CheckLaunchAgent", "CheckPreference", "CheckResolved", "Checker", "Checker.Check", "Checker.CheckRecentList", "Checker.CheckResolved",
 	"Contains", "Equal", "Expand", "Home", "Inside", "NewChecker", "None",
 	"Protected", "ProtectedName", "Reason", "ReasonBundleLink", "ReasonBundleShape",
 	"ReasonBundleSystem", "ReasonGone", "ReasonNone", "ReasonNotAbsolute",

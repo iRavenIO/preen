@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Privacy: a scan of the recent items is much faster when many apps keep such a list.
+
 ## 0.16.8
 
 - An app update, or the list of updates, whose download was cut off by a time limit or a cancel is reported as stopped.

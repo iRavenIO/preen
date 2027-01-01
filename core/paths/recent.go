@@ -73,8 +73,17 @@ func RecentAt(rel string) (RecentKind, string, bool) {
 // with the same demands on the file as CheckBrowserData. Everything else in the
 // folder of the lists stays protected.
 func CheckRecentList(path, home string, uid ...int) Verdict {
-	return checkListedFile(path, home, ReasonRecentShape, "recent items", func(rel string) (string, bool) {
-		_, _, ok := RecentAt(rel)
-		return recentEntry, ok
-	}, uid)
+	return checkListedFile(nil, path, home, ReasonRecentShape, "recent items", recentPlace, uid)
+}
+
+// CheckRecentList is the function of the same name with the protected lists that
+// c already holds, for a scan that looks at many lists. The file itself is looked
+// at anew each time. What removes a list asks the function, not this.
+func (c *Checker) CheckRecentList(path, home string, uid ...int) Verdict {
+	return checkListedFile(c, path, home, ReasonRecentShape, "recent items", recentPlace, uid)
+}
+
+func recentPlace(rel string) (string, bool) {
+	_, _, ok := RecentAt(rel)
+	return recentEntry, ok
 }
