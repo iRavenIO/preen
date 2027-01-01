@@ -11,8 +11,11 @@ enum Shared {
     static let model = AppModel(client: client, preferences: Preferences.standard, ownerCheck: ownerCheck)
     /// What the menu bar panel shows. It uses the one engine and the one model.
     static let menu = MenuBarModel(app: model, client: client, system: system)
-    /// The one owner check of the window: it stays valid for one minute after a success.
-    static let ownerCheck = OwnerCheckMinute(inner: LocalOwnerCheck(), system: system)
+    /// The one owner check of the window: after a success it stays valid for the time the person chose.
+    static let ownerCheck = OwnerLock(inner: LocalOwnerCheck(), system: system,
+                                      time: OwnerLockModel.stored(in: DefaultsPreferenceStore()))
+    /// The lock in the sidebar and in Settings.
+    static let lock = OwnerLockModel(check: ownerCheck, store: DefaultsPreferenceStore())
     /// Whether the Mac is awake and unlocked. The readings wait while it is not.
     static let system = SystemStateWatcher()
     /// The one connection to the root helper, shared by Settings and the relay.
@@ -416,6 +419,7 @@ struct PreenApp: App {
             RootView(app: Shared.model)
                 .remembersWindowFrame()
                 .environment(Shared.server)
+                .environment(Shared.lock)
                 .accountOffer(Shared.server)
         }
         // No title bar: the traffic lights sit over the sidebar.
@@ -436,7 +440,7 @@ struct PreenApp: App {
         Settings {
             SettingsView(preferences: Shared.model.preferences, app: Shared.model, helper: Shared.helper,
                          login: Shared.login, alerts: Shared.alerts, scans: Shared.scans,
-                         protectionOn: Shared.model.hasProtect, server: Shared.server)
+                         protectionOn: Shared.model.hasProtect, server: Shared.server, lock: Shared.lock)
         }
     }
 }

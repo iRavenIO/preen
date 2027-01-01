@@ -62,6 +62,10 @@ public enum OwnerText {
     public static let firewallAllowFor = "allow a blocked site for a while"
     public static let strictOn = "ask before an app connects"
     public static let strictOff = "stop asking before an app connects"
+    public static let longerLock = "ask for your password less often"
+    public static func unlock(_ time: OwnerLockTime) -> String {
+        "unlock administrator actions for \(time == .one ? "1 minute" : time == .hour ? "1 hour" : "\(time.rawValue) minutes")"
+    }
 }
 
 /// Asks the person to prove they own this Mac. The window asks it after the
