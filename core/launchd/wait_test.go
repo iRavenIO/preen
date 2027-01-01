@@ -25,7 +25,7 @@ func (c *fakeClock) waiter() Waiter {
 		}}
 }
 
-func TestWaitDefaultsAreTheDesignOnes(t *testing.T) {
+func TestWaitDefaults(t *testing.T) {
 	if StopInterval != 250*time.Millisecond || StopLimit != 25*time.Second {
 		t.Fatalf("interval %v limit %v", StopInterval, StopLimit)
 	}

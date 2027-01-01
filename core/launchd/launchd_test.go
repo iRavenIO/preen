@@ -7,7 +7,7 @@ import (
 
 func TestValidLabel(t *testing.T) {
 	bad := []string{"", ".", "..", "a", "a.b", "com.foo", "com..foo", ".com.foo.bar", "com.foo.bar.", "com.foo/bar.x",
-		"com.foo bar.x", "com.foo.bar\n", "com.foo.bar\x00", "system/com.foo.bar", "-x.y.z/", "com.föö.bar",
+		"com.foo bar.x", "com.foo.bar\n", "com.foo.bar\x00", "system/com.foo.bar", "-x.y.z/", "-x.y.z", "com.föö.bar",
 		"com.foo.bar;x", "com." + strings.Repeat("a", 200), strings.Repeat("a.", 100) + "a"}
 	for _, l := range bad {
 		if ValidLabel(l) == nil {

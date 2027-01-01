@@ -92,7 +92,8 @@ func sleepFor(ctx context.Context, d time.Duration) bool {
 }
 
 // Gone reads at once, then after every interval, until the job is gone, a
-// read cannot tell, the limit has passed or the context ends.
+// read cannot tell, the limit has passed or the context ends. A read that is
+// running is not cut off by the limit; the caller gives it a limit of its own.
 func (w Waiter) Gone(ctx context.Context, read func(ctx context.Context) Seen) Waited {
 	now, sleep := w.Now, w.Sleep
 	if now == nil {
