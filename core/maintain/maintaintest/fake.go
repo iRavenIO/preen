@@ -6,6 +6,8 @@
 package maintaintest
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,12 +99,15 @@ func (f *Fake) Snapshots(dates ...string) {
 }
 
 // Calls is every run of a stand-in, in order: the name of the tool and each
-// argument, each followed by "|".
+// argument, each followed by "|". It is nil when none ever ran.
 func (f *Fake) Calls() []string {
 	f.t.Helper()
-	b, _ := os.ReadFile(filepath.Join(f.Dir, "calls"))
-	if len(b) == 0 {
+	b, err := os.ReadFile(filepath.Join(f.Dir, "calls"))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }

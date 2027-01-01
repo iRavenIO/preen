@@ -37,7 +37,7 @@ It has no test of its own.
 go -C core test -tags preentest ./maintain/maintaintest
 ```
 
-A plain run does not build, because the code calls seams that only a test build has.
+A plain run finds no file to build: the only file needs the tag `preentest`.
 
 ## Not finished
 
