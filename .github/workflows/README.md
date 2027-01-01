@@ -6,14 +6,16 @@ The tests and the release that GitHub runs.
 |---|---|
 | `.github/workflows/ci.yml` | The tests. Runs on a pull request, and the two files below call it. No secret |
 | `.github/workflows/main.yml` | After a merge into `main`: the tests, unless the pull request has tested exactly these files. No secret |
-| `.github/workflows/release.yml` | A tag `N.N.N`: checks, tests, signed and notarised build, attestation, GitHub release |
+| `.github/workflows/release.yml` | A tag `N.N.N`: checks, tests unless these files have passed them, signed and notarised build, attestation, GitHub release |
 | `.github/dependabot.yml` (one level up) | Weekly updates of the actions, the Go modules and the Swift package |
 
 ## Not twice
 
 `app/Tools/ci-tested.sh` asks GitHub whether the 13 required jobs were green for exactly these files: in a run of the
 merged pull request of this repository, whose last commit held all of `main` and has the same files, or in a run on
-`main`. Then no Mac job runs again. When it cannot be told for sure, or GitHub does not answer, the tests run. On a pull
+`main`. Then no Mac job for tests runs again, neither after the merge nor for a release. The signing job has no condition
+of its own: it starts when the tests passed or were left out for this reason, and never after a red, cancelled or missing
+round. When it cannot be told for sure, or GitHub does not answer, the tests run. On a pull
 request they always run.
 
 ## Make a release

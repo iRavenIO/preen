@@ -1,4 +1,5 @@
-# A tag N.N.N makes a release: tests, a signed and notarised build, an attestation, then the GitHub release.
+# A tag N.N.N makes a release: tests (unless exactly these files have passed them), a signed and notarised build, an
+# attestation, then the GitHub release.
 # A data- tag holds data files and starts nothing. Any other tag is refused by the first job.
 name: release
 
@@ -20,6 +21,12 @@ jobs:
     name: tag, changelog and secrets
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.ask.outputs.tested }}
     steps:
       # First, so a missing secret is named at once. Only yes or no reaches the step.
       - name: Check that the secrets are there
@@ -48,10 +55,18 @@ jobs:
           persist-credentials: false
       - name: Check the tag and its changelog section
         run: app/Tools/ci-notes.sh "$GITHUB_REF_NAME"
+      - id: ask
+        name: Ask whether these files were tested
+        run: app/Tools/ci-tested.sh "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   test:
     needs: gate
     uses: ./.github/workflows/ci.yml
+    with:
+      tested: ${{ needs.gate.outputs.tested == 'true' }}
 
   sign:
     name: build, sign and notarise
