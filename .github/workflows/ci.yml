@@ -117,6 +117,8 @@ jobs:
       - run: app/Tools/safe-test.sh swift test --package-path app --no-parallel --skip '^PreenUITests\.'
         env:
           PREEN_SPEED: report
+      # Those of the window tests that draw nothing.
+      - run: app/Tools/ci-words-test.sh
       - run: make check
 
   extensions:
