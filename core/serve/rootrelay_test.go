@@ -176,16 +176,63 @@ func TestRelayScanSilenceEndsTheCall(t *testing.T) {
 	c.finish()
 }
 
+// handTimer is the limit of one call on a clock that the test moves, so a slow Mac changes nothing.
+type handTimer struct {
+	mu     sync.Mutex
+	left   time.Duration
+	fire   func()
+	resets chan struct{}
+}
+
+func (h *handTimer) Stop() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	was := h.fire != nil
+	h.fire = nil
+	return was
+}
+
+func (h *handTimer) Reset(d time.Duration) bool {
+	h.mu.Lock()
+	h.left = d
+	h.mu.Unlock()
+	h.resets <- struct{}{}
+	return true
+}
+
+func (h *handTimer) advance(d time.Duration) {
+	h.mu.Lock()
+	h.left -= d
+	f := h.fire
+	if h.left > 0 {
+		f = nil
+	}
+	h.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
 func TestRelayEventsKeepAScanAlive(t *testing.T) {
 	c, s := readyRelay(t, relayFake(t, nil))
-	s.relay.scanSilence = 800 * time.Millisecond
+	h := &handTimer{resets: make(chan struct{}, 10)}
+	s.relay.after = func(d time.Duration, f func()) relayTimer {
+		h.left, h.fire = d, f
+		return h
+	}
+	s.relay.scanSilence = 8 * time.Second
 	c.send(`{"type":"scan","request_id":"s1","modules":["cleanup"]}`)
 	call := nextCall(t, c, "scan").str("call")
 	// Each event comes inside the limit, and together they take longer than it.
 	for i := 0; i < 4; i++ {
-		time.Sleep(300 * time.Millisecond)
+		h.advance(3 * time.Second)
 		c.sendRelay(map[string]any{"type": "root_event", "request_id": fmt.Sprint("g", i), "call": call,
 			"event": json.RawMessage(strings.Replace(hItem1, `"h1"`, fmt.Sprintf(`"h%d"`, i+1), 1))})
+		select {
+		case <-h.resets:
+		case <-time.After(90 * time.Second):
+			t.Fatalf("event %d did not renew the limit", i+1)
+		}
 	}
 	c.sendRelay(map[string]any{"type": "root_reply", "request_id": "r", "call": call,
 		"reply": json.RawMessage(`{"type":"scan_done","session":"R1","items":4,"bytes":32768,"notes":[]}`)})
