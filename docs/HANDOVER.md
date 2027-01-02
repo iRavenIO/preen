@@ -1,21 +1,14 @@
 # Handover, 2027-01-01
 
-For whoever goes on with Preen. It says what changed since 0.16.8, what must happen before the next release, and what
-is still open.
+For whoever goes on with Preen. It says what changed since 0.16.8 and what is still open.
 
-## Before the next release
+## The release 0.17.0
 
-Nothing was released. No tag was set.
+0.17.0 is the first release with the certificate that ends on 2028-01-31. The `.pkg` of 0.16.8 does not open after
+2027-02-01, because its certificate ends that day. `app/Bundle/profiles/README.md` says more.
 
-1. **Release before 2027-02-01.** The `.pkg` of 0.16.8 is signed with a certificate that ends that day, and macOS does
-   not open it afterwards. `app/Bundle/profiles/README.md` says more.
-2. **Sign the data package again.** `data/agent-rules.json` has two new fields, `subcommand` and `value_options`. Build
-   the package with `--min-preen` and the first version after 0.16.8. Older versions refuse it and keep the rules they
-   have.
-3. Move the lines under "Unreleased" in `CHANGELOG.md` to the new version.
-
-The release workflow now uses the certificate that ends on 2028-01-31. No release has run with it yet. A trial build
-was signed with it on a Mac; it was not notarized and not started.
+`data/built/agent-rules.pdat` was signed again for it, with `--min-preen 0.17.0`: its rules use the new fields
+`subcommand` and `value_options`. Older versions refuse the file and keep the rules they have.
 
 ## What changed
 

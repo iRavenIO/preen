@@ -193,7 +193,7 @@ check:
 data:
 	@: $(if $(strip $(SEED_CMD)),,$(error make data needs SEED_CMD, a command that prints the signing seed))
 	$(SEED_CMD) | (cd core && go run ./cmd/preen-data build --kind malware --version $$(date -u +%Y%m%d%H%M) --min-preen 0.13.0 --rules ../data/malware-rules.json --out ../data/built/malware.pdat)
-	$(SEED_CMD) | (cd core && go run ./cmd/preen-data build --kind agent-rules --version $$(date -u +%Y%m%d%H%M) --min-preen 0.14.0 --rules ../data/agent-rules.json --out ../data/built/agent-rules.pdat)
+	$(SEED_CMD) | (cd core && go run ./cmd/preen-data build --kind agent-rules --version $$(date -u +%Y%m%d%H%M) --min-preen 0.17.0 --rules ../data/agent-rules.json --out ../data/built/agent-rules.pdat)
 	if [ -n "$(GEO_SRC)" ]; then \
 		G=$$(cd "$(GEO_SRC)" && pwd) && \
 		$(SEED_CMD) | (cd core && go run ./cmd/preen-data build --kind geoip --version $$(date -u +%Y%m%d%H%M) --min-preen 0.3.0 --source "$$G/GeoIP.dataset/geoip.bin" --out ../data/built/geoip.pdat) && \

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 - Icons of apps: the window no longer waits for macOS when it draws one. Until the icon is there, a letter stands in.
 - Tick boxes: the space bar on a box that has the keyboard focus ticks it. Before, the key could end in an error of macOS.
