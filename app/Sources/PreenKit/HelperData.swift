@@ -10,17 +10,27 @@ extension HelperClient {
     public static var dataPartSize: Int { 32_768 }
 
     /// Whether `hello` lists `data`.
-    public func takesData() async -> Bool {
+    public func takesData(_ capability: String = "data") async -> Bool {
         let hello = try? await ask(["op": "hello"], id: "data-" + UUID().uuidString, expect: "hello", timeout: .seconds(10))
-        return (hello?["capabilities"] as? [String])?.contains("data") == true
+        return (hello?["capabilities"] as? [String])?.contains(capability) == true
     }
 
     /// Sends one file. Only when `hello` lists `data`. Throws `HelperDataProblem`.
     /// `not-newer` is thrown as a refusal too: the helper has the data.
     public func installData(kind: String, file: URL) async throws {
+        try await send(kind: kind, file: file, needs: "data", ends: "data_installed", within: .seconds(300))
+    }
+
+    /// Sends the package of a newer Preen. It returns when the helper has checked it; the install follows, and the
+    /// package of the release ends and opens Preen.
+    public func installPreen(file: URL) async throws {
+        try await send(kind: "preen", file: file, needs: "self-update", ends: "preen_updating", within: .seconds(1200))
+    }
+
+    private func send(kind: String, file: URL, needs: String, ends: String, within: Duration) async throws {
         let id = "data-" + UUID().uuidString
         let hello = try await ask(["op": "hello"], id: id + "-h", expect: "hello", timeout: .seconds(10))
-        guard (hello["capabilities"] as? [String])?.contains("data") == true else { throw HelperDataProblem.unavailable }
+        guard (hello["capabilities"] as? [String])?.contains(needs) == true else { throw HelperDataProblem.unavailable }
 
         let (size, sum) = try DataSum.of(file)
         let begun = try await ask(["op": "data_begin", "kind": kind, "size": size, "sha256": sum],
@@ -36,7 +46,7 @@ extension HelperClient {
                                   id: id + "-\(index)", expect: "data_part", timeout: .seconds(30))
                 index += 1
             }
-            _ = try await ask(["op": "data_end", "token": token], id: id + "-e", expect: "data_installed", timeout: .seconds(300))
+            _ = try await ask(["op": "data_end", "token": token], id: id + "-e", expect: ends, timeout: within)
         } catch {
             _ = try? await ask(["op": "data_abort", "token": token], id: id + "-a", expect: "ok", timeout: .seconds(10))
             throw error as? HelperDataProblem ?? HelperDataProblem.unavailable
@@ -97,4 +107,20 @@ public struct HelperDataSender: HelperDataInstalling {
         guard await installed() else { throw HelperDataProblem.notInstalled }
         try await client.installData(kind: kind, file: file)
     }
+}
+
+/// Updates Preen itself through the helper. `usable` is false when there is none, or one of another version.
+public struct HelperPreenInstaller: PreenInstalling {
+    private let client: HelperClient
+    private let usable: @MainActor @Sendable () -> Bool
+    public init(client: HelperClient, usable: @escaping @MainActor @Sendable () -> Bool) {
+        self.client = client; self.usable = usable
+    }
+
+    public func ready() async -> Bool {
+        guard await usable() else { return false }
+        return await client.takesData("self-update")
+    }
+
+    public func install(_ file: URL) async throws { try await client.installPreen(file: file) }
 }

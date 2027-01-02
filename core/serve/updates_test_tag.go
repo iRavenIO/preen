@@ -13,6 +13,7 @@ import (
 // updatesSeam holds the stand-ins of a test build.
 type updatesSeam struct {
 	toolsStandIn   func(home string, log memory.Logger, protected func(string) bool) (updateTools, error)
+	selfStandIn    func() selfTools
 	updatesStandIn func(ctx context.Context, home string, progress func(done, total int)) (updates.List, error)
 }
 
@@ -31,4 +32,12 @@ func (s *server) updateTools(home string, log memory.Logger, protected func(stri
 		return updateTools{}, errors.New("no stand-in for an update")
 	}
 	return s.toolsStandIn(home, log, protected)
+}
+
+// selfTools never gives the real source or tools in a test build.
+func (s *server) selfTools() (selfTools, error) {
+	if s.selfStandIn == nil {
+		return selfTools{}, errors.New("no stand-in for the update of Preen")
+	}
+	return s.selfStandIn(), nil
 }

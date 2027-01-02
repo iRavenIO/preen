@@ -376,9 +376,9 @@ struct ModuleHost: View {
         } else if app.maintenanceSelected, let maintenance = app.maintenance {
             page(maintenance)
         } else if app.updatesSelected, let server {
-            UpdatesPage(apps: app.updates, server: server, auto: app.autoUpdates)
+            UpdatesPage(apps: app.updates, server: server, auto: app.autoUpdates, own: app.selfUpdate)
         } else if app.updatesSelected, let updates = app.updates {
-            UpdatesView(model: updates, auto: app.autoUpdates).id(ObjectIdentifier(updates))
+            UpdatesView(model: updates, auto: app.autoUpdates, own: app.selfUpdate).id(ObjectIdentifier(updates))
         } else if app.protectionSelected, let protection = app.protection {
             ProtectionView(model: protection, backToOverview: app.hasOverview ? { app.backToOverview() } : nil,
                            found: app.monitorFound)

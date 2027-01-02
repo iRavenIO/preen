@@ -113,6 +113,8 @@ type server struct {
 	updBusy bool
 	updLast map[string]updatePick
 	updatesSeam
+	// selfBusy is set while Preen looks for or downloads its own update (updMu).
+	selfBusy bool
 
 	// wifiMu guards wifiLast, the last Wi-Fi list the window got.
 	wifiMu   sync.Mutex
@@ -415,6 +417,8 @@ func (s *server) handle(line []byte) {
 		s.extensionSet(req, raw)
 	case "updates_check":
 		s.updatesCheck(req, raw)
+	case "self_check", "self_fetch":
+		s.selfUpdate(req, raw)
 	case "update_install":
 		s.updateInstall(req, raw)
 	case "wifi_list":
@@ -506,7 +510,7 @@ func (s *server) hello(req request) {
 		}
 		mods = append(mods, b)
 	}
-	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect", "protect-file", "protect-root", "protect-root-file", "agents", "agents-access", "agentlog", "wifi-networks", "maintenance", "extensions-list", "updates-check", "update-install", "protect-check"}
+	caps := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect", "protect-file", "protect-root", "protect-root-file", "agents", "agents-access", "agentlog", "wifi-networks", "maintenance", "extensions-list", "updates-check", "update-install", "protect-check", "self-update"}
 	if _, ok := s.overviewEngine(); ok {
 		caps = append(caps, "overview")
 		if _, ok := s.eng.(overviewOnlyEngine); ok {

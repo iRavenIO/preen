@@ -101,6 +101,8 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     func extensionsList() async throws -> EngineCall { open("extensions_list") }
     func extensionSet(item: String, on: Bool) async throws -> EngineCall { open("extension_set") }
     func updatesCheck() async throws -> EngineCall { open("updates_check") }
+    func selfCheck() async throws -> EngineCall { open("self_check") }
+    func selfFetch(newVersion: String) async throws -> EngineCall { open("self_fetch") }
     private var updates: [String] = []
     /// The id and version of every update that was asked for.
     var updateRequests: [String] { lock.withLock { updates } }

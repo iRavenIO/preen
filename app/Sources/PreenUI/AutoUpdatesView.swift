@@ -128,3 +128,62 @@ struct AutoUpdatesMenuLine: View {
         .testMark("menu:updates", words)
     }
 }
+
+/// Preen's own update on the page Updates.
+struct SelfUpdateSection: View {
+    let model: SelfUpdate
+
+    var body: some View {
+        SettingsSection(SelfUpdateText.title) {
+            SettingsRow(SelfUpdateText.version(model.current), detail: detail) {
+                Button(SelfUpdateText.check) { Task { await model.check() } }
+                    .buttonStyle(ChipButtonStyle()).fixedSize()
+                    .disabled(model.isBusy)
+                    .recordFrame("self-update-check")
+            }
+            .testMark("self-update", detail ?? "")
+            if let v = model.offered, model.package != nil, model.phase != .installing {
+                SettingsRow(SelfUpdateText.ready(v)) {
+                    Button(SelfUpdateText.install) { Task { await model.install() } }
+                        .buttonStyle(ChipButtonStyle()).fixedSize()
+                        .disabled(model.isBusy)
+                        .recordFrame("self-update-install")
+                }
+            }
+        }
+        .padding(.bottom, Gap.m)
+    }
+
+    private var detail: String? {
+        switch model.phase {
+        case .idle: model.note
+        case .checking: SelfUpdateText.checking
+        case .downloading(let done, let total):
+            total > 0 ? "Downloading, \(Int(100 * done / total)) %" : "Downloading"
+        case .installing: SelfUpdateText.installing
+        }
+    }
+}
+
+/// The line of the menu bar panel about a newer Preen.
+struct SelfUpdateMenuLine: View {
+    let model: SelfUpdate
+
+    var body: some View {
+        let words = SelfUpdateText.readyTitle(model.offered ?? "")
+        VStack(alignment: .leading, spacing: Gap.xs) {
+            Text(words).font(Typo.caption).foregroundStyle(Palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Gap.s) {
+                Button(SelfUpdateText.install) { Task { await model.install() } }
+                    .buttonStyle(ChipButtonStyle()).fixedSize().disabled(model.isBusy)
+                    .recordFrame("menu:self-update-install")
+                Button(UpdatesText.later) { model.putOff() }
+                    .buttonStyle(ChipButtonStyle()).fixedSize()
+                    .recordFrame("menu:self-update-later")
+            }
+        }
+        .testMark("menu:self-update", words)
+    }
+}
