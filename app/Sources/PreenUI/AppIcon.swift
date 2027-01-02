@@ -7,18 +7,44 @@ import PreenKit
 /// at once. This is the one file that asks the system for an icon.
 enum AppIconStore {
     nonisolated(unsafe) private static let cache = NSCache<NSString, NSImage>()
+    /// One at a time: when the icon service of macOS does not answer, one thread waits for it and no other.
+    private static let queue = DispatchQueue(label: "app-icons", qos: .utility)
+    /// The side of a kept icon, for the largest one the window shows (38 points) on a sharp screen.
+    private static let pixels = 128
 
     /// The icon read earlier, if any.
     static func cached(_ path: String) -> NSImage? { cache.object(forKey: path as NSString) }
 
-    /// Reads the icon of the bundle or file at `path`. Call it off the main
-    /// thread. A path that is not there gives nil, so the caller shows a placeholder.
-    static func load(_ path: String) -> NSImage? {
+    /// Reads the icon of the bundle or file at `path`, off the main thread. A path that is not there gives nil, so the
+    /// caller shows a placeholder.
+    static func load(_ path: String) async -> NSImage? {
+        await withCheckedContinuation { done in
+            queue.async { done.resume(returning: IconBox(image: read(path))) }
+        }.image
+    }
+
+    private static func read(_ path: String) -> NSImage? {
         if let hit = cached(path) { return hit }
         guard FileManager.default.fileExists(atPath: path) else { return nil }
         let image = NSWorkspace.shared.icon(forFile: path)
-        cache.setObject(image, forKey: path as NSString)
-        return image
+        guard let kept = drawn(image) else { return nil }
+        cache.setObject(kept, forKey: path as NSString)
+        return kept
+    }
+
+    /// The icon as plain pixels. macOS makes the picture of an icon only when it is first drawn, and the one who draws
+    /// waits for the icon service. Done here, it is never the window that waits.
+    static func drawn(_ icon: NSImage) -> NSImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let bitmap = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        bitmap.interpolationQuality = .high
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
+        icon.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        guard let picture = bitmap.makeImage() else { return nil }
+        return NSImage(cgImage: picture, size: NSSize(width: pixels / 2, height: pixels / 2))
     }
 }
 
@@ -76,7 +102,7 @@ struct AppIcon: View {
         let p = path
         let box = await Task.detached(priority: .utility) { () -> IconBox in
             switch AppIconSource.choose(path: p, exists: { FileManager.default.fileExists(atPath: $0) }) {
-            case .bundle(let b), .file(let b): return IconBox(image: AppIconStore.load(b))
+            case .bundle(let b), .file(let b): return IconBox(image: await AppIconStore.load(b))
             case .system: return IconBox(image: nil, system: true)
             case .letter: return IconBox(image: nil)
             }
