@@ -31,17 +31,17 @@ was signed with it on a Mac; it was not notarized and not started.
 | Words in the window | #6, #14, #19, part of #29 | #39 |
 | The test that waited for ticks | #23, part of #21 | #40 |
 | The report jobs say which test hangs | part of #21 | #41 |
-| An own password in place of one that somebody else set | #29 | the one after #41 |
+| An own password in place of one that somebody else set; icons off the main thread | #29, part of #21 | the one after #41 |
 
 ## Still open
 
 - **#21, the tests that depend on the Mac.** Every time limit now grows with the slowness of the Mac. When "engine
   speed (a report)" and "window tests (a report)" are green five times in a row, the tests that measure a time become
-  required again. The speed job was green in the rounds of #37, #38 and #39, and was cut off at its time limit in that of
-  #40. The window job has not been green yet. Two causes are repaired: the space bar on a tick box (#37), and Reduce
-  Motion, which is on on GitHub's Macs, for `openMarksGrowOnlyWhileThePageIsSeen` (#40). Since #37 the job also hangs in
-  a test until its limit of three hours. Which test is not known: the log came in large pieces. `app/Tools/ci-watch.sh`
-  now prints each line at once, and ends a job that is quiet for 15 minutes after it has said what the test was doing.
+  required again. The speed job was green in the rounds of #37, #38, #39 and #41, and was cut off at its time limit in
+  that of #40. The window job has not been green yet. Three causes are repaired: the space bar on a tick box (#37),
+  Reduce Motion, which is on on GitHub's Macs (#40), and icons of apps. The service of macOS that makes icons does not
+  answer there, and the window waited for it. Since the pull request after #41 another thread waits. The tests after
+  `FirewallAskPanelScreenTests` have never run on GitHub, so more can come up.
 
 ## Not tested
 

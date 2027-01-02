@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Icons of apps: the window no longer waits for macOS when it draws one. Until the icon is there, a letter stands in.
 - Tick boxes: the space bar on a box that has the keyboard focus ticks it. Before, the key could end in an error of macOS.
 - Account: a person whose password was set by somebody else chooses an own one in Preen while signing in.
 - Updates of other apps: when Preen could not write in its log that it opened the app again, the result says so.
