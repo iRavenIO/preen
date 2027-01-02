@@ -33,7 +33,7 @@ ADMIN_APP, OPEN_APP = 11, 12
 # Without them the app does not go to a root helper through the engine.
 CAPABILITIES = [
     "memory", "startup", "delete-permanently", "vitals", "protect", "protect-file", "protect-check", "agents", "agents-access",
-    "agentlog", "wifi-networks", "maintenance", "extensions-list", "updates-check", "update-install", "overview",
+    "agentlog", "wifi-networks", "maintenance", "extensions-list", "updates-check", "update-install", "self-update", "overview",
     "overview-only", "similar-photos", "quit-to-uninstall", "permissions", "permissions-leftovers", "firewall",
     "firewall-lists", "network", "network-history", "geo-places",
 ]
@@ -1576,6 +1576,15 @@ class Engine:
     def do_update_install(self, rid, req):
         self.send(rid, "update_done", id=req.get("id", ""), state="unchanged", reason="demo", version="",
                   in_trash=False, ran=False, reopened=False, no_key=False)
+
+    def do_self_check(self, rid, req):
+        if self.state == "failed":
+            return self.fail(rid, "the check for Preen")
+        self.send(rid, "self_update", state="current", version="0.0.0-demo")
+
+    def do_self_fetch(self, rid, req):
+        # The demo never runs from /Applications and downloads nothing.
+        self.send(rid, "self_ready", state="refused", reason="place", new_version=req.get("new_version", ""))
 
     def do_maintenance_state(self, rid, req):
         snaps = [] if self.empty else [
