@@ -22,7 +22,7 @@ var rules = relguard.Rules{
 		"slices": true, "strconv": true, "strings": true, "sync": true, "sync/atomic": true, "time": true, "unicode": true, "unicode/utf8": true,
 		// Prepare: the EdDSA signature and the mapped file that may shrink, the
 		// name of a work folder, the table of a zip, the processors of a program.
-		"crypto/ed25519": true, "crypto/rand": true, "encoding/hex": true, "runtime/debug": true,
+		"crypto/ed25519": true, "crypto/rand": true, "crypto/sha512": true, "encoding/hex": true, "runtime/debug": true,
 		"archive/zip": true, "debug/macho": true, "path": true,
 		// The names and versions in the update file of an Electron app: matching only.
 		"regexp": true,

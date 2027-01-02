@@ -189,6 +189,14 @@ sub check {
 		@bad = not_allowed(qr/${start}NSWorkspace\.shared\.activateFileViewerSelecting\(\[PreenKit\.operationsLogURL\(/, @ws);
 	} elsif ($f =~ m{/PreenUI/FirstLaunchView\.swift\z}) {
 		@bad = not_allowed(qr/${start}if let url=URL\(string:settingsURL\)\{NSWorkspace\.shared\.open\(url\)\}\z/, @ws);
+	} elsif ($f =~ m{/PreenUI/AppStorePage\.swift\z}) {
+		# The one page of the App Store: one open call, on one address that is written out.
+		@bad = not_allowed(qr/${start}if let url=URL\(string:page\)\{NSWorkspace\.shared\.open\(url\)\}\z/, @ws);
+		$at_most->(1, 'once');
+		my $page = grep { /\A$S*static let page = "macappstore:\/\/showUpdatesPage"$S*\z/ } @raw;
+		say_fail("the page of the App Store in $f is not the known one") unless $page == 1;
+		my @urlb = not_allowed(qr/${start}if let url=URL\(string:page\)/, numbered($url_type, \@lines));
+		say_fail("another address in $f:\n" . block(@urlb)) if @urlb;
 	} elsif ($f =~ m{/PreenUI/FinderReveal\.swift\z}) {
 		# The one call that shows a bundle in the Finder: on a URL made from the path alone, once.
 		@bad = not_allowed(qr/${start}NSWorkspace\.shared\.activateFileViewerSelecting\(\[url\]\)\z/, @ws);

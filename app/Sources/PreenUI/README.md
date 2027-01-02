@@ -143,6 +143,7 @@ only what belongs to drawing, such as which sheet is open.
 |---|---|
 | `MenuBarPanel.swift` | The panel under the menu bar icon: one list of figures, Full Scan as the main action, keys for its four bottom buttons, with a line while a question of strict mode waits and the row Agents with Continue for a paused session |
 | `SettingsView.swift` | The Settings window, 560 wide, one card for each group: general, menu bar, alerts, agents, scans, helper, advanced, about |
+| `AppStorePage.swift` | Opens the page Updates of the App Store, the only address it knows |
 | `AutoUpdatesView.swift` | The updates that run by themselves: the switch and its time, the question before the first run, what is ready, what was left out, what was done, and the line in the menu bar panel. Also the same for Preen's own update |
 | `DataPageView.swift` | The Updates page with its two chips, "Preen's data" and "Apps", and the line that says which data is missing, with the way to the account |
 | `AccountSettingsView.swift` | "Account and updates" of Settings, the window for signing in, "Server" in a build for companies, the offer after the first start, and the quiet line on Malware and Firewall |

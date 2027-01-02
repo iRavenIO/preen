@@ -337,6 +337,6 @@ Other limits:
 | Agents | `core/agentcheck`, `core/agentlog` |
 | Data files | `data`, `core/datafile`, `core/dataindex` |
 | Account | `app/Sources/PreenAccount` |
-| Updates of other apps | `core/updates` |
+| Updates of other apps, and why some are only shown | `core/updates` |
 | Updates of Preen itself | `core/selfupdate` |
 | Tools and release | `app/Tools`, `.github/workflows` |

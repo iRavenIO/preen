@@ -40,8 +40,8 @@ const (
 	// StateNotForThisMac: a higher version exists only for another macOS or
 	// processor.
 	StateNotForThisMac State = "not-for-this-mac"
-	// StateOwnUpdater: the app's feed names a higher version. The app's own
-	// updater installs it; Preen never does.
+	// StateOwnUpdater: the feed of an Electron app names a higher version and no
+	// archive that Preen can check. The app's own updater installs it.
 	StateOwnUpdater State = "own-updater"
 )
 
@@ -55,6 +55,9 @@ type Release struct {
 	Archive   string // HTTPS address, or empty
 	Length    int64  // as the feed says, 0 when it does not
 	Signature string // EdDSA in base64, or empty
+	// SHA512 is the sum of the archive in base64, of an Electron app only. It
+	// stands where a Sparkle app has Signature.
+	SHA512 string
 	// Major says the developer calls it a major upgrade for this app.
 	Major bool
 }
@@ -191,6 +194,9 @@ func check(ctx context.Context, client *Client, sys system, progress func(done, 
 							r.State = StateFailed
 						case Compare(v, r.Version) > 0:
 							r.State, r.Release = StateOwnUpdater, &Release{Version: v}
+							if rel := electronRelease(body, feed, sys.arm64); rel != nil {
+								r.State, r.Release = StateNewer, rel
+							}
 						default:
 							r.State = StateCurrent
 						}
