@@ -23,6 +23,8 @@ public actor OdinAccount: AccountService {
     private var known: (id: String, email: String)?
     /// Grows with each sign-in and each Cancel: a late answer sees that it was given up.
     private var number = 0
+    /// The sign-in in progress asked for a second factor.
+    private var factorAsked = false
     private var finishing: Task<User, Error>?
     /// The provider's sheet that is open: cancelling the task closes it.
     private var sheet: Task<User, Error>?
@@ -57,18 +59,22 @@ public actor OdinAccount: AccountService {
             try stillWanted(mine)
             direct = next
             guard step == .verifyEmail else { return try Self.step(step) }
-            // A password sign-in sends no mail by itself.
-            let begun = try await start()
-            guard let secret = begun.transactionSecret else { throw AccountProblem.other }
-            _ = try await HeimdallRaw.signInWithPassword(over: odin.http, body: .init(
-                email: email, password: password, transaction: begun.transaction, transactionSecret: secret))
-            try stillWanted(mine)
-            waiting = (begun.transaction, secret)
-            // A mail that was not sent must not be told as sent. `waiting` stays, to send it again.
-            _ = try await HeimdallRaw.resendVerification(over: odin.http, body: .init(
-                transaction: begun.transaction, transactionSecret: secret))
-            return .proveAddress
+            return try await askForMail(email, password, mine)
         }
+    }
+
+    /// A password sign-in sends no mail by itself.
+    private func askForMail(_ email: String, _ password: String, _ mine: Int) async throws -> AccountStep {
+        let begun = try await start()
+        guard let secret = begun.transactionSecret else { throw AccountProblem.other }
+        _ = try await HeimdallRaw.signInWithPassword(over: odin.http, body: .init(
+            email: email, password: password, transaction: begun.transaction, transactionSecret: secret))
+        try stillWanted(mine)
+        waiting = (begun.transaction, secret)
+        // A mail that was not sent must not be told as sent. `waiting` stays, to send it again.
+        _ = try await HeimdallRaw.resendVerification(over: odin.http, body: .init(
+            transaction: begun.transaction, transactionSecret: secret))
+        return .proveAddress
     }
 
     /// A new direct sign-in: the only way to learn that the link was opened.
@@ -80,6 +86,7 @@ public actor OdinAccount: AccountService {
             try stillWanted(mine)
             if step != .verifyEmail {
                 direct = next
+                factorAsked = false
                 self.email = email
             }
             return try Self.step(step)
@@ -103,12 +110,31 @@ public actor OdinAccount: AccountService {
         guard let direct else { throw AccountProblem.tookTooLong }
         // The code was taken before and only the end is missing.
         if await direct.step == .ready { return .ready }
+        factorAsked = true
         return try await mapped {
             let step = try Self.step(try await direct.secondFactor(code))
             // The secret of this sign-in is the library's: no mail can be asked for again.
             guard step == .proveAddress else { return step }
             waiting = nil
             return .proveAddressNoMail
+        }
+    }
+
+    public func newPassword(_ password: String) async throws -> AccountStep {
+        guard let direct else { throw AccountProblem.tookTooLong }
+        let mine = number, address = email
+        return try await mapped(password: true) {
+            // It was taken before, and only what comes after it failed.
+            var step = await direct.step
+            if step == .newPassword { step = try await direct.newPassword(password) }
+            try stillWanted(mine)
+            guard step == .verifyEmail else { return try Self.step(step) }
+            // Another sign-in would stop at the second factor, before the mail.
+            guard !factorAsked else {
+                waiting = nil
+                return .proveAddressNoMail
+            }
+            return try await askForMail(address, password, mine)
         }
     }
 
@@ -208,6 +234,7 @@ public actor OdinAccount: AccountService {
         before = try await mapped { try await odin.auth.ready()?.id }
         try stillWanted(mine)
         direct = nil
+        factorAsked = false
         waiting = nil
         email = address
         return mine
@@ -242,9 +269,13 @@ public actor OdinAccount: AccountService {
         case .ready: .ready
         case .secondFactor: .secondFactor
         case .verifyEmail: .proveAddress
-        case .other("new_password"): throw AccountProblem.needsOwnPassword
+        case .newPassword: .newPassword
         default: throw AccountProblem.unavailable
         }
+    }
+
+    private static func whole(_ value: JSONValue?) -> Int? {
+        if case .integer(let number) = value { Int(number) } else { nil }
     }
 
     private func mapped<T>(password: Bool = false, _ work: () async throws -> T) async throws -> T {
@@ -269,7 +300,13 @@ public actor OdinAccount: AccountService {
         default: break
         }
         if error.status == 429 { return .tooManyTries }
-        if error.status == 400 || error.status == 422 { return .refused }
+        if error.status == 400 || error.status == 422 {
+            switch error.details["reason"]?.string {
+            case "password_rules": return .passwordRules(min: whole(error.details["min"]), max: whole(error.details["max"]))
+            case "same_password": return .samePassword
+            default: return .refused
+            }
+        }
         return .other
     }
 }

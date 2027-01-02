@@ -14,6 +14,8 @@ public final class AccountModel {
         /// Who is signed in cannot be read just now. It is not the same as signed out.
         case unreadable
         case secondFactor(email: String)
+        /// Somebody else set the password: the person chooses an own one.
+        case newPassword(email: String)
         /// The address has to be proved from the mail.
         case proving(email: String)
         case signedIn(AccountUser)
@@ -144,6 +146,15 @@ public final class AccountModel {
         }
     }
 
+    public func newPassword(_ password: String) async {
+        guard case .newPassword(let email) = state else { return }
+        guard !password.isEmpty else { return fail(.passwordRules(min: nil, max: nil)) }
+        await run(back: state) { mine in
+            let step = try await self.service.newPassword(password)
+            try await self.advance(step, email, mine)
+        }
+    }
+
     /// Six digits, or a recovery code: ten letters and digits of base 32, in two
     /// halves. Case, spaces and hyphens do not matter to the server.
     static func factor(_ text: String) -> String? {
@@ -196,6 +207,7 @@ public final class AccountModel {
                 waitUntil = now().addingTimeInterval(seconds)
                 problem = AccountText.words(.tooManyTries)
             case .secondFactor: state = .secondFactor(email: email)
+            case .newPassword: state = .newPassword(email: email)
             case .ready: await run(back: state) { mine in try await self.advance(step, email, mine) }
             }
         } catch {
@@ -268,6 +280,7 @@ public final class AccountModel {
         guard mine == generation else { return }
         switch step {
         case .secondFactor: state = .secondFactor(email: email)
+        case .newPassword: state = .newPassword(email: email)
         case .proveAddress: prove(email)
         case .proveAddressNoMail: prove(email, canSend: false)
         case .later: throw AccountProblem.tooManyTries
@@ -297,7 +310,7 @@ public final class AccountModel {
     /// A sign-in that ended after the person gave it up: it does not stay.
     private func undo(_ user: AccountUser) async {
         switch state {
-        case .signedOut, .working, .secondFactor, .proving:
+        case .signedOut, .working, .secondFactor, .newPassword, .proving:
             try? await service.signOut()
         // Cancel while deleting, and another account came in: the page would name the wrong one.
         case .signedIn(let shown) where shown.id != user.id:
@@ -310,7 +323,7 @@ public final class AccountModel {
 
     public func cancel() async {
         switch state {
-        case .working, .secondFactor, .proving: break
+        case .working, .secondFactor, .newPassword, .proving: break
         case .signedOut where deleting != nil: break
         default: return
         }

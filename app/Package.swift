@@ -9,8 +9,8 @@ let package = Package(
         .executable(name: "Preen", targets: ["Preen"]),
     ],
     dependencies: [
-        // Sign-in and the person's files at Odin. Only PreenAccount uses it. The commit of version 0.6.1.
-        .package(url: "https://github.com/iRavenIO/odin-swift.git", revision: "b024624da4d26e5dd2862e15027d1e7438db90f3"),
+        // Sign-in and the person's files at Odin. Only PreenAccount uses it. A commit after version 0.7.0.
+        .package(url: "https://github.com/iRavenIO/odin-swift.git", revision: "6476d6fe79a98c4244131774e599e37c07019309"),
     ],
     targets: [
         .target(name: "PreenKit", exclude: ["README.md"]),

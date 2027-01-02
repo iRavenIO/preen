@@ -36,6 +36,7 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
         var methods = SignInMethods(password: true, registration: true)
         var check = AccountStep.proveAddress
         var afterFactor = AccountStep.ready
+        var afterPassword = AccountStep.ready
         var code = ""
         var fail: [String: AccountProblem] = [:]
     }
@@ -63,6 +64,7 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
         set { $0.code = code }
         return lock.withLock { script.afterFactor }
     }
+    func newPassword(_ password: String) async throws -> AccountStep { try run("newPassword").afterPassword }
     func finish() async throws -> AccountUser {
         let user = try run("finish").user
         set { $0.current = user }
@@ -150,6 +152,46 @@ struct AccountModelTests {
         await model.signIn(email: "ada@example.com", password: "p")
         await model.secondFactor(code: typed)
         #expect(model.state == .signedIn(ada) && service.code == sent)
+    }
+
+    @Test(arguments: [AccountStep.ready, .secondFactor])
+    func aPasswordOfAnotherIsReplacedOnTheWay(first: AccountStep) async {
+        let service = FakeAccountService()
+        service.set { $0.step = first == .ready ? .newPassword : first; $0.afterFactor = .newPassword }
+        let model = AccountModel(service: service)
+        await model.signIn(email: "ada@example.com", password: "given")
+        if first == .secondFactor { await model.secondFactor(code: "123456") }
+        #expect(model.state == .newPassword(email: "ada@example.com") && model.problem == nil)
+        await model.newPassword("")
+        #expect(model.problem != nil && !service.calls.contains("newPassword"))
+        // A refused one leaves the page where it is.
+        service.set { $0.fail["newPassword"] = .samePassword }
+        await model.newPassword("given")
+        #expect(model.state == .newPassword(email: "ada@example.com") && model.problem == AccountText.words(.samePassword))
+        service.set { $0.fail = [:] }
+        await model.newPassword("my own")
+        #expect(model.state == .signedIn(ada) && model.problem == nil)
+    }
+
+    @Test func aNewPasswordCanLeadToTheMailAndCanBeGivenUp() async {
+        let service = FakeAccountService()
+        service.set { $0.step = .newPassword; $0.afterPassword = .proveAddress }
+        let model = AccountModel(service: service)
+        await model.signIn(email: "ada@example.com", password: "given")
+        await model.newPassword("my own")
+        #expect(model.state == .proving(email: "ada@example.com") && model.canSendAgain)
+        await model.cancel()
+        await model.signIn(email: "ada@example.com", password: "given")
+        await model.cancel()
+        #expect(model.state == .signedOut)
+        await model.newPassword("my own")
+        #expect(model.state == .signedOut && service.calls.filter { $0 == "newPassword" }.count == 1)
+    }
+
+    @Test func aRefusedPasswordSaysWhatIsAllowed() {
+        #expect(AccountText.words(.passwordRules(min: 10, max: 200)) == "Choose a password of 10 to 200 characters.")
+        #expect(AccountText.words(.passwordRules(min: 10, max: nil)) == "Choose a password of at least 10 characters.")
+        #expect(AccountText.words(.passwordRules(min: nil, max: 200)) == "The server does not take this password. Choose another one.")
     }
 
     private func proving(_ service: FakeAccountService, _ clock: ProofClock) async -> AccountModel {
