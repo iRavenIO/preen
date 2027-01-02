@@ -75,7 +75,8 @@ jobs:
       # The tests may not write below the home folder, so the modules must be there before.
       - run: go mod download
         working-directory: core
-      - run: app/Tools/ci-go-test.sh speed all
+      # A test that hangs is ended after 15 quiet minutes, and the log says what it was doing.
+      - run: app/Tools/ci-watch.sh 900 app/Tools/ci-go-test.sh speed all
 
   # The tests that draw the window, and those of the app that measure a time or a picture. A shared Mac has no
   # screen session of its own and draws slowly, so this job reports and blocks nothing, like the one above.
@@ -91,7 +92,9 @@ jobs:
         with:
           persist-credentials: false
       - run: swift package resolve --package-path app
+      # One test waits four minutes at most, so 15 quiet minutes are a test that hangs.
       - run: >-
+          app/Tools/ci-watch.sh 900
           app/Tools/safe-test.sh swift test --package-path app --no-parallel
           --filter '^PreenUITests\.|Quickly|IsQuick|IsFast|InUnder|TakeUnder|PictureThresholdTests'
 
@@ -157,6 +160,7 @@ jobs:
       - run: app/Tools/release-test.sh
       - run: app/Tools/get-city-table-test.sh
       - run: app/Tools/ci-test.sh
+      - run: app/Tools/ci-watch-test.sh
       - run: app/Tools/ci-workflows-test.sh
       - run: app/Tools/safe-test-test.sh
       - run: python3 app/Tools/demo/test_engine.py

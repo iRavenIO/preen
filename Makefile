@@ -153,6 +153,7 @@ test:
 	app/Tools/release-test.sh
 	app/Tools/get-city-table-test.sh
 	app/Tools/ci-test.sh
+	app/Tools/ci-watch-test.sh
 	app/Tools/ci-workflows-test.sh
 	python3 app/Tools/demo/test_engine.py
 	$(MAKE) monitor
