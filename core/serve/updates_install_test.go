@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -507,6 +508,77 @@ func TestUpdateKeptForTheNextTry(t *testing.T) {
 	done, _ = u.next("update_done")
 	if done["state"] != "installed" || u.version() != "2.0" || u.downloads.Load() != 1 {
 		t.Fatal(done, u.downloads.Load())
+	}
+}
+
+func (u *install) askClosed(req string) {
+	u.c.sendJSON(map[string]any{"type": "update_install", "request_id": req, "id": u.item, "new_version": "2.0", "only_closed": true})
+}
+
+// An app that runs keeps running: its update is downloaded once, survives the
+// next check, and is installed when the app is closed.
+func TestUpdateOnlyClosed(t *testing.T) {
+	u := newInstall(t, "com.example.tool")
+	u.apps.running = []memory.SetMember{{PID: 7, BundlePath: u.installed, Main: true, Kind: memory.MemberApplication}}
+	for range 2 {
+		u.list()
+		u.askClosed("i")
+		done, _ := u.next("update_done")
+		if done["state"] != "unchanged" || done["reason"] != "open" || u.version() != "1.0" {
+			t.Fatal(done)
+		}
+	}
+	u.apps.running = nil
+	u.askClosed("j")
+	done, _ := u.next("update_done")
+	if done["state"] != "installed" || done["ran"] != false || u.version() != "2.0" {
+		t.Fatal(done)
+	}
+	if u.downloads.Load() != 1 || u.apps.quits.Load() != 0 {
+		t.Error(u.downloads.Load(), u.apps.quits.Load())
+	}
+}
+
+// A kept update that is too old, or whose app is another one now, is not used.
+func TestUpdateKeptIsCheckedAgain(t *testing.T) {
+	u := newInstall(t, "com.example.tool")
+	u.apps.running = []memory.SetMember{{PID: 7, BundlePath: u.installed, Main: true, Kind: memory.MemberApplication}}
+	u.list()
+	u.askClosed("i")
+	u.next("update_done")
+	u.s.mu.Lock()
+	u.s.kept[0].since = time.Now().Add(-maxKeptAge - time.Hour)
+	u.s.mu.Unlock()
+	u.askClosed("j")
+	u.next("update_done")
+	if u.downloads.Load() != 2 {
+		t.Fatal("an old one was used", u.downloads.Load())
+	}
+	// Another app stands at the place now.
+	other := filepath.Join(u.root, "other.app")
+	if err := errors.Join(exec.Command("/bin/cp", "-R", u.installed, other).Run(), os.RemoveAll(u.installed), os.Rename(other, u.installed)); err != nil {
+		t.Fatal(err)
+	}
+	u.apps.running = nil
+	u.askClosed("k")
+	if done, _ := u.next("update_done"); done["state"] != "unchanged" || done["reason"] != "changed" || u.version() != "1.0" {
+		t.Fatal(done)
+	}
+	u.c.send(`{"type":"update_install","request_id":"x","id":"a","new_version":"2.0","only_closed":"yes"}`)
+	u.refused("bad-request")
+}
+
+func TestKeptUpdatesAreBounded(t *testing.T) {
+	s := testServer(&fakeEngine{})
+	for i := range maxKept + 2 {
+		s.keep(&keptUpdate{path: fmt.Sprint(i), size: 1})
+	}
+	if len(s.kept) != maxKept || s.kept[0].path != "2" {
+		t.Fatal(len(s.kept))
+	}
+	s.keep(&keptUpdate{path: "large", size: maxKeptBytes})
+	if len(s.kept) != 1 || s.kept[0].path != "large" {
+		t.Fatal(len(s.kept))
 	}
 }
 

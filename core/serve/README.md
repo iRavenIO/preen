@@ -163,7 +163,10 @@ most 10 a second, and one `update_done` with `id`, `state` (`installed`, `unchan
 `version`, `in_trash`, `ran`, `reopened` and `no_key`. The reason is a code: `protected`, `still-running`,
 `background`, `other-copy`, `app-management`, `trash`, or one of `core/updates`. A protected app that runs, a
 program of the app that cannot be asked to quit and another open copy are refused before the download. `ran` and
-`reopened` count the app itself and, when it was closed, the apps inside it.
+`reopened` count the app itself and, when it was closed, the apps inside it. With `only_closed` true, for an update
+that runs by itself, nothing is asked to quit: the update of an app that runs is downloaded, checked and kept, and the
+reason is `open`. At most five updates are kept, 2 GB of downloads together, each for a week at most and never longer
+than the engine runs. A kept one is checked again right before it is used.
 `cancel` counts until the app has quit. After `installed` the id is used up. One update runs at a time, a second
 one is `updates-busy`. It never runs together with a clean, an uninstall, a maintenance task or a check: whichever
 comes second is `busy` (`updates-busy` for a check). The log gets one line with the app, both versions and the

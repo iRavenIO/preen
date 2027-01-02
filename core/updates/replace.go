@@ -41,6 +41,8 @@ const (
 	ReasonOtherCopy  Reason = "other-copy"
 	// ReasonOtherUser: the app is open in another account of the Mac.
 	ReasonOtherUser Reason = "other-user"
+	// ReasonOpen: the app runs, and it was to be replaced only when closed.
+	ReasonOpen Reason = "open"
 )
 
 // reopenLimit is for macOS to open the app.
@@ -63,6 +65,9 @@ type ReplaceDeps struct {
 	Step func(name string)
 	// Keep leaves the prepared update open when the app did not quit.
 	Keep bool
+	// OnlyClosed asks nothing to quit: an app of which anything runs stays as
+	// it is, with ReasonOpen.
+	OnlyClosed bool
 
 	apps      AppControl
 	log       memory.Logger
@@ -253,7 +258,7 @@ func Replace(ctx context.Context, r ReplaceDeps, p *Prepared) Outcome {
 	x := &replacement{r: r, p: p, out: Outcome{State: StateUnchanged, Version: p.InstalledVersion, NoKey: p.NoKey}}
 	if x.run(ctx) {
 		// An app that did not quit leaves the checked update for the next try.
-		if r.Keep && x.out.State == StateUnchanged && x.out.Reason == ReasonStillRunning {
+		if r.Keep && x.out.State == StateUnchanged && (x.out.Reason == ReasonStillRunning || x.out.Reason == ReasonOpen) {
 			x.out.Kept = true
 		} else {
 			// The folder stays while a journal is in it.
@@ -344,6 +349,12 @@ func (x *replacement) quit(ctx context.Context) (Reason, bool) {
 	if why := refusedBy(set, path); why != "" {
 		return why, false
 	}
+	if x.r.OnlyClosed {
+		if len(set.Members) > 0 {
+			return ReasonOpen, false
+		}
+		return "", false
+	}
 	// A refusal that is left is of an app of which nothing runs.
 	if set.Refusal != nil {
 		return "", false
@@ -410,7 +421,9 @@ func (x *replacement) run(ctx context.Context) bool {
 	x.app = x.r.quitApp(p.Name, p.BundleID, p.InstalledPath)
 
 	// a: the quit.
-	x.step("quit")
+	if !x.r.OnlyClosed {
+		x.step("quit")
+	}
 	if why, quit := x.quit(ctx); why != "" {
 		return x.unchanged(ctx, stopped(ctx, why), quit)
 	}
@@ -471,6 +484,9 @@ func (x *replacement) run(ctx context.Context) bool {
 
 	// e: the change of places.
 	if left, err := x.r.apps.StillRunning(ctx, x.app); err != nil || len(left) > 0 {
+		if x.r.OnlyClosed && err == nil {
+			return back(ReasonOpen)
+		}
 		if !x.asked {
 			return back(ReasonChanged)
 		}
