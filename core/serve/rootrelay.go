@@ -159,13 +159,19 @@ type rcall struct {
 	done   chan callEnd
 
 	// Guarded by relay.mu.
-	timer *time.Timer
+	timer relayTimer
 	wait  time.Duration
 	ended bool
 
 	// cancelWait is how long the answer may still take after a cancel, for a
 	// call whose running step is left to end. Zero is the short limit.
 	cancelWait time.Duration
+}
+
+// relayTimer is the running limit of a call.
+type relayTimer interface {
+	Stop() bool
+	Reset(d time.Duration) bool
 }
 
 // relay holds the helper's state and the open calls.
@@ -185,10 +191,14 @@ type relay struct {
 	planWait    time.Duration
 	changeWait  time.Duration
 	shortWait   time.Duration
+
+	// after starts the limit of a call. Tests replace it.
+	after func(d time.Duration, f func()) relayTimer
 }
 
 func newRelay() *relay {
 	return &relay{state: helperNone, calls: map[string]*rcall{},
+		after:       func(d time.Duration, f func()) relayTimer { return time.AfterFunc(d, f) },
 		scanSilence: defaultScanSilence, runWait: defaultRunWait, planWait: defaultPlanWait, changeWait: defaultChangeWait, shortWait: defaultShortWait}
 }
 
@@ -236,7 +246,7 @@ func (s *server) relayBegin(op, reqID string, ev rootCallEvent, wait time.Durati
 	c.wait = wait
 	r.calls[c.id] = c
 	if wait > 0 {
-		c.timer = time.AfterFunc(wait, func() {
+		c.timer = r.after(wait, func() {
 			s.relayFinish(c, callEnd{code: rcNoAnswer, msg: "the helper did not answer in time"})
 		})
 	}
