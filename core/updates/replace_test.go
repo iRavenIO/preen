@@ -701,3 +701,34 @@ func TestReplaceNoteIsOutWhileTheNewAppIsNotChecked(t *testing.T) {
 		t.Errorf("%v, at the end %d", at, noted)
 	}
 }
+
+// An app that is to be replaced only when closed is asked nothing while it runs.
+func TestReplaceOnlyClosed(t *testing.T) {
+	u := newRep(t)
+	u.r.Keep, u.r.OnlyClosed = true, true
+	var steps []string
+	u.r.Step = func(name string) { steps = append(steps, name) }
+	got := u.replace()
+	if got.State != StateUnchanged || got.Reason != ReasonOpen || !got.Kept || got.Ran || !u.p.Usable() {
+		t.Fatalf("%+v", got)
+	}
+	if u.apps.quits != 0 || u.swaps != 0 || len(u.opened) != 0 || len(steps) != 0 {
+		t.Fatal(u.apps.quits, u.swaps, u.opened, steps)
+	}
+	u.apps.running = nil
+	if got = u.replace(); got.State != StateInstalled || got.Ran || u.apps.quits != 0 || len(u.opened) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// The person opens the app between the first look and the change of places.
+func TestReplaceOnlyClosedOpenedInBetween(t *testing.T) {
+	u := newRep(t)
+	u.r.Keep, u.r.OnlyClosed = true, true
+	u.apps.running = nil
+	u.stage("journal", func() { u.apps.running = u.main() })
+	got := u.replace()
+	if got.State != StateUnchanged || got.Reason != ReasonOpen || !got.Kept || u.apps.quits != 0 || u.swaps != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

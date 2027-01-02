@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/iRavenIO/preen/core/records"
@@ -123,7 +124,7 @@ func (s *server) sweepUpdates(ctx context.Context, req string, t updateTools) {
 func (s *server) updateInstall(req request, raw map[string]json.RawMessage) {
 	id := req.RequestID
 	for k := range raw {
-		if k != "type" && k != "request_id" && k != "id" && k != "new_version" {
+		if k != "type" && k != "request_id" && k != "id" && k != "new_version" && k != "only_closed" {
 			s.sendError(id, codeBadRequest, req.Type+" does not take the field "+fmt.Sprintf("%q", k))
 			return
 		}
@@ -131,6 +132,11 @@ func (s *server) updateInstall(req request, raw map[string]json.RawMessage) {
 	var item, version string
 	if json.Unmarshal(raw["id"], &item) != nil || json.Unmarshal(raw["new_version"], &version) != nil {
 		s.sendError(id, codeBadRequest, "update_install takes an id and new_version")
+		return
+	}
+	onlyClosed := false
+	if v, ok := raw["only_closed"]; ok && json.Unmarshal(v, &onlyClosed) != nil {
+		s.sendError(id, codeBadRequest, "only_closed is true or false")
 		return
 	}
 	if s.uid() == 0 {
@@ -178,6 +184,7 @@ func (s *server) updateInstall(req request, raw map[string]json.RawMessage) {
 	}
 	go func() {
 		defer s.wg.Done()
+		tools.replace.OnlyClosed = onlyClosed
 		done := s.runUpdate(ctx, id, item, pick, tools)
 		line.State, line.Reason = done.State, done.Reason
 		if err := store.AppendUpdate(line); err != nil {
@@ -225,9 +232,12 @@ func (s *server) runUpdate(ctx context.Context, req, item string, pick updatePic
 	}
 	// What an app that did not quit left checked is used again; Replace checks
 	// it once more.
-	p := s.takeKept(item, pick.release.Version)
+	kept := s.takeKept(pick.path, pick.release.Version)
+	var p *updates.Prepared
 	var err error
-	if p == nil {
+	if kept != nil {
+		p = kept.p
+	} else {
 		tell("download", 0, pick.release.Length)
 		p, err = updates.Prepare(ctx, tools.deps, pick.app, *pick.release, func(done, total int64) {
 			switch {
@@ -247,6 +257,9 @@ func (s *server) runUpdate(ctx context.Context, req, item string, pick updatePic
 		}
 		return out
 	}
+	if kept == nil {
+		kept = &keptUpdate{pick.path, pick.release.Version, pick.release.Length, s.now(), p}
+	}
 	if step != "check" {
 		tell("check", 0, 0)
 	}
@@ -257,7 +270,7 @@ func (s *server) runUpdate(ctx context.Context, req, item string, pick updatePic
 	tools.replace.Keep = true
 	unlock, err := s.waitLock(ctx, req, item)
 	if err != nil {
-		s.keep(item, pick.release.Version, p)
+		s.keep(kept)
 		out.Reason = lockReason(ctx)
 		s.diag("updates_install: %v", err)
 		return out
@@ -265,7 +278,7 @@ func (s *server) runUpdate(ctx context.Context, req, item string, pick updatePic
 	defer unlock()
 	r := updates.Replace(ctx, tools.replace, p)
 	if r.Kept {
-		s.keep(item, pick.release.Version, p)
+		s.keep(kept)
 	}
 	out.State, out.Reason, out.Version = r.State, string(r.Reason), cutText(r.Version, len(r.Version))
 	out.InTrash, out.Ran, out.Reopened, out.NoKey = r.Trash != "", r.Ran, r.Reopened, r.NoKey
@@ -303,47 +316,71 @@ func lockReason(ctx context.Context) string {
 	return string(updates.ReasonFailed)
 }
 
-// keptUpdate is a downloaded and checked update whose app did not quit.
+const (
+	// maxKept and maxKeptBytes bound the updates that wait for their apps to
+	// be closed: in number, and in the size of their downloads.
+	maxKept      = 5
+	maxKeptBytes = 2 << 30
+	// maxKeptAge is how long one is used; after it, it is downloaded again.
+	maxKeptAge = 7 * 24 * time.Hour
+)
+
+// keptUpdate is a downloaded and checked update whose app still ran. The path
+// names the app, because each check gives the rows new ids.
 type keptUpdate struct {
-	item, version string
+	path, version string
+	size          int64
+	since         time.Time
 	p             *updates.Prepared
 }
 
-// keep holds one checked update until Preen ends; an older one is removed.
-func (s *server) keep(item, version string, p *updates.Prepared) {
+// keep holds a checked update until Preen ends. The oldest ones are removed
+// when there are too many.
+func (s *server) keep(k *keptUpdate) {
 	s.mu.Lock()
-	old := s.kept
-	s.kept = &keptUpdate{item, version, p}
+	list := append(s.kept, k)
+	var size int64
+	for _, o := range list {
+		size += o.size
+	}
+	var out []*keptUpdate
+	for len(list) > 1 && (len(list) > maxKept || size > maxKeptBytes) {
+		size -= list[0].size
+		out, list = append(out, list[0]), list[1:]
+	}
+	s.kept = list
 	s.mu.Unlock()
-	if old != nil && old.p != p {
-		_ = old.p.Close()
+	for _, o := range out {
+		_ = o.p.Close()
 	}
 }
 
-// takeKept gives the kept update of this item and version, or nil.
-func (s *server) takeKept(item, version string) *updates.Prepared {
+// takeKept gives the kept update of this app and version, or nil. One that
+// cannot be used is removed.
+func (s *server) takeKept(path, version string) *keptUpdate {
 	s.mu.Lock()
-	k := s.kept
-	if k == nil || k.item != item {
+	i := slices.IndexFunc(s.kept, func(k *keptUpdate) bool { return k.path == path })
+	if i < 0 {
 		s.mu.Unlock()
 		return nil
 	}
-	s.kept = nil
+	k := s.kept[i]
+	s.kept = slices.Delete(s.kept, i, i+1)
 	s.mu.Unlock()
-	if k.version == version && k.p.Usable() {
-		return k.p
+	if k.version == version && s.now().Sub(k.since) < maxKeptAge && k.p.Usable() {
+		return k
 	}
 	_ = k.p.Close()
 	return nil
 }
 
-// dropKept removes the kept update when the engine ends.
+// dropKept removes the kept updates when the engine ends.
 func (s *server) dropKept() {
 	s.mu.Lock()
-	k := s.kept
+	list := s.kept
 	s.kept = nil
 	s.mu.Unlock()
-	if k != nil {
+	for _, k := range list {
 		_ = k.p.Close()
 	}
 }

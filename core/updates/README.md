@@ -101,6 +101,10 @@ removes the work folder.
 | Trash | The old app, from the work folder. When that fails, the places change back | `trash`, `unknown` |
 | End | The journal and the work folder go; the app opens again when its own program ran, also after `unchanged`; when it did not, the apps inside it that were quit are opened again | |
 
+`ReplaceDeps.OnlyClosed` is for an update that nobody asked for at that moment: it asks nothing to quit. When anything
+of the app runs, at the start or right before the change of places, it ends with `open`, and `Keep` leaves the checked
+update for later.
+
 The old app is never deleted. At every moment it is at its place, in the work
 folder or in the Trash. A failed opening changes only `reopened`.
 

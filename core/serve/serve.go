@@ -131,8 +131,8 @@ type server struct {
 	eng Engine
 	// openedOwed is set once the owed reopens were looked at.
 	openedOwed bool
-	// kept is a checked update whose app did not quit (mu).
-	kept    *keptUpdate
+	// kept are the checked updates whose apps still ran, oldest first (mu).
+	kept    []*keptUpdate
 	version string
 	errw    io.Writer
 	free    freeFunc
