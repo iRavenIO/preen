@@ -449,6 +449,32 @@ struct InteractionClickTests {
         }
     }
 
+    /// The first app row that begins inside the list as it stands, and its top in the window.
+    private func topRow(_ w: NSWindow, _ sv: NSScrollView) throws -> (name: String, y: CGFloat) {
+        let list = sv.convert(sv.bounds, to: nil)
+        let top = (w.contentView?.bounds.height ?? 0) - list.maxY
+        let rows = recorder.frames.filter { $0.key.hasPrefix("app-row:") && $0.value.minY >= top && $0.value.minY < top + list.height }
+        let row = try #require(rows.min { $0.value.minY < $1.value.minY }, "no row is drawn in the list")
+        return (row.key, row.value.minY)
+    }
+
+    /// The list stands where it stood: the row is at the same place in the window. Not the offset of the scroll view:
+    /// the list guesses the height of the rows it has not drawn, and macOS 26 corrects offset and height together.
+    private func expectInPlace(_ w: NSWindow, _ row: (name: String, y: CGFloat)) async throws {
+        let now = try #require(recorder.frames[row.name]?.minY)
+        #expect(abs(now - row.y) < 1, "the list jumped: \(row.name) from \(row.y) to \(now)")
+        // The place is a live one: the row goes up when the list is scrolled. In small steps, because macOS 26 corrects
+        // its guess during the first of them, which moves the row a little the other way.
+        let content = try #require(w.contentView)
+        let sv = try #require(scrollView(in: content))
+        for _ in 0..<10 where (recorder.frames[row.name]?.minY ?? now) > now - 10 {
+            sv.contentView.scroll(to: NSPoint(x: 0, y: sv.contentView.bounds.origin.y + 10))
+            sv.reflectScrolledClipView(sv.contentView)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(try #require(recorder.frames[row.name]?.minY) <= now - 10, "\(row.name) does not follow the list")
+    }
+
     @Test func backFromTheApplicationsPlanKeepsTheListTheSearchTheSortAndTheScrollPosition() async throws {
         let clock = TestClock()
         let e = ScreenEngine()
@@ -460,12 +486,12 @@ struct InteractionClickTests {
         m.appFilter = .all
         let row = try #require(m.appRows.first { m.uninstallTick($0).enabled })
         m.toggleUninstall(row)
-        var offset: CGFloat?
+        var place: (name: String, y: CGFloat)?
         if let sv = scrollView(in: try #require(w.contentView)) {
             sv.contentView.scroll(to: NSPoint(x: 0, y: 140))
             sv.reflectScrolledClipView(sv.contentView)
             try await still(sv)
-            offset = sv.contentView.bounds.origin.y
+            place = try topRow(w, sv)
         }
         e.script("plan", [Recorded.plan(m.selectedItems.map(\.id))])
         await m.clean()
@@ -480,8 +506,8 @@ struct InteractionClickTests {
         if let sv = scrollView(in: try #require(w.contentView)) { try await still(sv) }
         #expect(recorder.marks["apps-review-instance"] == first, "the list was made again after Back")
         #expect(m.appSort == .name && m.appFilter == .all)
-        if let offset, let sv = scrollView(in: try #require(w.contentView)) {
-            #expect(abs(sv.contentView.bounds.origin.y - offset) < 1, "the list jumped from \(offset) to \(sv.contentView.bounds.origin.y)")
+        if let place {
+            try await expectInPlace(w, place)
         } else {
             unproven("the scroll position of the list (no scroll view was found to move)")
         }
@@ -494,12 +520,12 @@ struct InteractionClickTests {
         let first = try #require(recorder.marks["apps-review-instance"], "the list was not drawn")
         let row = try #require(m.appRows.first { m.uninstallTick($0).enabled })
         m.toggleUninstall(row)
-        var offset: CGFloat?
+        var place: (name: String, y: CGFloat)?
         if let sv = scrollView(in: try #require(w.contentView)) {
             sv.contentView.scroll(to: NSPoint(x: 0, y: 140))
             sv.reflectScrolledClipView(sv.contentView)
             try await Task.sleep(for: .milliseconds(150))
-            offset = sv.contentView.bounds.origin.y
+            place = try topRow(w, sv)
         }
         e.script("plan", [.hold])
         let ids = m.selectedItems.map(\.id)
@@ -516,8 +542,8 @@ struct InteractionClickTests {
         try await clickMiddle(w, "plan-back")
         try await Task.sleep(for: .milliseconds(400))
         #expect(recorder.marks["apps-review-instance"] == first, "the list was made again while the plan was made")
-        if let offset, let sv = scrollView(in: try #require(w.contentView)) {
-            #expect(abs(sv.contentView.bounds.origin.y - offset) < 1, "the list jumped from \(offset)")
+        if let place {
+            try await expectInPlace(w, place)
         } else {
             unproven("the scroll position of the list (no scroll view was found to move)")
         }

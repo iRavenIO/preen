@@ -34,23 +34,46 @@ struct WindowEdgeTests {
         return rep
     }
 
+    /// The page in its scroll view, drawn alone over white and at its place in the window: on macOS 26 `cacheDisplay`
+    /// leaves the content of this scroll view out of the picture of the window, though the screen shows it.
+    private func pagePicture(_ w: NSWindow) throws -> (rep: NSBitmapImageRep, origin: NSPoint) {
+        var page: NSView?
+        func walk(_ v: NSView) {
+            if let d = (v as? NSScrollView)?.documentView, d.frame.width > (page?.frame.width ?? 0) { page = d }
+            v.subviews.forEach(walk)
+        }
+        let content = try #require(w.contentView)
+        walk(content)
+        let v = try #require(page, "the page has no scroll view")
+        let rep = try #require(v.bitmapImageRepForCachingDisplay(in: v.bounds))
+        let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: rep.size).fill()
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        v.cacheDisplay(in: v.bounds, to: rep)
+        let f = v.convert(v.bounds, to: nil)
+        return (rep, NSPoint(x: f.minX, y: content.bounds.height - f.maxY))
+    }
+
     private func colour(_ rep: NSBitmapImageRep, _ x: CGFloat, _ y: CGFloat) -> NSColor? {
         let scale = CGFloat(rep.pixelsWide) / rep.size.width
         return rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB)
     }
 
-    /// The first line, from the top, that is not the ground of its column.
-    private func firstInk(_ rep: NSBitmapImageRep, x: ClosedRange<CGFloat>, from top: CGFloat = 0) throws -> CGFloat {
+    /// The first line, from the top, that is not the ground of its column; nil when nothing is drawn there.
+    private func firstInk(_ rep: NSBitmapImageRep, x: ClosedRange<CGFloat>, from top: CGFloat = 0) throws -> CGFloat? {
         let ground = try #require(colour(rep, x.lowerBound, top + 1))
-        for y in stride(from: top, to: 300, by: 1) {
+        for y in stride(from: top, to: min(300, rep.size.height), by: 1) {
             for px in stride(from: x.lowerBound, through: x.upperBound, by: 1) {
                 guard let c = colour(rep, px, y) else { continue }
                 if abs(c.redComponent - ground.redComponent) + abs(c.greenComponent - ground.greenComponent)
                     + abs(c.blueComponent - ground.blueComponent) > 0.6 { return y }
             }
         }
-        Issue.record("nothing drawn")
-        return -1
+        return nil
     }
 
     @Test func thePageAndTheRavenBeginAtTheTopOfTheWindow() async throws {
@@ -63,7 +86,12 @@ struct WindowEdgeTests {
         #expect(brand.minY == 36 && brand.maxY == 66, "\(brand)")
         let title = try #require(recorder.frames["page-title"])
         #expect(title.minY == 48 && title.minX == Metrics.sidebarWidth + 32, "\(title)")
-        #expect(try firstInk(picture(w), x: 260...330) >= 48)
+        // Nothing of the window stands above the title, and the page itself begins with it.
+        #expect(try firstInk(picture(w), x: 260...330) ?? 48 >= 48)
+        let page = try pagePicture(w)
+        let first = try firstInk(page.rep, x: (260 - page.origin.x)...(330 - page.origin.x))
+        let ink = try #require(first, "nothing drawn")
+        #expect((48...81).contains(ink + page.origin.y), "the title is drawn at \(ink + page.origin.y)")
         // With the way back above it: that line begins at 48, the title 24 under it.
         app.chooseScreen(AppModel.startupID)
         try await settle(w, recorder)
