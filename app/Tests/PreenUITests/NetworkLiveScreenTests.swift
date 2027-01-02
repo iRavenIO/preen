@@ -101,7 +101,7 @@ struct NetworkLiveScreenTests {
     private let recorder = FrameRecorder()
 
     private func host(_ view: some View, size: NSSize = NSSize(width: 1000, height: 1600)) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
@@ -273,7 +273,7 @@ struct NetworkLiveScreenTests {
             let rec = FrameRecorder()
             let (app, m) = await NetworkLiveScenes.shown(firewall: has)
             #expect((app.firewall != nil) == has)
-            _ = NSApplication.shared
+            TestApp.start()
             let w = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 1000, height: 1600),
                              styleMask: [.borderless], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false

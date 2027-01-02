@@ -361,7 +361,7 @@ struct AgentSessionScreenTests {
 
     private func host(_ view: some View, size: NSSize, look: NSAppearance.Name = .darkAqua,
                       copied: Copied = Copied()) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false

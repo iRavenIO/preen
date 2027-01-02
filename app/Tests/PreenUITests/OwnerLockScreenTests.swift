@@ -26,7 +26,7 @@ struct OwnerLockScreenTests {
     }
 
     @Test func aClickOpensThePanel() async throws {
-        _ = NSApplication.shared
+        TestApp.start()
         let e = ScreenEngine()
         e.helloResult = HelloEvent(requestID: "h", protocolVersion: 1, version: "0.1.0", modules: Recorded.fourModules)
         let app = AppModel(client: e, preferences: uiDevPrefs(), ownerCheck: UIOwnerCheck())

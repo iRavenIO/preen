@@ -161,7 +161,7 @@ struct AgentsScreenTests {
 
     private func host(_ view: some View, size: NSSize = NSSize(width: 800, height: 2400),
                       look: NSAppearance.Name = .darkAqua) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false

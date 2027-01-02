@@ -11,6 +11,7 @@ Read these first.
 |---|---|
 | `ScreenEngine.swift` | `ScreenEngine`, a scripted engine that records requests; `uiDevPrefs` turns developer mode on |
 | `ScreenTests.swift` | Also holds `TestClock`, `waitUntil`, `drawOnce`, `render` and `snapshot`, which make pictures |
+| `TestApp.swift` | `TestApp.start`, the app object of every test that opens a window. It keeps the main run loop going: without it, an event in the app's queue ends the test process with code 0 |
 | `Mouse.swift` | `Mouse.click`, the one way to click; `recordingStill`, `settle` and `arm` |
 | `LongWords.swift` | `longWords()`, a scene with words about 1.5 times as long |
 | `Scenes.swift` | `Recorded`: made-up data for the screens, under a made-up home |
@@ -61,6 +62,7 @@ for the land outlines in `NetworkMapScreenTests.swift`.
 | File | What it does |
 |---|---|
 | `ClickTests.swift` | Clicks on the main screens |
+| `TestAppTests.swift` | An event posted by a test does not end the process |
 | `MouseTests.swift` | Two windows clicked at once; covered and disabled buttons; a control that waits for the mouse up |
 | `InteractionClickTests.swift` | Keyboard, focus, rows and double clicks |
 | `DiskMapScreenTests.swift` | The disk map: pictures, clicks, colour contrast |
@@ -229,6 +231,7 @@ The `Makefile` uses the macOS 26.5 SDK when it is installed. Set `SDKROOT` to it
 ## Rules
 
 - Every click goes through `Mouse.swift`.
+- A test that opens a window calls `TestApp.start()` first, never `NSApplication.shared` alone.
 - Aim a click at a recorded frame, not at a guessed point.
 - Data is made up. Never read the real Mac's apps, files or defaults.
 

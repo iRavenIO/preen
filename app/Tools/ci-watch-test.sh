@@ -22,6 +22,11 @@ run 5 sh -c 'echo one; echo two >&2; exit 0'
 run 5 sh -c 'echo one; exit 7'
 [ "$got" = 7 ] || bad "the result 7 became $got"
 
+run 5 echo 'Test run started.'
+[ "$got" = 1 ] || bad "a test run without an end gave $got"
+run 5 printf '%s\n' 'Test run started.' 'Test run with 3 tests in 1 suite passed'
+[ "$got" = 0 ] || bad "a test run with its end gave $got"
+
 # A program that keeps its lines back when it writes to a file does not do so here.
 run 5 perl -e 'print "a line\n"; sleep 60'
 [ "$got" = 1 ] || bad "a program that sleeps gave $got"

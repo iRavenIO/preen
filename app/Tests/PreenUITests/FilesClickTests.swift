@@ -13,7 +13,7 @@ struct FilesClickTests {
     private let recorder = FrameRecorder()
 
     private func host<V: View>(_ view: V) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let s = size
         let rec = recorder
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: s),

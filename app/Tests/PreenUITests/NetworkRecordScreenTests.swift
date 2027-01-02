@@ -20,7 +20,7 @@ struct NetworkRecordScreenTests {
         await m.refreshLive()
         defer { m.stop() }
         for (suffix, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            _ = NSApplication.shared
+            TestApp.start()
             recorder.marks = [:]
             let size = NSSize(width: 1000, height: 1600)
             let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),

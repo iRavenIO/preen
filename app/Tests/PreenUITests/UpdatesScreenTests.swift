@@ -158,7 +158,7 @@ struct UpdatesScreenTests {
 
     private func host(_ m: UpdatesModel, _ recorder: FrameRecorder,
                       reveal: @escaping @MainActor (String) -> Void = { _ in }) -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let size = NSSize(width: 800, height: 2400)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
@@ -219,7 +219,7 @@ struct UpdatesScreenTests {
     @Test func theSidebarShowsTheNumberOnlyAfterACheck() async throws {
         let (_, app, m) = try await page(check: false)
         let recorder = FrameRecorder()
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 240, height: 720),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false

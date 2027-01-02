@@ -14,7 +14,7 @@ struct OverviewClickTests {
 
     /// The window is tall, so every card of the summary is built.
     private func host<V: View>(_ view: V, size: NSSize = NSSize(width: 1000, height: 1700)) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let rec = recorder
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)

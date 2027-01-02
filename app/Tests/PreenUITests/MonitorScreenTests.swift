@@ -85,7 +85,7 @@ private struct Host {
     let window: NSWindow
 
     init(_ view: some View, size: NSSize = NSSize(width: 1000, height: 1200)) async throws {
-        _ = NSApplication.shared
+        TestApp.start()
         window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                           styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

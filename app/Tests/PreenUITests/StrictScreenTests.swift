@@ -26,7 +26,7 @@ private struct Yes: OwnerCheck {
 struct StrictScreenTests {
     private let recorder = FrameRecorder()
     private func draw(_ name: String, _ view: some View, height: CGFloat, width: CGFloat = 400) async throws {
-        _ = NSApplication.shared
+        TestApp.start()
         for dark in [false, true] {
             let size = NSSize(width: width, height: height)
             let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),

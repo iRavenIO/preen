@@ -52,7 +52,7 @@ struct InteractionClickTests {
     /// `moves` leaves the animations on, for a test of what a change of screen keeps.
     private func host<V: View>(_ view: V, size: NSSize = NSSize(width: 1000, height: 800), key: Bool = false,
                                moves: Bool = false) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w: NSWindow = key
             ? KeyWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                         styleMask: [.borderless], backing: .buffered, defer: false)

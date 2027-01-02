@@ -89,7 +89,7 @@ private let buttonNames = ["aw-skip", "aw-show", "aw-stop", "aw-pause", "aw-cont
 struct AgentWarningPanelTests {
     /// Draws the message in a window of its own, so that nothing of an earlier drawing is counted.
     private func draw(_ w: World, look: NSAppearance.Name = .darkAqua) async throws -> (NSWindow, FrameRecorder) {
-        _ = NSApplication.shared
+        TestApp.start()
         let recorder = FrameRecorder()
         let size = NSSize(width: 500, height: 560)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),

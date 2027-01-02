@@ -127,7 +127,7 @@ struct NetworkSidebarClickTests {
         let (app, m) = await NetworkScenes.app(ScreenEngine())
         app.selectedModuleID = "cleanup"
         #expect(!app.networkSelected)
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: Self.size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false

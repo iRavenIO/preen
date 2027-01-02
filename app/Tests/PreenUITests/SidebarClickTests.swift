@@ -21,7 +21,7 @@ struct SidebarClickTests {
 
     /// A window far off every screen, so a test run shows nothing.
     private func window(_ app: AppModel) -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: Self.size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false

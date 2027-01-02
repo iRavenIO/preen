@@ -14,7 +14,7 @@ struct ClickTests {
     private let size = NSSize(width: 1000, height: 700)
 
     private func host<V: View>(_ view: V, size: NSSize? = nil) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let s = size ?? self.size
         let rec = recorder
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: s),

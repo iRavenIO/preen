@@ -61,7 +61,7 @@ struct AgentCutScreenTests {
     }
 
     private func host(_ app: AppModel, look: NSAppearance.Name = .darkAqua) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         recorder.frames = [:]
         recorder.marks = [:]
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: roomy),

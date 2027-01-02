@@ -52,7 +52,7 @@ struct DiskMapScreenTests {
 
     /// The page in an off-screen window of the least size, with what its views report.
     private func host(_ m: FilesModel, _ recorder: FrameRecorder) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let size = NSSize(width: Metrics.minWidth - Metrics.railWidth, height: Metrics.minHeight)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)

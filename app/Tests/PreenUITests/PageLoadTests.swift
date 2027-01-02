@@ -46,7 +46,7 @@ struct PageLoadTests {
 
     private func host(_ view: some View, now: Date? = nil, clock: PageClock = PageClock(),
                       size: NSSize = NSSize(width: 1100, height: 760)) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
