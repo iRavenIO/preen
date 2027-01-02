@@ -69,6 +69,9 @@ session of its own. It also runs the app's tests that measure a time (`quick` in
 `app/Tests/PreenKitTests/SharedMac.swift`) and the picture distances, which were measured on Apple silicon. It blocks nothing either. Run them on your Mac before a change of the window:
 `app/Tools/safe-test.sh swift test --package-path app --filter '^PreenUITests\.'`.
 
+Both jobs run under `app/Tools/ci-watch.sh`. When nothing is printed for 15 minutes, it prints what each
+program is doing and ends the job. The last test that started is the one that hangs; `Call graph` in the log shows where.
+
 The repository variable `SPEED_REPORT` with the value `off` holds both back, for a day when Macs are short. See
 `core/speedtest`.
 

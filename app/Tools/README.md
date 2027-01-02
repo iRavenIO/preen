@@ -32,6 +32,8 @@ licence notices and make the files that people download.
 | `app/Tools/ci-words-test.sh` | Runs the tests of `PreenUITests` that draw nothing |
 | `app/Tools/ci-tested.sh` | Asks GitHub whether exactly the files of a commit have passed the 13 required jobs already |
 | `app/Tools/ci-go-test.sh` | Runs one part of the engine's tests |
+| `app/Tools/ci-watch.sh` | Ends a command that prints nothing for too long, and prints what it was doing. It gives the command a terminal, so that each line comes at once |
+| `app/Tools/ci-watch-test.sh` | Tests that script with small commands |
 | `app/Tools/ci-test.sh` | Runs the four `ci-` scripts with stand-ins for `security`, `gh`, `go` and `release.sh` |
 | `app/Tools/ci-workflows-test.sh` | Checks the safety rules of the workflows in `.github/workflows` |
 | `app/Tools/safe-test.sh` | Runs a test command that cannot write into the real home |

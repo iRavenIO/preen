@@ -29,16 +29,18 @@ was signed with it on a Mac; it was not notarized and not started.
 | Engine: folder sizes, menu bar, extensions, snapshots, duplicates, tick boxes | #5, #7, #8, #9, #18, #20 | #37 |
 | Agents: the live page, harmless commands | #16, #17 | #38 |
 | Words in the window | #6, #14, #19, part of #29 | #39 |
-| The test that waited for ticks | #23, part of #21 | the one after #39 |
+| The test that waited for ticks | #23, part of #21 | #40 |
+| The report jobs say which test hangs | part of #21 | the one after #40 |
 
 ## Still open
 
 - **#21, the tests that depend on the Mac.** Every time limit now grows with the slowness of the Mac. When "engine
   speed (a report)" and "window tests (a report)" are green five times in a row, the tests that measure a time become
-  required again. The speed job was green in the rounds of #37 and #38. The window job was red in every round that had
-  ended by then. One cause was the space bar on a tick box, repaired in #37. The other is
-  `openMarksGrowOnlyWhileThePageIsSeen`, which waited in vain for its ticks. Probably Reduce Motion is on on GitHub's
-  Macs; the test now says that it needs it off. No window job has shown yet that this was the reason.
+  required again. The speed job was green in the rounds of #37, #38 and #39, and was cut off at its time limit in that of
+  #40. The window job has not been green yet. Two causes are repaired: the space bar on a tick box (#37), and probably
+  Reduce Motion for `openMarksGrowOnlyWhileThePageIsSeen` (#40). Since #37 the job also hangs in a test until its limit
+  of three hours. Which test is not known: the log came in large pieces. `app/Tools/ci-watch.sh` now prints each line at
+  once, and ends a job that is quiet for 15 minutes after it has said what the test was doing.
 - **#27, merging by itself.** To be decided by the owner. GitHub's own auto-merge does it without a workflow that may
   write. It is allowed in the repository and not switched on for any pull request.
 - **#29, a new password at sign-in.** The app names the reason now. Choosing the password in the app needs a call that
