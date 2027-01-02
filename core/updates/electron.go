@@ -2,14 +2,19 @@ package updates
 
 // An app built with Electron names its feed in
 // Contents/Resources/app-update.yml. Preen reads that file and the feed only to
-// say that a newer version exists. Nothing signs the feed or the archive before
-// it is opened, so Preen never downloads or installs it: the app's own updater
-// does.
+// find a newer version. Nothing signs the feed, so the sum in it only finds a
+// damaged download. What makes an update safe to install is the new app itself:
+// signed by the same developer as the installed one, taken by Gatekeeper, and
+// newer. The updater of such an app asks for no more. A feed without a file that
+// Preen can check this way is only told of.
 
 import (
+	"crypto/sha512"
+	"encoding/base64"
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/iRavenIO/preen/core/fsx"
@@ -112,4 +117,81 @@ func readAppUpdate(contents *fsx.Dir) (string, bool) {
 		return "", false
 	}
 	return appUpdateFeed(data)
+}
+
+// electronFile is one entry of the list "files" of a latest-mac.yml.
+type electronFile struct{ url, sum, size string }
+
+// electronRelease reads the archive of a latest-mac.yml: a zip with its size
+// and SHA-512. Like appUpdateFeed it is no YAML reader: it takes the flat list
+// that electron-builder writes. feed is the address the app names. An address in
+// the file is relative to it, not to where a redirect led. Nil when there is no
+// such file, or when the release goes to a part of the people only.
+func electronRelease(data []byte, feed string, arm64 bool) *Release {
+	version, ok := latestVersion(data)
+	if !ok {
+		return nil
+	}
+	base, err := url.Parse(feed)
+	if err != nil {
+		return nil
+	}
+	var files []electronFile
+	in := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r ")
+		if line != "" && line[0] != ' ' && line[0] != '-' {
+			in = line == "files:"
+			if strings.HasPrefix(line, "stagingPercentage:") && strings.TrimSpace(line[len("stagingPercentage:"):]) != "100" {
+				return nil
+			}
+			continue
+		}
+		if !in {
+			continue
+		}
+		part := strings.TrimLeft(line, " ")
+		if rest, first := strings.CutPrefix(part, "- "); first {
+			files = append(files, electronFile{})
+			part = strings.TrimLeft(rest, " ")
+		}
+		key, value, ok := strings.Cut(part, ":")
+		if !ok || len(files) == 0 {
+			continue
+		}
+		f := &files[len(files)-1]
+		value = strings.Trim(strings.TrimSpace(value), `'"`)
+		switch key {
+		case "url":
+			f.url = value
+		case "sha512":
+			f.sum = value
+		case "size":
+			f.size = value
+		}
+	}
+	// The name says "arm64" for Apple silicon. Without it the archive is for
+	// Intel or for both; what is inside is looked at before an install.
+	var own, other *Release
+	for _, f := range files {
+		size, err := strconv.ParseInt(f.size, 10, 64)
+		sum, serr := base64.StdEncoding.DecodeString(f.sum)
+		address := archive(f.url, base)
+		if err != nil || size < 1 || size > MaxArchive || serr != nil || len(sum) != sha512.Size || archiveKind(address) != "zip" {
+			continue
+		}
+		r := &Release{Version: version, Build: version, Archive: address, Length: size, SHA512: f.sum}
+		switch {
+		case strings.Contains(strings.ToLower(f.url), "arm64"):
+			if arm64 && own == nil {
+				own = r
+			}
+		case other == nil:
+			other = r
+		}
+	}
+	if own != nil {
+		return own
+	}
+	return other
 }

@@ -241,6 +241,14 @@ plant_in_ends 'func ee() { _ = NSRunningApplication.runningApplications(withBund
 misplaced_ends() { mkdir -p "$s/PreenUI/Preen" && cp "$s/Preen/AppEndWatcher.swift" "$s/PreenUI/Preen/"; }
 run refused "a listener for the end of apps at another path was allowed" misplaced_ends
 
+# One page of the App Store is opened, and nothing else from that file.
+plant_in_store() { run refused "not refused in AppStorePage.swift: $1" append PreenUI/AppStorePage.swift "$1"; }
+plant_in_store 'func sa() { if let url = URL(string: page) { NSWorkspace.shared.open(url) } }'
+plant_in_store 'func sb() { _ = URL(string: "https://example.com") }'
+plant_in_store 'func sc() { _ = URL(fileURLWithPath: page) }'
+run refused "another address of the App Store was allowed" \
+	edit PreenUI/AppStorePage.swift 's/macappstore:..showUpdatesPage/https:\/\/example.com/'
+
 # The same file at another path is not the watcher.
 misplaced_watcher() { mkdir -p "$s/PreenUI/Preen" && cp "$s/Preen/SystemStateWatcher.swift" "$s/PreenUI/Preen/"; }
 run refused "a watcher at another path was allowed" misplaced_watcher

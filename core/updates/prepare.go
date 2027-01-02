@@ -7,8 +7,10 @@ package updates
 // with the key of the installed app.
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha512"
 	"encoding/base64"
 	"errors"
 	"net/url"
@@ -207,6 +209,7 @@ type preparation struct {
 	downloaded *os.File
 	checked    unix.Stat_t // the archive as its signature was checked
 	signature  []byte
+	sum        []byte // SHA-512 of the archive, of an Electron app
 	newPath    string
 }
 
@@ -429,10 +432,17 @@ func (p *preparation) checkInstalled(ctx context.Context) error {
 	case p.installed.facts.Kind != codesig.DeveloperID || !p.installed.facts.Valid || p.installed.team == "":
 		return refuse(ReasonNotSigned)
 	}
-	if p.key, err = base64.StdEncoding.DecodeString(now.key); err != nil || len(p.key) != ed25519.PublicKeySize {
+	if p.app.Source == SourceElectron {
+		if now.version != p.app.Version {
+			return refuse(ReasonChanged)
+		}
+		if p.sum, err = base64.StdEncoding.DecodeString(p.rel.SHA512); err != nil || len(p.sum) != sha512.Size {
+			return refuse(ReasonNoArchive)
+		}
+	} else if p.key, err = base64.StdEncoding.DecodeString(now.key); err != nil || len(p.key) != ed25519.PublicKeySize {
 		return refuse(ReasonNoKey)
 	}
-	if p.rel.Archive == "" || p.rel.Signature == "" || p.rel.Length < 1 || p.rel.Length > MaxArchive || p.rel.Build == "" {
+	if p.rel.Archive == "" || p.sum == nil && p.rel.Signature == "" || p.rel.Length < 1 || p.rel.Length > MaxArchive || p.rel.Build == "" {
 		return refuse(ReasonNoArchive)
 	}
 	kind := archiveKind(p.rel.Archive)
@@ -507,13 +517,18 @@ func (p *preparation) sameFile(was unix.Stat_t) bool {
 }
 
 // Step d: the EdDSA signature over the whole archive, with the key of the
-// installed app.
+// installed app. An Electron app has no key: its archive must have the sum of
+// the feed, and the checks of the new app decide.
 func (p *preparation) checkSignature() error {
-	sig, err := base64.StdEncoding.DecodeString(p.rel.Signature)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return refuse(ReasonSignature)
+	bad := ReasonWrongFile
+	if p.sum == nil {
+		bad = ReasonSignature
+		sig, err := base64.StdEncoding.DecodeString(p.rel.Signature)
+		if err != nil || len(sig) != ed25519.SignatureSize {
+			return refuse(ReasonSignature)
+		}
+		p.signature = sig
 	}
-	p.signature = sig
 	var st unix.Stat_t
 	if err := unix.Fstat(int(p.downloaded.Fd()), &st); err != nil || st.Size != p.rel.Length {
 		return refuse(ReasonChanged)
@@ -523,7 +538,7 @@ func (p *preparation) checkSignature() error {
 	case err != nil:
 		return err
 	case !good:
-		return refuse(ReasonSignature)
+		return refuse(bad)
 	}
 	p.checked = st
 	return nil
@@ -538,7 +553,7 @@ func (p *preparation) verifyArchive(st unix.Stat_t, stage string) (bool, error) 
 	}
 	defer unix.Munmap(data)
 	p.at(stage, p.work.path)
-	good, whole := verifyMapped(p.key, data, p.signature)
+	good, whole := p.verifyMapped(data)
 	if !whole || !p.sameFile(st) {
 		return false, refuse(ReasonChanged)
 	}
@@ -547,7 +562,7 @@ func (p *preparation) verifyArchive(st unix.Stat_t, stage string) (bool, error) 
 
 // verifyMapped checks the signature. A file that got shorter under the map
 // faults at the lost part: that is told as not whole, and ends nothing else.
-func verifyMapped(key, data, sig []byte) (good, whole bool) {
+func (p *preparation) verifyMapped(data []byte) (good, whole bool) {
 	old := debug.SetPanicOnFault(true)
 	defer func() {
 		debug.SetPanicOnFault(old)
@@ -555,7 +570,11 @@ func verifyMapped(key, data, sig []byte) (good, whole bool) {
 			good, whole = false, false
 		}
 	}()
-	return ed25519.Verify(key, data, sig), true
+	if p.sum != nil {
+		got := sha512.Sum512(data)
+		return bytes.Equal(got[:], p.sum), true
+	}
+	return ed25519.Verify(p.key, data, p.signature), true
 }
 
 // checkNew is steps g to j: the new app, checked like Gatekeeper does it.
@@ -594,7 +613,12 @@ func (p *preparation) checkNew(ctx context.Context) (*Prepared, error) {
 	if now.id != p.app.BundleID {
 		return nil, refuse(ReasonChanged)
 	}
-	if now.build == "" || now.build != p.rel.Build || Compare(now.build, p.app.Build) <= 0 {
+	// The feed of an Electron app names the version that people read, no build.
+	got, was := now.build, p.app.Build
+	if p.sum != nil {
+		got, was = now.version, p.app.Version
+	}
+	if got == "" || got != p.rel.Build || Compare(got, was) <= 0 {
 		return nil, refuse(ReasonVersion)
 	}
 	if now.minOS != "" && Compare(threeParts(now.minOS), threeParts(p.d.sys.macOS)) > 0 {
@@ -618,7 +642,7 @@ func (p *preparation) checkNew(ctx context.Context) (*Prepared, error) {
 		return nil, refuse(ReasonChanged)
 	}
 	defer old.Close()
-	if was := infoOf(old); again != p.identity || was.build != p.app.Build || was.id != p.app.BundleID || was.key != p.app.PublicKey {
+	if was := infoOf(old); was.version != p.app.Version && p.sum != nil || again != p.identity || was.build != p.app.Build || was.id != p.app.BundleID || was.key != p.app.PublicKey {
 		return nil, refuse(ReasonChanged)
 	}
 	return &Prepared{
@@ -628,7 +652,7 @@ func (p *preparation) checkNew(ctx context.Context) (*Prepared, error) {
 		NewSigning: new.facts, InstalledSigning: p.installed.facts,
 		NewVersion: now.version, NewBuild: now.build,
 		InstalledVersion: p.app.Version, InstalledBuild: p.app.Build,
-		NoKey: now.key == "",
+		NoKey: p.sum == nil && now.key == "",
 		work:  p.work, run: p.d.run,
 	}, nil
 }

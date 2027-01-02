@@ -32,7 +32,7 @@ func TestAppUpdateFeed(t *testing.T) {
 	}
 }
 
-func TestElectronAppsAreToldAndNeverOfferedForInstall(t *testing.T) {
+func TestElectronAppsWithoutAnArchiveAreOnlyTold(t *testing.T) {
 	c, _ := newTest(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/new/latest-mac.yml":
