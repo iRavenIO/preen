@@ -30,26 +30,24 @@ was signed with it on a Mac; it was not notarized and not started.
 | Agents: the live page, harmless commands | #16, #17 | #38 |
 | Words in the window | #6, #14, #19, part of #29 | #39 |
 | The test that waited for ticks | #23, part of #21 | #40 |
-| The report jobs say which test hangs | part of #21 | the one after #40 |
+| The report jobs say which test hangs | part of #21 | #41 |
+| An own password in place of one that somebody else set | #29 | the one after #41 |
 
 ## Still open
 
 - **#21, the tests that depend on the Mac.** Every time limit now grows with the slowness of the Mac. When "engine
   speed (a report)" and "window tests (a report)" are green five times in a row, the tests that measure a time become
   required again. The speed job was green in the rounds of #37, #38 and #39, and was cut off at its time limit in that of
-  #40. The window job has not been green yet. Two causes are repaired: the space bar on a tick box (#37), and probably
-  Reduce Motion for `openMarksGrowOnlyWhileThePageIsSeen` (#40). Since #37 the job also hangs in a test until its limit
-  of three hours. Which test is not known: the log came in large pieces. `app/Tools/ci-watch.sh` now prints each line at
-  once, and ends a job that is quiet for 15 minutes after it has said what the test was doing.
-- **#27, merging by itself.** To be decided by the owner. GitHub's own auto-merge does it without a workflow that may
-  write. It is allowed in the repository and not switched on for any pull request.
-- **#29, a new password at sign-in.** The app names the reason now. Choosing the password in the app needs a call that
-  odin-swift does not have yet (its issue 4).
+  #40. The window job has not been green yet. Two causes are repaired: the space bar on a tick box (#37), and Reduce
+  Motion, which is on on GitHub's Macs, for `openMarksGrowOnlyWhileThePageIsSeen` (#40). Since #37 the job also hangs in
+  a test until its limit of three hours. Which test is not known: the log came in large pieces. `app/Tools/ci-watch.sh`
+  now prints each line at once, and ends a job that is quiet for 15 minutes after it has said what the test was doing.
 
 ## Not tested
 
 - Nothing of this was tried by hand in the running app: the space bar on a tick box, the live page of Agents, the new
   lines in the Overview and after an update.
+- The own password at sign-in against a real server. The tests use a stand-in.
 - A real VPN, a Mac that charges, and a real local snapshot.
 - Folder sizes on a cold disk. With the folders in memory, eight readers are about 1.4 times as fast as one.
 - The monitor at work. On the one Mac that was looked at, macOS refused it with "not permitted". It needs Full Disk
@@ -58,5 +56,7 @@ was signed with it on a Mac; it was not notarized and not started.
 ## How the work goes
 
 - One pull request at a time, related issues together, one commit for each issue.
-- Merge only when the 13 required jobs are green. A round takes up to an hour.
+- Merge only when the 13 required jobs are green. A round takes up to an hour. GitHub's auto-merge does it for a pull
+  request that was reviewed: `gh pr merge --auto --rebase NUMBER`. It is switched on for each one by hand, never for one
+  of somebody else before a review. No workflow may merge.
 - A Mac of GitHub sometimes loses its network. Then run only that job again.
