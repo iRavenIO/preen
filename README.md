@@ -119,7 +119,7 @@ together, [core/README.md](core/README.md) for how scanning and removing work,
   a log of what was blocked, and a live map of where the Mac connects.
 - **Agents.** What the coding agents on this Mac did, with Pause and Stop for dangerous actions.
 - **Extensions, Maintenance, Updates and Privacy.** Plug-ins and extensions, rebuilding system
-  indexes, newer versions of your apps, saved Wi-Fi networks and histories.
+  indexes, newer versions of your apps, once a day by themselves if you want, saved Wi-Fi networks and histories.
 
 Preen works without an account. The app holds the malware rules, the agent rules, the country tables
 and map, and the lists against malware, phishing and cryptomining. With an account it gets the other

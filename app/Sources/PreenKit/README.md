@@ -34,7 +34,7 @@ send requests, keep what the engine answers, and ask the person. `app/Sources/Pr
 | `MaintenanceModels.swift` | The maintenance tasks and local snapshots on the wire, with their limits |
 | `MaintenanceModel.swift` | The Maintenance page and its words. The state is read when the person opens the page. DNS, Spotlight and the snapshot deletion ask for the proof of the person first. One thing runs at a time; the last run of a task is kept in `Preferences` only for `done` and `partial`. A running deletion can be stopped, by its button and by "Stop and Quit"; a task cannot |
 | `UpdatesModels.swift` | Newer versions of other apps on the wire: decoded strictly, with bounds and safe names |
-| `UpdatesModel.swift` | The Updates page. The check starts from its button only; one update at a time, after a yes; the result lives for this session. On a Mac with a proxy it says that nothing was asked |
+| `UpdatesModel.swift` | The Updates page. The check starts from its button, or once a day when the person turned that on; one update at a time, after a yes or in the daily run; the result lives for this session. On a Mac with a proxy it says that nothing was asked |
 | `UpdatesText.swift` | The words of the Updates page, one for each reason the engine sends |
 | `WifiModels.swift` | The remembered Wi-Fi networks on the wire, with their limits |
 | `WifiModel.swift` | The "Wi-Fi networks" part of the Privacy page and its words. The list is read only when the person asks. The proof of the person comes before `wifi_forget`, and a running removal can be stopped. No name of a network is logged, stored, copied, exported or put into a notification; names live only in this model and the window |
@@ -61,6 +61,8 @@ send requests, keep what the engine answers, and ask the person. `app/Sources/Pr
 | `AccountModel.swift` | Sign in with a password or a provider, second factor, registration until the address is proved by a new sign-in (at most every 5 s, for 15 minutes), sign out, delete after a yes. No password is kept. A late answer after Cancel or a sign-out changes nothing. After "sign in again" it never deletes an account with another id |
 | `DataPage.swift` | What "Preen's data" shows, worked out from the server model and a clock, with its words |
 | `DataUpdate.swift` | The answers of `data_state`, `data_index` and `data_install`, the `DataSource` and `HelperDataInstalling` protocols, the words for each failure |
+| `AutoUpdates.swift` | The updates that run by themselves: off until one yes, then once a day. It uses the list and the requests of `UpdatesModel`. A closed app is updated; the checked update of an open one waits for the button, the end of the app or a restart. Major upgrades and apps that were left out are not touched. Keeps the last 50 results |
+| `SystemUpdateConditions.swift` | What the daily run waits for: a connection without a data limit, and mains or at least 30% of battery without Low Power Mode |
 | `DataUpdateModel.swift` | Gets newer data one file at a time, only while signed in, at most one run at once. By itself at the start when the last look is older than 20 hours, then about once a day. What the helper is owed goes when it is ready and after sign-in, fetched only when the helper can take it |
 
 ### The app model and shared rules
@@ -100,7 +102,7 @@ send requests, keep what the engine answers, and ask the person. `app/Sources/Pr
 | `ScanSchedule.swift` | The settings of scheduled scans |
 | `AgentFileWatch.swift` | While Preen runs, a changed agent file is checked soon after: 10 seconds after the last change, at the latest a minute after the first, at most once in 5 minutes, never beside a running check, off with the daily agent check. A minute after the start, and after the daily check is turned on again, one quiet check runs when nothing is watched yet. When only watched files such as `~/.claude.json` changed, at most once in 30 minutes. Counts only a changed path that fits the engine's patterns (`AgentsWatch`), so session history starts no check |
 | `FolderEvents.swift` | The real report of changed files (FSEvents, no root); hands over paths and flags only |
-| `ScanScheduler.swift` | Runs due scans once a minute; a scheduled scan only measures |
+| `ScanScheduler.swift` | Looks once a minute which scans are due and runs them; a scheduled scan only measures. The daily updates of apps run on it too |
 | `SystemState.swift` | The protocol that says whether the Mac is awake and unlocked, and a fixed one for tests |
 
 ### Similar photos

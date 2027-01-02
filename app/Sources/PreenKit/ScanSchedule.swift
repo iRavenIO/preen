@@ -1,8 +1,11 @@
 import Foundation
 
-/// The scans that run on a schedule.
+/// The scans that run on a schedule, and the updates of apps. The updates come last: a download can take long.
 public enum ScheduleKind: String, Codable, CaseIterable, Sendable {
-    case protectionQuick, agentCheck, cleanupSize
+    case protectionQuick, agentCheck, cleanupSize, appUpdates
+
+    /// The scans only measure. The updates change apps, so their switch stands on the page Updates, behind a question.
+    public static let scans: [ScheduleKind] = [.protectionQuick, .agentCheck, .cleanupSize]
 }
 
 public enum ScheduleFrequency: String, Codable, Sendable {
@@ -42,7 +45,7 @@ public struct ScheduleSetting: Codable, Equatable, Sendable {
     }
 }
 
-/// The three schedules and how they are kept.
+/// The schedules and how they are kept.
 public struct ScanSchedules: Codable, Equatable, Sendable {
     public static let storeKey = "scanSchedules"
     public static let lastRunKey = "scanLastRuns"
@@ -51,8 +54,20 @@ public struct ScanSchedules: Codable, Equatable, Sendable {
     public var protectionQuick = ScheduleSetting(.daily, hour: 12, minute: 0)
     public var agentCheck = ScheduleSetting(.daily, hour: 12, minute: 15)
     public var cleanupSize = ScheduleSetting(.weekly, hour: 12, minute: 30, weekday: 2)
+    /// Off until the person said yes.
+    public var appUpdates = ScheduleSetting(.off, hour: 13, minute: 0)
 
     public init() {}
+
+    /// A saved value without a newer schedule keeps the person's other ones; the missing one takes its default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ScanSchedules()
+        protectionQuick = try c.decodeIfPresent(ScheduleSetting.self, forKey: .protectionQuick) ?? d.protectionQuick
+        agentCheck = try c.decodeIfPresent(ScheduleSetting.self, forKey: .agentCheck) ?? d.agentCheck
+        cleanupSize = try c.decodeIfPresent(ScheduleSetting.self, forKey: .cleanupSize) ?? d.cleanupSize
+        appUpdates = try c.decodeIfPresent(ScheduleSetting.self, forKey: .appUpdates) ?? d.appUpdates
+    }
 
     public subscript(kind: ScheduleKind) -> ScheduleSetting {
         get {
@@ -60,6 +75,7 @@ public struct ScanSchedules: Codable, Equatable, Sendable {
             case .protectionQuick: return protectionQuick
             case .agentCheck: return agentCheck
             case .cleanupSize: return cleanupSize
+            case .appUpdates: return appUpdates
             }
         }
         set {
@@ -67,6 +83,7 @@ public struct ScanSchedules: Codable, Equatable, Sendable {
             case .protectionQuick: protectionQuick = newValue
             case .agentCheck: agentCheck = newValue
             case .cleanupSize: cleanupSize = newValue
+            case .appUpdates: appUpdates = newValue
             }
         }
     }

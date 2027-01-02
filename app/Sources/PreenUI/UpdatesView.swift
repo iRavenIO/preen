@@ -1,10 +1,11 @@
 import SwiftUI
 import PreenKit
 
-/// The Updates page. Opening it asks nothing: the check starts from its button only. Every choice is
-/// made by `UpdatesModel`.
+/// The Updates page. Opening it asks nothing: the check starts from its button, or once a day when the person turned
+/// that on. Every choice is made by `UpdatesModel` and `AutoUpdates`.
 struct UpdatesView: View {
     let model: UpdatesModel
+    var auto: AutoUpdates?
     var reveal: @MainActor (String) -> Void = { FinderReveal.show(path: $0) }
     @State private var searchFocused = false
 
@@ -17,15 +18,15 @@ struct UpdatesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .disabled(model.question != nil)
+        .disabled(model.question != nil || auto?.asking == true)
         .overlay {
-            if let row = model.question { UpdateDialog(model: model, row: row) }
+            if let row = model.question { UpdateDialog(model: model, row: row) } else if let auto, auto.asking { AutoUpdatesDialog(auto: auto) }
         }
     }
 
     private var header: some View {
         @Bindable var model = model
-        return ListPageHead(title: UpdatesText.title, lead: UpdatesText.lead) {
+        return ListPageHead(title: UpdatesText.title, lead: auto?.isOn == true ? UpdatesText.leadOn : UpdatesText.lead) {
             if model.checking != nil {
                 Button(UpdatesText.cancel) { Task { await model.cancelCheck() } }
                     .buttonStyle(ChipButtonStyle())
@@ -61,6 +62,7 @@ struct UpdatesView: View {
             Banner(kind: .warning, text: UpdatesText.unknown(name))
         }
         ForEach(model.leftovers, id: \.path) { leftover($0) }
+        if let auto, model.canInstall { AutoUpdatesSection(auto: auto) }
         check
         if model.checked { list }
     }
@@ -112,7 +114,7 @@ struct UpdatesView: View {
         if !newer.isEmpty {
             let count = UpdatesText.updates(model.newerCount ?? 0)
             SectionTitle(title: count).padding(.top, Gap.m).testMark("updates-count", count)
-            ListCard(newer) { UpdateRowView(model: model, row: $0, reveal: reveal) }
+            ListCard(newer) { UpdateRowView(model: model, auto: auto, row: $0, reveal: reveal) }
         }
         ForEach(UpdateState.allCases.filter { $0 != .newer }, id: \.self) { group($0) }
     }
@@ -174,6 +176,7 @@ private struct UpdatesLine: View {
 /// One app with a newer version: what it is, what runs, and what became of it.
 private struct UpdateRowView: View {
     let model: UpdatesModel
+    let auto: AutoUpdates?
     let row: UpdateRow
     let reveal: @MainActor (String) -> Void
 
@@ -214,6 +217,12 @@ private struct UpdateRowView: View {
                     .recordFrame("update-stop:\(row.id)")
             }
         } else if model.offersUpdate(row) {
+            if let auto, auto.isOn, auto.includes(row) {
+                Button(UpdatesText.leaveOut) { auto.leaveOut(row) }
+                    .buttonStyle(ChipButtonStyle()).fixedSize()
+                    .accessibilityLabel("Never update \(row.name.shownName) by itself")
+                    .recordFrame("update-leave-out:\(row.id)")
+            }
             Button(UpdatesText.update) { model.ask(row.id) }
                 .buttonStyle(ChipButtonStyle()).fixedSize()
                 .disabled(!model.canUpdate(row))

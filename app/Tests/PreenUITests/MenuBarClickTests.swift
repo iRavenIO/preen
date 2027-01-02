@@ -59,6 +59,22 @@ struct MenuBarClickTests {
     private let bannedTypes: Set<String> = ["plan", "execute", "quit", "quit_decision", "startup_change", "permissions_reset",
                                             "ignore", "roots", "overview_plan", "overview_execute", "scan"]
 
+    private struct NoHold: UpdateConditions { func hold() async -> UpdateHold? { nil } }
+
+    /// An update that waits for an open app: the panel names it until the person says Later.
+    @Test func theLineOfAReadyUpdate() async throws {
+        let store = MemoryPreferenceStore()
+        store.set(#"[{"path":"/Applications/b.app","name":"Writer","version":"2.0","told":true,"later":false}]"#, forKey: AutoUpdates.readyKey)
+        let auto = AutoUpdates(scans: ScanScheduler(store: store), updates: { nil }, conditions: NoHold(), store: store)
+        let (app, menu) = try await menuBarScene(ScreenEngine(), pressure: "normal", scanned: true, age: 60)
+        app.autoUpdates = auto
+        let w = try await host(MenuBarPanel(model: menu, actions: MenuActionLog().actions))
+        defer { w.close() }
+        #expect(recorder.marks["menu:updates"]?.contains("Writer") == true && frame(w, "menu:updates-install") != nil)
+        try await press(w, "menu:updates-later")
+        #expect(auto.offered.isEmpty && auto.ready.count == 1)
+    }
+
     @Test func fullScanOpensTheWindowOnTheOverviewAndScansIt() async throws {
         let e = ScreenEngine()
         e.script("overview_scan", Recorded.ovScanSteps())

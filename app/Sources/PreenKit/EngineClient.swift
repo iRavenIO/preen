@@ -499,9 +499,9 @@ public actor EngineClient {
         return try open(.updatesCheck)
     }
 
-    public func updateInstall(id: String, newVersion: String) async throws -> EngineCall {
+    public func updateInstall(id: String, newVersion: String, onlyClosed: Bool) async throws -> EngineCall {
         try require(updateInstallCapability)
-        return try open(.updateInstall(id: id, newVersion: newVersion))
+        return try open(.updateInstall(id: id, newVersion: newVersion, onlyClosed: onlyClosed))
     }
 
     public func maintenanceState() async throws -> EngineCall {

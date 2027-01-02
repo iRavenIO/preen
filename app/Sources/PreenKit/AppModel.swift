@@ -117,6 +117,8 @@ public final class AppModel {
     public var makeFilter: ((any EngineService) -> FilterModel)?
     /// What real-time protection found. Nil where there is none.
     public var monitorFound: MonitorFoundModel?
+    /// The updates of apps that run by themselves.
+    public var autoUpdates: AutoUpdates?
     /// Held files the person has not decided about, for the menu bar.
     public var threatsHeld: Int { monitorFound?.threatsHeld ?? 0 }
     /// Those of them that started before their check ended.

@@ -5,6 +5,7 @@ import PreenKit
 struct UpdatesPage: View {
     let apps: UpdatesModel?
     let server: ServerModel
+    var auto: AutoUpdates?
     @State var showsApps = false
 
     var body: some View {
@@ -17,7 +18,7 @@ struct UpdatesPage: View {
             }
             .padding(.horizontal, Metrics.pageEdge).padding(.top, Gap.s)
             if showsApps, let apps {
-                UpdatesView(model: apps).id(ObjectIdentifier(apps))
+                UpdatesView(model: apps, auto: auto).id(ObjectIdentifier(apps))
             } else {
                 Scroller {
                     DataPageView(server: server).padding(.horizontal, Metrics.pageEdge).padding(.vertical, Gap.s)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- Updates of other apps: Preen can install them by itself once a day. It is off until you turn it on. An app that is
+  closed is updated at once. For an open app you get a message with "Quit and Install" and "Later"; without an answer it
+  is updated when you quit it, or after a restart of the Mac. No app is closed by force, and major upgrades are only
+  shown. Single apps can be left out, and the page Updates lists what was done.
+
 ## 0.17.0
 
 - Icons of apps: the window no longer waits for macOS when it draws one. Until the icon is there, a letter stands in.
