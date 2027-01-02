@@ -11,7 +11,7 @@ struct MouseTests {
     private final class Count { var clicks = 0 }
 
     private func window(_ look: Look, _ count: Count) -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let size = NSSize(width: 300, height: 200)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)

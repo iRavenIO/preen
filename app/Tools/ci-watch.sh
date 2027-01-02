@@ -2,7 +2,7 @@
 # Runs a command and ends it when it prints nothing for too long, so that a test that hangs does not hold a Mac of GitHub
 # until the time limit of the job. Before that it prints what each of its programs is doing (sample).
 # Usage: ci-watch.sh SECONDS COMMAND [ARGUMENT...]
-# The result is that of the command, or 1 when it was ended here.
+# The result is that of the command, or 1 when it was ended here or when a run of Swift tests stopped before its end.
 set -eu
 fail() { echo "ci-watch: $1" >&2; exit 2; }
 [ $# -ge 2 ] || fail "usage: ci-watch.sh SECONDS COMMAND [ARGUMENT...]"
@@ -62,4 +62,11 @@ done
 status=0
 wait "$pid" || status=$?
 sleep 1
+# A test process that ends itself in the middle of a test can do so with code 0.
+began=$(grep -ac 'Test run started' "$out" || :)
+ended=$(grep -ac 'Test run with' "$out" || :)
+if [ "$status" = 0 ] && [ "$began" -gt "$ended" ]; then
+	echo "ci-watch: $began test runs began and $ended came to their end" >&2
+	exit 1
+fi
 exit "$status"

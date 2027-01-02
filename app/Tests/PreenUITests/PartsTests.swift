@@ -118,7 +118,7 @@ struct PartsTests {
         .frame(width: size.width, height: size.height)
         .environment(\.clickCount, { 1 })
         .recordingStill(recorder)
-        _ = NSApplication.shared
+        TestApp.start()
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

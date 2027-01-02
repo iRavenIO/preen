@@ -19,7 +19,7 @@ struct ModulePagesScreenTests {
     }
 
     private func host(_ app: AppModel, width: CGFloat, height: CGFloat = 900) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         recorder.frames = [:]; recorder.marks = [:]
         let w = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: width, height: height),
                          styleMask: [.borderless], backing: .buffered, defer: false)

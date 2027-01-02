@@ -57,7 +57,7 @@ struct FirewallScreenTests {
     private let recorder = FrameRecorder()
 
     private func host(_ view: some View, size: NSSize = NSSize(width: 1000, height: 1200)) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
@@ -243,7 +243,7 @@ struct FirewallScreenTests {
             await net.loadMap()
             await net.refresh()
             #expect((app.firewall != nil) == has)
-            _ = NSApplication.shared
+            TestApp.start()
             let w = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 1000, height: 1400),
                              styleMask: [.borderless], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false

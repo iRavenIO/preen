@@ -11,7 +11,7 @@ struct WindowEdgeTests {
 
     /// A window with the hidden title bar of the app, so the system gives its content a safe area at the top.
     private func window(_ view: some View, width: CGFloat = 1100, height: CGFloat = 740, look: NSAppearance.Name = .aqua) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let w = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: width, height: height),
                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true

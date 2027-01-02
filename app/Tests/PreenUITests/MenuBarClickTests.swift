@@ -14,7 +14,7 @@ struct MenuBarClickTests {
     private let recorder = FrameRecorder()
 
     private func host<V: View>(_ view: V) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let rec = recorder
         let size = NSSize(width: 400, height: 900)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),

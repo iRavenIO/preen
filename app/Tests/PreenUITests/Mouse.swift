@@ -12,8 +12,7 @@ import Testing
 /// - on a busy Mac a pause of 50 milliseconds can last a second, and a press that long is no tap on a row.
 ///
 /// A text field of macOS 26 waits for the up inside its mouse down and never returns without it. The up is posted from
-/// inside that wait and only then: an event that is posted at any other time stops the run loop of the test process,
-/// which then ends with code 0 in the middle of a test.
+/// inside that wait and only then, so that it stops no other run loop (see `TestApp`).
 @MainActor
 enum Mouse {
     /// A click at `p`, in window coordinates with the origin at the bottom left. The events go through the

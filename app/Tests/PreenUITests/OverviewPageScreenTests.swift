@@ -11,7 +11,7 @@ struct OverviewPageScreenTests {
     private let recorder = FrameRecorder()
 
     private func host(_ app: AppModel, width: CGFloat, height: CGFloat = 900) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         _ = NSApplication.shared.perform(Selector(("accessibilitySetValue:forAttribute:")),
                                          with: true, with: "AXEnhancedUserInterface")
         let w = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: width, height: height),

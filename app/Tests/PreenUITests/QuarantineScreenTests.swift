@@ -61,7 +61,7 @@ struct QuarantineScreenTests {
     private let recorder = FrameRecorder()
 
     private func host(_ view: some View) async throws -> NSWindow {
-        _ = NSApplication.shared
+        TestApp.start()
         let size = NSSize(width: 1000, height: 900)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)

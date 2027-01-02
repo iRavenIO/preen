@@ -96,7 +96,7 @@ struct FilesSimilarScreenTests {
         let (app, m) = try await page()
         try await results(m)
         let recorder = FrameRecorder()
-        _ = NSApplication.shared
+        TestApp.start()
         let size = NSSize(width: Metrics.minWidth, height: Metrics.minHeight)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)

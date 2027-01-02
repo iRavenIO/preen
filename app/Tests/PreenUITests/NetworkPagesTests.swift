@@ -9,7 +9,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct NetworkPagesTests {
     private func frames(_ app: AppModel, width: CGFloat, until: String, long: Bool) async throws -> [String: CGRect] {
-        _ = NSApplication.shared
+        TestApp.start()
         let recorder = FrameRecorder()
         let root = window(app).environment(\.frameRecorder, recorder).environment(\.windowWidth, width)
         let view = long ? AnyView(root.longWords()) : AnyView(root)
