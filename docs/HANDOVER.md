@@ -26,7 +26,8 @@ For whoever goes on with Preen. It says what changed since 0.16.8 and what is st
 | The report jobs say which test hangs | part of #21 | #41 |
 | An own password in place of one that somebody else set; icons off the main thread | #29, part of #21 | #42 |
 | Two tests that failed or hung only on GitHub's Macs | part of #21 | #43 |
-| A test process that ends early goes on, and is red when it cannot | part of #21 | the one after #43 |
+| A test process that ends early goes on, and is red when it cannot | part of #21 | #44 |
+| Three window tests that failed only on macOS 26 | part of #21 | the one after #44 |
 
 ## Still open
 
@@ -34,12 +35,11 @@ For whoever goes on with Preen. It says what changed since 0.16.8 and what is st
   speed (a report)" and "window tests (a report)" are green five times in a row, the tests that measure a time become
   required again. The speed job was cut off at its time limit in the round of #40 and was green in those of #41, #42
   and #43.
-  The window job has never run to its end. In the round of #43 it said green, but the test process had ended itself with
-  code 0 in the middle of `escapeOutsideTheSearchFieldGoesBack`. Now the process goes on (`TestApp.swift`), and
-  `ci-watch.sh` is red when a run has no end. Causes repaired before: the space bar on a tick box (#37), Reduce Motion,
-  which is on on GitHub's Macs (#40), icons of apps, which macOS does not deliver there (#42), and a click on a text
-  field, which waits for the mouse up on macOS 26 (#43). The tests after that one have never run on GitHub, so more can
-  come up.
+  The window job ran to its end for the first time in the round of #44: 876 tests, 3 failed. The app was right in all
+  three, the tests measured it wrongly on macOS 26: a lazy list corrects its scroll offset there without moving its
+  rows, and `cacheDisplay` leaves the page out of the picture of the window. So its count begins after that repair. The
+  green of #43 was false: the test process had ended itself with code 0. Now it goes on (`TestApp.swift`), and
+  `ci-watch.sh` is red when a run has no end.
 
 ## Not tested
 
