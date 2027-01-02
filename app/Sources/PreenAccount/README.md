@@ -22,6 +22,7 @@ one shared space. `PreenKit` holds the models and the words; this directory hold
 - No password is kept. To learn that an address is proved, the app signs in anew with what the person typed: the server never moves a waiting
   direct sign-in. The library hides the secret of its sign-in, so to send the mail again after a password sign-in the app starts one of its
   own. After a second factor the mail cannot be sent again.
+- A password that somebody else set is good only for choosing an own one. The sign-in asks for it (`newPassword`) and then goes on.
 - The providers come from `ways.providers` of the start answer. The server names them only for a sign-in in the browser, so a direct
   sign-in lists none and the password is the only way. An empty list is a normal case.
 - The space is only read. The person needs the scope `muninn.user`, which the server gives the client.

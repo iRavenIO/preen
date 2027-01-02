@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Tick boxes: the space bar on a box that has the keyboard focus ticks it. Before, the key could end in an error of macOS.
-- Account: a person whose password was set by somebody else is told to choose an own one on the sign-in page first.
+- Account: a person whose password was set by somebody else chooses an own one in Preen while signing in.
 - Updates of other apps: when Preen could not write in its log that it opened the app again, the result says so.
 - Overview: items that are left alone for another reason, such as the keep list, are no longer shown as items "whose app
   Preen could not check". They have a line of their own.

@@ -112,22 +112,59 @@ private final class KeepingStore: TokenStore, @unchecked Sendable {
         try await account.sendAgain()
     }
 
-    @Test func aPasswordSetByAnotherAsksForAnOwnOne() async throws {
+    @Test func aPasswordSetByAnotherIsReplacedByAnOwnOne() async throws {
+        let s = try await server()
+        defer { s.stop() }
+        let account = OdinAccount(try client(s), store: MemoryPreferenceStore())
+        let own = "my-very-own-words", route = "/heimdall/v1/signin/new-password"
+        s["/heimdall/v1/signin/password"] = transaction("new_password")
+        #expect(try await account.signIn(email: address, password: secretWord) == .newPassword)
+        s[route] = .error(400, "invalid_request", details: #"{"field":"password","reason":"password_rules","min":10,"max":200}"#)
+        #expect(await problem { _ = try await account.newPassword("short") } == .passwordRules(min: 10, max: 200))
+        s[route] = .error(400, "invalid_request", details: #"{"field":"password","reason":"same_password"}"#)
+        #expect(await problem { _ = try await account.newPassword(secretWord) } == .samePassword)
+        s[route] = .error(410, "transaction_expired")
+        #expect(await problem { _ = try await account.newPassword(own) } == .tookTooLong)
+        s[route] = transaction("ready")
+        #expect(try await account.newPassword(own) == .ready)
+        #expect(try await account.finish() == AccountUser(id: "usr_1", email: address))
+        #expect(s.requests.filter { $0.body.contains(own) }.allSatisfy { $0.path == route })
+    }
+
+    @Test func anOwnPasswordAfterTheSecondFactorCanWaitForTheMail() async throws {
+        let s = try await server()
+        defer { s.stop() }
+        let account = OdinAccount(try client(s), store: MemoryPreferenceStore())
+        s["/heimdall/v1/signin/password"] = transaction("second_factor")
+        s["/heimdall/v1/signin/totp"] = transaction("new_password")
+        s["/heimdall/v1/signin/new-password"] = transaction("verify_email")
+        #expect(try await account.signIn(email: address, password: secretWord) == .secondFactor)
+        #expect(try await account.secondFactor("123456") == .newPassword)
+        #expect(try await account.newPassword("my-very-own-words") == .proveAddressNoMail)
+    }
+
+    @Test func aMailThatFailsAfterTheOwnPasswordDoesNotAskTheServerForAnother() async throws {
         let s = try await server()
         defer { s.stop() }
         let account = OdinAccount(try client(s), store: MemoryPreferenceStore())
         s["/heimdall/v1/signin/password"] = transaction("new_password")
-        #expect(await problem { _ = try await account.signIn(email: address, password: secretWord) } == .needsOwnPassword)
-        // The state can also come after the second code, or only at the end.
-        s["/heimdall/v1/signin/password"] = transaction("second_factor")
-        s["/heimdall/v1/signin/totp"] = transaction("new_password")
-        #expect(try await account.signIn(email: address, password: secretWord) == .secondFactor)
-        #expect(await problem { _ = try await account.secondFactor("123456") } == .needsOwnPassword)
-        s["/heimdall/v1/signin/password"] = transaction("ready")
+        s["/heimdall/v1/signin/new-password"] = transaction("verify_email")
+        s["/heimdall/v1/register/resend"] = .error(500, "internal")
+        #expect(try await account.signIn(email: address, password: secretWord) == .newPassword)
+        #expect(await problem { _ = try await account.newPassword("my-very-own-words") } != nil)
+        s["/heimdall/v1/register/resend"] = Server.Answer(status: 204)
+        #expect(try await account.newPassword("my-very-own-words") == .proveAddress)
+        #expect(s.requests.filter { $0.path == "/heimdall/v1/signin/new-password" }.count == 1)
+        try await account.sendAgain()
+    }
+
+    @Test func aServerThatSaysItOnlyAtTheEndAndAnUnknownStateEndInASentence() async throws {
+        let s = try await server()
+        defer { s.stop() }
+        let account = OdinAccount(try client(s), store: MemoryPreferenceStore())
         s["/heimdall/v1/signin/finish"] = .error(403, "new_password_required")
         #expect(try await account.signIn(email: address, password: secretWord) == .ready)
         #expect(await problem { _ = try await account.finish() } == .needsOwnPassword)
-        // A state that nobody knows still ends in a sentence.
         s["/heimdall/v1/signin/password"] = transaction("something_new")
         #expect(await problem { _ = try await account.signIn(email: address, password: secretWord) } == .unavailable)
         #expect(AccountText.words(.needsOwnPassword) == "Choose your own password on the sign-in page first.")

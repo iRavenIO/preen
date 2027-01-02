@@ -40,7 +40,9 @@ public enum AccountProblem: Error, Sendable, Equatable {
     case offline, wrongPassword, wrongCode, tookTooLong, tooManyTries, signedOut, signInAgain, badAddress, other
     /// No new accounts; no sign-in in the app; the server takes not what was typed.
     case closed, unavailable, refused
-    /// Somebody else set the password. It is good only for choosing a new one, which the sign-in page does.
+    /// The new password breaks the rules of the server, with the lengths when it said them, or is the one that was given.
+    case passwordRules(min: Int?, max: Int?), samePassword
+    /// Somebody else set the password, and the server says so only at the end. The sign-in page takes a new one.
     case needsOwnPassword
     /// The session is still kept on this Mac, as with a locked Keychain.
     case keptOnDevice
@@ -50,6 +52,8 @@ public enum AccountProblem: Error, Sendable, Equatable {
 
 public enum AccountStep: Sendable, Equatable {
     case ready, secondFactor
+    /// Somebody else set the password. The person chooses an own one to go on.
+    case newPassword
     /// The address has to be proved from the mail first.
     case proveAddress
     /// The same, and the mail cannot be asked for again.
@@ -72,7 +76,9 @@ public protocol AccountService: Sendable {
     func methods() async throws -> SignInMethods
     func signIn(email: String, password: String) async throws -> AccountStep
     func secondFactor(_ code: String) async throws -> AccountStep
-    /// Ends the sign-in that `signIn` or `secondFactor` brought to `ready`.
+    /// The person's own password in place of one that somebody else set.
+    func newPassword(_ password: String) async throws -> AccountStep
+    /// Ends the sign-in that `signIn`, `secondFactor` or `newPassword` brought to `ready`.
     func finish() async throws -> AccountUser
     /// The whole sign-in through the system's web sign-in.
     func signInWithProvider() async throws -> AccountUser
@@ -104,6 +110,10 @@ public enum AccountText {
         case .badAddress: "That is not a mail address."
         case .closed: "New accounts cannot be made at the moment."
         case .unavailable: "Sign-in is not available at the moment."
+        case .passwordRules(let min?, let max?): "Choose a password of \(min) to \(max) characters."
+        case .passwordRules(let min?, nil): "Choose a password of at least \(min) characters."
+        case .passwordRules: "The server does not take this password. Choose another one."
+        case .samePassword: "That is the password you were given. Choose another one."
         case .needsOwnPassword: "Choose your own password on the sign-in page first."
         case .refused: "The server does not take this. Check the address, the name and the password."
         case .cancelled: ""

@@ -20,6 +20,7 @@ final class SceneAccount: AccountService, @unchecked Sendable {
         return step
     }
     func secondFactor(_ code: String) async throws -> AccountStep { .ready }
+    func newPassword(_ password: String) async throws -> AccountStep { .ready }
     func finish() async throws -> AccountUser { AccountUser(id: "usr_1", email: "ada@example.com") }
     func signInWithProvider() async throws -> AccountUser { try await finish() }
     func register(email: String, name: String, password: String) async throws {}
@@ -120,6 +121,10 @@ struct AccountScreenTests {
         service.step = .secondFactor
         await account.signIn(email: "ada@example.com", password: "p")
         try picture("04-second-factor", account)
+        await account.cancel()
+        service.step = .newPassword
+        await account.signIn(email: "ada@example.com", password: "p")
+        try picture("08-own-password", account)
         await account.cancel()
         await account.register(email: "ada@example.com", name: "Ada", password: "p")
         try picture("05-open-the-link", account)

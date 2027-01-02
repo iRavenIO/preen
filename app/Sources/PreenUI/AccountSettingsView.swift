@@ -24,6 +24,8 @@ public enum AccountViewText {
     public static let working = "Working..."
     public static let secondCode = "Code of your second factor"
     public static let goOn = "Continue"
+    public static let chooseOwn = "Somebody else set your password. Choose your own to go on."
+    public static let newPassword = "New password"
     public static func openLink(_ email: String) -> String { "Open the link in the newest mail to \(email)." }
     public static let openFirstLink = "Open the link in the mail you got when you made the account."
     public static let opened = "I Opened the Link"
@@ -169,6 +171,7 @@ struct AccountForm: View {
                 SettingsRow(AccountText.unreadable) { Button("Try Again") { Task { await account.loadMethods() } } }
             case .working: SettingsRow(AccountViewText.working) { cancelButton }
             case .secondFactor: secondFactor
+            case .newPassword: newPassword
             case .proving(let email): proving(email)
             case .signedIn(let user): signedIn(user)
             }
@@ -178,6 +181,8 @@ struct AccountForm: View {
             switch state {
             case .working: break
             case .secondFactor: code = ""
+            // What was typed is the given password, or one that was refused.
+            case .newPassword: password = ""; code = ""
             case .proving: code = ""; registering = false
             default: password = ""; code = ""
             }
@@ -258,6 +263,16 @@ struct AccountForm: View {
         .settingsRowRoom()
     }
 
+    @ViewBuilder private var newPassword: some View {
+        SettingsRow(AccountViewText.chooseOwn) { EmptyView() }
+        HStack(spacing: Gap.m) {
+            AccountField(label: AccountViewText.newPassword, text: $password, secret: true, submit: choose)
+            Button(AccountViewText.goOn, action: choose).buttonStyle(ChipButtonStyle())
+            cancelButton
+        }
+        .settingsRowRoom()
+    }
+
     @ViewBuilder private func proving(_ email: String) -> some View {
         SettingsRow(account.canSendAgain ? AccountViewText.openLink(email) : AccountViewText.openFirstLink) { EmptyView() }
         HStack(spacing: Gap.m) {
@@ -328,6 +343,11 @@ struct AccountForm: View {
     private func check() {
         let password = password
         Task { await account.checkProof(password: password) }
+    }
+
+    private func choose() {
+        let password = password
+        Task { await account.newPassword(password) }
     }
 
     private func enter() {
