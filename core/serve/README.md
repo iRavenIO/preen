@@ -69,6 +69,7 @@ go -C core test -count=1 -tags preentest -run Golden ./serve
 | `wifi_list`, `wifi_forget` | Remembered Wi-Fi networks |
 | `extensions_list`, `extension_set` | Extensions of apps and browsers |
 | `updates_check`, `update_install` | Newer versions of other apps, and one update |
+| `self_check`, `self_fetch` | A newer version of Preen itself, and its checked package |
 | `maintenance_state`, `maintenance_run`, `snapshots_delete` | Maintenance |
 | `permissions`, `permissions_reset`, `quit_decision` | Permissions and uninstall |
 | `protect_scan`, `protect_file`, `protect_check`, `protect_ignore`, `protect_plan`, `protect_execute` | Protection |
@@ -154,6 +155,12 @@ is asked, and a check that cannot run is `updates-failed`. No name,
 address or path is written to a log. `hello` lists `updates-check`. See `core/updates`.
 A check begins by settling what an earlier update left, and sends `leftover` with `path` and `name` for each
 work folder that stays.
+
+`self_check` takes no field. It answers `self_update` with `state` (`newer`, `current`, or `unversioned` for a build without
+a version), `version`, and for `newer` also `new_version` and `size`. `self_fetch` takes that `new_version`, sends
+`self_progress` and ends with `self_ready`: `state` `ready` with the `path` of the checked package, or `refused` with a
+`reason` of `core/selfupdate`. Another version than the source offers now is `self-update-changed`. Neither installs
+anything; no answer holds an address.
 
 `update_install` takes `id`, a row of the newest list in state `newer`, and `new_version` as the window showed it,
 for example `{"type":"update_install","request_id":"4","id":"u0123456789abcdef-0","new_version":"2.0"}`. Anything

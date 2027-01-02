@@ -23,7 +23,7 @@ func dataInstall(d deps, eng helper.Engine, logDir string, fw fwService) (*helpe
 		return nil, err
 	}
 	return helper.NewDataInstall(helper.DataConfig{Home: home, Places: d.dataPlaces, Version: dataVersion(d.version),
-		Record: log.Records().AppendRoot,
+		Record: log.Records().AppendRoot, Preen: selfUpdater(d, home),
 		Reload: func(ctx context.Context, kind string) error { return reloadData(ctx, fw, d.cities, kind) }})
 }
 

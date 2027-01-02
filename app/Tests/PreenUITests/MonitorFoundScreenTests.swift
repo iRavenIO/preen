@@ -246,7 +246,7 @@ struct MonitorFoundScreenTests {
     }
 
     private func lostPage(_ how: LostFile) async throws -> Page {
-        let p = await Page([found("a"), found("b", "stealer")], caps: ["protect-check"])
+        let p = await Page([found("a"), found("b", "stealer")], caps: ["protect-check","self-update"])
         let other = ProtectFinding(id: "f1", path: evilPath, size: 1, sha256: "bb", group: .malware, family: "OSX.Evil")
         p.engine.script("protect_file", [.event(.protectScanDone(ProtectScanDoneEvent(
             requestID: "x", scan: "p1", findings: how == .replaced ? [other] : [],

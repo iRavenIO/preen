@@ -6,6 +6,7 @@ import PreenKit
 struct UpdatesView: View {
     let model: UpdatesModel
     var auto: AutoUpdates?
+    var own: SelfUpdate?
     var reveal: @MainActor (String) -> Void = { FinderReveal.show(path: $0) }
     @State private var searchFocused = false
 
@@ -62,6 +63,7 @@ struct UpdatesView: View {
             Banner(kind: .warning, text: UpdatesText.unknown(name))
         }
         ForEach(model.leftovers, id: \.path) { leftover($0) }
+        if let own { SelfUpdateSection(model: own) }
         if let auto, model.canInstall { AutoUpdatesSection(auto: auto) }
         check
         if model.checked { list }

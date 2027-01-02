@@ -55,6 +55,7 @@ Other fakes sit in the test file that first needs them, for example `FakeHelperC
 | `PermanentDeleteTests.swift` | The choice to delete permanently |
 | `PermanentYesTests.swift` | The yes to delete permanently counts all that is lost |
 | `PrivacyModelTests.swift` | The Privacy page: its rows, its question, its report, and that no Overview counts it |
+| `SelfUpdateTests.swift` | Preen's own update: the button, the daily run, a version that does not start, no helper |
 | `AutoUpdatesTests.swift` | The updates that run by themselves: the yes, closed and open apps, waiting for power, the message, a restart |
 | `UpdatesModelTests.swift` | The Updates page with a scripted engine and made apps; no server is asked |
 | `DeveloperModeTests.swift` | The developer mode and the Dry run switch |

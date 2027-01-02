@@ -257,7 +257,8 @@ filter, and real-time protection against real malware.
 
 Known gaps:
 
-- Preen does not update itself.
+- Preen installs its own newer versions only with the helper. Without it, Preen downloads and checks the package, and
+  you open it yourself. Versions before 0.18.0 do not update themselves.
 - Leftover permissions of apps that are gone cannot be reset; Preen opens the page of System Settings.
 - Background jobs that an app registers from inside itself are not stopped.
 - Group containers of apps are not matched.

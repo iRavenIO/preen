@@ -150,6 +150,7 @@ The helper does a fixed list of typed actions:
 - manage the firewall and its lists, and cut the network of an AI agent;
 - tell which programs your AI agents start;
 - install newer data files;
+- install a newer version of Preen: only a package signed by Preen's own developer, notarised by Apple and with a higher version. It keeps the old version and puts it back when the new one does not start;
 - free the file cache, forget Wi-Fi networks, flush the DNS cache, rebuild the Spotlight index, delete local snapshots, reset the list of background items.
 
 It does not:
@@ -245,6 +246,7 @@ A file is refused when the signature, kind, version or content is wrong, when it
 | Sign-in or new account | The mail address, password and, for a new account, the name you typed go to the server |
 | While signed in | The app reads the index and downloads data files |
 | When you check for updates of other apps, and once a day after you turned automatic updates on | The engine asks the update addresses that those apps name, and downloads an update if you install it. The daily run downloads the updates it installs and those of open apps |
+| When you check for a newer Preen, and in the same daily run | The engine asks GitHub for the newest release of Preen and downloads its package if it is newer |
 
 The connection to the account server is set up to send facts only: no trace of what you did and no content. File names, scan results, findings and network history are not part of these requests. Requests for app updates use HTTPS only and are not sent when the Mac uses a proxy.
 
@@ -292,7 +294,7 @@ passed (`app/Tools/ci-tested.sh`). It uses no secret. It runs:
 1. Add the version to `CHANGELOG.md` and commit.
 2. Tag the commit `N.N.N` and push the tag.
 
-`release.yml` then checks the tag, runs all tests, builds, signs and notarises the app (Apple checks it), records where the files were built, and publishes the `.pkg`, the `.dmg` and their checksums. It never overwrites a release.
+`release.yml` then checks the tag, runs all tests, builds, signs and notarises the app (Apple checks it), records where the files were built, and publishes the `.pkg`, the `.dmg` and their checksums. Before that it runs the checks of Preen's own update on the package. From then on every installed Preen finds the release. It never overwrites a release.
 
 ## 9. Known limits
 
@@ -336,4 +338,5 @@ Other limits:
 | Data files | `data`, `core/datafile`, `core/dataindex` |
 | Account | `app/Sources/PreenAccount` |
 | Updates of other apps | `core/updates` |
+| Updates of Preen itself | `core/selfupdate` |
 | Tools and release | `app/Tools`, `.github/workflows` |

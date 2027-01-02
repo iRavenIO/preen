@@ -555,6 +555,7 @@ public final class MenuBarModel {
 
     /// The updates that run by themselves, for the line about apps that are open.
     public var autoUpdates: AutoUpdates? { app.autoUpdates }
+    public var selfUpdate: SelfUpdate? { app.selfUpdate }
 
     /// True when Full Scan is offered: the helper runs and offers the Overview.
     public var canFullScan: Bool { engine == .ready && app.hasOverview }

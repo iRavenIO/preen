@@ -138,7 +138,10 @@ parts, because a message holds 64 KiB. `hello` lists the capability `data` when 
   removed at every end and at the helper's start.
 - `datafile.Install` checks signature, kind, content and version. The codes of a refusal are its words:
   `bad-signature`, `not-newer`, `wrong-kind`, `too-new`, `too-large`, `bad-format`, `bad-entry`.
-- `data_end` takes the slot of a firewall change. After `busy` the transfer is still there.
+- The kind `preen` is the package of a newer Preen (`hello` lists `self-update`; at most 512 MiB). `data_end` checks it
+  and answers `{"type":"preen_updating","version":"0.19.0"}`, or an error with the word of `core/selfupdate`. The
+  install runs after the answer and holds the slot of a scan or run. Each step is in the record as `self-update`.
+- For every other kind `data_end` takes the slot of a firewall change. After `busy` the transfer is still there.
 - A new `geoip`, `geomap` or `geoshapes` is read again at once. When a country rule or a geography list is on, a new
   `geoip` is set in pf at once, with no restart.
 - `net_live` and `net_history` say `geo_data`: whether the helper has the country table.

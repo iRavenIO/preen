@@ -499,6 +499,16 @@ public actor EngineClient {
         return try open(.updatesCheck)
     }
 
+    public func selfCheck() async throws -> EngineCall {
+        try require(selfUpdateCapability)
+        return try open(.selfCheck)
+    }
+
+    public func selfFetch(newVersion: String) async throws -> EngineCall {
+        try require(selfUpdateCapability)
+        return try open(.selfFetch(newVersion: newVersion))
+    }
+
     public func updateInstall(id: String, newVersion: String, onlyClosed: Bool) async throws -> EngineCall {
         try require(updateInstallCapability)
         return try open(.updateInstall(id: id, newVersion: newVersion, onlyClosed: onlyClosed))

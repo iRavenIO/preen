@@ -68,6 +68,9 @@ public final class AutoUpdates {
     /// An app ended while something ran here: its update is looked at afterwards.
     @ObservationIgnored private var again = false
 
+    /// Preen's own update, after the apps: the last step of a run, because it may end Preen.
+    @ObservationIgnored public var ownUpdate: (@MainActor () async -> Void)?
+
     public init(scans: ScanScheduler, updates: @escaping @MainActor () -> UpdatesModel?, conditions: any UpdateConditions,
                 store: any PreferenceStore, now: @escaping @Sendable () -> Date = Date.init) {
         self.scans = scans; self.updates = updates; self.conditions = conditions; self.store = store; self.now = now
@@ -143,7 +146,7 @@ public final class AutoUpdates {
         guard hold == nil, updates.canCheck, !working else { return false }
         working = true
         await updates.check()
-        guard updates.problem == nil else { await end(); return true }
+        guard updates.problem == nil else { await end(); await ownUpdate?(); return true }
         let before = Dictionary(ready.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         // What is not found again is installed already, or no longer offered.
         keep(ready.filter { r in updates.rows.contains { $0.path == r.path && includes($0) } })
@@ -152,6 +155,7 @@ public final class AutoUpdates {
         }
         await tell()
         await end()
+        if isOn, hold == nil { await ownUpdate?() }
         return true
     }
 

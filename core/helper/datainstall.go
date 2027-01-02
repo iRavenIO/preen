@@ -21,6 +21,7 @@ import (
 	"github.com/iRavenIO/preen/core/datafile"
 	"github.com/iRavenIO/preen/core/records"
 	"github.com/iRavenIO/preen/core/root"
+	"github.com/iRavenIO/preen/core/selfupdate"
 )
 
 // A new data file for the parts that run as root: the firewall's lists, the
@@ -67,6 +68,8 @@ var dataTemp = regexp.MustCompile(`^data-[0-9a-f]{32}\.part$`)
 // every data file.
 func dataLimit(kind string) (int64, bool) {
 	switch {
+	case kind == PreenKind:
+		return selfupdate.MaxPackage, true
 	case datafile.IsBlocklistKind(kind):
 		return datafile.MaxBlocklistBody + dataFrame, true
 	case kind == datafile.GeoCityKind, kind == datafile.MalwareKind,
@@ -80,7 +83,7 @@ func dataLimit(kind string) (int64, bool) {
 func (r *Request) dataFields(w *wire) *Error {
 	if w.Kind != nil {
 		if _, ok := dataLimit(*w.Kind); !ok {
-			return bad("kind is a list of the firewall, a geo table or malware")
+			return bad("kind is a list of the firewall, a geo table, malware or preen")
 		}
 		r.Kind = *w.Kind
 	}
@@ -126,6 +129,8 @@ type DataConfig struct {
 	// Reload makes the running parts use the new file of a kind. It runs after
 	// the install; an error says that the earlier data is still in use.
 	Reload func(ctx context.Context, kind string) error
+	// Preen installs a newer version of Preen itself; nil takes none.
+	Preen PreenInstaller
 	// Log takes a line for the helper's own log.
 	Log func(string)
 	// Idle is the time without a part after which a transfer ends; dataIdle
@@ -265,7 +270,10 @@ func randomHex() (string, error) {
 func (d *DataInstall) begin(c *Conn, req Request) (string, *Error) {
 	limit, ok := dataLimit(req.Kind)
 	if !ok {
-		return "", bad("kind is a list of the firewall, a geo table or malware")
+		return "", bad("kind is a list of the firewall, a geo table, malware or preen")
+	}
+	if req.Kind == PreenKind && d.cfg.Preen == nil {
+		return "", &Error{CodeUnsupported, "this helper does not update Preen"}
 	}
 	if req.Size > limit {
 		return "", &Error{CodeTooLarge, fmt.Sprintf("a file of this kind has at most %d bytes", limit)}
@@ -497,6 +505,9 @@ func (h *Handler) data(c *Conn, p root.Person, req Request) []byte {
 			return errOf(id, e)
 		}
 		return marshal(head{ID: id, Type: "ok"})
+	}
+	if d.kindOf(c, req.Token) == PreenKind {
+		return h.preenEnd(c, p, req)
 	}
 	j, ctx, e := h.beginFw(c, req.Op, id)
 	if e != nil {

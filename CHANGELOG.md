@@ -6,6 +6,9 @@
   closed is updated at once. For an open app you get a message with "Quit and Install" and "Later"; without an answer it
   is updated when you quit it, or after a restart of the Mac. No app is closed by force, and major upgrades are only
   shown. Single apps can be left out, and the page Updates lists what was done.
+- Preen updates itself: in the same daily run, or with "Check for Preen" on the page Updates, it gets its newest release
+  from GitHub. It installs only a package that is signed by Preen's developer, notarised by Apple and newer. This needs
+  the helper; without it Preen shows you the checked package. If a new version does not start, the old one comes back.
 
 ## 0.17.0
 

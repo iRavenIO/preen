@@ -119,6 +119,8 @@ public final class AppModel {
     public var monitorFound: MonitorFoundModel?
     /// The updates of apps that run by themselves.
     public var autoUpdates: AutoUpdates?
+    /// Preen's own update.
+    public var selfUpdate: SelfUpdate?
     /// Held files the person has not decided about, for the menu bar.
     public var threatsHeld: Int { monitorFound?.threatsHeld ?? 0 }
     /// Those of them that started before their check ended.

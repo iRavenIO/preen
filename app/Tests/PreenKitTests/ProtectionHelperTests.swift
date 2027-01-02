@@ -202,7 +202,7 @@ private func personRuns(_ e: ScriptedEngine) -> [String] {
     @Test func aCheckOfOneItemOffersTheHelper() async {
         let e = ScriptedEngine()
         e.script("protect_check", [scanStep()])
-        let m = await model(e, caps: ["protect", "protect-root", "protect-check"])
+        let m = await model(e, caps: ["protect", "protect-root", "protect-check","self-update"])
         await m.checkItems(["/Library/Three/three"])
         #expect(m.check?.helperPicks == ["b", "c"] && m.check?.canRemoveWithHelper == true)
     }

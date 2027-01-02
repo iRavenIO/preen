@@ -16,7 +16,7 @@ struct ProtectionCheckTests {
                                                      notRead: notRead, incomplete: incomplete)))
     }
 
-    private func setup(_ e: ScriptedEngine, caps: [String] = ["protect", "protect-check"]) async -> (AppModel, ProtectionModel) {
+    private func setup(_ e: ScriptedEngine, caps: [String] = ["protect", "protect-check","self-update"]) async -> (AppModel, ProtectionModel) {
         e.helloResult = .success(HelloEvent(requestID: "h", protocolVersion: 1, version: "t",
                                             modules: [HelloModule(id: "cleanup", title: "Cleanup")], capabilities: caps))
         let app = AppModel(client: e, preferences: Preferences(store: MemoryPreferenceStore()))
