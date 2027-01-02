@@ -10,6 +10,10 @@ import Testing
 /// suites, which run side by side with windows of their own, and a click was lost in two ways:
 /// - while a button is held down in one window, SwiftUI drops a mouse down on a button in another window;
 /// - on a busy Mac a pause of 50 milliseconds can last a second, and a press that long is no tap on a row.
+///
+/// A text field of macOS 26 waits for the up inside its mouse down and never returns without it. The up is posted from
+/// inside that wait and only then: an event that is posted at any other time stops the run loop of the test process,
+/// which then ends with code 0 in the middle of a test.
 @MainActor
 enum Mouse {
     /// A click at `p`, in window coordinates with the origin at the bottom left. The events go through the
@@ -17,8 +21,17 @@ enum Mouse {
     /// It ends when what the click changed is laid out, so the next frame read from `recorder` is where it stays.
     static func click(_ w: NSWindow, at p: NSPoint, recorder: FrameRecorder) async throws {
         let down = try event(.leftMouseDown, w, p), up = try event(.leftMouseUp, w, p)
+        var open = true
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString) {
+            MainActor.assumeIsolated {
+                guard open else { return }
+                open = false
+                NSApplication.shared.postEvent(up, atStart: true)
+            }
+        }
         w.sendEvent(down)
-        w.sendEvent(up)
+        if open { w.sendEvent(up) }
+        open = false
         try await Task.sleep(for: .milliseconds(100))
         try await settle(w, recorder)
     }

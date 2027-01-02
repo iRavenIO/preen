@@ -4,7 +4,7 @@ import Testing
 @testable import PreenUI
 
 /// The click every other click test relies on: it arrives when two windows are clicked at the same time, and it
-/// does not arrive at a button that is covered or disabled.
+/// does not arrive at a button that is covered or disabled. A control that waits for the mouse up gets it.
 @Suite(.serialized) @MainActor
 struct MouseTests {
     enum Look: CaseIterable { case plain, covered, disabled }
@@ -37,5 +37,24 @@ struct MouseTests {
         _ = try await (first, second)
         try await waitUntil("the click in the other window") { two.clicks == 1 }
         #expect(one.clicks == (look == .plain ? 1 : 0) && two.clicks == 1)
+    }
+
+    /// Waits for the mouse up inside its mouse down, as the text view of macOS 26 does, but not for ever.
+    private final class Waiting: NSView {
+        var ups = 0, late = 0
+        override func mouseDown(with event: NSEvent) {
+            if window?.nextEvent(matching: .leftMouseUp, until: Date(timeIntervalSinceNow: 2), inMode: .eventTracking,
+                                 dequeue: true) != nil { ups += 1 }
+        }
+        override func mouseUp(with event: NSEvent) { late += 1 }
+    }
+
+    @Test func aControlThatWaitsForTheMouseUpGetsItOnce() async throws {
+        let w = window(.plain, Count())
+        defer { w.close() }
+        let view = Waiting()
+        w.contentView = view
+        try await Mouse.click(w, at: NSPoint(x: 150, y: 100), recorder: FrameRecorder())
+        #expect(view.ups == 1 && view.late == 0)
     }
 }

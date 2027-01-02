@@ -24,17 +24,21 @@ For whoever goes on with Preen. It says what changed since 0.16.8 and what is st
 | Words in the window | #6, #14, #19, part of #29 | #39 |
 | The test that waited for ticks | #23, part of #21 | #40 |
 | The report jobs say which test hangs | part of #21 | #41 |
-| An own password in place of one that somebody else set; icons off the main thread | #29, part of #21 | the one after #41 |
+| An own password in place of one that somebody else set; icons off the main thread | #29, part of #21 | #42 |
+| Two tests that failed or hung only on GitHub's Macs | part of #21 | the one after #42 |
 
 ## Still open
 
 - **#21, the tests that depend on the Mac.** Every time limit now grows with the slowness of the Mac. When "engine
   speed (a report)" and "window tests (a report)" are green five times in a row, the tests that measure a time become
-  required again. The speed job was green in the rounds of #37, #38, #39 and #41, and was cut off at its time limit in
-  that of #40. The window job has not been green yet. Three causes are repaired: the space bar on a tick box (#37),
-  Reduce Motion, which is on on GitHub's Macs (#40), and icons of apps. The service of macOS that makes icons does not
-  answer there, and the window waited for it. Since the pull request after #41 another thread waits. The tests after
-  `FirewallAskPanelScreenTests` have never run on GitHub, so more can come up.
+  required again. The speed job was cut off at its time limit in the round of #40 and was green in those of #41 and #42.
+  The window job has not been green yet. Four causes are repaired: the space bar on a tick box (#37), Reduce Motion,
+  which is on on GitHub's Macs (#40), icons of apps, which macOS does not deliver there (#42), and a click on a text
+  field, which waits for the mouse up on macOS 26 (the pull request after #42). The tests after
+  `escapeInTheSearchFieldClearsTheTextAndOnlyAnEmptyFieldGoesBack` have never run on GitHub, so more can come up.
+- **A test process can end early with code 0.** An event posted into the app's queue stops the run loop of the test
+  process, and Swift then ends it as if all were well. `safe-test.sh` does not notice that the line "Test run with" is
+  missing. No test does this today.
 
 ## Not tested
 

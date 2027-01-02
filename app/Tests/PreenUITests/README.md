@@ -33,6 +33,7 @@ No test sends its own mouse events. The suites run side by side with a window ea
 ways when the mouse button stayed down for a moment: SwiftUI dropped a mouse down in one window while a button
 was held in another, and on a busy Mac a short pause lasted so long that a row saw no tap. `Mouse.click` sends
 down and up together, through the window's hit testing, then waits until the frames stop changing.
+A control that waits for the up inside its mouse down, as a text field of macOS 26 does, gets it there.
 `MouseTests.swift` checks this.
 
 ## How the screenshots are made
@@ -60,7 +61,7 @@ for the land outlines in `NetworkMapScreenTests.swift`.
 | File | What it does |
 |---|---|
 | `ClickTests.swift` | Clicks on the main screens |
-| `MouseTests.swift` | Two windows clicked at once; covered and disabled buttons |
+| `MouseTests.swift` | Two windows clicked at once; covered and disabled buttons; a control that waits for the mouse up |
 | `InteractionClickTests.swift` | Keyboard, focus, rows and double clicks |
 | `DiskMapScreenTests.swift` | The disk map: pictures, clicks, colour contrast |
 | `FilesClickTests.swift` | Large Files |
