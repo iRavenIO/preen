@@ -41,7 +41,7 @@ func TestHelloOffersStartup(t *testing.T) {
 	for _, v := range e["capabilities"].([]any) {
 		caps = append(caps, v.(string))
 	}
-	if want := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect", "protect-file", "protect-root", "protect-root-file", "agents", "agents-access", "agentlog", "wifi-networks", "maintenance", "extensions-list", "updates-check", "update-install", "protect-check", "firewall", "firewall-lists", "network", "network-history", "geo-places"}; !reflect.DeepEqual(caps, want) {
+	if want := []string{"memory", "startup", "delete-permanently", "root-helper", "startup-root", "uninstall-root", "vitals", "protect", "protect-file", "protect-root", "protect-root-file", "agents", "agents-access", "agentlog", "wifi-networks", "maintenance", "extensions-list", "updates-check", "update-install", "protect-check", "self-update", "firewall", "firewall-lists", "network", "network-history", "geo-places"}; !reflect.DeepEqual(caps, want) {
 		t.Errorf("capabilities = %v, want %v", caps, want)
 	}
 	if err := c.finish(); err != nil {

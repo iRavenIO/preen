@@ -9,6 +9,7 @@ public let updatesPageID = "updates"
 public let updatesCheckCapability = "updates-check"
 /// The capability of an engine that installs one update.
 public let updateInstallCapability = "update-install"
+public let selfUpdateCapability = "self-update"
 
 public enum UpdatesLimits {
     public static let rows = 500

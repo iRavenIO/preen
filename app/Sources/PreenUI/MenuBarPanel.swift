@@ -38,6 +38,7 @@ public struct MenuBarPanel: View {
             if let ask = strict?.current { questionLine(ask) }
             if !model.alertItems.isEmpty { alertLines }
             if let auto = model.autoUpdates, !auto.offered.isEmpty { AutoUpdatesMenuLine(auto: auto) }
+            if let own = model.selfUpdate, own.isOfferedInMenu { SelfUpdateMenuLine(model: own) }
             switch model.engine {
             case .starting: starting
             case .stopped(let text): stopped(text)

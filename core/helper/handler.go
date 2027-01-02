@@ -126,6 +126,9 @@ type Config struct {
 	// Data takes new data files; nil makes the data ops answer unsupported and
 	// leaves "data" out of hello's capabilities.
 	Data *DataInstall
+	// Console is the person at the screen, false when nobody is there; the
+	// owner of /dev/console when nil.
+	Console func() (uint32, bool)
 }
 
 // Handler is the request handler of the helper. It is safe for concurrent use:
@@ -499,6 +502,9 @@ func (h *Handler) hello(c *Conn, id string) []byte {
 	}
 	if h.cfg.Data != nil {
 		m.Capabilities = append(m.Capabilities, "data")
+		if h.cfg.Data.cfg.Preen != nil {
+			m.Capabilities = append(m.Capabilities, "self-update")
+		}
 	}
 	if h.cfg.Floor.Older {
 		m.Status = CodeOlderThanBefore

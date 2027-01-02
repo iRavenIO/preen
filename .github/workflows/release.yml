@@ -102,6 +102,13 @@ jobs:
           NOTARY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      # An installed Preen updates itself with this package, so its own checks must take it.
+      - name: Check that Preen would install the package
+        run: go -C core test -count=1 -run TestThePublishedPackageIsTaken -v ./selfupdate
+        env:
+          PREEN_RELEASE_PKG: ${{ github.workspace }}/build/Preen-${{ github.ref_name }}.pkg
+          PREEN_RELEASE_VERSION: ${{ github.ref_name }}
+          PREEN_RELEASE_TEAM: ${{ secrets.APPLE_TEAM_ID }}
       - name: Remove the keychain
         if: always()
         run: app/Tools/ci-sign.sh remove

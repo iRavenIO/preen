@@ -37,6 +37,10 @@ enum Shared {
     /// Updates the person's apps once a day, after their one yes.
     static let autoUpdates = AutoUpdates(scans: scans, updates: { model.updates }, conditions: SystemUpdateConditions(),
                                          store: DefaultsPreferenceStore())
+    /// Preen's own newer versions. The helper installs them; without it the person opens the package.
+    static let selfUpdate = SelfUpdate(
+        client: client, installer: HelperPreenInstaller(client: helperClient, usable: { helper.state == .ready }),
+        current: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", store: DefaultsPreferenceStore())
     /// Checks the agent files soon after one of them changed, while the app runs.
     static let agentWatch = AgentFileWatch(
         watcher: FolderEvents(),
@@ -142,6 +146,13 @@ enum Shared {
     /// The updates that run by themselves: their message, its buttons, and the end of an app whose update is ready.
     static func wireUpdates() {
         model.autoUpdates = autoUpdates
+        model.selfUpdate = selfUpdate
+        selfUpdate.post = { await Shared.alerts.postAgentAction($0) }
+        selfUpdate.isInUse = { AppDelegate.countMainWindows() > 0 }
+        selfUpdate.canQuit = { model.quitDecision == .quitNow && model.agentWarnings.quitQuestion() == nil }
+        selfUpdate.quit = { NSApp.terminate(nil) }
+        selfUpdate.reveal = { FinderReveal.show(path: $0) }
+        autoUpdates.ownUpdate = { await selfUpdate.runDaily() }
         autoUpdates.post = { await Shared.alerts.postAgentAction($0) }
         alertPoster.onButton = { button in
             switch button {
@@ -233,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await Shared.model.checkSetupUpgrade()
             // What was ready before a restart of the Mac is installed for the apps that are still closed.
             await Shared.autoUpdates.installReady()
+            if Shared.autoUpdates.isOn { await Shared.selfUpdate.atStart() }
         }
         AppAppearance.apply(Shared.model.preferences.appearance)
         // With or without the menu bar item: the alerts, the scheduled scans and the question about a blocked site.

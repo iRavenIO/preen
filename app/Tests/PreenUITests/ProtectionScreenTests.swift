@@ -110,7 +110,7 @@ enum ProtectionScenes {
         e.script("protect_check", [.event(.protectScanDone(ProtectScanDoneEvent(
             requestID: "x", scan: "p2", verdict: verdict, findings: f, notes: notes, notRead: notRead,
             counts: ProtectCounts(files: 214), preenRules: 1204, xprotectRules: 372)))])
-        let (a, m) = await app(e, caps: ["memory", "startup", "protect", "protect-check"])
+        let (a, m) = await app(e, caps: ["memory", "startup", "protect", "protect-check","self-update"])
         await m.checkItems([path])
         return (a, m)
     }
@@ -207,7 +207,7 @@ struct ProtectionScreenTests {
     @Test func checkRunningAndTheRefusal() async throws {
         let e = ScreenEngine()
         e.script("protect_check", [.event(.protectProgress(ProtectProgressEvent(requestID: "x", place: "/Users/someone/Downloads/Free Converter.app/Contents", files: 128))), .hold])
-        let (app, m) = await ProtectionScenes.app(e, caps: ["memory", "startup", "protect", "protect-check"])
+        let (app, m) = await ProtectionScenes.app(e, caps: ["memory", "startup", "protect", "protect-check","self-update"])
         await m.checkItems(["/a", "/b"])
         try await snapshot("check-05-two-items", window(app))
         let t = Task { await m.checkItems(["/Users/someone/Downloads/Free Converter.app"]) }

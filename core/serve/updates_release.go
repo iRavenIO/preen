@@ -4,7 +4,9 @@ package serve
 
 import (
 	"context"
+	"os"
 
+	"github.com/iRavenIO/preen/core/codesig"
 	"github.com/iRavenIO/preen/core/executor"
 	"github.com/iRavenIO/preen/core/memory"
 	"github.com/iRavenIO/preen/core/trash"
@@ -27,4 +29,17 @@ func (s *server) updateTools(home string, log memory.Logger, protected func(stri
 	mover := trash.Default()
 	return updateTools{deps: d, trash: mover,
 		replace: updates.NewReplaceDeps(executor.SystemApps(), log, mover, memory.ReopenApp, protected)}, err
+}
+
+// selfTools gives the real source and tools, and the team that signed this
+// program.
+func (s *server) selfTools() (selfTools, error) {
+	return selfTools{web: updates.New(), team: func() (string, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		f, err := codesig.New().Program(exe)
+		return f.Team(), err
+	}}, nil
 }

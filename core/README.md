@@ -41,6 +41,7 @@ The module is `github.com/iRavenIO/preen/core`.
 | `core/disk/` | Free space of a volume |
 | `core/vitals/` | The figures of the menu bar |
 | `core/extensions/` | Lists the extensions of apps and turns one on or off |
+| `core/selfupdate/` | Finds, checks and installs a newer version of Preen itself |
 | `core/updates/` | Finds newer versions of other apps; the only code that uses the internet |
 | `core/wifi/` | Lists the remembered Wi-Fi networks and forgets chosen ones |
 | `core/maintain/` | The maintenance tasks: Spotlight, local snapshots, Launch Services, DNS |

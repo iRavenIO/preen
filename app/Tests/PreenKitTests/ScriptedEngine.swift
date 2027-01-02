@@ -301,6 +301,8 @@ final class ScriptedEngine: EngineService, @unchecked Sendable {
     func extensionsList() async throws -> EngineCall { try open(.extensionsList) }
     func extensionSet(item: String, on: Bool) async throws -> EngineCall { try open(.extensionSet(item: item, on: on)) }
     func updatesCheck() async throws -> EngineCall { try open(.updatesCheck) }
+    func selfCheck() async throws -> EngineCall { try open(.selfCheck) }
+    func selfFetch(newVersion: String) async throws -> EngineCall { try open(.selfFetch(newVersion: newVersion)) }
     func updateInstall(id: String, newVersion: String, onlyClosed: Bool) async throws -> EngineCall {
         try open(.updateInstall(id: id, newVersion: newVersion, onlyClosed: onlyClosed))
     }

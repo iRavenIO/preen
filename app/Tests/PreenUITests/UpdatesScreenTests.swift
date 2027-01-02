@@ -156,14 +156,14 @@ struct UpdatesScreenTests {
         try shot(many, "updates-300")
     }
 
-    private func host(_ m: UpdatesModel, _ recorder: FrameRecorder, auto: AutoUpdates? = nil,
+    private func host(_ m: UpdatesModel, _ recorder: FrameRecorder, auto: AutoUpdates? = nil, own: SelfUpdate? = nil,
                       reveal: @escaping @MainActor (String) -> Void = { _ in }) -> NSWindow {
         TestApp.start()
         let size = NSSize(width: 800, height: 2400)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: UpdatesView(model: m, auto: auto, reveal: reveal)
+        w.contentView = NSHostingView(rootView: UpdatesView(model: m, auto: auto, own: own, reveal: reveal)
             .frame(width: size.width, height: size.height).recordingStill(recorder))
         w.orderFrontRegardless()
         w.contentView?.layoutSubtreeIfNeeded()
@@ -216,6 +216,33 @@ struct UpdatesScreenTests {
         try await click(w, "auto-updates-install", recorder)
         try await waitUntil("the second update") { auto.ready.isEmpty && !auto.working }
         #expect(auto.history.map(\.name) == ["Writer", "Reader"])
+    }
+
+    private struct NoHelper: PreenInstalling {
+        func ready() async -> Bool { false }
+        func install(_ file: URL) async throws {}
+    }
+
+    @Test func clicksOnPreensOwnUpdate() async throws {
+        let (e, app, m) = try await page(check: false)
+        let recorder = FrameRecorder()
+        let own = SelfUpdate(client: e, installer: NoHelper(), current: "0.18.0", store: MemoryPreferenceStore())
+        var shown: [String] = []
+        own.canQuit = { true }
+        own.reveal = { shown.append($0) }
+        app.selfUpdate = own
+        e.script("self_check", [Self.event(["type": "self_update", "request_id": "x", "state": "newer", "version": "0.18.0", "new_version": "0.19.0", "size": 7])])
+        e.script("self_fetch", [Self.event(["type": "self_ready", "request_id": "x", "state": "ready", "new_version": "0.19.0", "path": "/made/Preen.pkg"])])
+        let w = host(m, recorder, own: own)
+        defer { w.close() }
+        try await click(w, "self-update-check", recorder)
+        try await waitUntil("the package") { own.package != nil && !own.isBusy }
+        try shot(app, "updates-preen-ready")
+        try await click(w, "self-update-install", recorder)
+        try await waitUntil("the Finder") { !shown.isEmpty }
+        #expect(shown == ["/made/Preen.pkg"])
+        try await settle(w, recorder)
+        #expect(recorder.marks["self-update"] == SelfUpdateText.byHand)
     }
 
     @Test func anAppCanBeLeftOut() async throws {

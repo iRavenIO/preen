@@ -1684,6 +1684,9 @@ public enum EngineEvent: Sendable, Equatable {
     case updates(UpdateList)
     case updateProgress(UpdateProgress)
     case updateDone(UpdateDone)
+    case selfUpdate(SelfUpdateEvent)
+    case selfProgress(SelfProgressEvent)
+    case selfReady(SelfReadyEvent)
     case updateLeftover(UpdateLeftover)
     case maintenanceState(MaintenanceState)
     case maintenanceDone(MaintenanceDone)
@@ -1802,6 +1805,9 @@ public enum EngineEvent: Sendable, Equatable {
         case .updates(let e): e.requestID
         case .updateProgress(let e): e.requestID
         case .updateDone(let e): e.requestID
+        case .selfUpdate(let e): e.requestID
+        case .selfProgress(let e): e.requestID
+        case .selfReady(let e): e.requestID
         case .updateLeftover(let e): e.requestID
         case .maintenanceState(let e): e.requestID
         case .maintenanceDone(let e): e.requestID
@@ -1877,10 +1883,10 @@ public enum EngineEvent: Sendable, Equatable {
         case .agentsScanDone, .agentsPlanReady, .agentsPlanRefused, .agentsExecuteDone, .agentsIgnoreDone: true
         case .agentsTextReady, .agentsTextRefused: true
         case .wifiList, .wifiForgetDone: true
-        case .extensionsList, .extensionSetDone, .updates, .updateDone: true
+        case .extensionsList, .extensionSetDone, .updates, .updateDone, .selfUpdate, .selfReady: true
         case .maintenanceState, .maintenanceDone, .snapshotsDeleteDone: true
         case .agentsFile, .agentsJob, .agentsAccess: false
-        case .progress, .item, .node, .result, .step, .startupResult, .updatesProgress, .updateProgress, .updateLeftover, .unknown, .appQuit, .quitPending, .ownerQuit, .ownerReopen, .settingsDone, .appDone: false
+        case .progress, .item, .node, .result, .step, .startupResult, .updatesProgress, .updateProgress, .updateLeftover, .selfProgress, .unknown, .appQuit, .quitPending, .ownerQuit, .ownerReopen, .settingsDone, .appDone: false
         }
     }
 
@@ -1958,6 +1964,9 @@ public enum EngineEvent: Sendable, Equatable {
         case "updates": return .updates(try decoder.decode(UpdateList.self, from: line))
         case "update_progress": return .updateProgress(try decoder.decode(UpdateProgress.self, from: line))
         case "update_done": return .updateDone(try decoder.decode(UpdateDone.self, from: line))
+        case "self_update": return .selfUpdate(try decoder.decode(SelfUpdateEvent.self, from: line))
+        case "self_progress": return .selfProgress(try decoder.decode(SelfProgressEvent.self, from: line))
+        case "self_ready": return .selfReady(try decoder.decode(SelfReadyEvent.self, from: line))
         case "leftover": return .updateLeftover(try decoder.decode(UpdateLeftover.self, from: line))
         case "maintenance_state": return .maintenanceState(try decoder.decode(MaintenanceState.self, from: line))
         case "maintenance_done": return .maintenanceDone(try decoder.decode(MaintenanceDone.self, from: line))
@@ -2152,6 +2161,8 @@ public enum EngineRequest: Sendable, Equatable {
     /// The extensions of apps and browsers. Only for an engine that lists `extensions-list`. A change takes a row's id.
     case extensionsList
     case updatesCheck
+    case selfCheck
+    case selfFetch(newVersion: String)
     case updateInstall(id: String, newVersion: String, onlyClosed: Bool)
     case extensionSet(item: String, on: Bool)
     /// The maintenance tasks. Only for an engine that lists `maintenance`. A deletion takes ids of the last state.
@@ -2258,7 +2269,7 @@ public enum EngineRequest: Sendable, Equatable {
              .plan, .planFiles, .planSimilar, .planApps, .overviewPlan, .status, .reopenOwed, .memory, .vitals, .startup,
              .permissions, .helperState, .rootEvent, .rootReply, .protectScan, .protectPlan, .protectRootPlan,
              .protectFile, .protectCheck, .protectRootPlanFinding, .protectIgnoreList, .protectQuarantine, .agentsScan, .agentsPlan,
-             .agentsText, .wifiList, .extensionsList, .updatesCheck, .maintenanceState, .netSnapshot, .netMap,
+             .agentsText, .wifiList, .extensionsList, .updatesCheck, .selfCheck, .selfFetch, .maintenanceState, .netSnapshot, .netMap,
              .netLive, .netHistory, .fwList, .fwListSearch, .fwLog, .fwAsks, .geoSearch, .netShapes,
              .agentlogState, .agentlogList, .agentlogEntries, .agentlogSessions, .agentlogActivity, .agentlogWatch,
              .agentlogRuns, .agentlogSession, .agentlogLanes, .agentlogSteps, .agentlogStep, .agentlogFiles,
@@ -2324,6 +2335,8 @@ public enum EngineRequest: Sendable, Equatable {
         case .extensionsList: "extensions_list"
         case .extensionSet: "extension_set"
         case .updatesCheck: "updates_check"
+        case .selfCheck: "self_check"
+        case .selfFetch: "self_fetch"
         case .updateInstall: "update_install"
         case .maintenanceState: "maintenance_state"
         case .maintenanceRun: "maintenance_run"
@@ -2451,7 +2464,8 @@ public enum EngineRequest: Sendable, Equatable {
             if !settings.isEmpty { o["settings_apps"] = settings }
         case .quitDecision(let plan, let appKey, let pending, let decision):
             o["plan"] = plan; o["app_key"] = appKey; o["pending"] = pending; o["decision"] = decision.rawValue
-        case .permissions, .wifiList, .maintenanceState, .extensionsList, .updatesCheck: break
+        case .permissions, .wifiList, .maintenanceState, .extensionsList, .updatesCheck, .selfCheck: break
+        case .selfFetch(let version): o["new_version"] = version
         case .updateInstall(let id, let version, let onlyClosed):
             o["id"] = id; o["new_version"] = version
             if onlyClosed { o["only_closed"] = true }

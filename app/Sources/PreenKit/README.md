@@ -62,6 +62,7 @@ send requests, keep what the engine answers, and ask the person. `app/Sources/Pr
 | `DataPage.swift` | What "Preen's data" shows, worked out from the server model and a clock, with its words |
 | `DataUpdate.swift` | The answers of `data_state`, `data_index` and `data_install`, the `DataSource` and `HelperDataInstalling` protocols, the words for each failure |
 | `AutoUpdates.swift` | The updates that run by themselves: off until one yes, then once a day. It uses the list and the requests of `UpdatesModel`. A closed app is updated; the checked update of an open one waits for the button, the end of the app or a restart. Major upgrades and apps that were left out are not touched. Keeps the last 50 results |
+| `SelfUpdate.swift` | A newer version of Preen itself: looks, downloads, and hands the package to the helper. By itself only with no window open and nothing running that a quit would break. Without the helper it shows the package in the Finder. A version that did not start is not tried again by itself |
 | `SystemUpdateConditions.swift` | What the daily run waits for: a connection without a data limit, and mains or at least 30% of battery without Low Power Mode |
 | `DataUpdateModel.swift` | Gets newer data one file at a time, only while signed in, at most one run at once. By itself at the start when the last look is older than 20 hours, then about once a day. What the helper is owed goes when it is ready and after sign-in, fetched only when the helper can take it |
 

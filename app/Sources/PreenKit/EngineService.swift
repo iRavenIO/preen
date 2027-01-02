@@ -86,6 +86,8 @@ public protocol EngineService: Sendable {
     func extensionsList() async throws -> EngineCall
     func extensionSet(item: String, on: Bool) async throws -> EngineCall
     func updatesCheck() async throws -> EngineCall
+    func selfCheck() async throws -> EngineCall
+    func selfFetch(newVersion: String) async throws -> EngineCall
     func updateInstall(id: String, newVersion: String, onlyClosed: Bool) async throws -> EngineCall
     func maintenanceState() async throws -> EngineCall
     func maintenanceRun(task: MaintenanceTask) async throws -> EngineCall
@@ -198,6 +200,8 @@ extension EngineService {
     public func extensionsList() async throws -> EngineCall { throw unsupported }
     public func extensionSet(item: String, on: Bool) async throws -> EngineCall { throw unsupported }
     public func updatesCheck() async throws -> EngineCall { throw unsupported }
+    public func selfCheck() async throws -> EngineCall { throw unsupported }
+    public func selfFetch(newVersion: String) async throws -> EngineCall { throw unsupported }
     public func updateInstall(id: String, newVersion: String, onlyClosed: Bool) async throws -> EngineCall { throw unsupported }
     public func maintenanceState() async throws -> EngineCall { throw unsupported }
     public func maintenanceRun(task: MaintenanceTask) async throws -> EngineCall { throw unsupported }
