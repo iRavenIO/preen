@@ -3,7 +3,7 @@ import SwiftUI
 import PreenKit
 
 /// The first-run setup: what Preen needs from the person, one step on a page. The page of a step says why, has the one
-/// primary button and always a way on without the step. The last page starts the first scan. Nothing here turns
+/// primary button and always a way on without the step. The last page offers the daily updates and starts the first scan. Nothing here turns
 /// anything on by itself: each button calls what the matching page of the window calls.
 struct SetupView: View {
     let app: AppModel
@@ -31,6 +31,8 @@ struct SetupView: View {
             .padding(Gap.xl)
             .frame(maxWidth: .infinity)
         }
+        .disabled(app.autoUpdates?.asking == true)
+        .overlay { if let auto = app.autoUpdates, auto.asking { AutoUpdatesDialog(auto: auto) } }
         .onAppear {
             // Opened by the installer, Preen comes to the front, not behind the Installer.
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -97,6 +99,15 @@ struct SetupView: View {
             .accessibilityElement(children: .combine)
         }
         .frame(maxWidth: Metrics.readable)
+        if let auto = app.autoUpdates {
+            SettingsSection(UpdatesText.byItselfTitle, note: UpdatesText.byItselfDetail) {
+                SettingsRow(UpdatesText.byItself) {
+                    SettingsSwitch(UpdatesText.byItself, isOn: Binding(get: { auto.isOn }, set: { auto.set($0) }))
+                        .recordFrame("setup-auto-updates")
+                }
+            }
+            .frame(maxWidth: Metrics.readable)
+        }
         HStack(spacing: Gap.sm) {
             Button(SetupText.notNow) { app.closeSetup() }
                 .buttonStyle(PillButtonStyle(prominent: false))

@@ -151,6 +151,33 @@ struct SetupScreenTests {
         #expect(service.registers == 0)
     }
 
+    private struct NoHold: UpdateConditions { func hold() async -> UpdateHold? { nil } }
+
+    /// The last page offers the daily updates. The switch only asks, and Cancel leaves them off.
+    @Test func theLastPageOffersTheDailyUpdates() async throws {
+        let (app, _) = await setupWindow(access: "denied", service: SetupFakeService(.notRegistered))
+        let store = MemoryPreferenceStore()
+        let auto = AutoUpdates(scans: ScanScheduler(store: store), updates: { nil }, conditions: NoHold(), store: store)
+        app.autoUpdates = auto
+        let recorder = FrameRecorder()
+        let w = try await partWindow(SetupView(app: app, guide: nil), size: NSSize(width: 1100, height: 900), recorder: recorder)
+        defer { w.close() }
+        for (step, next) in [("setup-skip:1", "setup-skip:2"), ("setup-skip:2", "setup-auto-updates")] {
+            try await partClick(w, step, recorder)
+            try await waitUntil(next) { recorder.frames[next] != nil }
+        }
+        try ScreenPictures.keep("setup-12-daily-updates", view: setupPage(app).frame(width: 1100, height: 900))
+        for answer in ["auto-updates-cancel", "auto-updates-yes"] {
+            #expect(!auto.isOn)
+            try await partClick(w, "setup-auto-updates", recorder)
+            try await waitUntil("the question") { auto.asking && !auto.isOn && recorder.frames[answer] != nil }
+            try await Task.sleep(for: .milliseconds(900))
+            try await partClick(w, answer, recorder)
+            try await waitUntil("the answer") { !auto.asking }
+        }
+        #expect(auto.isOn && app.setupShown)
+    }
+
     private func setupPage(_ app: AppModel) -> some View {
         ZStack { Backdrop(); SetupView(app: app, guide: nil) }.environment(\.staticRender, true)
     }
