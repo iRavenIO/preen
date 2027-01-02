@@ -156,14 +156,14 @@ struct UpdatesScreenTests {
         try shot(many, "updates-300")
     }
 
-    private func host(_ m: UpdatesModel, _ recorder: FrameRecorder, auto: AutoUpdates? = nil, own: SelfUpdate? = nil,
+    private func host(_ m: UpdatesModel, _ recorder: FrameRecorder, auto: AutoUpdates? = nil, own: SelfUpdate? = nil, store: @escaping @MainActor () -> Void = {},
                       reveal: @escaping @MainActor (String) -> Void = { _ in }) -> NSWindow {
         TestApp.start()
         let size = NSSize(width: 800, height: 2400)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: UpdatesView(model: m, auto: auto, own: own, reveal: reveal)
+        w.contentView = NSHostingView(rootView: UpdatesView(model: m, auto: auto, own: own, reveal: reveal, openStore: store, storeIsAutomatic: false)
             .frame(width: size.width, height: size.height).recordingStill(recorder))
         w.orderFrontRegardless()
         w.contentView?.layoutSubtreeIfNeeded()
@@ -218,6 +218,16 @@ struct UpdatesScreenTests {
         #expect(auto.history.map(\.name) == ["Writer", "Reader"])
     }
 
+    @Test func theAppStoreIsOpenedByItsButton() async throws {
+        let (_, _, m) = try await page()
+        let recorder = FrameRecorder()
+        var opened = 0
+        let w = host(m, recorder, store: { opened += 1 })
+        defer { w.close() }
+        try await click(w, "updates-open-store", recorder)
+        #expect(opened == 1 && recorder.marks["updates-store"] == AppStoreUpdates.words(false))
+    }
+
     private struct NoHelper: PreenInstalling {
         func ready() async -> Bool { false }
         func install(_ file: URL) async throws {}
@@ -261,7 +271,7 @@ struct UpdatesScreenTests {
         let (e, _, m) = try await page(check: false)
         let recorder = FrameRecorder()
         var shown: [String] = []
-        let w = host(m, recorder) { shown.append($0) }
+        let w = host(m, recorder, reveal: { shown.append($0) })
         defer { w.close() }
         // Time for a page that would ask on opening to do it.
         try await settle(w, recorder)

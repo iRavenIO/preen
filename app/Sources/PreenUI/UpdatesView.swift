@@ -8,6 +8,9 @@ struct UpdatesView: View {
     var auto: AutoUpdates?
     var own: SelfUpdate?
     var reveal: @MainActor (String) -> Void = { FinderReveal.show(path: $0) }
+    var openStore: @MainActor () -> Void = { AppStorePage.open() }
+    /// Whether the App Store updates its apps by itself; nil when macOS does not say.
+    var storeIsAutomatic: Bool? = AppStoreUpdates.automatic()
     @State private var searchFocused = false
 
     var body: some View {
@@ -143,6 +146,15 @@ struct UpdatesView: View {
             .recordFrame("updates-group:\(state.rawValue)")
             UpdatesLine(UpdatesText.groupReason(state))
                 .testMark("updates-reason:\(state.rawValue)", "\(rows.count)")
+            if state == .store {
+                HStack(spacing: Gap.m) {
+                    UpdatesLine(AppStoreUpdates.words(storeIsAutomatic)).testMark("updates-store", AppStoreUpdates.words(storeIsAutomatic))
+                    Spacer(minLength: Gap.s)
+                    Button(AppStoreUpdates.button) { openStore() }
+                        .buttonStyle(ChipButtonStyle()).fixedSize()
+                        .recordFrame("updates-open-store")
+                }
+            }
             if open {
                 ListCard(rows) { row in
                     HStack(spacing: Gap.m) {

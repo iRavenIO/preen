@@ -11,7 +11,7 @@ Trash.
 | File | What it does |
 |---|---|
 | `fetch.go` | `Client`, `Client.Feed` and `Client.Archive`: the only network code of the engine |
-| `electron.go` | Reads `app-update.yml` of an Electron app and the version of its feed; such an app is shown, never installed |
+| `electron.go` | Reads `app-update.yml` of an Electron app, and the version and the archive of its feed |
 | `feed.go` | `ParseFeed`: the RSS feed of Sparkle |
 | `proxy.go` | Reads the system's settings: whether a proxy is set |
 | `version.go` | `Compare`: two versions, as Sparkle compares them |
@@ -61,6 +61,7 @@ check and of an update, never when the engine starts.
 | `current` | No item outside channels names a higher version |
 | `not-secure` | The feed, or a redirect of it, is not HTTPS |
 | `failed` | The feed could not be read, or has an item with no version and nothing newer |
+| `own-updater` | An Electron app with a higher version, whose feed names no zip with a size and a SHA-512, or gives the release to a part of the people only. The updater of the app does it |
 | `store` | The app came from the App Store |
 | `cannot-check` | No feed, or no `CFBundleVersion` to compare |
 
@@ -81,7 +82,7 @@ removes the work folder.
 | Installed app | Not root; where the list looks; no link; owned by the person; not locked; its folder writable; same volume as the work folder; `Info.plist` as listed; Developer ID with a team; update key; archive, signature and size in the feed; `zip` or `dmg` | `needs-admin`, `locked`, `other-volume`, `changed`, `broken`, `not-signed`, `no-key`, `no-archive`, `kind` |
 | Work folder | `~/Library/Application Support/Preen/updates/<random>`, mode 0700; free space four times the archive | `no-space`, `failed` |
 | Download | Exactly the size of the feed, into a new file | `download`, `wrong-file`, `proxy`, `not-secure`, `no-space` |
-| Signature | EdDSA over the whole archive with the key of the installed app, before anything looks into it; once more after unpacking | `signature`, `changed` |
+| Signature | EdDSA over the whole archive with the key of the installed app, or the SHA-512 of the feed for an Electron app (`wrong-file`), before anything looks into it; once more after unpacking | `signature`, `changed` |
 | Unpack | `ditto` or `hdiutil`; one app with the same bundle id at the top, or in the one folder of a zip; it gets the name of the installed app | `unpack`, `licence`, `installer`, `not-found`, `unsafe-content` |
 | New app | No setuid, setgid, device, pipe, socket or link that leads out; strict signature; same team; Gatekeeper; version of the feed and higher; macOS; processor | `unsafe-content`, `not-signed`, `team`, `gatekeeper`, `version`, `needs-newer-macos`, `processor`, `changed` |
 
@@ -138,6 +139,16 @@ The addresses and feeds are written by strangers.
 - An archive address that is not HTTPS is dropped. The item still counts.
 - Apple's apps (name and signature) and Preen are left out. Links are not
   followed. Nothing runs as root.
+
+## Which apps are updated, and why
+
+| Kind of app | Decision | Reason |
+|---|---|---|
+| Sparkle feed | Installed | The EdDSA signature of the archive, then the checks of the new app |
+| Electron (`app-update.yml`) | Installed | There is no signature of the archive. Its SHA-512 comes from the same server, so it only finds a damaged download. The new app decides: signed by the same developer team as the installed one, taken by Gatekeeper, the same identifier, a higher version. A server in wrong hands could at most offer a real, newer app of that developer. What is weaker than for Sparkle: the zip is unpacked before anything in it is checked. It is unpacked by `ditto`, as the person, in a folder of its own |
+| App Store | The person, in the App Store | macOS gives other apps no supported way to start these updates. Preen opens the page Updates of the App Store and says whether it updates by itself |
+| Needs an administrator (`needs-admin`) | Not installed | Such apps are put there by an installer package and mostly have an updater with its own root part. Replacing one as root would open a way for a download to write as root, for few apps. They stay in the list with the reason |
+| No feed (`cannot-check`) | Shown | Preen does not guess an address |
 
 ## Limits
 
