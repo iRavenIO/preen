@@ -231,6 +231,16 @@ plant_in_watcher 'func wa() { NSWorkspace.shared.open(url) }'
 plant_in_watcher 'func wb() { _ = NSWorkspace.shared.runningApplications }'
 plant_in_watcher 'func wc() { watch(NSWorkspace.shared.notificationCenter, NSWorkspace.willPowerOffNotification) { $0.sleeping = true } }'
 
+# The end of an app is listened for in Preen/AppEndWatcher.swift only, and nothing else is done there.
+plant_in_ends() { run refused "not refused in AppEndWatcher.swift: $1" append Preen/AppEndWatcher.swift "$1"; }
+plant_in_ends 'func ea() { NSWorkspace.shared.open(url) }'
+plant_in_ends 'func eb() { let name = NSWorkspace.didTerminateApplicationNotification }'
+plant_in_ends 'func ec() { app.terminate() }'
+plant_in_ends 'func ed() { app.forceTerminate() }'
+plant_in_ends 'func ee() { _ = NSRunningApplication.runningApplications(withBundleIdentifier: id) }'
+misplaced_ends() { mkdir -p "$s/PreenUI/Preen" && cp "$s/Preen/AppEndWatcher.swift" "$s/PreenUI/Preen/"; }
+run refused "a listener for the end of apps at another path was allowed" misplaced_ends
+
 # The same file at another path is not the watcher.
 misplaced_watcher() { mkdir -p "$s/PreenUI/Preen" && cp "$s/Preen/SystemStateWatcher.swift" "$s/PreenUI/Preen/"; }
 run refused "a watcher at another path was allowed" misplaced_watcher

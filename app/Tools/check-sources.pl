@@ -83,6 +83,8 @@ sub events { $_[0] =~ s/(\A|[\t\n\x0B\x0C\r (\[,:=\{])message\.pointee\.event\.(
 
 # The monitor's word for a moved file is data the helper reads. Only the exact string goes, in one file.
 sub wire { $_[0] =~ s/"rename"//g }
+# The listener for the end of an app reads where that app was. Only this exact read goes, in AppEndWatcher.swift.
+sub ends { $_[0] =~ s/\(note\.userInfo\?\[key\]$S*as\?$S*NSRunningApplication\)\?\.bundleURL\?\.path//g }
 
 # Lines as grep sees them: a last line needs no newline, an empty file has none.
 sub lines_of {
@@ -119,6 +121,7 @@ sub check {
 	my ($f, $text) = @_;
 	my $ex = $f =~ m{/Sources/PreenKit/EngineClient\.swift\z} ? \&engine : undef;
 	$ex = \&events if $f eq "$src/PreenMonitor/ESClientA.swift" || $f eq "$src/PreenMonitor/ESFollow.swift";
+	$ex = \&ends if $f eq "$src/Preen/AppEndWatcher.swift";
 	$ex = \&wire if $f eq "$src/PreenMonitorCore/FollowMessages.swift";
 	my $clean = sub {
 		my ($s) = @_;
@@ -169,7 +172,7 @@ sub check {
 	# NSWorkspace only for the three known calls: revealing the operations
 	# log, opening the Full Disk Access page of System Settings, and reading
 	# the icon of an app bundle (AppIcon.swift, once, which only reads). The
-	# sleep and wake observers of SystemStateWatcher.swift are allowed too: they only listen.
+	# sleep and wake observers of SystemStateWatcher.swift and the one of AppEndWatcher.swift are allowed too: they only listen.
 	my @ws = numbered(qr/NSWorkspace/, \@lines);
 	my @bad;
 	my $at_most = sub {
@@ -221,6 +224,12 @@ sub check {
 		$at_most->(5, 'at most 5');
 		my @more = numbered(qr/\.open\(|activateFileViewerSelecting|launchApplication|openApplication|(?:\A|[^$W])Process(?:[^$W]|\z)/, \@lines);
 		say_fail("SystemStateWatcher.swift does more than listen in $f:\n" . block(@more)) if @more;
+	} elsif ($f eq "$src/Preen/AppEndWatcher.swift") {
+		# Observing only: the end of an app.
+		@bad = not_allowed(qr/${start}let (?:ws=NSWorkspace\.shared\.notificationCenter|key=NSWorkspace\.applicationUserInfoKey|name=NSWorkspace\.didTerminateApplicationNotification)\z/, @ws);
+		$at_most->(3, 'at most 3');
+		my @more = numbered(qr/\.open\(|terminate\(|forceTerminate|activate|launchApplication|openApplication|(?:\A|[^$W])Process(?:[^$W]|\z)/, \@lines);
+		say_fail("AppEndWatcher.swift does more than listen in $f:\n" . block(@more)) if @more;
 	} else {
 		@bad = @ws;
 	}

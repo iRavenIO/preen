@@ -156,14 +156,14 @@ struct UpdatesScreenTests {
         try shot(many, "updates-300")
     }
 
-    private func host(_ m: UpdatesModel, _ recorder: FrameRecorder,
+    private func host(_ m: UpdatesModel, _ recorder: FrameRecorder, auto: AutoUpdates? = nil,
                       reveal: @escaping @MainActor (String) -> Void = { _ in }) -> NSWindow {
         TestApp.start()
         let size = NSSize(width: 800, height: 2400)
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
                          styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: UpdatesView(model: m, reveal: reveal)
+        w.contentView = NSHostingView(rootView: UpdatesView(model: m, auto: auto, reveal: reveal)
             .frame(width: size.width, height: size.height).recordingStill(recorder))
         w.orderFrontRegardless()
         w.contentView?.layoutSubtreeIfNeeded()
@@ -176,6 +176,58 @@ struct UpdatesScreenTests {
         let f = try #require(recorder.frames[name])
         let h = try #require(w.contentView?.bounds.height)
         try await Mouse.click(w, at: NSPoint(x: f.midX, y: h - f.midY), recorder: recorder)
+    }
+
+    private struct NoHold: UpdateConditions { func hold() async -> UpdateHold? { nil } }
+
+    private func byItself(_ m: UpdatesModel) -> AutoUpdates {
+        let store = MemoryPreferenceStore()
+        return AutoUpdates(scans: ScanScheduler(store: store), updates: { m }, conditions: NoHold(), store: store, now: { Recorded.now })
+    }
+
+    /// The switch only asks. After the yes the closed app is updated, the open one waits, and its button asks it to quit.
+    @Test func clicksOnTheUpdatesThatRunByThemselves() async throws {
+        let (e, app, m) = try await page(check: false)
+        let recorder = FrameRecorder(), auto = byItself(m)
+        app.autoUpdates = auto
+        let w = host(m, recorder, auto: auto)
+        defer { w.close() }
+        try await click(w, "auto-updates-switch", recorder)
+        #expect(auto.asking && !auto.isOn && e.updateRequests.isEmpty)
+        try shot(app, "updates-auto-question")
+        try await click(w, "auto-updates-cancel", recorder)
+        #expect(!auto.asking && !auto.isOn)
+
+        try await click(w, "auto-updates-switch", recorder)
+        try await Task.sleep(for: .seconds(ModuleModel.armAfter + 0.3))
+        func end(_ id: String, _ state: String, _ reason: String) -> [ScreenEngine.Step] {
+            [Self.event(["type": "update_done", "request_id": "x", "id": id, "state": state, "reason": reason, "version": "2.0"])]
+        }
+        e.scriptEach("update_install", [end("a", "installed", ""), end("b", "unchanged", "open")])
+        try await click(w, "auto-updates-yes", recorder)
+        try await waitUntil("the first run") { auto.scans.lastRuns[.appUpdates] != nil }
+        #expect(auto.isOn && e.updateRequests == ["a 2.0", "b 2.0"])
+        try await settle(w, recorder)
+        #expect(recorder.marks["auto-updates-ready:/Applications/b.app"] == "2.0")
+        #expect(recorder.marks["auto-updates-entry:/Applications/a.app"] == "installed")
+        try shot(app, "updates-auto-on")
+
+        e.scriptEach("update_install", [end("b", "installed", "")])
+        try await click(w, "auto-updates-install", recorder)
+        try await waitUntil("the second update") { auto.ready.isEmpty && !auto.working }
+        #expect(auto.history.map(\.name) == ["Writer", "Reader"])
+    }
+
+    @Test func anAppCanBeLeftOut() async throws {
+        let (_, _, m) = try await page()
+        let recorder = FrameRecorder(), auto = byItself(m)
+        auto.scans.schedules.appUpdates.frequency = .daily
+        let w = host(m, recorder, auto: auto)
+        defer { w.close() }
+        try await click(w, "update-leave-out:a", recorder)
+        #expect(auto.leftOut == ["/Applications/a.app": "Reader"])
+        try await click(w, "auto-updates-include:/Applications/a.app", recorder)
+        #expect(auto.leftOut.isEmpty)
     }
 
     @Test func clicksOnCheckUpdateCancelAndShowInFinder() async throws {

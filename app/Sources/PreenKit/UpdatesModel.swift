@@ -19,8 +19,8 @@ public struct UpdateRun: Equatable, Sendable {
     public var canCancel: Bool { !stopping && (step == .download || step == .check || step == .waiting) }
 }
 
-/// The Updates page. Nothing is asked until the person presses the button: the check and the update are the only
-/// parts of Preen that make the engine use the internet. The result lives as long as this model.
+/// The Updates page. Nothing is asked until the person presses the button or turned the daily run on: the check and the
+/// update are the only parts of Preen that make the engine use the internet. The result lives as long as this model.
 @MainActor @Observable
 public final class UpdatesModel {
     public private(set) var rows: [UpdateRow] = []
@@ -116,7 +116,7 @@ public final class UpdatesModel {
 
     // MARK: The check
 
-    /// The button. Nothing else calls this.
+    /// The button, and the daily run once the person turned it on (`AutoUpdates`). Nothing else calls this.
     public func check() async {
         guard canCheck else { return }
         problem = nil
@@ -186,13 +186,18 @@ public final class UpdatesModel {
     public func confirm() async {
         guard let row = question else { return }
         question = nil
+        await install(row, onlyClosed: false)
+    }
+
+    /// One update. With `onlyClosed` an app that runs is not asked to quit: its checked update waits in the engine.
+    func install(_ row: UpdateRow, onlyClosed: Bool) async {
         guard canUpdate(row) else { return }
         running = UpdateRun(id: row.id, name: row.name, total: row.size ?? 0)
         results[row.id] = nil
         lines[row.id] = nil
         defer { running = nil; updateID = nil }
         let call: EngineCall
-        do { call = try await client.updateInstall(id: row.id, newVersion: row.wireNewVersion) } catch {
+        do { call = try await client.updateInstall(id: row.id, newVersion: row.wireNewVersion, onlyClosed: onlyClosed) } catch {
             lines[row.id] = UpdatesText.notSent
             return
         }

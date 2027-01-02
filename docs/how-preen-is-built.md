@@ -244,7 +244,7 @@ A file is refused when the signature, kind, version or content is wrong, when it
 | At start and on the account screen | The app reads a small settings file from the account server. The request names the app as `Preen` and the language as `en` |
 | Sign-in or new account | The mail address, password and, for a new account, the name you typed go to the server |
 | While signed in | The app reads the index and downloads data files |
-| When you check for updates of other apps | The engine asks the update addresses that those apps name, and downloads an update if you install it |
+| When you check for updates of other apps, and once a day after you turned automatic updates on | The engine asks the update addresses that those apps name, and downloads an update if you install it. The daily run downloads the updates it installs and those of open apps |
 
 The connection to the account server is set up to send facts only: no trace of what you did and no content. File names, scan results, findings and network history are not part of these requests. Requests for app updates use HTTPS only and are not sent when the Mac uses a proxy.
 

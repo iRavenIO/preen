@@ -2,7 +2,7 @@ import Foundation
 
 /// The alerts the menu bar item can raise.
 public enum AlertKind: String, Codable, CaseIterable, Sendable {
-    case lowDisk, memoryPressure, threatFound, agentFlagged, firewallStopped, siteBlocked, trashLarge, agentAction
+    case lowDisk, memoryPressure, threatFound, agentFlagged, firewallStopped, siteBlocked, trashLarge, agentAction, appUpdates
 }
 
 /// The screen a click on an alert opens.
@@ -12,7 +12,12 @@ public enum AlertTarget: String, Codable, Sendable {
     case trash
     /// The session of a dangerous action, at its step.
     case agentAction
+    /// The page Updates.
+    case updates
 }
+
+/// A button of a notification. Only the message about updates that are ready has them.
+public enum AlertButton: String, Sendable { case quitAndInstall, later }
 
 /// One alert to post now.
 public struct PostedAlert: Equatable, Sendable {
@@ -24,6 +29,7 @@ public struct PostedAlert: Equatable, Sendable {
     public var detail: String = ""
     /// Set for an alert that must not take the place of another of its kind.
     public var id: String? = nil
+    public var buttons: [AlertButton] = []
 
     /// What macOS knows the notification by: one per kind, or its own.
     public var identifier: String { "preen.\(id ?? kind.rawValue)" }
@@ -78,6 +84,8 @@ public struct AlertSettings: Codable, Equatable, Sendable {
         case .trashLarge: return trashLarge
         // Its switches are in the Agents settings, so none is here.
         case .agentAction: return true
+        // Its switch is on the page Updates.
+        case .appUpdates: return true
         }
     }
 

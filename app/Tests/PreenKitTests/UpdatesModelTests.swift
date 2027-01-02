@@ -108,7 +108,7 @@ struct UpdatesModelTests {
 
     @Test func everyReasonHasItsOwnWordsAndNoCode() {
         let texts = UpdatesText.reasons.map(UpdatesText.why)
-        #expect(UpdatesText.reasons.count == 34 && Set(texts).count == texts.count)
+        #expect(UpdatesText.reasons.count == 35 && Set(texts).count == texts.count)
         let fallback = UpdatesText.why("later-reason")
         #expect(fallback == "Preen could not update this app.")
         for (reason, text) in zip(UpdatesText.reasons, texts) {
@@ -177,7 +177,7 @@ struct UpdatesModelTests {
         #expect(installs(e) == 0)
         e.script("update_install", [.event(done("a"))])
         await update(m, "a")
-        #expect(e.requests.contains(.updateInstall(id: "a", newVersion: "2.0")) && installs(e) == 1)
+        #expect(e.requests.contains(.updateInstall(id: "a", newVersion: "2.0", onlyClosed: false)) && installs(e) == 1)
     }
 
     @Test func theNumberGoesDownAfterAnInstallAndTheResultStaysUntilTheNextList() async {

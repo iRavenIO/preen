@@ -31,8 +31,12 @@ enum Shared {
     /// Reads the Mac for the Low disk and Memory pressure alerts. It removes, frees and quits nothing.
     static let alerts = AlertWatcher(app: model, client: client, poster: alertPoster, store: DefaultsPreferenceStore(),
                                     system: system)
-    /// Runs the scheduled scans. A scheduled scan only measures: it makes no plan and cleans nothing.
+    /// Runs the scheduled scans. A scheduled scan only measures: it makes no plan and cleans nothing. The updates of
+    /// apps run on it too, once the person turned them on.
     static let scans = ScanScheduler(store: DefaultsPreferenceStore())
+    /// Updates the person's apps once a day, after their one yes.
+    static let autoUpdates = AutoUpdates(scans: scans, updates: { model.updates }, conditions: SystemUpdateConditions(),
+                                         store: DefaultsPreferenceStore())
     /// Checks the agent files soon after one of them changed, while the app runs.
     static let agentWatch = AgentFileWatch(
         watcher: FolderEvents(),
@@ -124,6 +128,7 @@ enum Shared {
         }
         wireProtection()
         wireAgents()
+        wireUpdates()
         // The panel draws the message when it can; else a notification tells of it.
         askPanel.start()
         model.agentWarnings.notify = { alert in await Shared.alerts.postAgentAction(alert) }
@@ -132,6 +137,19 @@ enum Shared {
         model.onLiveBlocked = { Task { await Shared.alerts.feedBlocked() } }
         // No blocked-site notice while the Firewall screen is in front of the person.
         alerts.firewallInFront = { model.firewallSelected && NSApp.isActive && AppDelegate.countWindows() > 0 }
+    }
+
+    /// The updates that run by themselves: their message, its buttons, and the end of an app whose update is ready.
+    static func wireUpdates() {
+        model.autoUpdates = autoUpdates
+        autoUpdates.post = { await Shared.alerts.postAgentAction($0) }
+        alertPoster.onButton = { button in
+            switch button {
+            case .quitAndInstall: await Shared.autoUpdates.quitAndInstall()
+            case .later: Shared.autoUpdates.later()
+            }
+        }
+        AppEndWatcher.start { path in Task { await Shared.autoUpdates.appEnded(path) } }
     }
 
     /// The Protection model is made after each engine hello, after `onEngineReady`, and made again after a
@@ -213,6 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Shared.model.hasPreenData = true
             await Shared.server.look()
             await Shared.model.checkSetupUpgrade()
+            // What was ready before a restart of the Mac is installed for the apps that are still closed.
+            await Shared.autoUpdates.installReady()
         }
         AppAppearance.apply(Shared.model.preferences.appearance)
         // With or without the menu bar item: the alerts, the scheduled scans and the question about a blocked site.

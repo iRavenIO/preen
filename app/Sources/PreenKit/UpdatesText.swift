@@ -4,6 +4,7 @@ import Foundation
 public enum UpdatesText {
     public static let title = "Updates"
     public static let lead = "Newer versions of your other apps. Nothing is checked or installed on its own."
+    public static let leadOn = "Newer versions of your other apps. Once a day Preen installs them by itself."
     public static let address = "Preen asks the server of each app for its newest version. The server sees your internet address, as it does when the app checks by itself."
     public static let checkButton = "Check for Updates"
     public static let cancel = "Cancel"
@@ -123,6 +124,7 @@ public enum UpdatesText {
         "not-secure", "signature", "unpack", "licence", "installer", "not-found", "unsafe-content", "team", "gatekeeper",
         "version", "needs-newer-macos", "processor", "cancelled", "failed", "still-running", "protected",
         "app-management", "trash", "broken", "wrong-file", "locked", "background", "other-copy", "other-user", "proxy",
+        "open",
     ]
 
     /// The reasons that a second try cannot change.
@@ -169,6 +171,7 @@ public enum UpdatesText {
         case "other-user": "The app is open in another account of this Mac. Quit it there, then try again."
         case "other-copy": "Another copy of the app is open. Quit it, then try again."
         case "proxy": proxy
+        case "open": "The new version is ready. Preen installs it when the app is closed."
         case "trash": "The old version could not go to the Trash. Look at your Trash, then try again."
         default: "Preen could not update this app."
         }
@@ -197,6 +200,71 @@ public enum UpdatesText {
         out += openYourself(done, name: name)
         if done.noKey { out += " Preen cannot update it the next time; use the app itself." }
         return out
+    }
+
+    // MARK: The updates that run by themselves
+
+    public static let byItselfTitle = "Automatic updates"
+    public static let byItself = "Update my apps by themselves"
+    public static let byItselfDetail = "Once a day. An app that is open is never closed without your word. Major upgrades are only shown."
+    public static let byItselfAt = "Time"
+    public static let askTitle = "Update your apps by themselves?"
+    public static let askFacts = [
+        "Once a day Preen asks the server of each app for its newest version. The servers see your internet address.",
+        "An app that is closed is updated at once. Its old version goes to the Trash.",
+        "For an app that is open you get a message and choose: quit and install, or later.",
+        "You can leave out single apps, and turn this off at any time.",
+    ]
+    public static let askYes = "Turn On"
+    public static let leaveOut = "Leave Out"
+    public static let takeIn = "Include"
+    public static let leftOutTitle = "Not updated by themselves"
+    public static let historyTitle = "Updated by themselves"
+    public static let quitAndInstall = "Quit and Install"
+    public static let later = "Later"
+    public static let readyTitleOnPage = "Ready to install"
+    public static let readyLater = "Preen could not look for the updates now. They are installed when the apps are closed."
+    public static let stayedTitle = "Not updated"
+
+    public static func holdWords(_ hold: UpdateHold) -> String {
+        switch hold {
+        case .offline: "Waits for a connection to the internet."
+        case .metered: "Waits for a connection without a data limit."
+        case .battery: "Waits until the Mac is charging."
+        }
+    }
+
+    /// "Reader", "Reader and Writer", "Reader, Writer and 3 more".
+    static func names(_ names: [String]) -> String {
+        let n = names.map { DisplayText.path($0, limit: 40) }
+        switch n.count {
+        case 0: return "An app"
+        case 1: return n[0]
+        case 2: return "\(n[0]) and \(n[1])"
+        case 3: return "\(n[0]), \(n[1]) and \(n[2])"
+        default: return "\(n[0]), \(n[1]) and \(n.count - 2) more"
+        }
+    }
+
+    public static func readyTitle(_ n: Int) -> String { n == 1 ? "An update is ready" : "\(n) updates are ready" }
+
+    public static func readyBody(_ list: [String]) -> String {
+        list.count == 1
+            ? "A new version of \(names(list)) is ready. It is installed when you quit the app, or after the next restart of your Mac."
+            : "New versions of \(names(list)) are ready. Each is installed when you quit the app, or after the next restart of your Mac."
+    }
+
+    public static func stayed(_ list: [String]) -> String {
+        list.count == 1 ? "\(names(list)) did not quit, so it was not changed. It is updated when you close it."
+            : "\(names(list)) did not quit, so they were not changed. They are updated when you close them."
+    }
+
+    public static func entry(_ e: AutoUpdateEntry) -> String {
+        switch UpdateDone.State(rawValue: e.state) {
+        case .installed: e.from.isEmpty ? "Updated to \(e.to)" : "Updated from \(e.from) to \(e.to)"
+        case .unchanged: "Version \(e.to) was not installed. \(why(e.reason))"
+        default: unknown(e.name)
+        }
     }
 
     public static func leftover(_ name: String) -> String {

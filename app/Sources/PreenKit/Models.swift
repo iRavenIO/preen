@@ -2152,7 +2152,7 @@ public enum EngineRequest: Sendable, Equatable {
     /// The extensions of apps and browsers. Only for an engine that lists `extensions-list`. A change takes a row's id.
     case extensionsList
     case updatesCheck
-    case updateInstall(id: String, newVersion: String)
+    case updateInstall(id: String, newVersion: String, onlyClosed: Bool)
     case extensionSet(item: String, on: Bool)
     /// The maintenance tasks. Only for an engine that lists `maintenance`. A deletion takes ids of the last state.
     case maintenanceState
@@ -2452,8 +2452,9 @@ public enum EngineRequest: Sendable, Equatable {
         case .quitDecision(let plan, let appKey, let pending, let decision):
             o["plan"] = plan; o["app_key"] = appKey; o["pending"] = pending; o["decision"] = decision.rawValue
         case .permissions, .wifiList, .maintenanceState, .extensionsList, .updatesCheck: break
-        case .updateInstall(let id, let version):
+        case .updateInstall(let id, let version, let onlyClosed):
             o["id"] = id; o["new_version"] = version
+            if onlyClosed { o["only_closed"] = true }
         case .extensionSet(let item, let on):
             o["item"] = item; o["on"] = on
         case .permissionsReset(let snapshot, let app, let services, let dry):

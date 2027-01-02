@@ -549,8 +549,12 @@ public final class MenuBarModel {
             app.chooseScreen(AppModel.firewallID)
         case .agentCheck: choose(.agentCheck)
         case .agentAction: app.showAgents(nil)
+        case .updates: app.chooseScreen(updatesPageID)
         }
     }
+
+    /// The updates that run by themselves, for the line about apps that are open.
+    public var autoUpdates: AutoUpdates? { app.autoUpdates }
 
     /// True when Full Scan is offered: the helper runs and offers the Overview.
     public var canFullScan: Bool { engine == .ready && app.hasOverview }

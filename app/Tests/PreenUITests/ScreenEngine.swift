@@ -104,7 +104,7 @@ final class ScreenEngine: EngineService, @unchecked Sendable {
     private var updates: [String] = []
     /// The id and version of every update that was asked for.
     var updateRequests: [String] { lock.withLock { updates } }
-    func updateInstall(id: String, newVersion: String) async throws -> EngineCall {
+    func updateInstall(id: String, newVersion: String, onlyClosed: Bool) async throws -> EngineCall {
         lock.withLock { updates.append("\(id) \(newVersion)") }
         return open("update_install")
     }

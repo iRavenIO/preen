@@ -49,6 +49,7 @@ public enum SettingsText {
         case .cleanupSize: "Cleanup size check"
         case .protectionQuick: "Protection scan"
         case .agentCheck: "Agent check"
+        case .appUpdates: UpdatesText.byItself
         }
     }
     public static func frequencyName(_ f: ScheduleFrequency) -> String {
@@ -70,11 +71,13 @@ public enum SettingsText {
         ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][min(max(d, 1), 7) - 1]
     }
     /// "Last run: 24 December 2026, 09:00", in the person's time zone.
-    public static func lastRun(_ date: Date) -> String {
+    public static func lastRun(_ date: Date) -> String { "Last run: \(moment(date))" }
+    /// "24 December 2026, 09:00", in the person's time zone.
+    public static func moment(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_GB")
         f.dateFormat = "d MMMM yyyy, HH:mm"
-        return "Last run: \(f.string(from: date))"
+        return f.string(from: date)
     }
     public static let notRunYet = "Not run yet"
     public static let runningNow = "Running now"
@@ -275,7 +278,7 @@ struct ScanSettingsView: View {
 
     var body: some View {
         SettingsSection(SettingsText.scans, note: SettingsText.scansDetail) {
-            ForEach(ScheduleKind.allCases.filter { scans.hasRunner($0) }, id: \.self) { kind in
+            ForEach(ScheduleKind.scans.filter { scans.hasRunner($0) }, id: \.self) { kind in
                 rows(kind)
             }
         }
