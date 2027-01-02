@@ -8,6 +8,7 @@
   shown. Single apps can be left out, and the page Updates lists what was done.
 - Apps built with Electron can be updated too. The new app must be signed by the same developer, be accepted by
   Gatekeeper and be newer. For apps of the App Store, Preen opens its page Updates and says whether it updates by itself.
+- The last page of the first setup offers the daily updates.
 - Preen updates itself: in the same daily run, or with "Check for Preen" on the page Updates, it gets its newest release
   from GitHub. It installs only a package that is signed by Preen's developer, notarised by Apple and newer. This needs
   the helper; without it Preen shows you the checked package. If a new version does not start, the old one comes back.
